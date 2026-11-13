@@ -2759,6 +2759,7 @@ void __fastcall legacyProjectionDetour(void* self, void* edx, void* projection, 
 
 void legacyPoll();
 void legacyCensusMap(const void* challenge, const char* why);
+void legacyCensusLightsTick();
 void legacyCensusSummary();
 bool installLegacyDrawHooks(const LegacyEngine& e);
 
@@ -2772,6 +2773,7 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
     // LegacyMaterials (set by the plugin's frameBegin just now): the draw hooks, between two frames.
     if (g_legacyMaterialsWanted && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
+    if (g_censusLogging) legacyCensusLightsTick();
     return g_frameBegin(self, edx);
 }
 
@@ -3693,6 +3695,145 @@ void legacyCensusMap(const void* challenge, const char* why) {
                  censusClassName(b.infoClass) ? censusClassName(b.infoClass) : "(other class)", b.info, static_cast<unsigned long>(b.words[0]),
                  static_cast<unsigned long>(b.words[1]), static_cast<unsigned long>(b.words[2]), static_cast<unsigned long>(b.words[3]),
                  static_cast<unsigned long>(b.words[4]));
+    }
+}
+
+// --- Census: the scene's lamps (read only, once per map) -------------------------------------------------
+// The 2006 engine lights a visual with up to two point lights of its own: ShadeVisualForCurrentPass takes
+// the zone the viewport draws (LegacyEngine::currentViewport, viewportZone), the zone's elements of kind 3
+// (CHmsZone +0x64: +0x04 a table of {first, count} per kind, +0x10 the elements; 0x006f3bc0(3, 1) in
+// Sunrise), keeps those whose GxLight is on, and enables the two nearest for the draw (D3D LightEnable, and
+// their colour, range and position for the shader: Sunrise 0x006ecee1..0x006ed2a3). Each element is a
+// CHmsCorpusLight (Location +0x18: the rotation, then the position at +0x3c; Light +0x48, a CHmsLight:
+// BitmapFlare +0x78, BitmapSprite +0x7c, BitmapProjector +0x80, ItemContainer +0x98, MainGxLight +0xa0;
+// reflection, the same in the three games). The GxLight has no reflection; read from that code: +0x20
+// bit 0 on, +0x30 its intensity (compared with a minimum), +0x34 its colour, +0x64 its range (the distance
+// is divided by it). The census logs them once per map: which lamps the game has, which belong to the car.
+constexpr size_t kZoneElements = 0x64, kElementsKinds = 0x04, kElementsList = 0x10, kKindCorpusLights = 3;
+constexpr size_t kCorpusLightLocation = 0x18, kCorpusLightLight = 0x48;
+constexpr size_t kHmsLightFlare = 0x78, kHmsLightSprite = 0x7c, kHmsLightProjector = 0x80, kHmsLightItem = 0x98, kHmsLightGx = 0xa0;
+constexpr size_t kGxLightFlags = 0x20, kGxLightIntensity = 0x30, kGxLightColor = 0x34, kGxLightRange = 0x64;
+constexpr DWORD kLegacyCorpusLight = 0x0600f000, kLegacyHmsLight = 0x0600c000;
+constexpr int kCensusLights = 48; // lamps logged per map at most
+
+struct LegacyCensusLight {
+    const void* corpus = nullptr;
+    DWORD corpusClass = 0, lightClass = 0, flags = 0;
+    uintptr_t gxTable = 0;
+    float intensity = 0.0f, color[3] = {}, range = 0.0f, position[3] = {}, axisZ[3] = {};
+    const void* item = nullptr;
+    bool projector = false, flare = false, sprite = false;
+};
+
+// The zone and its lamps (count: all of them, out: the first `max`); false when something was unreadable.
+bool legacyCensusLightsRead(const void*& zone, DWORD& count, LegacyCensusLight* out, int max, int& read) {
+    zone = nullptr;
+    count = 0;
+    read = 0;
+    __try {
+        const BYTE* viewport = *reinterpret_cast<const BYTE* const*>(rebase(g_legacy->currentViewport));
+        zone = viewport ? legacyAt<const void*>(viewport, g_legacy->viewportZone) : nullptr;
+        if (!zone) return true;
+        const BYTE* elements = static_cast<const BYTE*>(zone) + kZoneElements;
+        const BYTE* kinds = legacyAt<const BYTE*>(elements, kElementsKinds);
+        const BYTE* const* list = legacyAt<const BYTE* const*>(elements, kElementsList);
+        if (!kinds || !list) return true;
+        const DWORD first = legacyAt<DWORD>(kinds, kKindCorpusLights * 8);
+        count = legacyAt<DWORD>(kinds, kKindCorpusLights * 8 + 4);
+        if (count > 65536 || first > 1000000) return false;
+        for (DWORD i = 0; i < count && read < max; i++) {
+            const BYTE* corpus = list[first + i];
+            if (!corpus) continue;
+            LegacyCensusLight& l = out[read++];
+            l = LegacyCensusLight();
+            l.corpus = corpus;
+            l.corpusClass = legacyClassId(corpus);
+            const float* iso = reinterpret_cast<const float*>(corpus + kCorpusLightLocation);
+            for (int k = 0; k < 3; k++) {
+                l.position[k] = iso[9 + k];
+                l.axisZ[k] = iso[k * 3 + 2];
+            }
+            const BYTE* light = legacyAt<const BYTE*>(corpus, kCorpusLightLight);
+            if (!light) continue;
+            l.lightClass = legacyClassId(light);
+            l.item = legacyAt<const void*>(light, kHmsLightItem);
+            l.projector = legacyAt<const void*>(light, kHmsLightProjector) != nullptr;
+            l.flare = legacyAt<const void*>(light, kHmsLightFlare) != nullptr;
+            l.sprite = legacyAt<const void*>(light, kHmsLightSprite) != nullptr;
+            const BYTE* gx = legacyAt<const BYTE*>(light, kHmsLightGx);
+            if (!gx) continue;
+            l.gxTable = legacyAt<uintptr_t>(gx, 0);
+            l.flags = legacyAt<DWORD>(gx, kGxLightFlags);
+            l.intensity = legacyAt<float>(gx, kGxLightIntensity);
+            for (int k = 0; k < 3; k++) l.color[k] = legacyAt<float>(gx, kGxLightColor + 4 * k);
+            l.range = legacyAt<float>(gx, kGxLightRange);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The car's item (its lamps hang on it), null without a car.
+const void* legacyCensusCarItem() {
+    const void* car = legacyRunningCar();
+    __try {
+        return car ? legacyAt<const void*>(car, g_legacy->mobilItem) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// Once per map: when its car has run for two seconds (its lamps are in the zone then), or after twenty
+// seconds without one (the editor, a replay, the menu scene). A frame without a zone tries the next one.
+void legacyCensusLightsTick() {
+    static long s_generation = -1;
+    static unsigned s_frames = 0, s_carFrames = 0;
+    static bool s_done = false;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    if (generation != s_generation) {
+        s_generation = generation;
+        s_frames = s_carFrames = 0;
+        s_done = false;
+    }
+    if (s_done) return;
+    s_frames++;
+    const void* carItem = legacyCensusCarItem();
+    if (carItem) s_carFrames++;
+    if (s_carFrames < 120 && s_frames < 1200) return;
+    static LegacyCensusLight s_lights[kCensusLights];
+    const void* zone = nullptr;
+    DWORD count = 0;
+    int read = 0;
+    if (!legacyCensusLightsRead(zone, count, s_lights, kCensusLights, read)) {
+        s_done = true;
+        TMVS_LOG("census: lights: the zone's lamps were not readable (zone %p)", zone);
+        return;
+    }
+    if (!zone) {
+        if (s_frames >= 2400) {
+            s_done = true;
+            TMVS_LOG("census: lights: no zone in the viewport (%s +0x%x)", g_legacy->tag, static_cast<unsigned>(g_legacy->viewportZone));
+        }
+        return;
+    }
+    s_done = true;
+    int on = 0, ofCar = 0, projectors = 0;
+    for (int i = 0; i < read; i++) {
+        on += s_lights[i].flags & 1 ? 1 : 0;
+        ofCar += carItem && s_lights[i].item == carItem ? 1 : 0;
+        projectors += s_lights[i].projector ? 1 : 0;
+    }
+    TMVS_LOG("census: lights: zone %p holds %lu lamps (CHmsCorpusLight); of the first %d: %d on, %d with a projector, %d on the car (item %p)%s", zone,
+             static_cast<unsigned long>(count), read, on, projectors, ofCar, carItem, carItem ? "" : ", no car running");
+    for (int i = 0; i < read; i++) {
+        const LegacyCensusLight& l = s_lights[i];
+        TMVS_LOG("census:   lamp %d: %p %s/%s, gx vtable %08lx flags %08lx%s, intensity %.2f, colour %.2f %.2f %.2f, range %.1f, at %.1f %.1f %.1f, "
+                 "z axis %.2f %.2f %.2f, item %p%s%s%s%s",
+                 i, l.corpus, l.corpusClass == kLegacyCorpusLight ? "CHmsCorpusLight" : "(other class)", l.lightClass == kLegacyHmsLight ? "CHmsLight" : "(other)",
+                 static_cast<unsigned long>(l.gxTable), static_cast<unsigned long>(l.flags), l.flags & 1 ? " (on)" : " (off)", l.intensity, l.color[0], l.color[1],
+                 l.color[2], l.range, l.position[0], l.position[1], l.position[2], l.axisZ[0], l.axisZ[1], l.axisZ[2], l.item,
+                 carItem && l.item == carItem ? " (the car's)" : "", l.projector ? ", projector" : "", l.flare ? ", flare" : "", l.sprite ? ", sprite" : "");
     }
 }
 
