@@ -129,6 +129,29 @@ void testClasses() {
         CHECK(stencilClass(c) == 0 && !reflectionsOff(c));
 }
 
+// LegacyWetDirtRoads: the dirt road is Forever's dirt (7: no dry mirror, wet and puddles); the ground off
+// the road stays dry (4); roads, transitions and what the table doesn't know stay as without the setting.
+void testWetDirtRoads() {
+    // Original's Rally: its dirt road, its grass, its paved road.
+    const LegacyClass dirtRoad = cls(kOriginal, {L"Texture\\DirtyRoadDiffuse.Texture.gbx", L"Day\\Clouds.Texture.Gbx"});
+    CHECK(dirtRoad == LegacyClass::DirtRoad);
+    CHECK(stencilClass(dirtRoad, true) == 7);
+    CHECK(stencilClass(dirtRoad, false) == 4);
+    CHECK(stencilClass(dirtRoad) == 4); // the default: as phase 1
+    const LegacyClass grass = cls(kOriginal, {L"Texture\\GrassHH1Diff.Texture.gbx", L"Texture\\GrassHH1Height.Texture.gbx"});
+    CHECK(grass == LegacyClass::Grass && stencilClass(grass, true) == 4);
+    CHECK(cls(kOriginal, {L"Texture\\RallyRoadMediumDiffuse.Texture.gbx"}) == LegacyClass::Road);
+    // The rest of the ground stays dry with the switch on.
+    for (LegacyClass c : {LegacyClass::Grass, LegacyClass::Dirt, LegacyClass::Sand, LegacyClass::Snow, LegacyClass::Rock})
+        CHECK(stencilClass(c, true) == 4);
+    // Road over grass (Sunrise Island's highway, marked uncertain): a road, wet and with puddles as before.
+    const Match transition = classify(kSunrise, keys({L"Texture\\IslandGrass1Diffuse.Texture.gbx", L"Texture\\IslandGrass2Diffuse.Texture.gbx",
+                                                      L"Texture\\IslandHighWayDiffuse.Texture.gbx", L"Texture\\IslandGrassDiffuse.Texture.gbx"}));
+    CHECK(transition.cls == LegacyClass::Transition && transition.uncertain);
+    CHECK(stencilClass(transition.cls, true) == stencilClass(LegacyClass::Road, true));
+    CHECK(stencilClass(LegacyClass::Unknown, true) == 0 && stencilClass(LegacyClass::Road, true) == 0);
+}
+
 void testCache() {
     ShaderCache<unsigned char> cache;
     int a = 0, b = 0, fid1 = 0, fid2 = 0, list1 = 0, list2 = 0;
@@ -175,6 +198,7 @@ int main() {
     testClasses();
     testCache();
     testDelayedChoice();
+    testWetDirtRoads();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

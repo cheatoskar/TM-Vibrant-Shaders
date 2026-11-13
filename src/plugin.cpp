@@ -3287,6 +3287,7 @@ void onFrameBegin() {
         engine::hideGameSky(s.enabled && Pipeline::skyReplacesSun(s) && !s.gameSkyClouds);
         // The 2006 engine's ground materials (ignored elsewhere): switched live from the menu.
         engine::legacyMaterials(s.enabled && s.legacyMaterials);
+        engine::legacyWetDirtRoads(s.legacyWetDirtRoads);
         // Real night stays midnight: when the weather's clock moved away (logged), it jumps back
         // before this frame is drawn. Only in gameplay (the weather of a map left may be gone).
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);

@@ -713,6 +713,7 @@ bool g_censusLogging = false;          // the census's draw hooks log (set by in
 // LegacyMaterials (settings, engine::legacyMaterials once a frame): the 2006 engine's draws tell their
 // material (materialOf). Its draw hooks are installed at the first frame it is wanted (or with the census).
 volatile bool g_legacyMaterialsWanted = false;
+volatile bool g_legacyWetDirtRoads = true; // LegacyWetDirtRoads: dirt roads Dirt (wet, puddles), else Grass
 bool g_legacyDrawHooksTried = false;
 bool g_shaderCensus = false;           // log every material once (dev: finding the lamp, glass, ... materials)
 using LensFlareFn = void(__fastcall*)(void*, void*, void*, const void*, float, int, float);
@@ -3568,14 +3569,16 @@ legacymaterials::Match legacyClassifyShader(const void* shader) {
     return m;
 }
 
+// The cache keeps the table's class; its stencil class follows LegacyWetDirtRoads live (a switch, no lookup).
 Material legacyMaterialOf(const void* shader) {
-    static legacymaterials::ShaderCache<unsigned char> cache;
+    static legacymaterials::ShaderCache<legacymaterials::LegacyClass> cache;
     if (!shader || !g_legacyMaterialsWanted) return Material::Other;
     legacymaterials::Stamp stamp;
     if (!legacyShaderStamp(shader, stamp)) return Material::Other;
     const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
-    if (const unsigned char* known = cache.find(shader, stamp, generation)) return static_cast<Material>(*known);
-    return static_cast<Material>(cache.put(shader, stamp, legacymaterials::stencilClass(legacyClassifyShader(shader).cls)));
+    const legacymaterials::LegacyClass* known = cache.find(shader, stamp, generation);
+    const legacymaterials::LegacyClass cls = known ? *known : cache.put(shader, stamp, legacyClassifyShader(shader).cls);
+    return static_cast<Material>(legacymaterials::stencilClass(cls, g_legacyWetDirtRoads));
 }
 
 // The material's file and textures for F12's capture_NNN.mat (engine::materialFile, materialTextures).
@@ -5044,6 +5047,10 @@ void legacyCensus(bool on) {
 
 void legacyMaterials(bool on) {
     g_legacyMaterialsWanted = on && g_legacy;
+}
+
+void legacyWetDirtRoads(bool on) {
+    g_legacyWetDirtRoads = on;
 }
 
 bool legacyMaterialsActive() {

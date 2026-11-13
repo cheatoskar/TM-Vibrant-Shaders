@@ -131,9 +131,11 @@ bool reflectionsOff(LegacyClass c) {
     return c >= LegacyClass::Grass;
 }
 
-unsigned char stencilClass(LegacyClass c) {
-    // engine::Material::Grass for all the ground, Other for the rest. Not Dirt (7) for dirt and sand: the
-    // lighting pass lets puddles form on Forever's dirt class, and these games' ground stays dry.
+unsigned char stencilClass(LegacyClass c, bool wetDirtRoads) {
+    // engine::Material::Grass for the ground, Other for the rest. Not Dirt (7) for the dirt and sand off
+    // the road: the lighting pass lets puddles form on Forever's dirt class, and that ground stays dry.
+    // A dirt road is a road: Dirt, as Forever's dirt track (no dry mirror, wet and puddles in the rain).
+    if (c == LegacyClass::DirtRoad && wetDirtRoads) return 7;
     return reflectionsOff(c) ? 4 : 0;
 }
 

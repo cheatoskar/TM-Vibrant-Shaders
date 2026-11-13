@@ -27,9 +27,12 @@ enum class LegacyClass : unsigned char {
 
 const char* className(LegacyClass c);
 bool reflectionsOff(LegacyClass c);
-// The stencil class (engine::Material's value): Grass 4 for grass, dirt, dirt roads, sand, snow and rock
-// (Forever's Dirt class would let puddles form), Other 0 for the rest.
-unsigned char stencilClass(LegacyClass c);
+// The stencil class (engine::Material's value): Grass 4 for grass, dirt, sand, snow and rock (no dry
+// reflection, no wet sheen, no puddles), Other 0 for the rest (roads, the transitions between road and
+// ground, everything the table doesn't know: as without the setting). Dirt roads: Dirt 7 with
+// wetDirtRoads (LegacyWetDirtRoads: Forever's dirt, no dry mirror but wet and puddles in the rain), else
+// Grass like the rest of the ground.
+unsigned char stencilClass(LegacyClass c, bool wetDirtRoads = false);
 
 // ShadeVisualForCurrentPass: three of its callers draw a delayed visual with a pass shader of the
 // engine's in the material's place (+0x10) for that call. Which shader names the material: the pass

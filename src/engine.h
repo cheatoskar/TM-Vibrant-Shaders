@@ -223,6 +223,9 @@ void legacyCensus(bool on);
 // snow and rock (no reflections there), Other for everything else. Its draw hooks are installed
 // at the first frame it is on. Ignored on every other game.
 void legacyMaterials(bool on);
+// LegacyWetDirtRoads (settings), once a frame: with LegacyMaterials, dirt roads answer Dirt (wet sheen and
+// puddles as on Forever's dirt, no dry mirror) instead of Grass (dry like the rest of the ground).
+void legacyWetDirtRoads(bool on);
 // It is on and its draw hooks are in (false: off, another game, or the game's code not where expected).
 bool legacyMaterialsActive();
 
