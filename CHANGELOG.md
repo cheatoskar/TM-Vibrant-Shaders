@@ -8,6 +8,9 @@
 - **Census mode** also logs the shaders of the game's per-pass shading (where the ground and the blocks are drawn; 1.6 logged only their class) and what *Ground materials* makes of each shader (`-> grass (IslandGrass)`), how often a pass draws with an engine shader in the material's place (`... calls with another shader than their tree's`), and once per map the game's own lamps (`census: lights: ...`: count, on, projector, which hang on the car, position, colour, range), for the lights work of 1.7.
 - **Per-pass draws:** where the game draws a material in a pass with a shader of its own (three of its passes do; what they draw is not known yet), the material is now told by the drawn object's own shader, so such a pass doesn't give the grass its reflections back.
 
+**Fixed**
+- **Photo mode no longer switches itself on online**: on a server the game puts you into the free camera at the end of every round (and while spectating), and *Auto photo mode* turned photo mode on each time. It now follows the free camera only offline: the replay editor, a solo race (also the map editor's test drive) and a replay watched from the menu. The mod tells by the class of the race the game runs (a network race, the same signal Horizon Host's "online" uses), also through the second between two maps of a server; a race it can't read counts as online. `F6` works everywhere as before. Log: `photo: online (race ...): auto photo mode off, F6 still works`. Test: `tmvs_photoautotest`.
+
 ## 1.6.0 and modules 2.0.0 (2026-11-13)
 
 One release, two forms from the same code: the standalone mod **1.6.0** for six games (TrackMania Nations Forever, United Forever, Nations ESWC, Sunrise, Original and TrackMania 2), and the same features as four **Horizon Client modules 2.0.0** for the five Direct3D 9 games. TrackMania 2 stays standalone: Horizon runs only in the 32-bit Direct3D 9 games. Which game has what: the compatibility table in the [README](README.md#compatibility).
