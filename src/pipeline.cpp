@@ -3112,8 +3112,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 122). Without the materials (an unknown build, no draw hooks) each pixel's colour decides
     // in the lighting pass, as before the pass.
     const bool neonByMaterial = materials && in.neonMaterials;
-    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
-    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon
+    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, materials && in.legacyMaterials ? 1.0f : 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon; y: the 2006 engine's ground materials stay dry
     const bool neonPass = engineLights && neonByMaterial && s.borderGlow > 0.0f && s.quality >= 2 &&
                           (m_neon.valid() || m_neon.create(device, m_width, m_height, D3DFMT_A8R8G8B8));
     // Its strength: the blended edges of wide strips count now, x 0.8 keeps A01's near strips and

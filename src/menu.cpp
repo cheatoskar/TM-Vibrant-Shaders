@@ -232,7 +232,7 @@ bool isMachineSetting(const Field& f) {
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
-           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Vr", 2);
+           !strcmp(f.key, "FsrSharpness") || !strcmp(f.key, "LegacyMaterials") || !strncmp(f.key, "Vr", 2);
 }
 
 // Only show what does something with the current choices (planet settings only for the
@@ -449,6 +449,7 @@ const char* tooltipFor(const char* key) {
         {"DisableGameMSAA", "Turns off the game's own MSAA, which the effects don't need. (restart)"},
         {"ReadableGameDepth", "Lets effects work in replays and video export. (restart)"},
         {"GameMaterials", "Reads the game's material ids, for the TMUF sea and the debug view."},
+        {"LegacyMaterials", "Grass, dirt, sand and snow get no reflections or wet look."},
         {"DisableGameFX", "Turns off the game's own bloom and colour filter. (next map)"},
         {"GameNight", "Lights day maps like midnight under night skies."},
         {"EngineMoon", "Moonlight under the black hole sky: from the black hole, the game's own, or off. (next map)"},

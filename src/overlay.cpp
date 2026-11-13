@@ -715,7 +715,7 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     };
     host.supports = [](const Field& f) {
         if (!strncmp(f.key, "Vr", 2)) return hook::handedOver(); // only with the VR mod
-        return strcmp(f.key, "ToneCurve") != 0;                    // ManiaPlanet only
+        return strcmp(f.key, "ToneCurve") != 0 && strcmp(f.key, "LegacyMaterials") != 0; // ManiaPlanet / the 2006-engine games only
     };
     g_packs.device = device;
     host.resourcePacks = &g_packs;

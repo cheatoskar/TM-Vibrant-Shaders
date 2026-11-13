@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 (in development)
+
+**New (TrackMania Nations ESWC, Sunrise, Original)**
+- **Ground materials** (`LegacyMaterials`, *Game integration*, on): grass, dirt, sand, snow and rock no longer get the track's reflection, the wet sheen or puddles; road, ice, water, glass and the car keep them. The game tells the material of every draw: on these games each block material draws with its own copy of a shader that holds the material's textures, and the textures name it (`StadiumGrass1`, `CoastDirt`, `AlpineSnow1`, ...). The table of all 515 materials of the three games comes from their own material files ([data/legacy-materials.csv](data/legacy-materials.csv), `tools/legacy_materials.py`); a material that isn't in it, and every transition between road and ground, stays as before. Debug view *Materials* shows it: grass and the other ground green. Off: exactly as 1.6.
+- **Census mode** also logs the shaders of the game's per-pass shading (where the ground and the blocks are drawn; 1.6 logged only their class) and what *Ground materials* makes of each shader (`-> grass (IslandGrass)`).
+
 ## 1.6.0 and modules 2.0.0 (2026-11-13)
 
 One release, two forms from the same code: the standalone mod **1.6.0** for six games (TrackMania Nations Forever, United Forever, Nations ESWC, Sunrise, Original and TrackMania 2), and the same features as four **Horizon Client modules 2.0.0** for the five Direct3D 9 games. TrackMania 2 stays standalone: Horizon runs only in the 32-bit Direct3D 9 games. Which game has what: the compatibility table in the [README](README.md#compatibility).

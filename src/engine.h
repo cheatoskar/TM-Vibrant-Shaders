@@ -49,8 +49,8 @@ void* viewportDevice();
 // keyboard read; map loads (SetChallenge), the race's local car (position, axes, speed), its starts,
 // respawns and checkpoint times, the replay editor and Hide car read from the game's objects once a
 // frame (engine.cpp's LegacyEngine per game); the replay's "Shoot video" read from its shooter and the
-// viewport's flags (videoExport, no file hooks: the game writes its own AVI). Nothing of the materials or
-// the clip player.
+// viewport's flags (videoExport, no file hooks: the game writes its own AVI). The materials only with
+// LegacyMaterials (legacyMaterials below); nothing of the clip player.
 bool legacy();
 // Of those, TrackMania Nations ESWC (Stadium only, its maps' identifiers "eswc-...").
 bool eswc();
@@ -218,6 +218,13 @@ void shaderCensus(bool on);
 // shader, its textures and the map object once per map (tmvs-<game>.log "census: ..."). It only takes
 // effect when install recognises one of these games (the dev.ini is shared with Forever's TMVS).
 void legacyCensus(bool on);
+// LegacyMaterials (settings), once a frame: on the 2006 engine the draws tell their material from its
+// textures (src/legacymaterials.h), so materialOf / currentMaterial answer Grass for grass, dirt, sand,
+// snow and rock (no reflections there), Other for everything else. Its draw hooks are installed
+// at the first frame it is on. Ignored on every other game.
+void legacyMaterials(bool on);
+// It is on and its draw hooks are in (false: off, another game, or the game's code not where expected).
+bool legacyMaterialsActive();
 
 // The free camera (cam 7 in replays, the editor's) is on. False without the hook.
 bool freeCamActive();

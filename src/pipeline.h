@@ -151,6 +151,9 @@ public:
         // car, glass or grass), and their glow takes those pixels only. False: found by their
         // colour, pixel by pixel. The previewer: a capture_NNN.mat with that class.
         bool neonMaterials = false;
+        // The 2006 engine's ground materials (LegacyMaterials, with `materials`): the grass class (all their
+        // ground) also gets no wet sheen (u_Neon.y), not only no dry reflection and no puddles. False: as on Forever.
+        bool legacyMaterials = false;
         // CasterShadows: draws the game's static meshes into depth maps seen from this light
         // (towards it, world space; camera: world position), inside the pipeline's state save;
         // false while no map is complete. Null: no such maps (the previewer replays no draw calls).

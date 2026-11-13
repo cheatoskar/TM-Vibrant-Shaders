@@ -197,7 +197,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 | TrackMania Original | Experimental, only the Online Patch v2 (`TMORIGINAL.EXE`), as `d3d9.dll` with dgVoodoo chained as `d3d9.chain.dll` | Yes (Horizon's own loader), without TMVS Packs, not tested in the game yet |
 | Trackmania (2020) | No | No |
 
-In ESWC, Sunrise and Original: the look, photos and F12 captures, clips, the MP4 video export with the game's sound, neon trail, headlights, spray, long mesh shadows, Hide car, split times. Not yet: water, the game's materials and light (lamps, real night), resource packs, the minimap.
+In ESWC, Sunrise and Original: the look, photos and F12 captures, clips, the MP4 video export with the game's sound, neon trail, headlights, spray, long mesh shadows, Hide car, split times. Since 1.7 the ground materials: no reflections on grass, dirt, sand and snow (*Ground materials*). Not yet: water, the other game materials and light (lamps, real night), resource packs, the minimap.
 
 | Together with | |
 |---|---|

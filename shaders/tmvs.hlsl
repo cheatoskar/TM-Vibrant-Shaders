@@ -63,6 +63,7 @@ float4 u_Head1     : register(c65); // the left lamp (world), glare strength
 float4 u_Head2     : register(c66); // the right lamp (world), beam strength
 float4 u_Head3     : register(c67); // the lamps' aim (world, unit)
 float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their material (s13 g 0 on them, above 0.1 elsewhere; PS_NeonGlow), 0 = by their colour
+                                    // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground) gets no wet sheen either
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
                                     // y (EngineLights): the part of the added light taken from the lamp's core, 1 - Floodlights x (1 - LampGlare) (0 = as before, below 0 brighter); z: the part added over the sky (LampSkyHalos: Floodlights x (1 - LampGlare); 0 = dropped, as before); w: Floodlights for the light they spill (1 = as before)
@@ -2677,6 +2678,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         wet *= 1.0 - snow;
         puddle *= 1.0 - snow;
     }
+    // The 2006 engine's ground materials (u_Neon.y: grass, dirt, sand, snow, rock by their textures): no wet
+    // sheen on them either (the dry reflection goes below, grassMat, as on Forever; puddles stay off the grass
+    // class, which these games' ground all is). Not in the GameLight entry point: at its temp register limit,
+    // and those games have no game light (GameLight is Forever's).
+    if (!gameLight) wet *= 1.0 - grassMat * u_Neon.y;
     float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
     // Dry reflections: 0..1 a glossy sheen, 1..2 polished like a showroom floor (objects and
     // checkpoints mirror clearly in the dry track).

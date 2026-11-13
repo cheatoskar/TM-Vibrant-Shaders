@@ -2960,6 +2960,8 @@ void processSceneOne(IDirect3DDevice9* device) {
     inputs.freeze = photo::tiling();
     inputs.lut = updateLut();
     inputs.materials = materialsWanted();
+    // The 2006 engine's ground materials also lose the wet sheen (u_Neon.y).
+    inputs.legacyMaterials = inputs.materials && engine::legacy();
     g_casterSunSet = false;
     if (g_castersOn) inputs.casterMap = castersSideA;
     g_frameWidth = width;
@@ -3283,6 +3285,8 @@ void onFrameBegin() {
         // A night sky (or the black hole) has no sun: the game's halo and flare go too.
         engine::hideSunFlare(s.enabled && Pipeline::skyReplacesSun(s));
         engine::hideGameSky(s.enabled && Pipeline::skyReplacesSun(s) && !s.gameSkyClouds);
+        // The 2006 engine's ground materials (ignored elsewhere): switched live from the menu.
+        engine::legacyMaterials(s.enabled && s.legacyMaterials);
         // Real night stays midnight: when the weather's clock moved away (logged), it jumps back
         // before this frame is drawn. Only in gameplay (the weather of a map left may be gone).
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
@@ -3378,8 +3382,10 @@ bool g_gameStencil = false;
 
 bool materialsWanted() {
     const Settings& s = Config::get().settings;
-    // The 2006 engine: no draw hooks, no material is ever known (the pixels are guessed from, as without the setting).
-    return s.enabled && s.gameMaterials && !g_gameStencil && !engine::legacy();
+    // The 2006 engine: its own setting (LegacyMaterials), and only once its draw hooks are in; grass, dirt,
+    // sand, snow and rock are told by their textures, everything else stays Other (as without it).
+    if (engine::legacy()) return s.enabled && s.legacyMaterials && !g_gameStencil && engine::legacyMaterialsActive();
+    return s.enabled && s.gameMaterials && !g_gameStencil;
 }
 
 // The stencil states the tagging changes, as the game had them (given back when it stops).

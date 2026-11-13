@@ -25,6 +25,7 @@ struct Settings {
     int quality = 2;               // 0 low, 1 medium, 2 high (sample counts)
     bool readableGameDepth = true; // also hook the game's own depth buffers (menus, replay/video export)
     bool gameMaterials = true;     // lamps, cars, glass and grass from the game's own materials (not guessed from pixels)
+    bool legacyMaterials = true;   // ESWC, Sunrise, Original: grass, dirt, sand, snow and rock told by their textures get no reflections or wet look
     bool gameSkyClouds = false;    // night skies over sunset maps: the game's clouds and their mirror image in the sea stay (photos)
     bool gameNight = true;         // night skies over day maps: the game lights the map at midnight (map load), no baked sun
     int engineMoon = 1;            // night maps under the black hole: the game's moon 0 as it is, 1 shines from the black hole (lightmap, specular, car), 2 off (ambient and lamps stay)

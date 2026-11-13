@@ -6,6 +6,7 @@
 #include "log.h"
 #include "filehash.h"
 #include "legacygames.h"
+#include "legacymaterials.h"
 #include <windows.h>
 #include <cstring>
 #include <cmath>
@@ -700,6 +701,11 @@ const void* g_currentShader = nullptr; // the material being drawn (null between
 // tools/check_legacy_dev_keys.py (run with every build) fails on any other use.
 bool g_legacyCensusWanted = false;
 bool g_legacyCensus = false;           // in effect: the 2006 engine's draw census
+bool g_censusLogging = false;          // the census's draw hooks log (set by installLegacyCensus)
+// LegacyMaterials (settings, engine::legacyMaterials once a frame): the 2006 engine's draws tell their
+// material (materialOf). Its draw hooks are installed at the first frame it is wanted (or with the census).
+volatile bool g_legacyMaterialsWanted = false;
+bool g_legacyDrawHooksTried = false;
 bool g_shaderCensus = false;           // log every material once (dev: finding the lamp, glass, ... materials)
 using LensFlareFn = void(__fastcall*)(void*, void*, void*, const void*, float, int, float);
 LensFlareFn g_lensFlare = nullptr;
@@ -1536,7 +1542,10 @@ const void* findDiffuse(const void* shader, wchar_t* file, size_t size) {
     return best;
 }
 
+Material legacyMaterialOf(const void* shader); // the 2006 engine (below, with its census)
+
 Material materialOf(const void* shader) {
+    if (g_legacy) return legacyMaterialOf(shader);
     static StampedCache<Material> cache;
     if (!shader) return Material::Other;
     const MaterialStamp stamp = materialStamp(shader);
@@ -2742,6 +2751,7 @@ void __fastcall legacyProjectionDetour(void* self, void* edx, void* projection, 
 void legacyPoll();
 void legacyCensusMap(const void* challenge, const char* why);
 void legacyCensusSummary();
+bool installLegacyDrawHooks(const LegacyEngine& e);
 
 const void* g_legacyViewport = nullptr; // the viewport whose frame runs (for the video flags)
 
@@ -2751,6 +2761,8 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     g_engineFrames++;
     legacyPoll(); // the race, its car and the map, before the plugin's frame begins
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
+    // LegacyMaterials (set by the plugin's frameBegin just now): the draw hooks, between two frames.
+    if (g_legacyMaterialsWanted && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
     return g_frameBegin(self, edx);
 }
 
@@ -3335,7 +3347,8 @@ struct LegacyCensusEntry {
     int textures = -1;     // a CPlugShaderApply's count, -1 another class, -2 its list unreadable
     DWORD badCount = 0;    // textures == -2: what was read
     const void* badList = nullptr;
-    wchar_t texture[6][128];
+    static constexpr int kTextures = 16;
+    wchar_t texture[kTextures][128];
 };
 
 // The shader this draw uses (the argument, else its tree's) and its class; false when unreadable.
@@ -3370,7 +3383,7 @@ bool legacyCensusRead(const void* shader, const void* tree, LegacyCensusEntry& o
                 return true;
             }
             out.textures = static_cast<int>(count);
-            for (int i = 0; i < out.textures && i < 6; i++) {
+            for (int i = 0; i < out.textures && i < LegacyCensusEntry::kTextures; i++) {
                 out.texture[i][0] = L'\0';
                 const BYTE* bitmap = list[i] ? legacyAt<const BYTE*>(list[i], kLegacySamplerBitmap) : nullptr;
                 if (!legacyNodPath(bitmap, out.texture[i], 128))
@@ -3383,12 +3396,18 @@ bool legacyCensusRead(const void* shader, const void* tree, LegacyCensusEntry& o
     }
 }
 
-void legacyCensusDraw(const void* shader, const void* tree) {
-    const void* used = nullptr;
-    DWORD id = 0;
-    bool fromTree = false;
-    if (!legacyDrawShader(shader, tree, used, id, fromTree)) return;
-    censusCount(g_censusDraws, id);
+// The table's answer for a shader whose textures were read (legacymaterials.cpp; textures without a file,
+// render targets and lightmaps, tell nothing).
+legacymaterials::Match legacyClassifyEntry(const LegacyCensusEntry& c) {
+    std::vector<std::string> keys;
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) {
+        if (c.texture[i][0] != L'(') keys.push_back(legacymaterials::textureKey(c.texture[i]));
+    }
+    return legacymaterials::classify(static_cast<int>(g_legacy->game), keys);
+}
+
+void legacyCensusDraw(const void* used, DWORD id, const void* tree, bool fromTree, bool delayed) {
+    censusCount(delayed ? g_censusShades : g_censusDraws, id);
     if (!used || g_censusLines >= kLegacyCensusLines || !g_censusSeen.insert(used).second) return;
     LegacyCensusEntry c;
     if (!legacyCensusRead(used, tree, c)) return;
@@ -3399,8 +3418,8 @@ void legacyCensusDraw(const void* shader, const void* tree) {
         known = name;
     }
     std::wstring textures;
-    for (int i = 0; i < c.textures && i < 6; i++) textures += (i ? L", " : L"") + std::wstring(c.texture[i]);
-    if (c.textures > 6) textures += L", ...";
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) textures += (i ? L", " : L"") + std::wstring(c.texture[i]);
+    if (c.textures > LegacyCensusEntry::kTextures) textures += L", ...";
     g_censusLines++;
     if (c.textures == -2) {
         static bool s_logged = false;
@@ -3410,30 +3429,135 @@ void legacyCensusDraw(const void* shader, const void* tree) {
         s_logged = true;
         c.textures = -1;
     }
+    // What LegacyMaterials makes of it (the table's material, or its class from the textures alone).
+    const legacymaterials::Match m = c.textures > 0 ? legacyClassifyEntry(c) : legacymaterials::Match{};
+    char verdict[160];
+    snprintf(verdict, sizeof(verdict), " -> %s%s%s%s%s", legacymaterials::className(m.cls), m.material ? " (" : "", m.material ? m.material : "",
+             m.material ? ")" : "", m.uncertain ? ", uncertain" : "");
+    const char* how = fromTree ? " (the tree's)" : (delayed ? " (delayed)" : "");
     if (c.textures >= 0)
-        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\" textures %d: %ls", used, known, fromTree ? " (the tree's)" : "", c.shader, c.tree, c.textures,
-                 textures.c_str());
+        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\" textures %d: %ls%s", used, known, how, c.shader, c.tree, c.textures, textures.c_str(), verdict);
     else
-        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\"", used, known, fromTree ? " (the tree's)" : "", c.shader, c.tree);
+        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\"", used, known, how, c.shader, c.tree);
     if (g_censusLines == kLegacyCensusLines) TMVS_LOG("census: %u shaders on this map, no more are logged", kLegacyCensusLines);
 }
 
-int __fastcall legacyDrawDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* keeper) {
-    legacyCensusDraw(shader, tree);
-    return g_legacyDraw(self, edx, shader, corpus, tree, keeper);
+// The shader a ShadeVisualForCurrentPass draws with (the delayed visual's +0x10), null when unreadable.
+const void* legacyDelayedShader(const void* delayed) {
+    __try {
+        return delayed ? legacyAt<const void*>(delayed, 0x10) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
 }
 
-DWORD legacyDelayedShaderClass(const void* delayed) {
+// Both draw hooks tell the plugin which material is drawn (engine::currentShader, materialOf: the stencil
+// class of LegacyMaterials), as the Forever hooks do; with the census they also log it. The game's draw
+// runs unchanged.
+int __fastcall legacyDrawDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* keeper) {
+    const void* used = shader;
+    DWORD id = 0;
+    bool fromTree = false;
+    if (g_censusLogging) {
+        if (legacyDrawShader(shader, tree, used, id, fromTree)) legacyCensusDraw(used, id, tree, fromTree, false);
+    } else if (!shader && tree) {
+        legacyDrawShader(shader, tree, used, id, fromTree);
+    }
+    const void* previous = g_currentShader;
+    g_currentShader = used;
+    const int result = g_legacyDraw(self, edx, shader, corpus, tree, keeper);
+    g_currentShader = previous;
+    return result;
+}
+
+DWORD legacyShaderClassId(const void* shader) {
     __try {
-        return delayed ? legacyClassId(legacyAt<const void*>(delayed, 0x10)) : 0;
+        return legacyClassId(shader);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 1; // unreadable
     }
 }
 
 int __fastcall legacyShadeDetour(void* self, void* edx, void* delayed) {
-    censusCount(g_censusShades, legacyDelayedShaderClass(delayed));
-    return g_legacyShade(self, edx, delayed);
+    const void* shader = legacyDelayedShader(delayed);
+    if (g_censusLogging) legacyCensusDraw(shader, shader ? legacyShaderClassId(shader) : 0, nullptr, false, true);
+    const void* previous = g_currentShader;
+    g_currentShader = shader;
+    const int result = g_legacyShade(self, edx, delayed);
+    g_currentShader = previous;
+    return result;
+}
+
+// --- LegacyMaterials: the stencil class of the material being drawn ------------------------------------
+// Once per shader and map: its textures' file names are read and looked up in the table
+// (legacymaterials.cpp); every later draw with it is a hash lookup of the pointer plus its stamp (its file
+// node +0x08 and its texture list +0xb4, two plain reads, nothing followed: a draw with another class of
+// shader, whose +0xb4 is something else, costs no exception). Each material the table names is logged once.
+bool legacyShaderStamp(const void* shader, legacymaterials::Stamp& stamp) {
+    __try {
+        stamp.fid = legacyAt<const void*>(shader, kLegacyNodFid);
+        stamp.bitmap = legacyAt<const void*>(shader, kLegacyApplyTextureList);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+legacymaterials::Match legacyClassifyShader(const void* shader) {
+    LegacyCensusEntry c;
+    if (!legacyCensusRead(shader, nullptr, c) || c.shaderClass != kLegacyShaderApply || c.textures <= 0) return {};
+    const legacymaterials::Match m = legacyClassifyEntry(c);
+    static std::unordered_set<std::string> s_logged;
+    static int s_unknown = 0;
+    if (m.cls != legacymaterials::LegacyClass::Unknown) {
+        const std::string what = m.material ? m.material : std::string("textures:") + legacymaterials::className(m.cls);
+        if (s_logged.size() < 400 && s_logged.insert(what).second)
+            TMVS_LOG("materials (%s): %s%s%s -> %s%s (shader %p \"%ls\", first texture \"%ls\")", g_legacy->tag, m.environment ? m.environment : "",
+                     m.environment ? " " : "", m.material ? m.material : "(by its textures)", legacymaterials::className(m.cls),
+                     legacymaterials::reflectionsOff(m.cls) ? ", no reflections" : "", shader, c.shader, c.texture[0]);
+    } else if (s_unknown < 40) {
+        s_unknown++;
+        TMVS_LOG("materials (%s): not in the table, as without LegacyMaterials: shader %p \"%ls\", %d textures, first \"%ls\"%s", g_legacy->tag, shader,
+                 c.shader, c.textures, c.texture[0], s_unknown == 40 ? " (no more of these are logged)" : "");
+    }
+    return m;
+}
+
+Material legacyMaterialOf(const void* shader) {
+    static legacymaterials::ShaderCache<unsigned char> cache;
+    if (!shader || !g_legacyMaterialsWanted) return Material::Other;
+    legacymaterials::Stamp stamp;
+    if (!legacyShaderStamp(shader, stamp)) return Material::Other;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    if (const unsigned char* known = cache.find(shader, stamp, generation)) return static_cast<Material>(*known);
+    return static_cast<Material>(cache.put(shader, stamp, legacymaterials::stencilClass(legacyClassifyShader(shader).cls)));
+}
+
+// The material's file and textures for F12's capture_NNN.mat (engine::materialFile, materialTextures).
+bool legacyMaterialFile(const void* shader, wchar_t* out, size_t size) {
+    __try {
+        return legacyNodPath(shader, out, size);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool legacyMaterialTextures(const void* shader, wchar_t* out, size_t size) {
+    LegacyCensusEntry c;
+    out[0] = L'\0';
+    if (!legacyCensusRead(shader, nullptr, c) || c.textures <= 0) return false;
+    size_t used = 0;
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) {
+        const size_t length = wcslen(c.texture[i]);
+        if (used + length + 3 >= size) break;
+        if (used) {
+            wcscpy_s(out + used, size - used, L"; ");
+            used += 2;
+        }
+        wcscpy_s(out + used, size - used, c.texture[i]);
+        used += length;
+    }
+    return used > 0;
 }
 
 std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) {
@@ -3450,7 +3574,7 @@ std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) 
 
 // The map's end (or the census's next map): what the draws used, then everything starts over.
 void legacyCensusSummary() {
-    if (!g_legacyDraw && !g_legacyShade) return;
+    if (!g_censusLogging) return;
     if (!g_censusDraws.empty() || !g_censusShades.empty())
         TMVS_LOG("census: draws by shader class: %s; ShadeVisualForCurrentPass by the class at delayed+0x10: %s; %u distinct shaders",
                  censusCounts(g_censusDraws).c_str(), censusCounts(g_censusShades).c_str(), static_cast<unsigned>(g_censusSeen.size()));
@@ -3521,8 +3645,10 @@ void legacyCensusMap(const void* challenge, const char* why) {
     }
 }
 
-void installLegacyCensus(const LegacyEngine& e) {
-    if (!g_legacyCensus) return;
+// CDx9ShaderKeeper::UpdateAndRender and ShadeVisualForCurrentPass, once (the census, LegacyMaterials).
+bool installLegacyDrawHooks(const LegacyEngine& e) {
+    if (g_legacyDrawHooksTried) return g_legacyDraw || g_legacyShade;
+    g_legacyDrawHooksTried = true;
     static inlinehook::Hook s_draw, s_shade;
     const char* why = nullptr;
     if (legacyCodeMatches(e.drawTree) && inlinehook::install(reinterpret_cast<void*>(rebase(e.drawTree.address)), reinterpret_cast<void*>(&legacyDrawDetour), s_draw, &why))
@@ -3530,8 +3656,16 @@ void installLegacyCensus(const LegacyEngine& e) {
     if (legacyCodeMatches(e.shadeVisual) &&
         inlinehook::install(reinterpret_cast<void*>(rebase(e.shadeVisual.address)), reinterpret_cast<void*>(&legacyShadeDetour), s_shade, &why))
         g_legacyShade = reinterpret_cast<LegacyShadeFn>(s_shade.trampoline);
-    TMVS_LOG("engine (%s): census on (dev.ini LegacyCensus): UpdateAndRender %s, ShadeVisualForCurrentPass %s; logged once per map", e.tag,
-             g_legacyDraw ? "hooked" : "NOT hooked", g_legacyShade ? "hooked" : "NOT hooked");
+    TMVS_LOG("engine (%s): draw hooks (materials%s): UpdateAndRender %s, ShadeVisualForCurrentPass %s%s%s", e.tag, g_censusLogging ? ", census" : "",
+             g_legacyDraw ? "hooked" : "NOT hooked", g_legacyShade ? "hooked" : "NOT hooked", why ? ": " : "", why ? why : "");
+    return g_legacyDraw || g_legacyShade;
+}
+
+void installLegacyCensus(const LegacyEngine& e) {
+    if (!g_legacyCensus) return;
+    g_censusLogging = true;
+    installLegacyDrawHooks(e);
+    TMVS_LOG("engine (%s): census on (dev.ini LegacyCensus): each shader of UpdateAndRender and ShadeVisualForCurrentPass logged once per map", e.tag);
 }
 
 // The export's file writer (see LegacyEngine::aviOpen): TMNF's six AVI detours, so videofile.cpp writes the
@@ -4860,6 +4994,14 @@ void legacyCensus(bool on) {
     g_legacyCensusWanted = on;
 }
 
+void legacyMaterials(bool on) {
+    g_legacyMaterialsWanted = on && g_legacy;
+}
+
+bool legacyMaterialsActive() {
+    return g_legacy && g_legacyMaterialsWanted && (g_legacyDraw || g_legacyShade);
+}
+
 const void* currentShader() {
     return g_currentShader;
 }
@@ -4873,10 +5015,12 @@ Material materialClass(const void* shader) {
 }
 
 bool materialFile(const void* shader, wchar_t* out, size_t size) {
+    if (g_legacy) return shader && size > 0 && legacyMaterialFile(shader, out, size);
     return shader && nodFilePath(shader, out, size);
 }
 
 bool materialTextures(const void* shader, wchar_t* out, size_t size) {
+    if (g_legacy) return shader && size > 0 && legacyMaterialTextures(shader, out, size);
     return shader && size > 0 && textureFiles(shader, out, size);
 }
 

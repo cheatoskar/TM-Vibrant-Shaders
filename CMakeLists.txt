@@ -174,6 +174,7 @@ add_library(tmvs_runtime OBJECT
   src/blockorder.cpp
   src/perflog.cpp
   src/engine.cpp
+  src/legacymaterials.cpp
   src/hook.cpp
   src/depth.cpp
   src/tracer.cpp
@@ -509,6 +510,12 @@ target_compile_options(tmvs_aqtest PRIVATE ${TMVS_OPTIONS})
 add_executable(tmvs_maincameratest tools/maincameratest.cpp)
 target_include_directories(tmvs_maincameratest PRIVATE src)
 target_compile_options(tmvs_maincameratest PRIVATE ${TMVS_OPTIONS})
+
+# LegacyMaterials test: the 2006-engine games' materials told by their textures (the table from their
+# Material.Gbx files, src/legacymaterials_table.inc) and the per-shader cache (development tool).
+add_executable(tmvs_legacymaterialstest tools/legacymaterialstest.cpp src/legacymaterials.cpp)
+target_include_directories(tmvs_legacymaterialstest PRIVATE src)
+target_compile_options(tmvs_legacymaterialstest PRIVATE ${TMVS_OPTIONS})
 
 # Share code test: every preset round-trips, garbage is refused, the clipboard (development tool).
 add_executable(tmvs_sharetest tools/sharetest.cpp)

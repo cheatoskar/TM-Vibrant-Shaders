@@ -178,6 +178,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("DisableGameFX", "Turn off game FX", "Game integration", Bool, disableGameFx, 0.0f, 1.0f),
         TMVS_FIELD("DisableGameMSAA", "Turn off game MSAA", "Game integration", Bool, disableGameMSAA, 0.0f, 1.0f),
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
         TMVS_FIELD("GameLight", "Night on game light", "Game integration", Bool, gameLight, 0.0f, 1.0f),
     };
@@ -293,7 +294,7 @@ bool isSystemField(const Field& f) {
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
-           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Vr", 2);
+           !strcmp(f.key, "FsrSharpness") || !strcmp(f.key, "LegacyMaterials") || !strncmp(f.key, "Vr", 2);
 }
 
 void readFields(Settings& settings, const wchar_t* ini, const wchar_t* section, bool includeSystem, bool onlyTrail = false) {
@@ -1282,6 +1283,7 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepDepth = s.readableGameDepth;
     const bool keepFx = s.disableGameFx;
     const bool keepMaterials = s.gameMaterials;
+    const bool keepLegacyMaterials = s.legacyMaterials;
     const bool keepNight = s.gameNight;
     const int keepMoon = s.engineMoon;
     const bool keepSkyClouds = s.gameSkyClouds;
@@ -1321,6 +1323,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.readableGameDepth = keepDepth;
     s.disableGameFx = keepFx;
     s.gameMaterials = keepMaterials;
+    s.legacyMaterials = keepLegacyMaterials;
     s.gameNight = keepNight;
     s.engineMoon = keepMoon;
     s.gameSkyClouds = keepSkyClouds;
@@ -1872,6 +1875,7 @@ void Config::load() {
     settings.readableGameDepth = GetPrivateProfileIntW(L"Settings", L"ReadableGameDepth", 1, ini) != 0;
     settings.disableGameFx = GetPrivateProfileIntW(L"Settings", L"DisableGameFX", 1, ini) != 0;
     settings.gameMaterials = GetPrivateProfileIntW(L"Settings", L"GameMaterials", 1, ini) != 0;
+    settings.legacyMaterials = GetPrivateProfileIntW(L"Settings", L"LegacyMaterials", 1, ini) != 0;
     settings.gameNight = GetPrivateProfileIntW(L"Settings", L"GameNight", 1, ini) != 0;
     settings.engineMoon = static_cast<int>(GetPrivateProfileIntW(L"Settings", L"EngineMoon", 1, ini));
     if (settings.engineMoon < 0 || settings.engineMoon > 2) settings.engineMoon = 1;
