@@ -166,6 +166,11 @@ struct LegacyEngine {
     // CConstructionChallenge's Decoration.
     LegacyCode drawTree, shadeVisual;
     size_t treeShader, folderName, challengeDecoration;
+    // The scene's lamps (census only, read, nothing called): the global of the viewport drawing now and
+    // its zone (CHmsZone) member, as ShadeVisualForCurrentPass reads them before it picks the two lights
+    // nearest to a visual (the zone read at ESWC 0x00804f87, Sunrise 0x006ece88, Original 0x006ec118).
+    uintptr_t currentViewport;
+    size_t viewportZone;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -241,7 +246,8 @@ constexpr LegacyEngine kEswcEngine = {
     0x12c, 0x00af5570, 0x4a8, 0x4b4, 0x00c961a8,
     {0x007d22e0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x007d2340, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x007d2650, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x007d2540, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x007d26a0, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x007d2770, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130};
+    {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130,
+    0x00cb1470, 0x30c};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -273,7 +279,8 @@ constexpr LegacyEngine kSunriseEngine = {
     0x11c, 0x00a4ff00, 0x4f4, 0x500, 0x00b8b4f8,
     {0x0075b9d0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075ba30, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x0075bd40, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075bc30, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x0075bd90, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075be60, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134};
+    {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134,
+    0x00ba9860, 0x328};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -295,7 +302,8 @@ constexpr LegacyEngine kOriginalEngine = {
     0x11c, 0x00a4bbc0, 0x4f4, 0x500, 0x00b86758,
     {0x0075a870, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075a8d0, {0x81, 0xc4, 0x00, 0xff, 0xff, 0xff}, 6}, {0x0075abe0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075aad0, {0x81, 0xc4, 0x34, 0xff, 0xff, 0xff}, 6}, {0x0075ac30, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075ad00, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134};
+    {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134,
+    0x00ba4ab0, 0x328};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -3283,6 +3291,9 @@ constexpr unsigned kLegacyCensusLines = 600; // shader lines per map at most
 std::unordered_set<const void*> g_censusSeen;
 std::vector<std::pair<DWORD, unsigned>> g_censusDraws, g_censusShades; // class id, draws (this map)
 unsigned g_censusLines = 0;
+// ShadeVisualForCurrentPass calls (this map) whose +0x10 was not their tree's shader, and of those the ones
+// whose material was then told by the tree's (legacyShadeDetour).
+unsigned g_censusSwaps = 0, g_censusSwapsByTree = 0;
 
 void censusCount(std::vector<std::pair<DWORD, unsigned>>& counts, DWORD id) {
     for (auto& c : counts) {
@@ -3406,8 +3417,8 @@ legacymaterials::Match legacyClassifyEntry(const LegacyCensusEntry& c) {
     return legacymaterials::classify(static_cast<int>(g_legacy->game), keys);
 }
 
-void legacyCensusDraw(const void* used, DWORD id, const void* tree, bool fromTree, bool delayed) {
-    censusCount(delayed ? g_censusShades : g_censusDraws, id);
+void legacyCensusDraw(const void* used, DWORD id, const void* tree, bool fromTree, bool delayed, bool count = true) {
+    if (count) censusCount(delayed ? g_censusShades : g_censusDraws, id);
     if (!used || g_censusLines >= kLegacyCensusLines || !g_censusSeen.insert(used).second) return;
     LegacyCensusEntry c;
     if (!legacyCensusRead(used, tree, c)) return;
@@ -3442,12 +3453,28 @@ void legacyCensusDraw(const void* used, DWORD id, const void* tree, bool fromTre
     if (g_censusLines == kLegacyCensusLines) TMVS_LOG("census: %u shaders on this map, no more are logged", kLegacyCensusLines);
 }
 
-// The shader a ShadeVisualForCurrentPass draws with (the delayed visual's +0x10), null when unreadable.
-const void* legacyDelayedShader(const void* delayed) {
+// The shader a ShadeVisualForCurrentPass draws with (the delayed visual's +0x10), its tree (+0x04) and the
+// shader that tree holds (CPlugTree's Shader); null what is unreadable.
+//
+// Read from the code of all three games (static, 2026-11-13): CVisionViewportDx9::RenderVisual fills the
+// delayed visual with +0x10 = the very shader it hands UpdateAndRender for that tree (the tree's own, or
+// the viewport's replacement for it), +0x04 = the tree, +0x08 the keeper, +0x00 the corpus (ESWC
+// 0x007e5693 / UpdateAndRender 0x007e5513, Sunrise 0x006d06bd / 0x006d054a, Original 0x006cfa0d /
+// 0x006cf89a). So the delayed path draws the same per-material copy with its textures (+0xb0/+0xb4) as
+// the direct one; the sorted pass even reads its first texture from there (Sunrise 0x006ef6d5). Three of
+// the callers put a pass shader of the engine's into +0x10 for their call and the material's back after it
+// (Sunrise 0x006ccba8, 0x006dc7ae, 0x006ef7f3; ESWC 0x007f1a5e, Original 0x006dbb1e).
+constexpr size_t kLegacyDelayedTree = 0x04, kLegacyDelayedShader = 0x10;
+
+void legacyDelayedShaders(const void* delayed, const void*& shader, const void*& tree, const void*& treeShader) {
+    shader = tree = treeShader = nullptr;
     __try {
-        return delayed ? legacyAt<const void*>(delayed, 0x10) : nullptr;
+        if (!delayed) return;
+        shader = legacyAt<const void*>(delayed, kLegacyDelayedShader);
+        tree = legacyAt<const void*>(delayed, kLegacyDelayedTree);
+        treeShader = tree ? legacyAt<const void*>(tree, g_legacy->treeShader) : nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
+        tree = treeShader = nullptr;
     }
 }
 
@@ -3479,10 +3506,28 @@ DWORD legacyShaderClassId(const void* shader) {
 }
 
 int __fastcall legacyShadeDetour(void* self, void* edx, void* delayed) {
-    const void* shader = legacyDelayedShader(delayed);
-    if (g_censusLogging) legacyCensusDraw(shader, shader ? legacyShaderClassId(shader) : 0, nullptr, false, true);
+    const void* shader = nullptr;
+    const void* tree = nullptr;
+    const void* treeShader = nullptr;
+    legacyDelayedShaders(delayed, shader, tree, treeShader);
+    // A pass shader of the engine's in the material's place: the class is the tree's material's when the
+    // pass shader tells none (two cache lookups, only on those calls; nothing changes without
+    // LegacyMaterials, materialOf answers Other then).
+    const bool swapped = shader && treeShader && treeShader != shader;
+    const void* used = shader;
+    if (swapped && g_legacyMaterialsWanted &&
+        legacymaterials::useTreeShader(static_cast<unsigned char>(legacyMaterialOf(shader)), static_cast<unsigned char>(legacyMaterialOf(treeShader))))
+        used = treeShader;
+    if (g_censusLogging) {
+        legacyCensusDraw(shader, shader ? legacyShaderClassId(shader) : 0, tree, false, true);
+        if (swapped) {
+            g_censusSwaps++;
+            if (used != shader) g_censusSwapsByTree++;
+            legacyCensusDraw(treeShader, 0, tree, true, true, false);
+        }
+    }
     const void* previous = g_currentShader;
-    g_currentShader = shader;
+    g_currentShader = used;
     const int result = g_legacyShade(self, edx, delayed);
     g_currentShader = previous;
     return result;
@@ -3576,8 +3621,11 @@ std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) 
 void legacyCensusSummary() {
     if (!g_censusLogging) return;
     if (!g_censusDraws.empty() || !g_censusShades.empty())
-        TMVS_LOG("census: draws by shader class: %s; ShadeVisualForCurrentPass by the class at delayed+0x10: %s; %u distinct shaders",
-                 censusCounts(g_censusDraws).c_str(), censusCounts(g_censusShades).c_str(), static_cast<unsigned>(g_censusSeen.size()));
+        TMVS_LOG("census: draws by shader class: %s; ShadeVisualForCurrentPass by the class at delayed+0x10: %s; %u distinct shaders; "
+                 "%u ShadeVisualForCurrentPass calls with another shader than their tree's (%u of them classed by the tree's)",
+                 censusCounts(g_censusDraws).c_str(), censusCounts(g_censusShades).c_str(), static_cast<unsigned>(g_censusSeen.size()), g_censusSwaps,
+                 g_censusSwapsByTree);
+    g_censusSwaps = g_censusSwapsByTree = 0;
     g_censusSeen.clear();
     g_censusDraws.clear();
     g_censusShades.clear();

@@ -156,6 +156,17 @@ void testCache() {
     CHECK(cache.size() == 0);
 }
 
+// ShadeVisualForCurrentPass with a pass shader of the engine's in the material's place: the tree's shader
+// names the material only when the pass shader tells nothing itself.
+void testDelayedChoice() {
+    const unsigned char other = 0, grass = stencilClass(LegacyClass::Grass);
+    CHECK(useTreeShader(other, grass));                  // pass shader unknown, the tree's is grass: grass
+    CHECK(!useTreeShader(grass, other));                 // its own class wins
+    CHECK(!useTreeShader(grass, grass));
+    CHECK(!useTreeShader(other, other));                 // nothing known either way: as before
+    CHECK(!useTreeShader(stencilClass(LegacyClass::Rock), grass));
+}
+
 } // namespace
 
 int main() {
@@ -163,6 +174,7 @@ int main() {
     testTable();
     testClasses();
     testCache();
+    testDelayedChoice();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

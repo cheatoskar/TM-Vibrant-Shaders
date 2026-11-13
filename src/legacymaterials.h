@@ -31,6 +31,13 @@ bool reflectionsOff(LegacyClass c);
 // (Forever's Dirt class would let puddles form), Other 0 for the rest.
 unsigned char stencilClass(LegacyClass c);
 
+// ShadeVisualForCurrentPass: three of its callers draw a delayed visual with a pass shader of the
+// engine's in the material's place (+0x10) for that call. Which shader names the material: the pass
+// shader's own class when it has one (stencil class, not 0), else its tree's.
+inline bool useTreeShader(unsigned char shaderClass, unsigned char treeClass) {
+    return shaderClass == 0 && treeClass != 0;
+}
+
 // A texture's file as the game names it ("Texture\StadiumGrass1.Texture.gbx", a copy's "...gbx?70") ->
 // its key, as the table has it ("stadiumgrass1"): the file name without folders, extension and copy
 // number, lower case. Empty for no name.
