@@ -103,6 +103,11 @@ void HORIZON_CALL devPrePresent(void* user, void* device) {
     if (moduleOf(user) == presentOwner()) hook::hostedPresent(static_cast<IDirect3DDevice9*>(device));
 }
 
+// ABI minor 3: right after the game's Present. Ends the host's own drawing (hook::hostedPostPresent).
+void HORIZON_CALL devPostPresent(void* user, void* device, int32_t) {
+    if (moduleOf(user) == presentOwner()) hook::hostedPostPresent(static_cast<IDirect3DDevice9*>(device));
+}
+
 // --- Horizon's interface state and capture flag for src/horizon.cpp --------------------------
 
 uint32_t hostedUiState() {
@@ -425,6 +430,11 @@ int attach(int module, const HorizonHostApi* host) {
     dev.before_reset = devBeforeReset;
     dev.after_reset = devAfterReset;
     dev.pre_present = devPrePresent;
+    // A host of ABI minor 3 or later calls post_present: the draws between pre_present and it are its
+    // interface's (hook::setHostPostPresent). An older one never calls it, then nothing is fenced.
+    const bool postPresent = host->abi_minor >= 3;
+    if (postPresent) dev.post_present = devPostPresent;
+    hook::setHostPostPresent(postPresent);
     host->set_device_callbacks(host->plugin, &dev); // a device there already: device_created comes now
     registerHotkeys(module);
     registerPanels(module);

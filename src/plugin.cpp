@@ -4012,6 +4012,18 @@ void logDeviceLost(HRESULT coop) {
 void onPresent(IDirect3DDevice9* device) {
     g_device = device;
     g_frame++;
+    // No camera of the game spans a Present. One whose end never came (a map load breaking off a
+    // frame) left inMainCamera set, and every later draw counted as the main camera's: the material
+    // tagging, the casters and the overlap bias took the loading screen and the host's interface in.
+    if (g_scene.inMainCamera) {
+        static int s_lines = 0;
+        if (s_lines < 5) {
+            s_lines++;
+            TMVS_LOG("scene: the main camera was still open at the Present (its end never came): closed");
+        }
+        untagStencil(device);
+        g_scene.inMainCamera = false;
+    }
     // This frame's back buffer was read at the frame end (else everything reads it here, after
     // Horizon Host drew its interface on it).
     const bool frameEndRead = g_frameEndThisFrame;

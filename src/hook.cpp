@@ -89,8 +89,17 @@ bool foreignDevice(IDirect3DDevice9* device) { return g_gameDevice && device != 
 // Present and Reset and calls the hosted* functions; Reset and Present are not hooked here.
 bool g_hosted = false;
 
-// A call of the game's own (not the plugin's, not another device's): the callbacks see it.
-bool gameCall(IDirect3DDevice9* device) { return g_internal == 0 && !foreignDevice(device); }
+// Between the host's pre_present (our Present) and its post_present the host draws its own interface
+// on the game's device. Those draws reached the callbacks as the game's: the material tagging, the
+// casters' recording, the overlap bias and the hidden car looked at Horizon's menu. Only armed when the
+// host calls post_present (g_hostPostPresent), else it would never be lowered again.
+bool g_hostPostPresent = false;
+bool g_hostDrawing = false;
+volatile long g_hostDraws = 0;
+
+// A call of the game's own (not the plugin's, not another device's, not the host's interface): the
+// callbacks see it.
+bool gameCall(IDirect3DDevice9* device) { return g_internal == 0 && !g_hostDrawing && !foreignDevice(device); }
 
 // What this device's call continues into: the trampoline of the method its table points to (when
 // one slot has more than one), else the game device's.
@@ -191,6 +200,7 @@ struct DrawStats {
 bool g_countDraws = true;
 
 void countDraw(IDirect3DDevice9* device, UINT primitives) {
+    if (g_hostDrawing && g_internal == 0) InterlockedIncrement(&g_hostDraws);
     if (!g_countDraws || !gameCall(device)) return;
     g_drawStats.draws++;
     g_drawStats.primitives += primitives;
@@ -1329,8 +1339,10 @@ void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr) {
                  "mod's or another's); the next failures in a row are not logged",
                  hr, resultName(hr), coop);
         logMemory("after the failed reset");
+        g_hostDrawing = false;
         return;
     }
+    g_hostDrawing = false; // a Reset between our Present and post_present: the next frame is the game's
     if (s_failed) TMVS_LOG("Reset: worked again after %u failed in a row", s_failed);
     s_failed = 0;
     g_device = device;
@@ -1354,6 +1366,32 @@ void hostedPresent(IDirect3DDevice9* device) {
     if (tracingGame(device)) tracer::event("Present");
     tracer::onPresent(device);
     drawStatsFrame();
+    // What comes now until post_present is the host's interface.
+    if (g_hostPostPresent) g_hostDrawing = true;
+}
+
+void hostedPostPresent(IDirect3DDevice9* device) {
+    if (!g_hosted || foreignDevice(device)) return;
+    g_hostDrawing = false;
+    // Once, for the check that the fence holds: the host drew this much between the two calls.
+    static bool s_logged = false;
+    if (!s_logged && g_hostDraws > 0) {
+        s_logged = true;
+        TMVS_LOG("hook: the host's interface drew %ld draws between our Present and its post_present: left to it (no callback sees them)",
+                 g_hostDraws);
+    }
+}
+
+void setHostPostPresent(bool calls) {
+    if (calls == g_hostPostPresent) return;
+    g_hostPostPresent = calls;
+    if (!calls) g_hostDrawing = false;
+    TMVS_LOG("hook: the host %s post_present: %s", calls ? "calls" : "doesn't call",
+             calls ? "its interface's draws between our Present and it are not the game's" : "every draw counts as the game's (as before)");
+}
+
+long hostDrawsSkipped() {
+    return g_hostDraws;
 }
 
 bool hasGameDevice() {

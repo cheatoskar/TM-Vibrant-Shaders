@@ -63,6 +63,14 @@ void hostedAdjustPresentParams(D3DPRESENT_PARAMETERS* params); // before CreateD
 void hostedBeforeReset(IDirect3DDevice9* device);
 void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr);
 void hostedPresent(IDirect3DDevice9* device); // the host's pre_present: before its own UI is drawn
+// The host's post_present (ABI minor 3): the game's Present returned. Between hostedPresent and this
+// call the host draws its own interface (ImGui) on the game's device; those draws are not the game's
+// and no callback sees them. Only armed once the host said it calls post_present
+// (setHostPostPresent): an older host never would, and every later draw would count as the host's.
+void hostedPostPresent(IDirect3DDevice9* device);
+void setHostPostPresent(bool calls);
+// Draws of the host's interface since the start (the log), for the check that the fence works.
+long hostDrawsSkipped();
 
 // Hooks a device that another mod created (see hook.cpp). observeOnly: watch Present / Reset only.
 bool attachDevice(IDirect3DDevice9* device, bool observeOnly);
