@@ -181,6 +181,10 @@ bool g_invValid = false;
 
 // World bounds of every kept mesh: what the whole-track map must cover.
 float g_boundsLo[3] = {1e30f, 1e30f, 1e30f}, g_boundsHi[3] = {-1e30f, -1e30f, -1e30f};
+float g_farLimit = 0.0f;       // setFarLimit: 0 = every static mesh is kept
+unsigned g_farLeftOut = 0;     // meshes left out as far scenery on this map (the log)
+bool g_emptyLogged = false;    // the stats once on a map where nothing was kept (why: the log)
+unsigned g_emptyFrames = 0;
 
 IDirect3DSurface9* g_nullTarget = nullptr; // NULL format colour target (no memory), else R32F
 IDirect3DVertexShader9* g_vs = nullptr;
@@ -1244,6 +1248,23 @@ void recordDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT 
             m.hi[j] = m.world[3][j] + kUnboundedReach;
         }
     }
+    // Far scenery (setFarLimit): wider than the limit, or its middle farther than it from the camera
+    // (horizontally). Its key stays known: not looked at again on this map.
+    if (g_farLimit > 0.0f && g_invValid) {
+        const float wide = fmaxf(m.hi[0] - m.lo[0], m.hi[2] - m.lo[2]);
+        const double dx = 0.5 * (m.lo[0] + m.hi[0]) - g_invView[3][0], dz = 0.5 * (m.lo[2] + m.hi[2]) - g_invView[3][2];
+        if (wide > g_farLimit || dx * dx + dz * dz > static_cast<double>(g_farLimit) * g_farLimit) {
+            if (alpha >= 0) {
+                releaseAlpha(g_alpha.back());
+                g_alpha.pop_back();
+                g_stats.alphaKept--;
+            }
+            if (++g_farLeftOut == 1) TMVS_LOG("casters: far scenery left out (beyond %.0f m from the camera or wider than that)", g_farLimit);
+            gfx::release(vb);
+            gfx::release(ib);
+            return;
+        }
+    }
     for (int j = 0; j < 3; j++) {
         g_boundsLo[j] = fminf(g_boundsLo[j], m.lo[j]);
         g_boundsHi[j] = fmaxf(g_boundsHi[j], m.hi[j]);
@@ -1431,6 +1452,9 @@ void reset(const char* why, bool log) {
         TMVS_LOG("casters: %u meshes let go (%s)", static_cast<unsigned>(g_casters.size()), why);
     }
     forgetMeshes();
+    g_farLeftOut = 0;
+    g_emptyLogged = false;
+    g_emptyFrames = 0;
     g_firstLog = false;
     g_lastLog = GetTickCount();
     g_farBuilds = 0;
@@ -1446,6 +1470,18 @@ void frameDone() {
     g_stride = g_stride < 1 ? 1 : (g_stride > kMaxStride ? kMaxStride : g_stride);
     g_phase = (g_phase + 1) % g_stride;
     g_frameDraws = 0;
+    // A map where nothing was kept after 1200 frames of recording: the stats once, so the log says why
+    // (TrackMania Original 2026-11-22: CasterShadows on and no "casters" line at all - no vertex shader
+    // with the camera, other projection, paused?). Before, the stats came only once meshes were kept.
+    if (!g_casters.empty() || g_emptyLogged || g_stats.draws == 0) return;
+    if (++g_emptyFrames >= 1200) {
+        g_emptyLogged = true;
+        logStats("nothing kept yet");
+    }
+}
+
+void setFarLimit(float metres) {
+    g_farLimit = metres > 0.0f ? metres : 0.0f;
 }
 
 void pauseRecording(bool paused) {

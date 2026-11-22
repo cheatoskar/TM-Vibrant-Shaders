@@ -3572,15 +3572,19 @@ legacymaterials::Match legacyClassifyShader(const void* shader) {
 }
 
 // The cache keeps the table's class; its stencil class follows LegacyWetDirtRoads live (a switch, no lookup).
-Material legacyMaterialOf(const void* shader) {
+legacymaterials::LegacyClass legacyClassOf(const void* shader) {
     static legacymaterials::ShaderCache<legacymaterials::LegacyClass> cache;
-    if (!shader || !g_legacyMaterialsWanted) return Material::Other;
+    if (!shader || !g_legacyMaterialsWanted) return legacymaterials::LegacyClass::Unknown;
     legacymaterials::Stamp stamp;
-    if (!legacyShaderStamp(shader, stamp)) return Material::Other;
+    if (!legacyShaderStamp(shader, stamp)) return legacymaterials::LegacyClass::Unknown;
     const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
     const legacymaterials::LegacyClass* known = cache.find(shader, stamp, generation);
-    const legacymaterials::LegacyClass cls = known ? *known : cache.put(shader, stamp, legacyClassifyShader(shader).cls);
-    return static_cast<Material>(legacymaterials::stencilClass(cls, g_legacyWetDirtRoads));
+    return known ? *known : cache.put(shader, stamp, legacyClassifyShader(shader).cls);
+}
+
+Material legacyMaterialOf(const void* shader) {
+    if (!shader || !g_legacyMaterialsWanted) return Material::Other;
+    return static_cast<Material>(legacymaterials::stencilClass(legacyClassOf(shader), g_legacyWetDirtRoads));
 }
 
 // The material's file and textures for F12's capture_NNN.mat (engine::materialFile, materialTextures).
@@ -5290,6 +5294,10 @@ Material currentMaterial() {
 
 Material materialClass(const void* shader) {
     return materialOf(shader);
+}
+
+bool legacyCarDraw() {
+    return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Car;
 }
 
 bool materialFile(const void* shader, wchar_t* out, size_t size) {

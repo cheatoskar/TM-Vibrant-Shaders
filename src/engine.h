@@ -228,6 +228,8 @@ void legacyMaterials(bool on);
 void legacyWetDirtRoads(bool on);
 // It is on and its draw hooks are in (false: off, another game, or the game's code not where expected).
 bool legacyMaterialsActive();
+// The draw being made is a car's (the table's Car class, by its textures; false without LegacyMaterials).
+bool legacyCarDraw();
 
 // The free camera (cam 7 in replays, the editor's) is on. False without the hook.
 bool freeCamActive();

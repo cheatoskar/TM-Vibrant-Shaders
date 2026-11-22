@@ -57,6 +57,10 @@ void pauseRecording(bool paused);
 // `point` (the car) is not kept for now and looked at again later, so the car standing at the start
 // doesn't leave its shadow there. null: none. Set once a frame.
 void excludeAround(const float* point, float radius);
+// The 2006-engine games: meshes more than `metres` from the camera when they are kept, or wider than
+// that, are far scenery (the backdrop around the track): not kept, so the whole-track map covers the
+// track and not kilometres of it (Sunrise: 10 x 3.7 km, 2.4 m a texel). 0: no limit (Forever).
+void setFarLimit(float metres);
 // CPU time of the recording and of drawing the maps since the start, ms (the perf log).
 double cpuMs();
 

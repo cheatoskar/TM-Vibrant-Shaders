@@ -3668,6 +3668,9 @@ void onDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UI
     if (alphaTest && !g_casterAlphaTest) return;
     const engine::Material material = engine::currentMaterial();
     if (material == engine::Material::Car || material == engine::Material::Glass || material == engine::Material::Water) return;
+    // The 2006 engine's car by its material (LegacyMaterials: its stencil class stays Other, the Car class
+    // comes from the table); the 4 m around the car (castersTick) stays for cars the table doesn't know.
+    if (engine::legacy() && engine::legacyCarDraw()) return;
     casters::recordDraw(device, type, base, minIndex, vertices, start, count, g_scene.view, g_scene.projection, alphaTest != FALSE);
 }
 
@@ -3685,6 +3688,10 @@ void castersTick() {
         if (engine::legacyCarPosition(car)) casters::excludeAround(car, 4.0f);
         else casters::excludeAround(nullptr, 0.0f);
     }
+    // The 2006 engine's maps sit in kilometres of backdrop: kept, it stretched the whole-track map over
+    // 10 x 3.7 km (Sunrise, 2.4 m a texel). 1500 m from the camera covers a map of 32 x 32 blocks of
+    // 32 m from any point of it (corner to corner 1448 m); Forever keeps every static mesh (its confirmed state).
+    casters::setFarLimit(engine::legacy() ? 1500.0f : 0.0f);
     static int s_loads = -1, s_closes = -1, s_removed = -1;
     if (engine::mapLoads() != s_loads || engine::mapCloses() != s_closes) {
         s_loads = engine::mapLoads();
@@ -3712,6 +3719,25 @@ void castersTick() {
     if (wanted) s_wantedAt = GetTickCount();
     casters::pauseRecording(!wanted && GetTickCount() - s_wantedAt > 3000);
     casters::frameDone();
+    // Once per map: nothing kept after 1800 frames of a map (TrackMania Original 2026-11-22 had no
+    // "casters" line at all). Says whether the setting was on and a pipeline wanted the maps (long
+    // shadows or volumetric light with a known sun); casters.cpp's own line then says what the draws were.
+    static int s_frames = 0, s_wantedFrames = 0, s_map = -1;
+    static bool s_told = false;
+    if (engine::mapLoads() != s_map) {
+        s_map = engine::mapLoads();
+        s_frames = s_wantedFrames = 0;
+        s_told = false;
+    }
+    s_frames++;
+    if (wanted) s_wantedFrames++;
+    if (!s_told && s_frames >= 1800 && engine::mapLoads() > 0) {
+        s_told = true;
+        if (casters::keptMeshes() == 0)
+            TMVS_LOG("casters: nothing kept on this map after %d frames: CasterShadows %s, the maps wanted in %d of them (long shadows or "
+                     "volumetric light with a known sun)",
+                     s_frames, on ? "on" : "off (or no engine hooks)", s_wantedFrames);
+    }
 }
 
 void onCameraEnd(void* camera, const engine::CameraInfo&) {
