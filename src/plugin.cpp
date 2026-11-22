@@ -3964,8 +3964,53 @@ void onCreatePixelShader(IDirect3DPixelShader9* shader, const DWORD* code) {
     gameshaders::notePixelShader(shader, code);
 }
 
-void onSetLight(DWORD, const D3DLIGHT9* light) {
+// The directional lights the game sets, by index (the sun is one of them). Logged once per index and
+// direction (rounded), so a log tells whether a game sets more than one: the 2006 engine's draws may
+// set several, and "the last one set is the sun" would then jump between them from frame to frame
+// (the sky whitening and the haze coming and going on TMO, a guess to be settled by this log).
+struct DirectionalLight {
+    bool set = false;
+    float direction[3] = {};
+    float color[3] = {};
+};
+constexpr DWORD kTrackedLights = 8;
+DirectionalLight g_directional[kTrackedLights];
+
+void logDirectionalLight(DWORD index, const D3DLIGHT9* light) {
+    static int s_lines = 0;
+    static std::set<std::tuple<DWORD, int, int, int>> s_seen;
+    if (s_lines >= 40) return;
+    const auto key = std::make_tuple(index, static_cast<int>(lroundf(light->Direction.x * 20.0f)), static_cast<int>(lroundf(light->Direction.y * 20.0f)),
+                                     static_cast<int>(lroundf(light->Direction.z * 20.0f)));
+    if (!s_seen.insert(key).second) return;
+    s_lines++;
+    TMVS_LOG("light: directional light %lu, direction %.2f %.2f %.2f, colour %.2f %.2f %.2f%s", index, light->Direction.x, light->Direction.y,
+             light->Direction.z, light->Diffuse.r, light->Diffuse.g, light->Diffuse.b, s_lines == 40 ? " (no more of these lines)" : "");
+}
+
+void onSetLight(DWORD index, const D3DLIGHT9* light) {
     if (light->Type != D3DLIGHT_DIRECTIONAL) return;
+    logDirectionalLight(index, light);
+    // Lights of the menu or the last map don't count on a new map.
+    static int s_map = -1;
+    if (engine::mapLoads() != s_map) {
+        s_map = engine::mapLoads();
+        for (DirectionalLight& d : g_directional) d.set = false;
+    }
+    if (index < kTrackedLights) {
+        DirectionalLight& d = g_directional[index];
+        d.set = true;
+        d.direction[0] = light->Direction.x, d.direction[1] = light->Direction.y, d.direction[2] = light->Direction.z;
+        d.color[0] = light->Diffuse.r, d.color[1] = light->Diffuse.g, d.color[2] = light->Diffuse.b;
+        // The 2006 engine: the sun is the lowest index the game set a directional light at, whatever it
+        // set last; with one light (index 0) the same as before. Forever keeps "the last one set"
+        // (its confirmed state).
+        if (engine::legacy()) {
+            for (DWORD i = 0; i < index; i++) {
+                if (g_directional[i].set) return; // a lower index holds the sun
+            }
+        }
+    }
     g_scene.lightDirection[0] = light->Direction.x;
     g_scene.lightDirection[1] = light->Direction.y;
     g_scene.lightDirection[2] = light->Direction.z;
