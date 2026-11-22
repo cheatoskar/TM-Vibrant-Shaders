@@ -36,7 +36,7 @@ static bool isMachine(const Field& f) {
                                            "VideoShutter", "VideoLensDof", "VideoGrain", "VideoAspect", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
                                            "TAAJitter", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
                                            "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
-                                           "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads"};
+                                           "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss"};
     for (const char* key : kMachine) {
         if (!strcmp(key, f.key)) return true;
     }

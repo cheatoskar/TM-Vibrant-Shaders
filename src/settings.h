@@ -27,6 +27,7 @@ struct Settings {
     bool gameMaterials = true;     // lamps, cars, glass and grass from the game's own materials (not guessed from pixels)
     bool legacyMaterials = true;   // ESWC, Sunrise, Original: grass, dirt, sand, snow and rock told by their textures get no reflections or wet look
     bool legacyWetDirtRoads = true; // with it: dirt roads (Original's Rally) get the wet sheen and puddles as Forever's dirt (no dry mirror); off: dry like the grass
+    float legacyGloss = 0.25f;      // ESWC, Sunrise, Original: share of the preset's dry reflection (Reflections) their roads get, a sheen instead of a mirror; 1 = as up to 1.7
     bool gameSkyClouds = false;    // night skies over sunset maps: the game's clouds and their mirror image in the sea stay (photos)
     bool gameNight = true;         // night skies over day maps: the game lights the map at midnight (map load), no baked sun
     int engineMoon = 1;            // night maps under the black hole: the game's moon 0 as it is, 1 shines from the black hole (lightmap, specular, car), 2 off (ambient and lamps stay)

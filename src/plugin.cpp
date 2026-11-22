@@ -2997,6 +2997,11 @@ void processSceneOne(IDirect3DDevice9* device) {
         if (engine::legacy()) {
             effective.waterSurfaces = 0.0f;
             effective.waterClarity = 0.0f;
+            // Their dry track reflection is only a sheen (LegacyGloss): at a preset's full value every
+            // road and platform mirrored the sky and the start banner (Sunrise, my screen 167, Vibrant
+            // 0.65). The game knows no glass, metal or polished floor there to keep it for; flat ground
+            // is all the dry reflection lands on. 1 = as before.
+            effective.reflections *= std::clamp(effective.legacyGloss, 0.0f, 1.0f);
         }
         if (inputs.video) {
             effective.quality = 2;

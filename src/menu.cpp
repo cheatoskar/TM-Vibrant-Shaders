@@ -451,6 +451,7 @@ const char* tooltipFor(const char* key) {
         {"GameMaterials", "Reads the game's material ids, for the TMUF sea and the debug view."},
         {"LegacyMaterials", "Grass, dirt, sand and snow get no reflections or wet look."},
         {"LegacyWetDirtRoads", "Dirt roads get wet and puddles in rain, like roads. Off: dry like the grass."},
+        {"LegacyGloss", "How much the roads of the older games reflect. Low: a sheen. 1: a mirror, as before."},
         {"DisableGameFX", "Turns off the game's own bloom and colour filter. (next map)"},
         {"GameNight", "Lights day maps like midnight under night skies."},
         {"EngineMoon", "Moonlight under the black hole sky: from the black hole, the game's own, or off. (next map)"},

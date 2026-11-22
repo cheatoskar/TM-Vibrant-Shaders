@@ -180,6 +180,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyWetDirtRoads", "Wet dirt roads", "Game integration", Bool, legacyWetDirtRoads, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyGloss", "Road gloss", "Game integration", Float, legacyGloss, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
         TMVS_FIELD("GameLight", "Night on game light", "Game integration", Bool, gameLight, 0.0f, 1.0f),
     };
@@ -1286,6 +1287,7 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepMaterials = s.gameMaterials;
     const bool keepLegacyMaterials = s.legacyMaterials;
     const bool keepLegacyWetDirtRoads = s.legacyWetDirtRoads;
+    const float keepLegacyGloss = s.legacyGloss;
     const bool keepNight = s.gameNight;
     const int keepMoon = s.engineMoon;
     const bool keepSkyClouds = s.gameSkyClouds;
@@ -1327,6 +1329,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.gameMaterials = keepMaterials;
     s.legacyMaterials = keepLegacyMaterials;
     s.legacyWetDirtRoads = keepLegacyWetDirtRoads;
+    s.legacyGloss = keepLegacyGloss;
     s.gameNight = keepNight;
     s.engineMoon = keepMoon;
     s.gameSkyClouds = keepSkyClouds;
@@ -1880,6 +1883,12 @@ void Config::load() {
     settings.gameMaterials = GetPrivateProfileIntW(L"Settings", L"GameMaterials", 1, ini) != 0;
     settings.legacyMaterials = GetPrivateProfileIntW(L"Settings", L"LegacyMaterials", 1, ini) != 0;
     settings.legacyWetDirtRoads = GetPrivateProfileIntW(L"Settings", L"LegacyWetDirtRoads", 1, ini) != 0;
+    {
+        wchar_t gloss[32];
+        GetPrivateProfileStringW(L"Settings", L"LegacyGloss", L"0.25", gloss, 32, ini);
+        const float g = static_cast<float>(_wtof(gloss));
+        settings.legacyGloss = std::isfinite(g) ? std::clamp(g, 0.0f, 1.0f) : 0.25f;
+    }
     settings.gameNight = GetPrivateProfileIntW(L"Settings", L"GameNight", 1, ini) != 0;
     settings.engineMoon = static_cast<int>(GetPrivateProfileIntW(L"Settings", L"EngineMoon", 1, ini));
     if (settings.engineMoon < 0 || settings.engineMoon > 2) settings.engineMoon = 1;
