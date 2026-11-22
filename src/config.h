@@ -23,6 +23,7 @@ enum class Preset : int {
     Storm,           // dark, overcast, pouring rain, soaked track, lightning
     Snowstorm,       // blizzard: driving snow, snow fields, white-out haze
     Horror,          // black night: every lamp and neon strip off, only the car's headlights light the road
+    Night,           // 2.0: a calm starry night to race in (the default night preset; no black hole)
     Custom,
     Count
 };
@@ -188,9 +189,10 @@ public:
     const Settings& baseline() const { return m_baseline; }
     const std::string& basePreset() const { return m_basePreset; }
 
-    // Automatic preset per map mood (day / sunrise + sunset / night). "" = keep current.
+    // Automatic preset per map mood (day / sunrise + sunset / night). "" = keep current. Night: the calm
+    // Night preset since 2.0 (Horizon, the black hole, until then; a settings.ini keeps its choice).
     bool autoMood = true;
-    std::string moodPreset[static_cast<int>(Mood::Count)] = {"Vibrant", "Golden Hour", "Horizon"};
+    std::string moodPreset[static_cast<int>(Mood::Count)] = {"Vibrant", "Golden Hour", "Night"};
     Mood mood = Mood::Unknown;
     // You picked a preset in the menu (with "Picked preset applies to all maps of this type"
     // off): it holds on every map, also on ones of another type, until you choose a preset for

@@ -205,6 +205,7 @@ const char* presetName(Preset preset) {
         case Preset::Storm: return "Storm";
         case Preset::Snowstorm: return "Snowstorm";
         case Preset::Horror: return "Horror";
+        case Preset::Night: return "Night";
         case Preset::Custom: return "Custom";
         default: return "?";
     }
@@ -444,7 +445,7 @@ const char* const kTagKeys[] = {
 };
 const char* const kTagPresets[] = {
     "Vibrant", "Realistic", "Golden Hour", "Dreamy", "Neon", "Horizon", "Aurora", "Competition", "Performance",
-    "Rainy", "Replay Cinema", "Storm", "Snowstorm", "Horror",
+    "Rainy", "Replay Cinema", "Storm", "Snowstorm", "Horror", "Night",
 };
 constexpr unsigned char kTagVersion = 1;
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -1777,6 +1778,38 @@ void applyPreset(Settings& s, Preset preset) {
             s.chromaticAberration = 0.0f;
             s.filmGrain = 0.03f;
             s.reflections = 0.4f;
+            break;
+        case Preset::Night:
+            // 2.0: a night to race in. The starry sky with its automatic darkening (as Aurora), the neon
+            // borders a little brighter than the game's, soft glow, no heavy shafts or lens effects.
+            // Players found Neon (exposure +1.5, glow 0.4, shafts 2) and Horizon (the black hole) too
+            // strong to play with; this is the default night preset since 2.0.
+            s.skyMode = 2;
+            s.starAmount = 1.5f;
+            s.skyColor[0] = 0.32f; s.skyColor[1] = 0.45f; s.skyColor[2] = 0.85f;
+            s.borderGlow = 1.5f;
+            s.neonLight = 0.35f;
+            s.highlightBoost = 2.5f;
+            s.bloom = 0.08f;
+            s.bloomRadius = 0.8f;
+            s.godRays = 0.5f;
+            s.volumetricLight = 0.3f;
+            s.fogSunScatter = 0.4f;
+            s.sunGlow = 0.5f;
+            s.lensFlare = 0.0f;
+            s.chromaticAberration = 0.0f;
+            s.filmGrain = 0.008f;
+            s.vignette = 0.2f;
+            s.aoStrength = 1.1f;
+            s.ambientTint = 0.7f;
+            s.contrast = 1.05f;
+            s.saturation = 1.0f;
+            s.vibrance = 0.15f;
+            s.temperature = -0.1f;
+            s.shadowTint = 0.35f;
+            s.reflections = 0.5f;   // night: a sheen, not a mirror (as Neon)
+            s.autoExposure = 0.3f;
+            s.exposure = 0.9f;      // Neon's +1.5 halfway: the track stays readable under the darkened night (preview of capture 109)
             break;
         default:
             break;

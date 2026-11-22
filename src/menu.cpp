@@ -899,6 +899,7 @@ const BuiltInInfo kBuiltIn[] = {
     {"Storm", "Low clouds, pouring rain, deep puddles, lightning and thunder.", 3},
     {"Snowstorm", "A blizzard: driving snow and thick haze close around you.", 2},
     {"Horror", "Black night in thick fog. Only your headlights light the road.", 2},
+    {"Night", "A calm starry night to race in. Soft glow, no black hole.", 2},
 };
 
 const BuiltInInfo* builtInInfo(const std::string& name) {
