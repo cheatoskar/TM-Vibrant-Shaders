@@ -528,6 +528,12 @@ add_executable(tmvs_sharetest tools/sharetest.cpp)
 target_link_libraries(tmvs_sharetest PRIVATE tmvs_core)
 target_compile_options(tmvs_sharetest PRIVATE ${TMVS_OPTIONS})
 
+# Intensity test (TMVS 2.0): Extreme is each preset as tuned, High the same without the space skies,
+# Medium and Low only toward neutral (development tool).
+add_executable(tmvs_intensitytest tools/intensitytest.cpp)
+target_link_libraries(tmvs_intensitytest PRIVATE tmvs_core)
+target_compile_options(tmvs_intensitytest PRIVATE ${TMVS_OPTIONS})
+
 # Resource pack test: DDS decoder, zip reader, choice per mood; reads your packs' pictures (development tool).
 add_executable(tmvs_packtest tools/packtest.cpp)
 target_link_libraries(tmvs_packtest PRIVATE tmvs_core)
@@ -597,7 +603,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # The test tools write their log and data next to them (tools/testenv.cpp), never into the player's
 # Documents\TrackMania\TMVS. Not the two that read the player's own files on purpose (packtest: the
 # resource packs, replaytest: the replays).
-set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_clipstest
+set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)

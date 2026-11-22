@@ -345,6 +345,8 @@ int main(int argc, char** argv) {
     // Config: a code becomes your unsaved look on top of the closest built-in preset.
     {
         Config& config = Config::get();
+        // Built-in presets as tuned (Intensity Extreme, TMVS 2.0): the codes below are the raw presets.
+        config.intensity = Intensity::Extreme;
         Settings neon;
         applyPreset(neon, Preset::Neon);
         // An exact copy of a built-in preset selects it.

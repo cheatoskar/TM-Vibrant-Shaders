@@ -451,6 +451,11 @@ const char* tooltipFor(const char* key) {
         {"GameMaterials", "Reads the game's material ids, for the TMUF sea and the debug view."},
         {"LegacyMaterials", "Grass, dirt, sand and snow get no reflections or wet look."},
         {"LegacyWetDirtRoads", "Dirt roads get wet and puddles in rain, like roads. Off: dry like the grass."},
+        {"Intensity", "How strong the built-in presets are. Your own presets stay as saved."},
+        {"Low", "Light touches only. Closest to the game."},
+        {"Medium", "Calmer light, haze and colours. Good for racing."},
+        {"High", "The presets as made, without the space skies."},
+        {"Extreme", "Everything, with the black hole and Ring World skies."},
         {"LegacyGloss", "How much the roads of the older games reflect. Low: a sheen. 1: a mirror, as before."},
         {"DisableGameFX", "Turns off the game's own bloom and colour filter. (next map)"},
         {"GameNight", "Lights day maps like midnight under night skies."},
@@ -890,7 +895,7 @@ const BuiltInInfo kBuiltIn[] = {
     {"Golden Hour", "Clear sky, low warm sun, long light shafts.", 3},
     {"Dreamy", "Soft pastel bloom, pink and teal.", 2},
     {"Neon", "Starry night, bright neon that lights up the whole track.", 2},
-    {"Horizon", "A glowing black hole and a ringed planet over a dark stadium.", 3},
+    {"Horizon", "A black hole and a ringed planet on Extreme, a starry night below.", 3},
     {"Aurora", "Northern lights over the track, green and teal.", 3},
     {"Competition", "Clarity first: shadows and depth, no haze or lens effects.", 1},
     {"Performance", "The Vibrant look for weaker GPUs: fewer samples, no shafts.", 1},
@@ -1152,6 +1157,16 @@ void drawShaders(Config& config) {
     ImGui::TextDisabled("Live preview");
     ImGui::SameLine();
     if (toggle("live", &config.hoverPreview)) config.markDirty();
+    // Intensity (2.0): how strong the built-in presets are; Extreme adds the space skies.
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Intensity");
+    if (ImGui::IsItemHovered()) showTip(tooltipFor("Intensity"));
+    for (int i = 0; i < static_cast<int>(Intensity::Count); i++) {
+        ImGui::SameLine();
+        const Intensity level = static_cast<Intensity>(i);
+        if (chip(intensityName(level), config.intensity == level)) config.setIntensity(level);
+        if (ImGui::IsItemHovered()) showTip(tooltipFor(intensityName(level)));
+    }
     ImGui::Spacing();
 
     // Your changes on top of a preset: offer to keep them.

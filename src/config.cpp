@@ -189,6 +189,58 @@ const std::vector<Field>& fields() {
 
 #undef TMVS_FIELD
 
+const char* intensityName(Intensity level) {
+    switch (level) {
+        case Intensity::Low: return "Low";
+        case Intensity::Medium: return "Medium";
+        case Intensity::High: return "High";
+        case Intensity::Extreme: return "Extreme";
+        default: return "?";
+    }
+}
+
+void applyIntensity(Settings& s, Intensity level) {
+    if (level == Intensity::Extreme || level < Intensity::Low || level >= Intensity::Count) return; // as tuned
+    // The space skies only at Extreme: the black hole (it lights the stadium) and Ring World become
+    // the starry night; the planet goes (it shows in the starry night too).
+    if (s.skyMode == 3 || s.skyMode == 5) s.skyMode = 2;
+    s.planetSize = 0.0f;
+    if (level == Intensity::High) return; // the effects as tuned (bit for bit: no arithmetic on them)
+    const float k = level == Intensity::Low ? 0.35f : 0.65f;
+    auto scale = [k](float& v, float neutral, float weight) {
+        const float f = 1.0f - weight * (1.0f - k);
+        v = neutral + f * (v - neutral);
+    };
+    // Light added on top of the game's image.
+    scale(s.godRays, 0.0f, 1.0f);
+    scale(s.volumetricLight, 0.0f, 1.0f);
+    scale(s.fogSunScatter, 0.0f, 1.0f);
+    scale(s.sunGlow, 0.0f, 0.7f);
+    scale(s.bloom, 0.0f, 1.0f);
+    scale(s.highlightBoost, 1.0f, 0.5f);
+    scale(s.borderGlow, 1.0f, 1.0f);
+    scale(s.reflections, 0.0f, 1.0f);
+    // The exposure pumping with what is in view.
+    scale(s.autoExposure, 0.0f, 1.0f);
+    // Lens effects.
+    scale(s.lensFlare, 0.0f, 1.0f);
+    scale(s.chromaticAberration, 0.0f, 1.0f);
+    scale(s.vignette, 0.0f, 1.0f);
+    scale(s.filmGrain, 0.0f, 1.0f);
+    // The grade.
+    scale(s.contrast, 1.0f, 1.0f);
+    scale(s.saturation, 1.0f, 1.0f);
+    scale(s.vibrance, 0.0f, 1.0f);
+    scale(s.lift, 0.0f, 1.0f);
+    // A preset's character: half the weight.
+    scale(s.fogDensity, 0.0f, 0.5f);
+    scale(s.skyEnhance, 0.0f, 0.5f);
+    scale(s.temperature, 0.0f, 0.5f);
+    scale(s.tint, 0.0f, 0.5f);
+    scale(s.shadowTint, 0.0f, 0.5f);
+    scale(s.starAmount, 1.0f, 0.5f);
+}
+
 const char* presetName(Preset preset) {
     switch (preset) {
         case Preset::Vibrant: return "Vibrant";
@@ -925,12 +977,14 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     ShareStats stats;
     if (!decodeShareCode(text, look, stats, message)) return false;
     // The built-in preset it is closest to is what "Unsaved changes to ..." and the reset arrows
-    // refer to (as with a map's code). An exact copy of one simply is that preset.
+    // refer to (as with a map's code). An exact copy of one simply is that preset. Compared at your
+    // Intensity: a code of a preset at another level stays exactly the code's look (Custom).
     int best = 0;
     size_t fewest = SIZE_MAX;
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         Settings base = look;
         applyPreset(base, static_cast<Preset>(i));
+        applyIntensity(base, intensity);
         size_t differing = 0;
         for (const Field& f : fields()) {
             if (!isSystemField(f) && !sameExactly(f, base, look)) differing++;
@@ -946,6 +1000,7 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     } else {
         Settings baseline = look;
         applyPreset(baseline, static_cast<Preset>(best));
+        applyIntensity(baseline, intensity);
         look.enabled = settings.enabled;
         look.debugView = settings.debugView;
         settings = look;
@@ -998,6 +1053,7 @@ bool Config::namedSettings(const std::string& name, Settings& out) const {
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         if (name == presetName(static_cast<Preset>(i))) {
             applyPreset(out, static_cast<Preset>(i));
+            applyIntensity(out, intensity); // built-in presets only: yours stay as you saved them
             return true;
         }
     }
@@ -1045,6 +1101,17 @@ const Config::PackChoice* Config::findPackChoice(const std::string& environment)
         if (!_stricmp(entry.first.c_str(), environment.c_str())) return &entry.second;
     }
     return nullptr;
+}
+
+void Config::setIntensity(Intensity level) {
+    if (level < Intensity::Low || level >= Intensity::Count || level == intensity) return;
+    intensity = level;
+    markDirty();
+    TMVS_LOG("config: intensity %s", intensityName(level));
+    // The built-in preset in use, again at this level (it glides in like a chosen one). Your changes
+    // (Custom), your own presets and a map's look stay.
+    if (m_mapLook || preset == kCustomPreset || isUserPreset(preset)) return;
+    applyNamed(preset);
 }
 
 void Config::resumeMoodPresets() {
@@ -1830,6 +1897,13 @@ void Config::load() {
     GetPrivateProfileStringW(L"General", L"Preset", L"", text, 128, ini);
     preset = presetFromText(text, "Vibrant");
     autoMood = GetPrivateProfileIntW(L"General", L"AutoMoodPresets", 1, ini) != 0;
+    // Intensity (2.0): before the preset below is applied. A file without the key was written before
+    // 2.0: High keeps its look (the space skies aside); a new installation starts at Medium.
+    {
+        const bool existing = GetFileAttributesW(ini) != INVALID_FILE_ATTRIBUTES;
+        const int level = static_cast<int>(GetPrivateProfileIntW(L"General", L"Intensity", existing ? 2 : 1, ini));
+        intensity = level >= 0 && level < static_cast<int>(Intensity::Count) ? static_cast<Intensity>(level) : Intensity::Medium;
+    }
     useMapLooks = GetPrivateProfileIntW(L"General", L"UseMapLooks", 1, ini) != 0;
     // Until 1.3 the menu had a simple and an advanced view: advanced opens the studio.
     const int advanced = GetPrivateProfileIntW(L"General", L"AdvancedMenu", 0, ini) != 0 ? 2 : 0;
@@ -2043,6 +2117,11 @@ void Config::save() {
         ini.set(L"General", L"SettingsVersion", version);
     }
     ini.set(L"General", L"AutoMoodPresets", autoMood ? L"1" : L"0");
+    {
+        wchar_t level[8];
+        swprintf(level, 8, L"%d", static_cast<int>(intensity));
+        ini.set(L"General", L"Intensity", level);
+    }
     ini.set(L"General", L"UseMapLooks", useMapLooks ? L"1" : L"0");
     wchar_t page[16];
     swprintf(page, 16, L"%d", menuPage);

@@ -2,6 +2,8 @@
 //
 //   tmvs_preview <capture.tmcap> <out.bmp> [options]
 //     --preset <name|index>   Vibrant, Realistic, Golden Hour, Competition, Performance, ...
+//     --intensity <0..3>      the preset given before at Low, Medium, High or Extreme (TMVS 2.0;
+//                             without it a preset is as tuned, Extreme); batch: intensity=<0..3>
 //     --set Key=Value         override a setting (keys as in settings.ini), repeatable;
 //                             RenderScale=0.67: the capture point sampled to that size (what the
 //                             game would draw there), shaded at it and brought up with FSR 1
@@ -246,6 +248,8 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
                 std::string name = w.substr(7);
                 for (char& c : name) if (c == '_') c = ' ';
                 applyPresetByName(job.settings, name.c_str());
+            } else if (!_strnicmp(w.c_str(), "intensity=", 10)) {
+                applyIntensity(job.settings, static_cast<Intensity>(atoi(w.c_str() + 10)));
             } else if (!_strnicmp(w.c_str(), "move=", 5)) sscanf(w.c_str() + 5, "%f,%f,%f", &job.move[0], &job.move[1], &job.move[2]);
             else if (!_strnicmp(w.c_str(), "drive=", 6)) sscanf(w.c_str() + 6, "%f,%f,%f", &job.drive[0], &job.drive[1], &job.drive[2]);
             else if (!_strnicmp(w.c_str(), "time=", 5)) job.time = static_cast<float>(atof(w.c_str() + 5));
@@ -426,6 +430,8 @@ int main(int argc, char** argv) {
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--preset") && i + 1 < argc) {
             applyPresetByName(defaults.settings, argv[++i]);
+        } else if (!strcmp(argv[i], "--intensity") && i + 1 < argc) {
+            applyIntensity(defaults.settings, static_cast<Intensity>(atoi(argv[++i])));
         } else if (!strcmp(argv[i], "--set") && i + 1 < argc) {
             overrides.push_back(argv[++i]);
         } else if (!strcmp(argv[i], "--debug") && i + 1 < argc) {

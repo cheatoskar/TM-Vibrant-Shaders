@@ -31,6 +31,19 @@ enum class Preset : int {
 const char* presetName(Preset preset);
 void applyPreset(Settings& settings, Preset preset);
 
+// Intensity (TMVS 2.0): how strong the built-in presets are. Players found the looks too strong to
+// race with, and not everyone wants the black hole. Extreme is every preset exactly as tuned up to 1.7;
+// High is the same without the space skies (black hole, Ring World and the planet: the starry night
+// instead); Medium (new installations) and Low move the effects toward neutral. Your own presets, your
+// changes (Custom) and the looks maps bring are never scaled.
+enum class Intensity : int { Low = 0, Medium, High, Extreme, Count };
+const char* intensityName(Intensity level);
+// A built-in preset's values at this level: each effect goes to neutral + f * (value - neutral), with
+// f = 1 - weight * (1 - k) and k 0.35 (Low), 0.65 (Medium), 1 (High, Extreme). Half weight for what
+// makes a preset's character (fog, warmth, stars); exposure, lamps and weather stay. Below Extreme the
+// black hole and Ring World skies become the starry night and the planet goes.
+void applyIntensity(Settings& settings, Intensity level);
+
 // Time of day of the loaded map, read from the colour of the game's sun light.
 enum class Mood : int { Unknown = -1, Day = 0, Dusk, Night, Count };
 const char* moodName(Mood mood);
@@ -188,6 +201,13 @@ public:
     // menu offers to reset each setting to it.
     const Settings& baseline() const { return m_baseline; }
     const std::string& basePreset() const { return m_basePreset; }
+
+    // How strong the built-in presets are ([General] Intensity). A new installation starts at Medium,
+    // a settings.ini written before 2.0 keeps High (its look as it was, without the space skies).
+    Intensity intensity = Intensity::Medium;
+    // From the menu: the built-in preset you use is applied again at the new level (your changes and a
+    // map's look stay as they are).
+    void setIntensity(Intensity level);
 
     // Automatic preset per map mood (day / sunrise + sunset / night). "" = keep current. Night: the calm
     // Night preset since 2.0 (Horizon, the black hole, until then; a settings.ini keeps its choice).
