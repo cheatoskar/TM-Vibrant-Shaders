@@ -1,8 +1,22 @@
-## TM Vibrant Shaders 1.6.0 and Horizon modules 2.0.0
+## TM Vibrant Shaders 2.0.0 and Horizon modules 2.1.0 (draft, not released)
 
-New: **TrackMania Sunrise** and **TrackMania Original** (experimental), **clips and the MP4 video export** on the three older games, and the whole mod as four **Horizon Client modules** (2.0.0).
+Calmer looks to race with, and better light on the older games.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`; TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
+
+### Intensity
+
+A new row on the *Shaders* page: *Low*, *Medium*, *High*, *Extreme*. It sets how strong the built-in presets are. *Medium* (new installations) tones down light shafts, haze, glow, reflections, auto exposure and the lens effects; *High* is the presets as before without the black hole; *Extreme* is everything as before, black hole and Ring World included. If you update, you keep *High*. Your own presets and your changes are never touched. [More](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/settings.md#intensity)
+
+### Night
+
+A new night preset, calm and starry, without the black hole. New installations use it on night maps.
+
+### Nations ESWC, Sunrise, Original
+
+- Roads no longer mirror the sky: only a sheen of the track reflection (*Road gloss*, *Game integration*).
+- Grass, dirt, sand, snow and rock get no reflection or wet look (*Ground materials*): no more shiny rocks in Rally.
+- Long shadows: the scenery far around the track no longer stretches the shadow map.
 
 ---
 

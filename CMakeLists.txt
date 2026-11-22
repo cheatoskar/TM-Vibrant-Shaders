@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tm_vibrant_shaders VERSION 1.7.0 LANGUAGES CXX RC)
+project(tm_vibrant_shaders VERSION 2.0.0 LANGUAGES CXX RC)
 
-# 1.7.0-dev until the release tag sets it (CI: -DTM_SHADERS_VERSION=<tag>).
+# 2.0.0-dev until the release tag sets it (CI: -DTM_SHADERS_VERSION=<tag>).
 if(NOT DEFINED TM_SHADERS_VERSION)
   set(TM_SHADERS_VERSION "${PROJECT_VERSION}-dev")
 endif()
-# The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with 1.7); they carry the same
+# The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development); they carry the same
 # core as the standalone of TM_SHADERS_VERSION. A tag's suffix (-rc.1, -dev) goes to both.
 set(TMVS_MODULES_BASE_VERSION "2.1.0")
 if(NOT DEFINED TMVS_MODULES_VERSION)
