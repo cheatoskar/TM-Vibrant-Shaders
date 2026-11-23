@@ -3406,6 +3406,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 3. Custom sky, the average sky colour (fog), volumetric clouds.
     if (s.skyMode > 0) {
         bind(device, 0, m_nd.texture, false);
+        bind(device, 2, in.color, false); // the coverage test (foliage drawn over the game's sky)
         if (s.skyMode == 4) {
             // The aurora's curtains are the costliest sky: march them at half resolution
             // (borrowing the light shaft target, which is only used later) and upscale with

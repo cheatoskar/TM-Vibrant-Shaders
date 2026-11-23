@@ -1500,13 +1500,48 @@ float3 customSky(float3 rd, uniform int mode) {
     return c * u_Sky.w;
 }
 
-// Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth
+// How much of a sky pixel (by depth) is the game's sky and not foliage drawn over it (2.0). Leaves
+// and branches are drawn blended without writing depth (TMO's Rally trees, my capture 166), so by
+// depth alone the custom sky replaced the tree crowns. The game's sky is smooth from pixel to pixel
+// (a photo or a gradient); leaves are a busy texture: where the game's colour changes a lot within
+// a few pixels, its own picture stays. On a day sky only: a night map's sky has its stars (sharp),
+// and near the sun the game's sun disc has an edge.
+float skyCoverage(float2 uv, float3 rd) {
+    if (u_Light2.y < -0.5) return 1.0;
+    float2 px = u_Screen.zw * 2.0;
+    float lo = 1e3, hi = 0.0;
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float2 q = uv + float2(i, j) * px;
+            // Only the sky's own neighbours: an edge against a wall or a tower is no foliage (it
+            // kept the game's sky as a bright outline around everything).
+            if (tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z) {
+                float l = luma(toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb));
+                lo = min(lo, l);
+                hi = max(hi, l);
+            }
+        }
+    }
+    float busy = (hi - lo) / (hi + 0.05); // (no neighbour: hi 0, lo 1e3: negative, all sky)
+    float keep = smoothstep(0.08, 0.2, busy);
+    if (u_SunView.w > 0.5) keep *= smoothstep(0.995, 0.98, dot(rd, u_SunWorld.xyz));
+    return 1.0 - keep;
+}
+
+// Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
+// colour (the coverage test). alpha = how much of the pixel is sky.
 float4 skyPass(float2 uv, uniform int mode) {
     if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
     float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     float3 c = customSky(rd, mode);
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
-    return float4(min(c, 12.0), 1);
+    // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
+    // instruction slots left for it).
+    float cover = skyCoverage(uv, rd);
+    // The foliage kept gets the night as the ground does (the lighting pass: bluer, darker).
+    float3 game = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+    game = lerp(game, luma(game) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
+    return float4(lerp(game, min(c, 12.0), cover), cover);
 }
 float4 PS_SkyClear(float2 uv : TEXCOORD0) : COLOR0 { return skyPass(uv, 1); }
 float4 PS_SkyStars(float2 uv : TEXCOORD0) : COLOR0 { return skyPass(uv, 2); }
@@ -2554,7 +2589,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     if (nd.w >= SKY_Z) {
         if (u_Sky.x > 0.5) {
-            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb;
+            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb; // with the game's foliage over its sky kept (skyCoverage)
         } else {
             // Game sky: richer gradient, glow around the sun.
             float horizon = 1.0 - saturate(rd.y * 3.0);
