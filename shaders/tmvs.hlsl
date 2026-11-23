@@ -776,18 +776,62 @@ float3 galaxy(float3 rd) {
     float dust = smoothstep(0.45, 0.75, fbm(rd * 9.0 - 7.0));
     float3 axis = normalize(cross(bandNormal, float3(0, 1, 0)));
     float bulge = pow(saturate(dot(rd, axis) * 0.5 + 0.5), 6.0);
-    float3 col = lerp(float3(0.45, 0.55, 0.85), float3(0.85, 0.75, 0.8), gas);
-    col = lerp(col, float3(1.0, 0.82, 0.62), bulge);
-    float3 g = col * (core * (0.006 + gas * 0.035) * (1.0 + bulge * 1.2) + wide * 0.0015);
-    g *= 1.0 - dust * core * 0.6;
-    // Faint nebula clouds elsewhere.
+    // 2.0: the band's gas in the cold grey-white of a real milky way (it was pink and purple), dimmer.
+    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.82, 0.8, 0.78), gas);
+    col = lerp(col, float3(0.95, 0.85, 0.7), bulge);
+    float3 g = col * (core * (0.005 + gas * 0.028) * (1.0 + bulge * 1.0) + wide * 0.001);
+    g *= 1.0 - dust * core * 0.65;
+    // Faint nebula clouds elsewhere: hardly there, a dim red and a dim blue (were a purple veil).
     float neb = pow(fbm(rd * 2.5 + 11.0), 3.0);
-    g += float3(0.5, 0.15, 0.6) * neb * 0.04 + float3(0.1, 0.3, 0.6) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.04;
+    g += float3(0.35, 0.12, 0.12) * neb * 0.012 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
     return g;
 }
 
+// Orion (2.0): the constellation as it is in the sky, its seven bright stars and Meissa at their real
+// places (right ascension and declination, about the belt), the Orion nebula under the belt and a
+// faint red arc of Barnard's loop around them. Drawn here, not from a photo. Low in the south-west, it
+// turns with the sky (SkyRotation).
+static const float4 kOrion[8] = {
+    // x: degrees east of the belt's middle (RA, times cos dec), y: degrees north, z: magnitude, w: colour (0 blue .. 1 orange)
+    float4(4.7, 8.6, 0.5, 1.0),    // Betelgeuse
+    float4(-5.36, -7.0, 0.13, 0.0), // Rigel
+    float4(-2.74, 7.55, 1.64, 0.15), // Bellatrix
+    float4(2.86, -8.47, 2.07, 0.1), // Saiph
+    float4(1.14, -0.74, 1.77, 0.1), // Alnitak
+    float4(0.0, 0.0, 1.69, 0.1),   // Alnilam
+    float4(-1.05, 0.9, 2.23, 0.1), // Mintaka
+    float4(-0.27, 11.13, 3.4, 0.2), // Meissa (the head)
+};
+
+float3 orion(float3 rd) {
+    float3 centre = normalize(rotateY(float3(-0.55, 0.36, 0.56), u_Sky.z)); // about 25 degrees up: in view over the stands
+    float3 ex = normalize(cross(float3(0, 1, 0), centre));
+    float3 ey = cross(centre, ex);
+    float3 local = float3(dot(rd, ex), dot(rd, ey), dot(rd, centre));
+    if (local.z < 0.9) return 0; // farther than ~25 degrees from it
+    float2 deg = local.xy / local.z * 57.29578;
+    float3 sum = 0;
+    [loop] for (int i = 0; i < 8; i++) {
+        float4 st = kOrion[i];
+        float d = length(deg - st.xy);
+        float b = pow(10.0, -0.4 * st.z);
+        float3 tint = lerp(float3(0.75, 0.85, 1.0), float3(1.0, 0.72, 0.45), st.w);
+        sum += tint * b * (exp(-d * d * 180.0) * 10.0 + exp(-d * 9.0) * 0.05);
+    }
+    // The Orion nebula (M42), 4 degrees under the belt: a small glowing cloud, pink with a pale core.
+    float2 m42 = deg - float2(-0.22, -4.19);
+    float neb = exp(-dot(m42, m42) * 1.4);
+    sum += float3(0.85, 0.42, 0.55) * neb * 0.05 + float3(0.7, 0.9, 1.0) * exp(-dot(m42, m42) * 12.0) * 0.04;
+    // Barnard's loop: a faint red arc about 8 degrees from the belt, on its eastern side.
+    float r = length(deg - float2(0.5, -1.0));
+    float arc = exp(-(r - 8.5) * (r - 8.5) * 0.9) * smoothstep(-1.0, 3.0, deg.x) * (0.6 + 0.4 * fbm(rd * 40.0));
+    sum += float3(0.6, 0.1, 0.12) * arc * 0.012;
+    return sum * saturate(u_Sky2.y);
+}
+
 float3 spaceBackground(float3 rd) {
-    return galaxy(rd) * 2.2 + stars(rd, u_Sky2.y) + float3(0.004, 0.006, 0.012);
+    // 2.0: a darker, nearly black night (it was a blue-violet glow) and Orion.
+    return galaxy(rd) * 1.8 + stars(rd, u_Sky2.y) + orion(rd) + float3(0.0015, 0.0022, 0.0045);
 }
 
 // Shooting stars: every few seconds one streaks across the upper sky.
@@ -1461,7 +1505,7 @@ float4 skyPass(float2 uv, uniform int mode) {
     if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
     float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     float3 c = customSky(rd, mode);
-    if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w;
+    if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     return float4(min(c, 12.0), 1);
 }
 float4 PS_SkyClear(float2 uv : TEXCOORD0) : COLOR0 { return skyPass(uv, 1); }
