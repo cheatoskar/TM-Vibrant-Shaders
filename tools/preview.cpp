@@ -194,6 +194,7 @@ bool setByKey(Settings& s, const char* assignment) {
 }
 
 Preset g_lastPreset = Preset::Vibrant; // the preset --intensity / intensity= applies to (the last one given)
+Intensity g_lastIntensity = Intensity::Extreme; // ... and the level legacy=1 widens
 
 bool applyPresetByName(Settings& settings, const char* name) {
     for (int p = 0; p < static_cast<int>(Preset::Custom); p++) {
@@ -255,7 +256,8 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
                 for (char& c : name) if (c == '_') c = ' ';
                 applyPresetByName(job.settings, name.c_str());
             } else if (!_strnicmp(w.c_str(), "intensity=", 10)) {
-                applyIntensity(job.settings, g_lastPreset, static_cast<Intensity>(atoi(w.c_str() + 10)));
+                g_lastIntensity = static_cast<Intensity>(atoi(w.c_str() + 10));
+                applyIntensity(job.settings, g_lastPreset, g_lastIntensity);
             } else if (!_strnicmp(w.c_str(), "move=", 5)) sscanf(w.c_str() + 5, "%f,%f,%f", &job.move[0], &job.move[1], &job.move[2]);
             else if (!_strnicmp(w.c_str(), "drive=", 6)) sscanf(w.c_str() + 6, "%f,%f,%f", &job.drive[0], &job.drive[1], &job.drive[2]);
             else if (!_strnicmp(w.c_str(), "time=", 5)) job.time = static_cast<float>(atof(w.c_str() + 5));
@@ -270,6 +272,7 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
                 if (s.skyMode == 0) s.volumetricClouds = 0.0f;
                 s.waterSurfaces = 0.0f;
                 s.waterClarity = 0.0f;
+                applyLegacyIntensity(s, g_lastPreset, g_lastIntensity);
             }
             else if (!_stricmp(w.c_str(), "keep=1")) job.keep = true;
             else if (!_strnicmp(w.c_str(), "frames=", 7)) job.frames = atoi(w.c_str() + 7);

@@ -42,6 +42,9 @@ const char* intensityName(Intensity level);
 // effect toward neutral by one formula (k 0.2 / 0.5 / 0.78), then hand-set values per preset and level
 // (Vibrant, Realistic, the weather and the night presets); the night presets also at Extreme.
 void applyIntensity(Settings& settings, Preset preset, Intensity level);
+// On the 2006 engine (ESWC, Sunrise, Original) on top of applyIntensity: the grade, haze and glow
+// further from neutral per level (the light effects find little to work on there).
+void applyLegacyIntensity(Settings& settings, Preset preset, Intensity level);
 
 // Time of day of the loaded map, read from the colour of the game's sun light.
 enum class Mood : int { Unknown = -1, Day = 0, Dusk, Night, Count };
@@ -162,6 +165,8 @@ public:
     std::string previewPreset;
     // The pointed-at preset's values into `s` (its machine settings stay); false = none.
     bool previewSettings(Settings& s) const { return !previewPreset.empty() && namedSettings(previewPreset, s); }
+    // The built-in preset shown (the pointed-at one, else the active one), -1 for yours, Custom or a map look.
+    int builtInLook() const;
     // Any preset's values (for the menu's cost estimate); false = unknown name.
     bool presetSettings(const std::string& name, Settings& s) const { return namedSettings(name, s); }
     // When your preset's file was last written (zero for a built-in one or no file): a cached

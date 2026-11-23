@@ -3016,6 +3016,9 @@ void processSceneOne(IDirect3DDevice9* device) {
             // volumetric clouds drew round puffs over them, half-res and cut off against the painted
             // ones. Under the game's sky they stay off there; the mod's own skies keep them.
             if (effective.skyMode == 0) effective.volumetricClouds = 0.0f;
+            // The levels of the built-in presets: wider apart there (config: applyLegacyIntensity).
+            const int look = Config::get().builtInLook();
+            if (look >= 0) applyLegacyIntensity(effective, static_cast<Preset>(look), Config::get().intensity);
         }
         if (inputs.video) {
             effective.quality = 2;
