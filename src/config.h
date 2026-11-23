@@ -39,9 +39,9 @@ void applyPreset(Settings& settings, Preset preset);
 enum class Intensity : int { Low = 0, Medium, High, Extreme, Count };
 const char* intensityName(Intensity level);
 // A built-in preset's values at this level: each effect goes to neutral + f * (value - neutral), with
-// f = 1 - weight * (1 - k) and k 0.35 (Low), 0.65 (Medium), 1 (High, Extreme). Half weight for what
-// makes a preset's character (fog, warmth, stars); exposure, lamps and weather stay. Below Extreme the
-// black hole and Ring World skies become the starry night and the planet goes.
+// f = 1 - weight * (1 - k) and k 0.2 (Low), 0.5 (Medium), 1 (High, Extreme), the same for every preset.
+// Half weight for what makes a preset's character (fog, warmth, stars); exposure, lamps, shadows and
+// weather stay. Below Extreme the black hole and Ring World skies become the starry night and the planet goes.
 void applyIntensity(Settings& settings, Intensity level);
 
 // Time of day of the loaded map, read from the colour of the game's sun light.

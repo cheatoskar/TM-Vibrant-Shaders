@@ -206,11 +206,21 @@ void applyIntensity(Settings& s, Intensity level) {
     if (s.skyMode == 3 || s.skyMode == 5) s.skyMode = 2;
     s.planetSize = 0.0f;
     if (level == Intensity::High) return; // the effects as tuned (bit for bit: no arithmetic on them)
-    const float k = level == Intensity::Low ? 0.35f : 0.65f;
+    // Round 2 (my contact sheets of 2026-11-23, preview-intensity/): at 0.35 / 0.65 on the effects
+    // alone, Medium looked like High and Low barely calmer. Most of a look is its light (the sun tint,
+    // the ambient fill, the bounce light, the preset's sun colour), so that scales too, and further.
+    const float k = level == Intensity::Low ? 0.2f : 0.5f;
     auto scale = [k](float& v, float neutral, float weight) {
         const float f = 1.0f - weight * (1.0f - k);
         v = neutral + f * (v - neutral);
     };
+    // The preset's light over the game's: sun tint, ambient fill, bounce light, the preset's sun colour
+    // (GameSunColor 1 = the game's own), the neon light spill.
+    scale(s.sunLight, 0.0f, 0.7f);
+    scale(s.ambientTint, 0.0f, 1.0f);
+    scale(s.globalIllumination, 0.0f, 1.0f);
+    scale(s.gameSunColor, 1.0f, 1.0f);
+    scale(s.neonLight, 0.0f, 0.7f);
     // Light added on top of the game's image.
     scale(s.godRays, 0.0f, 1.0f);
     scale(s.volumetricLight, 0.0f, 1.0f);
@@ -234,7 +244,8 @@ void applyIntensity(Settings& s, Intensity level) {
     scale(s.lift, 0.0f, 1.0f);
     // A preset's character: half the weight.
     scale(s.fogDensity, 0.0f, 0.5f);
-    scale(s.skyEnhance, 0.0f, 0.5f);
+    scale(s.skyEnhance, 0.0f, 1.0f);
+    scale(s.volumetricClouds, 0.0f, 0.5f);
     scale(s.temperature, 0.0f, 0.5f);
     scale(s.tint, 0.0f, 0.5f);
     scale(s.shadowTint, 0.0f, 0.5f);

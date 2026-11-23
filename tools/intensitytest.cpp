@@ -28,7 +28,8 @@ static const Scaled kScaled[] = {
     {"HighlightBoost", 1.0f}, {"BorderGlow", 1.0f},   {"Reflections", 0.0f},   {"AutoExposure", 0.0f}, {"LensFlare", 0.0f},
     {"ChromaticAberration", 0.0f}, {"Vignette", 0.0f}, {"FilmGrain", 0.0f},    {"Contrast", 1.0f},   {"Saturation", 1.0f},
     {"Vibrance", 0.0f},    {"Lift", 0.0f},            {"FogDensity", 0.0f},    {"SkyEnhance", 0.0f}, {"Temperature", 0.0f},
-    {"Tint", 0.0f},        {"SplitToning", 0.0f},     {"StarAmount", 1.0f},
+    {"Tint", 0.0f},        {"SplitToning", 0.0f},     {"StarAmount", 1.0f},     {"SunLight", 0.0f},   {"AmbientTint", 0.0f},
+    {"GlobalIllumination", 0.0f}, {"GameSunColor", 1.0f}, {"NeonLight", 0.0f},   {"VolumetricClouds", 0.0f},
 };
 
 static const Field* fieldOf(const char* key) {
@@ -114,10 +115,10 @@ int main() {
         Settings v;
         applyPreset(v, Preset::Vibrant);
         applyIntensity(v, Intensity::Medium);
-        CHECK(fabsf(v.godRays - 1.3f) < 1e-4f);
-        CHECK(fabsf(v.reflections - 0.4225f) < 1e-4f);
-        CHECK(fabsf(v.autoExposure - 0.325f) < 1e-4f);
-        CHECK(fabsf(v.fogDensity - 0.04125f) < 1e-4f);
+        CHECK(fabsf(v.godRays - 1.0f) < 1e-4f);
+        CHECK(fabsf(v.reflections - 0.325f) < 1e-4f);
+        CHECK(fabsf(v.autoExposure - 0.25f) < 1e-4f);
+        CHECK(fabsf(v.fogDensity - 0.0375f) < 1e-4f);
     }
     // Out of range: nothing happens.
     {
