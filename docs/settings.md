@@ -50,12 +50,12 @@ A small arrow appears next to every value you changed: click it to set that valu
 
 | Level | What the built-in presets do |
 |---|---|
-| Low | Each effect a fifth of the way from neutral to the preset's value: light touches, closest to the game. |
-| Medium | Half the way. The default of a new installation. |
-| High | The presets as made, without the space skies: Horizon's black hole and the Ring World sky become the starry night, no planet. A `settings.ini` from before 2.0 starts here. |
-| Extreme | Every preset exactly as up to 1.7, black hole and Ring World included. |
+| Low | The smallest visible step from the plain game: shadows, a touch of light and colour, a light shower or a faint aurora. At night: the game a notch darker, a nicer sky, the neon and reflections kept. |
+| Medium | Light shafts, haze and the grade come in; more rain, snow and aurora. The default of a new installation. |
+| High | Most of the look, without the space skies (Horizon's black hole and the Ring World sky become the starry night, no planet). A `settings.ini` from before 2.0 starts here. |
+| Extreme | The full look: the day presets exactly as up to 1.7, black hole and Ring World included. The night presets (Night, Neon, Horizon, Aurora) a real night: *Night depth* 1, the floodlights at half, the car's headlights on, Aurora's aurora stronger. |
 
-At Low and Medium a value moves to *neutral + f × (value − neutral)*, with f = 0.2 (Low) or 0.5 (Medium) for the preset's light over the game's (ambient tint, bounce light, the preset's sun colour: *Game sun colour* toward 1; sun tint and neon light spill at 0.7 of the step), light shafts, volumetric light, the sun's scatter in the haze, bloom, light intensity (neutral 1), neon strip glow (neutral 1), dry reflections, auto exposure, lens flare, colour fringes, vignette, film grain, contrast and saturation (neutral 1), vibrance and lift; with half that step for what gives a preset its character (fog density, sky enhance, temperature, tint, split toning, stars, volumetric clouds; sky enhance and sun glow at the full and 0.7 of the step). Brightness (*Exposure*), the lamps, weather, shadows and every other setting stay as the preset has them. Vibrant at Medium, for example: light shafts 1 instead of 2, reflections 0.33 instead of 0.65, auto exposure 0.25 instead of 0.5. The levels are this one formula for every preset, not tuned per preset by hand.
+Below Extreme one formula first moves the effects toward neutral (*neutral + f × (value − neutral)*, f from 0.2 at Low to 0.78 at High), then each preset sets its own values per level by hand: Vibrant and Realistic for every light and grade setting, the weather presets for rain, snow, wetness, puddles, reflections, lightning, fog and spray (the rain sound follows the rain amount), the night presets for *Night depth*, neon, glow and stars, Aurora for the aurora's strength (*Black hole size* under the aurora sky). Competition and Performance use the formula alone. My contact sheets per preset and level are in `preview-intensity/`.
 
 Intensity changes only the built-in presets: your own presets, your unsaved changes (*Custom*) and the look a map brings ([Author's Shader](#authors-shader)) stay exactly as they are. Changing it applies the built-in preset you use again at once. A share code is compared with the presets at your level: a code of a preset at another level loads as that code's exact look (*Custom*). To see a look as it was up to 1.7, choose *Extreme*.
 
