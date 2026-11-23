@@ -195,7 +195,7 @@ struct Settings {
     // Anti-aliasing & sharpening
     bool fxaa = true;
     bool smaa = true;              // with fxaa: SMAA 1x does the edge smoothing instead of FXAA
-    bool taa = true;               // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; jitter stays off)
+    bool taa = false;              // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; off by default since 2.0: it smears moving things)
     float sharpen = 0.8f;
 };
 
