@@ -69,6 +69,7 @@
 //                             --set GameGBuffer=1 / GameLight=1)
 //     --batch <jobs.txt>      many images in one run (shaders compile once); each line:
 //                             out.bmp [cap=file.tmcap] [preset=Golden_Hour] [move=x,y,z] [Key=Value ...]
+//                             legacy=1 (last): the older games' gloss, clouds and water as the plugin sets them
 //                             [keep=1 frames=n]: n frames on from the last job's history (a
 //                             sequence: one capture a frame, e.g. a camera pan; time= per job)
 //   An output ending in .jpg is a preset picture for the menu (384x216, the middle 16:9).
@@ -192,10 +193,13 @@ bool setByKey(Settings& s, const char* assignment) {
     return false;
 }
 
+Preset g_lastPreset = Preset::Vibrant; // the preset --intensity / intensity= applies to (the last one given)
+
 bool applyPresetByName(Settings& settings, const char* name) {
     for (int p = 0; p < static_cast<int>(Preset::Custom); p++) {
         if (!_stricmp(name, presetName(static_cast<Preset>(p))) || (isdigit(static_cast<unsigned char>(name[0])) && atoi(name) == p)) {
             applyPreset(settings, static_cast<Preset>(p));
+            g_lastPreset = static_cast<Preset>(p);
             return true;
         }
     }
@@ -251,13 +255,22 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
                 for (char& c : name) if (c == '_') c = ' ';
                 applyPresetByName(job.settings, name.c_str());
             } else if (!_strnicmp(w.c_str(), "intensity=", 10)) {
-                applyIntensity(job.settings, static_cast<Intensity>(atoi(w.c_str() + 10)));
+                applyIntensity(job.settings, g_lastPreset, static_cast<Intensity>(atoi(w.c_str() + 10)));
             } else if (!_strnicmp(w.c_str(), "move=", 5)) sscanf(w.c_str() + 5, "%f,%f,%f", &job.move[0], &job.move[1], &job.move[2]);
             else if (!_strnicmp(w.c_str(), "drive=", 6)) sscanf(w.c_str() + 6, "%f,%f,%f", &job.drive[0], &job.drive[1], &job.drive[2]);
             else if (!_strnicmp(w.c_str(), "time=", 5)) job.time = static_cast<float>(atof(w.c_str() + 5));
             else if (!_strnicmp(w.c_str(), "trail=", 6)) job.trail = static_cast<float>(atof(w.c_str() + 6));
             else if (!_strnicmp(w.c_str(), "bank=", 5)) job.bank = static_cast<float>(atof(w.c_str() + 5));
             else if (!_stricmp(w.c_str(), "clip=1")) job.clip = true;
+            else if (!_stricmp(w.c_str(), "legacy=1")) {
+                // What the plugin does on ESWC, Sunrise and Original (put it after preset= and intensity=):
+                // the roads' gloss, no volumetric clouds over the game's sky, no water without the materials.
+                Settings& s = job.settings;
+                s.reflections *= std::clamp(s.legacyGloss, 0.0f, 1.0f);
+                if (s.skyMode == 0) s.volumetricClouds = 0.0f;
+                s.waterSurfaces = 0.0f;
+                s.waterClarity = 0.0f;
+            }
             else if (!_stricmp(w.c_str(), "keep=1")) job.keep = true;
             else if (!_strnicmp(w.c_str(), "frames=", 7)) job.frames = atoi(w.c_str() + 7);
             else setByKey(job.settings, w.c_str());
@@ -433,7 +446,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--preset") && i + 1 < argc) {
             applyPresetByName(defaults.settings, argv[++i]);
         } else if (!strcmp(argv[i], "--intensity") && i + 1 < argc) {
-            applyIntensity(defaults.settings, static_cast<Intensity>(atoi(argv[++i])));
+            applyIntensity(defaults.settings, g_lastPreset, static_cast<Intensity>(atoi(argv[++i])));
         } else if (!strcmp(argv[i], "--set") && i + 1 < argc) {
             overrides.push_back(argv[++i]);
         } else if (!strcmp(argv[i], "--debug") && i + 1 < argc) {
