@@ -2883,6 +2883,32 @@ const float* legacyLocation(const void* car) {
     return iso;
 }
 
+// The car's location, held over short gaps (2.0). On Sunrise the read failed every other few frames
+// while driving (tmvs-sunrise.log: "neon trail follows the car nowhere" and back, 30 times within a
+// second): the headlights of Horror went on and off, the trail broke. A read that fails for the same
+// car is answered with the last good one for up to 250 ms. Inside __try.
+const float* legacyLocationHeld(const void* car) {
+    static float s_iso[12] = {};
+    static const void* s_car = nullptr;
+    static DWORD s_tick = 0;
+    static unsigned s_held = 0;
+    static bool s_logged = false;
+    const float* iso = legacyLocation(car);
+    if (iso) {
+        memcpy(s_iso, iso, sizeof(s_iso));
+        s_car = car;
+        s_tick = GetTickCount() | 1;
+        return iso;
+    }
+    if (!car || car != s_car || !s_tick || GetTickCount() - s_tick > 250) return nullptr;
+    if (++s_held == 120 && !s_logged) {
+        s_logged = true;
+        TMVS_LOG("engine (%s): the car's location was not readable in 120 reads so far: the last one held over each gap (up to 250 ms)",
+                 g_legacy->tag);
+    }
+    return s_iso;
+}
+
 bool legacyRead(LegacyState& s) {
     s = LegacyState();
     const LegacyEngine& e = *g_legacy;
@@ -2924,7 +2950,7 @@ bool legacyRead(LegacyState& s) {
         if (!legacyIs(player, kLegacyPlayer) || legacyAt<void*>(player, e.playerInfo) != info) return true;
         s.player = player;
         void* car = legacyAt<void*>(player, e.playerMobil);
-        if (legacyIs(car, kLegacyCar) && legacyLocation(car)) s.car = car;
+        if (legacyIs(car, kLegacyCar) && legacyLocationHeld(car)) s.car = car;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         s = LegacyState();
@@ -2935,8 +2961,17 @@ bool legacyRead(LegacyState& s) {
 // The race's local car while the race runs (its clock moved within 300 ms: not in the menu, not
 // paused), else null.
 const void* legacyRunningCar() {
-    if (!g_legacyState.car || !g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
-    return g_legacyState.car;
+    // A poll that didn't find the car (its location not readable that frame, legacyLocationHeld) between
+    // two that did: the same car for up to 250 ms, so its lamps and trail don't blink (2.0).
+    static const void* s_last = nullptr;
+    static DWORD s_lastTick = 0;
+    if (!g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
+    if (g_legacyState.car) {
+        s_last = g_legacyState.car;
+        s_lastTick = GetTickCount() | 1;
+        return g_legacyState.car;
+    }
+    return s_last && g_legacyState.race && GetTickCount() - s_lastTick <= 250 ? s_last : nullptr;
 }
 
 // The cars of the race now: its players' and, in solo, the best and the current run's ghost.
@@ -4430,7 +4465,7 @@ bool legacyCarLocation(float position[3], float up[3]) {
     const void* car = legacyRunningCar();
     if (!car) return false;
     __try {
-        const float* iso = legacyLocation(car);
+        const float* iso = legacyLocationHeld(car);
         return iso && locationFromIso(iso, position, up);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -4580,7 +4615,7 @@ bool carPose(CarPose& pose) {
     int which = -1;
     __try {
         if (g_legacy) {
-            iso = legacyLocation(legacyCar);
+            iso = legacyLocationHeld(legacyCar);
         } else {
             const BYTE* mobil = race ? *reinterpret_cast<const BYTE* const*>(static_cast<const BYTE*>(g_racePlayer) + kPlayerMobil)
                                      : clipCar(static_cast<const BYTE*>(g_clipPlayer), which);
@@ -5096,7 +5131,7 @@ bool exeRefused(const char** why) {
 bool legacyCarPosition(float position[3]) {
     if (!g_legacy || !g_legacyState.car) return false;
     __try {
-        const float* iso = legacyLocation(g_legacyState.car);
+        const float* iso = legacyLocationHeld(g_legacyState.car);
         if (!iso) return false;
         memcpy(position, iso + 9, 3 * sizeof(float));
         return true;
