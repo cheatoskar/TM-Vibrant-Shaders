@@ -136,6 +136,8 @@ unsigned char stencilClass(LegacyClass c, bool wetDirtRoads) {
     // the road: the lighting pass lets puddles form on Forever's dirt class, and that ground stays dry.
     // A dirt road is a road: Dirt, as Forever's dirt track (no dry mirror, wet and puddles in the rain).
     if (c == LegacyClass::DirtRoad && wetDirtRoads) return 7;
+    // The sea (2.0): Forever's water class, so the water effects find it by its material (and only there).
+    if (c == LegacyClass::Water) return 5;
     return reflectionsOff(c) ? 4 : 0;
 }
 
@@ -166,6 +168,22 @@ bool genericTexture(const std::string& key) {
 Match classify(int game, const std::vector<std::string>& keys) {
     Match out;
     const GameTable& t = table(game);
+    // Before the table (2.0): what no Material.Gbx names. The sea draws with its own shader
+    // (Shader\SeaTransPC2_2: SeaDuDv, SeaRenderReflection, SeaFresnel; Sunrise's Island, capture 169),
+    // the cars with theirs (SportCarSkin, SportCarDetails, ...). Both keys are generic for the table
+    // (seadudv) or not in it at all.
+    for (const std::string& k : keys) {
+        if (startsWith(k, "seadudv") || startsWith(k, "searenderreflection")) {
+            out.cls = LegacyClass::Water;
+            return out;
+        }
+    }
+    for (const std::string& k : keys) {
+        if (startsWith(k, "sportcar") || startsWith(k, "rallycar") || startsWith(k, "snowcar")) {
+            out.cls = LegacyClass::Car;
+            return out;
+        }
+    }
     std::unordered_set<std::string> have;
     for (const std::string& k : keys) {
         if (!k.empty() && !genericTexture(k)) have.insert(k);

@@ -18,6 +18,8 @@
 //     --clip                  ... while a clip of the map plays (driving off, clipInRace on)
 //     --drive <x,y,z>         camera motion per frame (camera axes, m) towards the captured
 //                             view, 0.1 s apart (neon trail test)
+//     --seamaterial           the sea level measured on the water material, as on the older games
+//                             with Ground materials (with --repeat 30 or so: it takes frames)
 //     --splash <t[,speed,angle,mode]>  water test (with --blocks or --water): a car that isn't there
 //                             enters the water 12 m ahead of the camera, t seconds ago (speed m/s, entry
 //                             angle degrees, mode 1 the splash, 2 driving through the water, 3 dripping
@@ -454,6 +456,8 @@ int main(int argc, char** argv) {
             batch = argv[++i];
         } else if (!strcmp(argv[i], "--water") && i + 1 < argc) {
             waterHeight = static_cast<float>(atof(argv[++i]));
+        } else if (!strcmp(argv[i], "--seamaterial")) {
+            waterKind = 0.0f; // the sea level measured on the water material (the older games with Ground materials)
         } else if (!strcmp(argv[i], "--blocks") && i + 1 < argc) {
             waterHeight = static_cast<float>(atof(argv[++i]));
             waterKind = 2.0f;
@@ -811,6 +815,9 @@ int main(int argc, char** argv) {
         if (waterHeight > -1e29f) {
             in.water[0] = in.water[1] = waterHeight;
             in.water[2] = waterKind;
+        } else if (waterKind == 0.0f) {
+            in.water[0] = in.water[1] = -1e30f;
+            in.water[2] = 0.0f;
         }
         // RenderScale (--set RenderScale=0.67): what the game would have drawn at that size, point
         // sampled from the capture (the game draws it at that size itself: one sample a pixel, no

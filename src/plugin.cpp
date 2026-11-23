@@ -2995,8 +2995,18 @@ void processSceneOne(IDirect3DDevice9* device) {
         // the colour: grey road turned into mirroring water (my ESWC test, 2026-11-09; its Stadium has
         // no water at all, Sunrise's and Original's water isn't known either).
         if (engine::legacy()) {
-            effective.waterSurfaces = 0.0f;
-            effective.waterClarity = 0.0f;
+            // 2.0: with Ground materials the sea is known by its own shader (Sunrise's SeaTransPC2_2: the
+            // water class), so the water effects run on it and nowhere else: its level is measured on the
+            // material, as TMUF Island's (pipeline: measureSeaLevel), and until then nothing is water. The
+            // game's own sea shimmered in a moire far out and mirrored no sky at a flat angle (my
+            // screen 169). Without the materials: off as before.
+            if (inputs.legacyMaterials) {
+                inputs.water[0] = inputs.water[1] = -1e30f;
+                inputs.water[2] = 0.0f;
+            } else {
+                effective.waterSurfaces = 0.0f;
+                effective.waterClarity = 0.0f;
+            }
             // Their dry track reflection is only a sheen (LegacyGloss): at a preset's full value every
             // road and platform mirrored the sky and the start banner (Sunrise, my screen 167, Vibrant
             // 0.65). The game knows no glass, metal or polished floor there to keep it for; flat ground

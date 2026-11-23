@@ -124,9 +124,16 @@ void testClasses() {
     CHECK(stencilClass(LegacyClass::Grass) == 4);
     CHECK(stencilClass(LegacyClass::Dirt) == 4 && stencilClass(LegacyClass::Sand) == 4 && stencilClass(LegacyClass::Snow) == 4 &&
           stencilClass(LegacyClass::Rock) == 4 && stencilClass(LegacyClass::DirtRoad) == 4);
-    for (LegacyClass c : {LegacyClass::Unknown, LegacyClass::Road, LegacyClass::Ice, LegacyClass::Water, LegacyClass::Glass, LegacyClass::Car,
+    for (LegacyClass c : {LegacyClass::Unknown, LegacyClass::Road, LegacyClass::Ice, LegacyClass::Glass, LegacyClass::Car,
                           LegacyClass::Transition, LegacyClass::Deco})
         CHECK(stencilClass(c) == 0 && !reflectionsOff(c));
+    // 2.0: the sea is Forever's water class (5), so the water effects find it by its material.
+    CHECK(stencilClass(LegacyClass::Water) == 5 && !reflectionsOff(LegacyClass::Water));
+    // Sunrise's sea (Shader\SeaTransPC2_2, capture 169) and its car (Shader\SportCarSkinPC3), which no
+    // Material.Gbx names.
+    CHECK(cls(kSunrise, {L"Texture\\SeaDuDvPC2_2.Texture.Gbx", L"Texture\\SeaRenderRefraction.Texture.Gbx", L"Texture\\SeaRenderReflection.Texture.Gbx",
+                         L"Texture\\SeaFresnel2dPC2.Texture.gbx"}) == LegacyClass::Water);
+    CHECK(cls(kSunrise, {L"Day\\Clouds.Texture.Gbx", L"Texture\\SportCarSkin.Texture.gbx?97", L"Texture\\HemiSpecPC2.Texture.Gbx"}) == LegacyClass::Car);
 }
 
 // LegacyWetDirtRoads: the dirt road is Forever's dirt (7: no dry mirror, wet and puddles); the ground off
