@@ -11,9 +11,12 @@ TMVS 2.0: calmer looks to race with, and the older games (Nations ESWC, Sunrise,
 **New (TrackMania Nations ESWC, Sunrise, Original)**
 - **Road gloss** (`LegacyGloss`, *Game integration*, 0.25): the dry track reflection of a preset is only a sheen on these games' roads. At the full value every flat road and platform mirrored the sky and the start banner. 1 = as before.
 - **Ground materials on by default** also on rocks: Rally's cliffs (`RallyCliff`, `RallyWarpCliff`) no longer shine.
+- **The sea is water** (with *Ground materials*): Sunrise's sea gets the water effects (sky and star reflection at a flat angle, waves that fade out far away) instead of the game's own shimmering moire far out; the effects stay off everywhere else.
+- **No volumetric clouds over the game's own sky**: it is a photo with clouds painted in (Original's Snow), and the round puffs looked cut off against them. The mod's own skies keep them.
 - **Caster shadows** keep the backdrop around the track out of the whole-track shadow map (Sunrise's grew to 10 x 3.7 km, 2.4 m a texel): meshes more than 1500 m from the camera are left out. The car is also told by its material.
 
 **Fixed**
+- **Headlights and neon trail on Sunrise blinked** (*Horror*): the car's location was not readable every few frames; a missed read is now bridged with the last one for up to 250 ms.
 - **Horizon's menu is not the game:** the mod's draw callbacks no longer look at the draws of Horizon's own interface (between the mod's Present and Horizon's `post_present`), and a camera of the game left open by a map load is closed at the next Present.
 
 **Log (for my tests)**
