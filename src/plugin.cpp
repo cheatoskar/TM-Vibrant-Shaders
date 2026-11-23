@@ -3012,6 +3012,10 @@ void processSceneOne(IDirect3DDevice9* device) {
             // 0.65). The game knows no glass, metal or polished floor there to keep it for; flat ground
             // is all the dry reflection lands on. 1 = as before.
             effective.reflections *= std::clamp(effective.legacyGloss, 0.0f, 1.0f);
+            // Their own sky is a photo with its clouds painted in (TMO's Snow, my screen 168): the
+            // volumetric clouds drew round puffs over them, half-res and cut off against the painted
+            // ones. Under the game's sky they stay off there; the mod's own skies keep them.
+            if (effective.skyMode == 0) effective.volumetricClouds = 0.0f;
         }
         if (inputs.video) {
             effective.quality = 2;
