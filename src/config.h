@@ -32,17 +32,16 @@ const char* presetName(Preset preset);
 void applyPreset(Settings& settings, Preset preset);
 
 // Intensity (TMVS 2.0): how strong the built-in presets are. Players found the looks too strong to
-// race with, and not everyone wants the black hole. Extreme is every preset exactly as tuned up to 1.7;
-// High is the same without the space skies (black hole, Ring World and the planet: the starry night
-// instead); Medium (new installations) and Low move the effects toward neutral. Your own presets, your
-// changes (Custom) and the looks maps bring are never scaled.
+// race with, and not everyone wants the black hole. Low is the smallest visible step from the plain
+// game, Extreme the full look (each preset as tuned up to 1.7; the night presets a real night: very
+// dark, the car's headlights on). The space skies (black hole, Ring World, the planet) only at Extreme.
+// Your own presets, your changes (Custom) and the looks maps bring are never touched.
 enum class Intensity : int { Low = 0, Medium, High, Extreme, Count };
 const char* intensityName(Intensity level);
-// A built-in preset's values at this level: each effect goes to neutral + f * (value - neutral), with
-// f = 1 - weight * (1 - k) and k 0.2 (Low), 0.5 (Medium), 1 (High, Extreme), the same for every preset.
-// Half weight for what makes a preset's character (fog, warmth, stars); exposure, lamps, shadows and
-// weather stay. Below Extreme the black hole and Ring World skies become the starry night and the planet goes.
-void applyIntensity(Settings& settings, Intensity level);
+// A built-in preset's values at this level (after applyPreset with the same preset): below Extreme every
+// effect toward neutral by one formula (k 0.2 / 0.5 / 0.78), then hand-set values per preset and level
+// (Vibrant, Realistic, the weather and the night presets); the night presets also at Extreme.
+void applyIntensity(Settings& settings, Preset preset, Intensity level);
 
 // Time of day of the loaded map, read from the colour of the game's sun light.
 enum class Mood : int { Unknown = -1, Day = 0, Dusk, Night, Count };

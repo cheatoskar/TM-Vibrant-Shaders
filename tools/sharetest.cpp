@@ -49,7 +49,7 @@ static bool isMachine(const Field& f) {
 // changed default of an older field still fails the fingerprint below. (Version 1 ships with 1.4.1, so until
 // then the defaults of these may still change: LampGlare and LampHaze got theirs from my test.)
 static bool isAddedSinceV1(const Field& f) {
-    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam"};
+    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam", "NightDepth"};
     for (const char* key : kAdded) {
         if (!strcmp(key, f.key)) return true;
     }
@@ -345,10 +345,11 @@ int main(int argc, char** argv) {
     // Config: a code becomes your unsaved look on top of the closest built-in preset.
     {
         Config& config = Config::get();
-        // Built-in presets as tuned (Intensity Extreme, TMVS 2.0): the codes below are the raw presets.
+        // Built-in presets at Intensity Extreme (TMVS 2.0): the codes below are Neon at that level.
         config.intensity = Intensity::Extreme;
         Settings neon;
         applyPreset(neon, Preset::Neon);
+        applyIntensity(neon, Preset::Neon, Intensity::Extreme);
         // An exact copy of a built-in preset selects it.
         std::string message;
         CHECK(config.applyShareCode(shareCodeFor(neon), message));
@@ -365,6 +366,7 @@ int main(int argc, char** argv) {
         CHECK(config.shareCode() == shareCodeFor(neon));
         Settings pristine;
         applyPreset(pristine, Preset::Neon);
+        applyIntensity(pristine, Preset::Neon, Intensity::Extreme);
         CHECK(lookDiffs(config.baseline(), pristine) == 0);
         // A refused code leaves the look alone and says why.
         const Settings keep = config.settings;

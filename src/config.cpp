@@ -44,6 +44,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("SkyEnhance", "Sky enhancement", "Sky", Float, skyEnhance, 0.0f, 1.0f),
         TMVS_FIELD("SkyBrightness", "Sky brightness", "Sky", Float, skyBrightness, 0.2f, 3.0f),
         TMVS_FIELD("SkyNight", "Night darkening", "Sky", Float, skyNight, -1.0f, 1.0f),
+        TMVS_FIELD("NightDepth", "Night depth", "Sky", Float, nightDepth, 0.0f, 1.0f),
         TMVS_FIELD("SkyRotation", "Sky rotation", "Sky", Float, skyRotation, 0.0f, 360.0f),
         TMVS_FIELD("SunGlow", "Sun glow", "Sky", Float, sunGlow, 0.0f, 2.0f),
         TMVS_FIELD("CloudAmount", "Sky clouds", "Sky", Float, cloudAmount, 0.0f, 1.0f),
@@ -199,29 +200,57 @@ const char* intensityName(Intensity level) {
     }
 }
 
-void applyIntensity(Settings& s, Intensity level) {
-    if (level == Intensity::Extreme || level < Intensity::Low || level >= Intensity::Count) return; // as tuned
-    // The space skies only at Extreme: the black hole (it lights the stadium) and Ring World become
-    // the starry night; the planet goes (it shows in the starry night too).
+void applyIntensity(Settings& s, Preset preset, Intensity level) {
+    if (level < Intensity::Low || level >= Intensity::Count || preset < Preset::Vibrant || preset >= Preset::Custom) return;
+    const int i = static_cast<int>(level);
+    // Below Extreme a hand-set value per level; Extreme keeps the preset's own (as up to 1.7) unless a
+    // line below says otherwise.
+    auto at = [i](float& v, float low, float medium, float high) {
+        if (i < 3) v = i == 0 ? low : (i == 1 ? medium : high);
+    };
+    const bool nightPreset = preset == Preset::Neon || preset == Preset::Horizon || preset == Preset::Aurora || preset == Preset::Night;
+
+    if (level == Intensity::Extreme) {
+        // The real night (my spec of 2026-11-23): the scene very dark, the sky dark with its stars, the
+        // car's headlights on. Up to 1.7 these presets kept a lot of the game's bright night.
+        if (nightPreset) {
+            if (preset != Preset::Horizon) s.skyNight = -1.0f; // automatic, at full depth
+            s.nightDepth = 1.0f;
+            s.carHeadlights = 1.0f;
+            s.carHeadlightRange = 90.0f;
+            s.carHeadlightBeam = 0.5f;
+            // The game's floodlights at half: a floodlit stadium (C12, capture 065) stayed bright under
+            // any darkening, its lamps light most of the picture.
+            if (preset != Preset::Horizon) s.floodlights = 0.5f;
+        }
+        if (preset == Preset::Neon) s.exposure = 0.2f;   // was +1.5 over a half-dark night: the night would be day again
+        if (preset == Preset::Night) {
+            s.exposure = -0.3f;
+            s.skyBrightness = 0.6f;
+            s.starAmount = 2.0f;
+        }
+        if (preset == Preset::Aurora) s.skyEffectSize = 1.3f; // a strong aurora (1 = as up to 1.7)
+        return;
+    }
+
+    // The space skies only at Extreme: the black hole (it lights the stadium) and Ring World become the
+    // starry night; the planet goes (it shows in the starry night too).
     if (s.skyMode == 3 || s.skyMode == 5) s.skyMode = 2;
     s.planetSize = 0.0f;
-    if (level == Intensity::High) return; // the effects as tuned (bit for bit: no arithmetic on them)
-    // Round 2 (my contact sheets of 2026-11-23, preview-intensity/): at 0.35 / 0.65 on the effects
-    // alone, Medium looked like High and Low barely calmer. Most of a look is its light (the sun tint,
-    // the ambient fill, the bounce light, the preset's sun colour), so that scales too, and further.
-    const float k = level == Intensity::Low ? 0.2f : 0.5f;
+
+    // 1. Every preset: its effects toward neutral, neutral + f * (value - neutral), f from k (Low 0.2,
+    //    Medium 0.5, High 0.78), half the step for a preset's character. The presets set by hand below
+    //    overwrite what they set.
+    const float k = i == 0 ? 0.2f : (i == 1 ? 0.5f : 0.78f);
     auto scale = [k](float& v, float neutral, float weight) {
         const float f = 1.0f - weight * (1.0f - k);
         v = neutral + f * (v - neutral);
     };
-    // The preset's light over the game's: sun tint, ambient fill, bounce light, the preset's sun colour
-    // (GameSunColor 1 = the game's own), the neon light spill.
     scale(s.sunLight, 0.0f, 0.7f);
     scale(s.ambientTint, 0.0f, 1.0f);
     scale(s.globalIllumination, 0.0f, 1.0f);
     scale(s.gameSunColor, 1.0f, 1.0f);
     scale(s.neonLight, 0.0f, 0.7f);
-    // Light added on top of the game's image.
     scale(s.godRays, 0.0f, 1.0f);
     scale(s.volumetricLight, 0.0f, 1.0f);
     scale(s.fogSunScatter, 0.0f, 1.0f);
@@ -230,19 +259,15 @@ void applyIntensity(Settings& s, Intensity level) {
     scale(s.highlightBoost, 1.0f, 0.5f);
     scale(s.borderGlow, 1.0f, 1.0f);
     scale(s.reflections, 0.0f, 1.0f);
-    // The exposure pumping with what is in view.
     scale(s.autoExposure, 0.0f, 1.0f);
-    // Lens effects.
     scale(s.lensFlare, 0.0f, 1.0f);
     scale(s.chromaticAberration, 0.0f, 1.0f);
     scale(s.vignette, 0.0f, 1.0f);
     scale(s.filmGrain, 0.0f, 1.0f);
-    // The grade.
     scale(s.contrast, 1.0f, 1.0f);
     scale(s.saturation, 1.0f, 1.0f);
     scale(s.vibrance, 0.0f, 1.0f);
     scale(s.lift, 0.0f, 1.0f);
-    // A preset's character: half the weight.
     scale(s.fogDensity, 0.0f, 0.5f);
     scale(s.skyEnhance, 0.0f, 1.0f);
     scale(s.volumetricClouds, 0.0f, 0.5f);
@@ -250,6 +275,170 @@ void applyIntensity(Settings& s, Intensity level) {
     scale(s.tint, 0.0f, 0.5f);
     scale(s.shadowTint, 0.0f, 0.5f);
     scale(s.starAmount, 1.0f, 0.5f);
+
+    // 2. Night presets: the game's night is bright. Low darkens it a notch and keeps the neon, the
+    //    reflections and a nicer sky; each level goes further toward a real night (Extreme above).
+    if (nightPreset) {
+        s.skyNight = -1.0f;
+        at(s.nightDepth, 0.1f, 0.4f, 0.65f);
+        at(s.floodlights, 1.0f, 1.0f, 0.8f);
+        s.carHeadlights = 0.0f;
+    }
+
+    // 3. By hand, per preset (my contact sheets, preview-intensity/*_v3.png).
+    switch (preset) {
+        case Preset::Vibrant:
+            // Low: the game with shadows, a touch of warm light and colour. Medium: light shafts and haze
+            // come in. High: most of Vibrant. Extreme: Vibrant as it was.
+            at(s.sunLight, 0.35f, 0.45f, 0.52f);
+            at(s.ambientTint, 0.25f, 0.4f, 0.48f);
+            at(s.globalIllumination, 0.25f, 0.38f, 0.45f);
+            at(s.gameSunColor, 0.92f, 0.82f, 0.75f);
+            at(s.godRays, 0.35f, 0.9f, 1.4f);
+            at(s.volumetricLight, 0.1f, 0.3f, 0.45f);
+            at(s.volumetricClouds, 0.0f, 0.2f, 0.35f);
+            at(s.fogSunScatter, 0.25f, 0.45f, 0.6f);
+            at(s.sunGlow, 0.35f, 0.55f, 0.75f);
+            at(s.bloom, 0.04f, 0.06f, 0.075f);
+            at(s.highlightBoost, 2.0f, 2.6f, 3.0f);
+            at(s.borderGlow, 1.0f, 1.0f, 1.0f);
+            at(s.reflections, 0.12f, 0.28f, 0.45f);
+            at(s.autoExposure, 0.15f, 0.3f, 0.4f);
+            at(s.lensFlare, 0.0f, 0.1f, 0.18f);
+            at(s.chromaticAberration, 0.0f, 0.02f, 0.035f);
+            at(s.vignette, 0.06f, 0.14f, 0.2f);
+            at(s.filmGrain, 0.0f, 0.006f, 0.009f);
+            at(s.contrast, 1.03f, 1.045f, 1.055f);
+            at(s.saturation, 1.04f, 1.06f, 1.07f);
+            at(s.vibrance, 0.12f, 0.18f, 0.22f);
+            at(s.temperature, 0.03f, 0.05f, 0.065f);
+            at(s.shadowTint, 0.08f, 0.16f, 0.21f);
+            at(s.skyEnhance, 0.25f, 0.42f, 0.52f);
+            at(s.neonLight, 0.3f, 0.38f, 0.42f);
+            at(s.longShadows, 0.6f, 0.7f, 0.8f);
+            // Low stays close to the game: lighter AO and shadows (the first sheet's Low was darker and
+            // flatter than the game).
+            at(s.aoStrength, 0.8f, 0.9f, 0.95f);
+            at(s.shadowStrength, 0.8f, 0.88f, 0.92f);
+            break;
+        case Preset::Realistic:
+            // The game's own colours and sky, only the light is new. Low: shadows and contact shadows,
+            // a little bounce light. Medium: a soft haze and faint shafts. High: most of it.
+            at(s.sunLight, 0.3f, 0.4f, 0.48f);
+            at(s.ambientTint, 0.2f, 0.3f, 0.38f);
+            at(s.globalIllumination, 0.3f, 0.45f, 0.6f);
+            at(s.aoStrength, 0.85f, 0.95f, 1.05f);
+            at(s.shadowStrength, 0.8f, 0.9f, 0.97f);
+            at(s.longShadows, 0.6f, 0.7f, 0.8f);
+            at(s.volumetricLight, 0.0f, 0.15f, 0.28f);
+            at(s.fogDensity, 0.05f, 0.1f, 0.15f);
+            at(s.godRays, 0.0f, 0.5f, 1.0f);
+            at(s.sunGlow, 0.2f, 0.3f, 0.35f);
+            at(s.highlightBoost, 1.8f, 2.0f, 2.25f);
+            at(s.bloom, 0.03f, 0.04f, 0.045f);
+            at(s.vignette, 0.0f, 0.05f, 0.09f);
+            at(s.autoExposure, 0.15f, 0.3f, 0.4f);
+            at(s.exposure, -0.08f, -0.14f, -0.19f);
+            at(s.contrast, 1.02f, 1.04f, 1.05f);
+            at(s.saturation, 0.98f, 0.96f, 0.94f);
+            at(s.mowingStripes, 0.15f, 0.25f, 0.3f);
+            break;
+        case Preset::RainyDay:
+            // The rain grows with the level: a light shower at Low, the full rain at Extreme.
+            at(s.rain, 0.2f, 0.4f, 0.55f);
+            at(s.wetness, 0.35f, 0.55f, 0.7f);
+            at(s.puddles, 0.1f, 0.2f, 0.3f);
+            at(s.reflections, 0.35f, 0.55f, 0.75f);
+            at(s.fogDensity, 0.6f, 1.0f, 1.3f);
+            at(s.cloudCoverage, 0.7f, 0.85f, 0.9f);
+            at(s.spray, 0.05f, 0.1f, 0.12f);
+            at(s.godRays, 0.5f, 0.9f, 1.2f);
+            break;
+        case Preset::Storm:
+            at(s.rain, 0.6f, 1.0f, 1.4f);
+            at(s.wetness, 0.6f, 0.8f, 0.9f);
+            at(s.puddles, 0.2f, 0.35f, 0.45f);
+            at(s.reflections, 0.6f, 0.9f, 1.2f);
+            at(s.lightning, 0.2f, 0.45f, 0.7f);
+            at(s.fogDensity, 1.0f, 1.5f, 1.8f);
+            at(s.skyNight, 0.2f, 0.3f, 0.38f);
+            at(s.spray, 0.15f, 0.25f, 0.35f);
+            at(s.wind, 0.5f, 0.7f, 0.8f);
+            break;
+        case Preset::Snowstorm:
+            at(s.snow, 0.5f, 1.0f, 1.5f);
+            at(s.fogDensity, 0.8f, 2.0f, 4.0f);
+            at(s.wind, 0.4f, 0.6f, 0.8f);
+            at(s.spray, 0.2f, 0.4f, 0.6f);
+            break;
+        case Preset::Night:
+            // Low: the game's night a notch darker, a nicer sky, the neon and the reflections kept.
+            at(s.exposure, 0.3f, 0.2f, 0.1f);
+            at(s.borderGlow, 1.5f, 1.5f, 1.4f);
+            at(s.reflections, 0.5f, 0.5f, 0.5f);
+            at(s.starAmount, 1.2f, 1.4f, 1.6f);
+            at(s.bloom, 0.08f, 0.08f, 0.08f);
+            at(s.godRays, 0.2f, 0.35f, 0.45f);
+            at(s.vignette, 0.08f, 0.14f, 0.18f);
+            break;
+        case Preset::Neon:
+            at(s.borderGlow, 1.6f, 2.0f, 2.5f);
+            at(s.bloom, 0.12f, 0.2f, 0.3f);
+            at(s.godRays, 0.4f, 0.9f, 1.4f);
+            at(s.exposure, 0.6f, 0.7f, 0.8f);
+            at(s.globalIllumination, 0.5f, 0.7f, 0.85f);
+            at(s.fogDensity, 0.3f, 0.4f, 0.5f);
+            at(s.reflections, 0.5f, 0.6f, 0.7f);
+            at(s.starAmount, 1.6f, 2.2f, 2.6f);
+            break;
+        case Preset::Horizon:
+            // Below Extreme a starry night (the black hole is Extreme's), Horizon's cold grade.
+            at(s.borderGlow, 1.6f, 2.0f, 2.5f);
+            at(s.godRays, 0.3f, 0.6f, 1.0f);
+            at(s.fogDensity, 0.4f, 0.6f, 0.75f);
+            at(s.vignette, 0.15f, 0.25f, 0.35f);
+            at(s.contrast, 1.06f, 1.1f, 1.14f);
+            at(s.bloom, 0.08f, 0.1f, 0.12f);
+            at(s.shadowLength, 12.0f, 16.0f, 20.0f);
+            at(s.starAmount, 1.6f, 2.2f, 2.6f);
+            break;
+        case Preset::Aurora:
+            // The aurora's strength grows with the level (SkyEffectSize with the aurora sky).
+            at(s.skyEffectSize, 0.35f, 0.6f, 0.85f);
+            at(s.borderGlow, 1.4f, 2.0f, 2.5f);
+            at(s.highlightBoost, 2.5f, 3.0f, 3.5f);
+            at(s.ambientTint, 0.5f, 0.7f, 0.8f);
+            at(s.saturation, 1.05f, 1.09f, 1.12f);
+            at(s.vibrance, 0.12f, 0.2f, 0.25f);
+            at(s.temperature, -0.08f, -0.13f, -0.17f);
+            at(s.tint, -0.05f, -0.1f, -0.12f);
+            at(s.shadowTint, 0.3f, 0.45f, 0.52f);
+            at(s.vignette, 0.12f, 0.2f, 0.25f);
+            break;
+        case Preset::Horror:
+            // Black night at every level, only the headlights: Low keeps some of the game's lamps and
+            // a thinner fog, Extreme is Horror as it was (every lamp off, thick fog).
+            at(s.floodlights, 0.4f, 0.2f, 0.1f);
+            at(s.borderGlow, 0.3f, 0.15f, 0.05f);
+            at(s.fogDensity, 2.0f, 3.5f, 4.2f);
+            at(s.skyNight, 0.75f, 0.85f, 0.93f);
+            at(s.vignette, 0.3f, 0.4f, 0.48f);
+            break;
+        case Preset::GoldenHour:
+            at(s.fogDensity, 0.2f, 0.4f, 0.55f); // the formula left a haze at Low
+            break;
+        case Preset::Dreamy:
+            at(s.fogDensity, 0.15f, 0.35f, 0.55f);
+            at(s.bloom, 0.06f, 0.1f, 0.15f);
+            at(s.lift, 0.0f, 0.01f, 0.02f);
+            break;
+        case Preset::ReplayCinema:
+            at(s.fogDensity, 0.1f, 0.4f, 0.7f);
+            at(s.godRays, 0.5f, 1.0f, 1.3f);
+            break;
+        default:
+            break; // Competition, Performance: the formula above
+    }
 }
 
 const char* presetName(Preset preset) {
@@ -494,7 +683,7 @@ int builtInIndex(const std::string& name) {
 const char* const kTagKeys[] = {
     "AOStrength", "AORadius", "ShadowStrength", "ShadowLength", "LongShadows", "LongShadowRange", "NeonLight",
     "GlobalIllumination", "SunLight", "AmbientTint", "SunColor", "GameSunColor", "SkyColor", "SunElevation", "SunAzimuth",
-    "SkyMode", "SkyNight", "SkyRotation", "SkyBrightness", "CloudAmount", "StarAmount", "SkyEffectSize", "PlanetSize",
+    "SkyMode", "SkyNight", "NightDepth", "SkyRotation", "SkyBrightness", "CloudAmount", "StarAmount", "SkyEffectSize", "PlanetSize",
     "PlanetType", "PlanetView", "PlanetAzimuth", "PlanetElevation", "VolumetricClouds", "CloudCoverage", "CloudHeight",
     "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter", "GodRays", "VolumetricLight", "GodRayDecay",
     "Bloom", "BloomRadius", "HighlightBoost", "LensFlare", "ChromaticAberration", "Vignette", "FilmGrain", "Exposure",
@@ -995,7 +1184,7 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         Settings base = look;
         applyPreset(base, static_cast<Preset>(i));
-        applyIntensity(base, intensity);
+        applyIntensity(base, static_cast<Preset>(i), intensity);
         size_t differing = 0;
         for (const Field& f : fields()) {
             if (!isSystemField(f) && !sameExactly(f, base, look)) differing++;
@@ -1011,7 +1200,7 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     } else {
         Settings baseline = look;
         applyPreset(baseline, static_cast<Preset>(best));
-        applyIntensity(baseline, intensity);
+        applyIntensity(baseline, static_cast<Preset>(best), intensity);
         look.enabled = settings.enabled;
         look.debugView = settings.debugView;
         settings = look;
@@ -1064,7 +1253,7 @@ bool Config::namedSettings(const std::string& name, Settings& out) const {
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         if (name == presetName(static_cast<Preset>(i))) {
             applyPreset(out, static_cast<Preset>(i));
-            applyIntensity(out, intensity); // built-in presets only: yours stay as you saved them
+            applyIntensity(out, static_cast<Preset>(i), intensity); // built-in presets only: yours stay as you saved them
             return true;
         }
     }

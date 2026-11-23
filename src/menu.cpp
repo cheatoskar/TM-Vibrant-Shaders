@@ -245,7 +245,8 @@ bool isRelevant(const Field& f, const Settings& s) {
     if (is("StarAmount")) return sky >= 1;
     if (is("SkyBrightness")) return sky >= 1;
     if (is("SkyEnhance")) return sky == 0;
-    if (is("SkyEffectSize")) return sky == 3 || sky == 5;
+    if (is("SkyEffectSize")) return sky == 3 || sky == 4 || sky == 5;
+    if (is("NightDepth")) return sky >= 2 && sky <= 4;
     if (is("BlackHoleAzimuth") || is("BlackHoleElevation")) return (sky == 3 || sky == 5) && s.skyEffectSize > 0.0f;
     if (is("AuroraSpeed")) return sky == 4;
     if (is("PlanetType")) return sky == 2 || sky == 3 || sky == 5; // "None" switches the planet off
@@ -394,7 +395,8 @@ const char* tooltipFor(const char* key) {
         {"SunElevation", "Overrides the sun's height in degrees. -1 uses the game's sun."},
         {"SunAzimuth", "Overrides the compass direction of the sun."},
         {"SkyNight", "How dark the sky gets at night. -1 picks it from the map."},
-        {"SkyEffectSize", "0 turns the black hole off. Above 3 the camera is close to it."},
+        {"SkyEffectSize", "0 turns the black hole off. Above 3 the camera is close to it. With the aurora: how strong it shines."},
+        {"NightDepth", "How dark the night gets when Night darkening is automatic. 1 is a real night."},
         {"PlanetSize", "0 turns the planet off."},
         {"PlanetView", "Where the camera sits relative to the planet's rings."},
         {"CloudAmount", "Clouds in the clear sky."},

@@ -102,6 +102,7 @@ struct Settings {
     // Sky & atmosphere
     int skyMode = 0;               // 0 game, 1 clear sky, 2 starry night, 3 black hole, 4 aurora, 5 ring world
     float skyNight = -1.0f;        // scene darkening for night skies (< 0 = automatic)
+    float nightDepth = 0.25f;      // 2.0: how deep the automatic night darkening goes (0.25 = as up to 1.7: 0.35 on night maps, 0.95 on day maps; 1 = real night)
     float skyRotation = 0.0f;      // degrees: rotates galaxy / black hole / aurora
     float skyBrightness = 1.0f;
     float cloudAmount = 0.5f;

@@ -657,8 +657,13 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[20][0] = static_cast<float>(s.skyMode);
     // Day-for-night only when the map itself isn't already a night map.
     // A black hole lights the scene like a dim, warm sun: less dark than a starry night.
+    // NightDepth (2.0) deepens the automatic darkening toward a real night: 0.25 is the darkening up to
+    // 1.7 (0.35 on a night map, 0.95 on a day map), 1 darkens a night map as much as a day map. The
+    // black hole's own light stays.
+    const float depth = fminf(fmaxf(s.nightDepth, 0.0f), 1.0f);
+    const float nightOnNight = 0.15f + 0.8f * depth, nightOnDay = fminf(0.9f + 0.2f * depth, 1.0f);
     c[20][1] = s.skyNight >= 0.0f ? s.skyNight
-                                  : (nightSky ? (mapNight || blackHole ? 0.35f : 0.95f) : (ringWorld && !mapNight ? 0.35f : 0.0f));
+                                  : (nightSky ? (blackHole ? 0.35f : (mapNight ? nightOnNight : nightOnDay)) : (ringWorld && !mapNight ? 0.35f : 0.0f));
     c[20][2] = s.skyRotation * 3.14159265f / 180.0f;
     c[20][3] = s.skyBrightness;
     c[21][0] = s.cloudAmount;
