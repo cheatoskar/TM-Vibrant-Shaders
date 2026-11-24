@@ -4145,7 +4145,7 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
         float3 lo = min(mn, min(min(a, g), min(i, k)));
         float3 hi = max(mx, max(max(a, g), max(i, k)));
         // Only this term is kept inside: clamping the sum would cut off the cross's own overshoot.
-        c += clamp(e + (e - blur) * (u_Pass1.x * 1.5), lo, hi) - e;
+        c += clamp(e + (e - blur) * (u_Pass1.x * 2.0), lo, hi) - e;
     }
     return float4(lerp(saturate(c * drop.z), flake.rgb, flake.a), 1);
 }
@@ -4353,6 +4353,15 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
         float dY = abs(toYCoCg(current).x - historyY);
         float change = dY / (yMax - yMin + 0.04);
         weight = max(weight, smoothstep(0.6, 1.0, change) * smoothstep(0.1, 0.2, dY) * 0.9);
+    }
+    // Where another mod's code drew (s4, white; CenterSpeed's digits): this frame only, with a margin
+    // of two pixels for what the filtering of the history drags along.
+    [branch] if (u_Pass1.w > 0.5) {
+        float overlay = 0.0;
+        [unroll] for (int k = 0; k < 9; k++) {
+            overlay = max(overlay, tex2Dlod(s4, float4(uv + float2(k % 3 - 1, k / 3 - 1) * 2.0 * u_Screen.zw, 0, 0)).r);
+        }
+        weight = lerp(weight, 1.0, overlay);
     }
     // The neon trail (s3: the HDR image, alpha above 1 where it lies) floats above the road
     // whose depth the reprojection uses: at speed its history came from the wrong place and

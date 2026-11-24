@@ -1265,6 +1265,36 @@ bool Pipeline::buildMaterialMask(IDirect3DDevice9* device, const Inputs& in) {
     return true;
 }
 
+// Where other mods' code drew into the camera (stencil kOverlayBit, see the plugin): white there.
+bool Pipeline::buildOverlayMask(IDirect3DDevice9* device, const Inputs& in) {
+    if (!in.overlayDraws || in.materialMask || in.materialClasses) return false;
+    IDirect3DTexture9* const stencil = in.stencil ? in.stencil : in.depth;
+    if (!stencil || !m_solidPS || !m_overlay.create(device, in.width, in.height, D3DFMT_A8R8G8B8)) return false;
+    for (int i = 0; i < 16; i++) device->SetTexture(i, nullptr);
+    IDirect3DSurface9* ds = nullptr;
+    if (FAILED(stencil->GetSurfaceLevel(0, &ds)) || !ds) return false;
+    device->SetRenderTarget(0, m_overlay.surface);
+    device->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+    device->SetDepthStencilSurface(ds);
+    device->SetPixelShader(m_solidPS);
+    device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+    device->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE, FALSE);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    device->SetRenderState(D3DRS_STENCILMASK, kOverlayBit);
+    device->SetRenderState(D3DRS_STENCILREF, kOverlayBit);
+    device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+    device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+    const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    device->SetPixelShaderConstantF(32, white, 1);
+    m_quad.draw(device, in.width, in.height);
+    device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetDepthStencilSurface(nullptr);
+    ds->Release();
+    return true;
+}
+
 // F12's frame: the stencil holds material ids (1..255). One pass per stencil bit adds that
 // bit to m_materialIds (r = id / 255), then a palette (256 x 1, the class colour of each id)
 // turns the ids into the usual class mask. No added-light bit in this frame.
@@ -3093,6 +3123,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
 
     // The game's materials (lamps, cars, glass, grass) for the lighting and the final pass.
     const bool materials = buildMaterialMask(device, in);
+    m_overlayOn = materials && buildOverlayMask(device, in);
     m_materialsOn = materials;
     m_materialTexture = in.materialMask ? in.materialMask : m_materials.texture;
     // z: a night sky replaces the game's, its sunset clouds and their mirror image in the sea go.
@@ -4028,9 +4059,20 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                                    longConstants[3]};
         device->SetPixelShaderConstantF(34, taaValid, 1);
         passConstants(device, in.jitter[0], in.jitter[1], m_prevJitter[0], m_prevJitter[1]);
-        const float taaTuning[4] = {s.taaOverlayFix ? 1.0f : 0.0f, s.taaCrisp * 0.1f, s.taaRawSamples ? 1.0f : 0.0f, 0.0f};
+        bind(device, 4, m_overlayOn && s.taaOverlayFix ? m_overlay.texture : nullptr, true);
+        const float taaTuning[4] = {s.taaOverlayFix ? 1.0f : 0.0f, s.taaCrisp * 0.25f, s.taaRawSamples ? 1.0f : 0.0f,
+                                    m_overlayOn && s.taaOverlayFix ? 1.0f : 0.0f};
+        // The values that reach the shader, once and at every change (in my test two of them showed nothing).
+        static float s_loggedTuning[6] = {-1.0f};
+        const float tuning[6] = {taaTuning[0], taaTuning[1], taaTuning[2], taaTuning[3], s.taaSharpen, s.taaJitter ? 1.0f : 0.0f};
+        if (memcmp(s_loggedTuning, tuning, sizeof(tuning)) != 0) {
+            memcpy(s_loggedTuning, tuning, sizeof(tuning));
+            TMVS_LOG("taa: overlay fix %.0f, least current share %.3f, raw samples %.0f, overlay mask %.0f, sharpening %.2f, jitter %.0f, edge smoothing %s",
+                     tuning[0], tuning[1], tuning[2], tuning[3], tuning[4], tuning[5], smaa ? "SMAA" : (fxaa ? "FXAA" : "none"));
+        }
         device->SetPixelShaderConstantF(33, taaTuning, 1);
         runPass(device, kTAA, m_taa[m_taaIndex]);
+        bind(device, 4, nullptr, false);
         m_prevJitter[0] = in.jitter[0];
         m_prevJitter[1] = in.jitter[1];
         m_taaValid = true;

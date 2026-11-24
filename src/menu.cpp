@@ -224,11 +224,16 @@ const Field* findField(const char* key) {
     return nullptr;
 }
 
+// The switches behind the one Anti-aliasing choice (applyAntiAliasing): kept for old files, not shown.
+bool legacyAntiAliasingField(const Field& f) {
+    return !strcmp(f.key, "TAA") || !strcmp(f.key, "FXAA") || !strcmp(f.key, "SMAA") || !strncmp(f.key, "TAA", 3);
+}
+
 // Settings of the installation (not of a look): changing them keeps the preset.
 bool isMachineSetting(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "AutoQuality") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "DisableGameMSAA") ||
            !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -441,6 +446,7 @@ const char* tooltipFor(const char* key) {
 
         {"FocusDistance", "Metres to the sharp point. 0 focuses automatically."},
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
+        {"AntiAliasing", "Fast: SMAA, one frame. Best: jittered temporal AA, also smooths thin far lines (about 0.4 ms)."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
@@ -591,6 +597,9 @@ bool drawField(const Field& f, Settings& s, const char* label = nullptr) {
             } else if (!strcmp(f.key, "VrQuality")) {
                 static const char* kVrQualities[] = {"Full", "Balanced", "Fast"};
                 changed |= ImGui::Combo(label, value, kVrQualities, IM_ARRAYSIZE(kVrQualities));
+            } else if (!strcmp(f.key, "AntiAliasing")) {
+                static const char* kAntiAliasing[] = {"Off", "Fast", "Best"};
+                changed |= ImGui::Combo(label, value, kAntiAliasing, IM_ARRAYSIZE(kAntiAliasing));
             } else if (!strcmp(f.key, "Quality")) {
                 static const char* kQualities[] = {"Low (fast)", "Medium", "High"};
                 changed |= ImGui::Combo(label, value, kQualities, IM_ARRAYSIZE(kQualities));
@@ -1480,14 +1489,7 @@ bool drawCustomize(Config& config, Settings& s) {
                                     {"DofAutofocus", "Focus on"},
                                     {"CinematicOnlyInReplays", nullptr}}));
     panels.push_back(settingsPanel("Image quality", s,
-                                   {{"TAA", "Temporal AA"},
-                                    {"TAAOverlayFix", "TAA overlay fix"},
-                                    {"TAANoFXAA", "TAA replaces FXAA"},
-                                    {"TAARawSamples", "TAA raw samples"},
-                                    {"TAASharpen", "TAA sharpening"},
-                                    {"TAACrisp", "TAA crispness"},
-                                    {"FXAA", "Edge smoothing"},
-                                    {"SMAA", "SMAA instead of FXAA"},
+                                   {{"AntiAliasing", "Anti-aliasing"},
                                     {"Sharpen", "Sharpening"},
                                     {"Quality", "Effect quality"},
                                     {"AutoQuality", "Auto quality"}}));
@@ -1590,6 +1592,7 @@ bool drawStudio(Config& config, Settings& s) {
     std::vector<PanelDef> panels;
     const bool searching = query[0] != 0;
     for (const Field& f : fields()) {
+        if (legacyAntiAliasingField(f)) continue; // TAA, FXAA and the rest follow the one choice
         const bool match = !searching || containsNoCase(f.label, query) || containsNoCase(f.key, query) || containsNoCase(f.category, query);
         // A hidden setting found by the search would open an empty panel (so would one this game
         // can't do: "FSR" in TrackMania 2).
@@ -2262,7 +2265,7 @@ bool drawSettings(Config& config, Settings& s) {
         panels.push_back(settingsPanel("Video export", s, {{"VideoExportBest", nullptr}}));
         if (panels.back().rows <= 0.0f) panels.pop_back();
     }
-    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"TAA", nullptr}, {"TAAJitter", nullptr}, {"TAAOverlayFix", nullptr}, {"TAANoFXAA", nullptr}, {"TAARawSamples", nullptr}, {"TAASharpen", nullptr}, {"TAACrisp", nullptr}}));
+    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}}));
     // How the mod works with the game itself, as in Studio's group of the same name (same order).
     Entries game;
     for (const Field& f : fields()) {

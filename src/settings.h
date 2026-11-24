@@ -57,6 +57,7 @@ struct Settings {
     float trailDuration = 0.0f;    // s until a piece fades out, 0 = the whole run
     int trailKeepRuns = 0;         // earlier runs still drawn (dimmer) after a restart, 0 = only this one
     bool taaJitter = true;          // TAA samples a different sub-pixel spot every frame (sharper, smoother)
+    int antiAliasing = 2;           // Anti-aliasing: 0 off, 1 Fast (SMAA), 2 Best (jittered TAA, raw samples); applyAntiAliasing() sets the switches below from it
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
     bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
     float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
@@ -203,5 +204,20 @@ struct Settings {
     bool taa = false;              // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; off by default since 2.0: it smears moving things)
     float sharpen = 0.8f;
 };
+
+// The anti-aliasing choice as the switches the pipeline reads (they stay in the ini for old files; the
+// menu shows only the choice). Applied to the copy the frame renders with.
+inline void applyAntiAliasing(Settings& s) {
+    const bool best = s.antiAliasing >= 2;
+    s.taa = best;
+    s.taaJitter = best;
+    s.taaRawSamples = best;
+    s.taaNoFxaa = true;
+    s.taaOverlayFix = true;
+    s.taaSharpen = 0.5f;
+    s.taaCrisp = 0.0f;
+    s.fxaa = s.antiAliasing >= 1;
+    s.smaa = true;
+}
 
 } // namespace tmshaders

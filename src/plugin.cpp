@@ -2040,6 +2040,29 @@ void onDrawAdded(IDirect3DDevice9* device) {
     g_hdrAddedBound = true;
 }
 
+// Draws of other mods' code inside the main camera (CenterSpeed's digits on the car, any overlay): the stencil
+// gets Pipeline::kOverlayBit where they draw, TAA keeps those pixels out of its history this frame (the old
+// digits blended over the new ones for a second). Counted per frame, logged the first time per module.
+unsigned g_overlayDraws = 0;
+unsigned g_overlayLoggedFrames = 0;
+HMODULE g_overlayModule = nullptr;
+
+void noteOverlayDraw(const void* caller) {
+    g_overlayDraws++;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(caller),
+                       &g_overlayModule);
+}
+
+void logOverlayFrame() {
+    if (!g_overlayDraws) return;
+    if (g_overlayLoggedFrames++ % 3000 != 0) return;
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(g_overlayModule, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    TMVS_LOG("taa overlay: %u draws from %ls masked (stencil bit 0x10; %u frames with them so far)", g_overlayDraws, name ? name + 1 : path,
+             g_overlayLoggedFrames);
+}
+
 void overlapBiasDone(IDirect3DDevice9* device);
 
 void onDrawDone(IDirect3DDevice9* device) {
@@ -2979,6 +3002,8 @@ void processSceneOne(IDirect3DDevice9* device) {
     g_idFrame = false;
     // The neon strips by their material (its textures) instead of by their colour.
     inputs.neonMaterials = inputs.materials && engine::neonMaterialsKnown();
+    inputs.overlayDraws = inputs.materials && !idFrame ? g_overlayDraws : 0;
+    logOverlayFrame();
     // RenderScale: a capture is taken at the full size (the next camera is drawn so).
     const bool capture = g_captureRequested && (idFrame || !inputs.materials || part) && !scaledPath;
     if (capture) g_captureRequested = false;
@@ -2986,6 +3011,7 @@ void processSceneOne(IDirect3DDevice9* device) {
     if (settings.enabled || inputs.photo || (upscaleOnly && scaledPath)) {
         // Auto quality renders a reduced copy; your settings stay untouched.
         Settings effective = settings;
+        applyAntiAliasing(effective);
         // The menu points at a preset: show it (it glides in like a chosen one).
         if (Config::get().previewSettings(effective)) effective.debugView = settings.debugView;
         smoothLook(effective, effectTime());
@@ -3263,6 +3289,7 @@ float halton(int index, int base) {
 
 void updateJitter() {
     Settings effective = Config::get().settings;
+    applyAntiAliasing(effective);
     if (!photo::active() && !g_exporting) g_autoQuality.apply(effective);
     // Hi-res tiles: no jitter (each tile must line up with its neighbours to the pixel). The
     // export's supersampling: no TAA, and the game shifts its samples itself.
@@ -3349,6 +3376,7 @@ void onCameraBegin(void* camera) {
         }
         // Material masks: nothing left from the last frame where nothing is drawn (the sky).
         if (materialsWanted()) g_device->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0);
+        g_overlayDraws = 0;
         g_idFrame = g_captureRequested && materialsWanted();
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
@@ -3461,6 +3489,12 @@ void onDraw(IDirect3DDevice9* device) {
     onDrawScaled(device);
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
+        return;
+    }
+    // Another mod's draw: only the overlay bit, the class of what lies below stays.
+    if (hook::foreignDrawCaller() && !g_idFrame) {
+        noteOverlayDraw(hook::foreignDrawCaller());
+        tagStencil(device, Pipeline::kOverlayBit, Pipeline::kOverlayBit);
         return;
     }
     DWORD stencil = FALSE;

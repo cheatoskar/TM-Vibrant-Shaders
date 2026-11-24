@@ -114,6 +114,10 @@ void diagFrame();
 void beginInternal();
 void endInternal();
 
+// Where the draw being made right now comes from when it is another mod's code (CenterSpeed's digits,
+// any overlay): the return address of the call, else nullptr. Valid inside the draw callbacks.
+const void* foreignDrawCaller();
+
 struct InternalScope {
     InternalScope() { beginInternal(); }
     ~InternalScope() { endInternal(); }

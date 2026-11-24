@@ -138,6 +138,7 @@ public:
         float lut = 0.0f;
         // The stencil of the depth texture holds the game's material classes (the plugin
         // tagged the game's draws): lamps, cars, glass, grass are known, not guessed.
+        unsigned overlayDraws = 0; // draws of other mods' code in this frame's camera (stencil kOverlayBit)
         bool materials = false;
         // F12's frame: the stencil holds each material's own id (1..255) instead of its class,
         // materialClasses[id] is that class (engine::Material). The mask is built from it and
@@ -171,6 +172,8 @@ public:
     static constexpr int kMaterialView = 8;
     static constexpr int kMaterialClasses = 7;
     static constexpr unsigned long kAddedLightBit = 0x08;
+    // Where another mod's code drew (CenterSpeed's digits): TAA takes the current frame there.
+    static constexpr unsigned long kOverlayBit = 0x10;
     // The neon strips' class (engine::Material::Neon) and, with Inputs::neonMaterials, the mask's
     // g everywhere else that had none (28/255 = 0.11): the strip test's "no car, glass or grass"
     // (g < 0.1) is then "a neon material" at no cost in the lighting pass (at its slot limit),
@@ -477,6 +480,7 @@ private:
     bool ensureLut(IDirect3DDevice9* device);
     bool ensureSmaa(IDirect3DDevice9* device, UINT width, UINT height);
     bool buildMaterialMask(IDirect3DDevice9* device, const Inputs& in);
+    bool buildOverlayMask(IDirect3DDevice9* device, const Inputs& in);
     bool ensureRain(IDirect3DDevice9* device);
     bool ensureWaterAtlas(IDirect3DDevice9* device);
     // WaterSplash: the car's tyres against the water's height (entering, in it, leaving), once per
@@ -570,6 +574,8 @@ private:
     bool m_materialsOn = false;           // the material mask exists this frame
     void measureSeaLevel(IDirect3DDevice9* device);
     bool buildMaterialIds(IDirect3DDevice9* device, const Inputs& in);
+    gfx::Target m_overlay;      // full: white where another mod's code drew (this frame; only built when it did)
+    bool m_overlayOn = false;
     gfx::Target m_materials;    // full: the game's material classes (r light, g car, b glass, a grass)
     gfx::Target m_materialIds;  // full: F12's material ids (r = id / 255)
     IDirect3DTexture9* m_materialTexture = nullptr; // this frame's mask: m_materials or Inputs::materialMask

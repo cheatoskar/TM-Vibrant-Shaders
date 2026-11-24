@@ -543,7 +543,7 @@ bool otherModCode(const void* address) {
     if (at < static_cast<LONG>(sizeof(s_ranges) / sizeof(s_ranges[0]))) {
         s_ranges[at] = {reinterpret_cast<uintptr_t>(module), reinterpret_cast<uintptr_t>(module) + nt->OptionalHeader.SizeOfImage, other};
         InterlockedExchange(&s_count, at + 1);
-        if (other) TMVS_LOG("hook: another mod (%ls) asks for the render target: while the game's camera draws into the float one, it is told the game's own", name);
+        if (other) TMVS_LOG("hook: another mod (%ls) calls the device: its draws in the camera are masked out of TAA's history, and if it asks for the render target while the game's camera draws into the float one, it is told the game's own", name);
     }
     ReleaseSRWLockExclusive(&s_lock);
     return other;
@@ -653,11 +653,23 @@ HRESULT APIENTRY setTextureDetour(IDirect3DDevice9* device, DWORD stage, IDirect
     return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*)>(device, kSetTexture)(device, stage, texture);
 }
 
+const void* g_foreignCaller = nullptr;
+
+// Sets g_foreignCaller for the callbacks of one draw and puts the old value back afterwards (another mod's
+// draw hook may draw again from inside our original call).
+struct ForeignScope {
+    const void* saved;
+    explicit ForeignScope(const void* caller) : saved(g_foreignCaller) { g_foreignCaller = otherModCode(caller) ? caller : nullptr; }
+    void leave() { g_foreignCaller = saved; }
+};
+
 HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     if (tracingGame(device)) traceDrawState(device, "DP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress());
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -667,10 +679,12 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
     if (g_callbacks.skipDraw && gameCall(device) && g_callbacks.skipDraw(device, base, start, count)) return D3D_OK;
     if (tracingGame(device)) traceDrawState(device, "DIP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress());
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     if (gameCall(device) && g_callbacks.drawIndexed) g_callbacks.drawIndexed(device, type, base, minIndex, vertices, start, count);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
         device, type, base, minIndex, vertices, start, count);
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -678,9 +692,11 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
 HRESULT APIENTRY drawPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DPUP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress());
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(
         device, type, count, data, stride);
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -689,10 +705,12 @@ HRESULT APIENTRY drawIndexedPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMI
                                               UINT count, const void* indices, D3DFORMAT indexFormat, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DIPUP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress());
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT,
                                                    const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count,
                                                                                                 indices, indexFormat, data, stride);
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -1506,6 +1524,8 @@ void diagFrame() {
                  static_cast<long>(presents));
     }
 }
+
+const void* foreignDrawCaller() { return g_foreignCaller; }
 
 void beginInternal() {
     g_internal++;
