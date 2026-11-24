@@ -34,7 +34,7 @@ static bool isMachine(const Field& f) {
                                            "TargetFPS", "WeatherSound", "CinematicOnlyInReplays", "VideoExportBest", "VideoCodec",
                                            "VideoBitrate", "VideoQuality", "Video10Bit", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
                                            "VideoShutter", "VideoLensDof", "VideoGrain", "VideoAspect", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
-                                           "TAAJitter", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
+                                           "TAAJitter", "TAAOverlayFix", "TAANoFXAA", "TAARawSamples", "TAASharpen", "TAACrisp", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
                                            "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
                                            "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss"};
     for (const char* key : kMachine) {
@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
     const Settings defaults = shareCodeBase();
     CHECK(shareCodeFor(defaults) == "TMVS1:" + b64("V=1"));
     // A default changed since then is written out, so older versions read it right.
-    CHECK(shareCodeFor(Settings()) == "TMVS1:" + b64("V=1;Sharpen=0.8"));
+    CHECK(shareCodeFor(Settings()) == "TMVS1:" + b64("V=1;TAA=0;Sharpen=0.8"));
 
     // The Settings defaults are the base of every code: if one changes, old codes change meaning.
     // Bump the share code version and keep reading the old one against the old default (config.cpp).

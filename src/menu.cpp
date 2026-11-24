@@ -228,7 +228,7 @@ const Field* findField(const char* key) {
 bool isMachineSetting(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "AutoQuality") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "DisableGameMSAA") ||
            !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -282,7 +282,7 @@ bool isRelevant(const Field& f, const Settings& s) {
     if (is("TargetFPS")) return s.autoQuality;
     if (is("FsrSharpness")) return s.renderScale < 0.99f;
     if (is("Sharpen")) return s.renderScale >= 0.99f; // FSR sharpening takes its place while scaled
-    if (is("TAAJitter")) return s.taa;
+    if (is("TAAJitter") || is("TAAOverlayFix") || is("TAANoFXAA") || is("TAARawSamples") || is("TAASharpen") || is("TAACrisp")) return s.taa;
     if (is("SMAA")) return s.fxaa;
     if (!strncmp(f.key, "Trail", 5)) return s.neonTrail > 0.0f;
     if (is("WeatherSound")) return s.rain > 0.0f || s.lightning > 0.0f || s.snow > 0.0f;
@@ -443,6 +443,11 @@ const char* tooltipFor(const char* key) {
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
+        {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
+        {"TAANoFXAA", "Skips FXAA and SMAA while TAA and its jitter run, so the image is not blurred twice."},
+        {"TAARawSamples", "Averages the jittered frames without blurring each one first: much crisper."},
+        {"TAASharpen", "Extra sharpening that only runs with TAA on. 0 is off."},
+        {"TAACrisp", "Takes more of each new frame: crisper, a little less calm. 0 is the softest."},
         {"Sharpen", "Contrast-adaptive sharpening (CAS). Replaced by FSR sharpening when Render scale is below 1.00."},
         {"AutoQuality", "Switches off the costliest effects when FPS falls below the target, and back on when there is room. Light shafts, neon light and long shadows stay. Your settings are kept."},
         {"TargetFPS", "The frame rate auto quality aims for."},
@@ -1476,6 +1481,11 @@ bool drawCustomize(Config& config, Settings& s) {
                                     {"CinematicOnlyInReplays", nullptr}}));
     panels.push_back(settingsPanel("Image quality", s,
                                    {{"TAA", "Temporal AA"},
+                                    {"TAAOverlayFix", "TAA overlay fix"},
+                                    {"TAANoFXAA", "TAA replaces FXAA"},
+                                    {"TAARawSamples", "TAA raw samples"},
+                                    {"TAASharpen", "TAA sharpening"},
+                                    {"TAACrisp", "TAA crispness"},
                                     {"FXAA", "Edge smoothing"},
                                     {"SMAA", "SMAA instead of FXAA"},
                                     {"Sharpen", "Sharpening"},
@@ -2252,7 +2262,7 @@ bool drawSettings(Config& config, Settings& s) {
         panels.push_back(settingsPanel("Video export", s, {{"VideoExportBest", nullptr}}));
         if (panels.back().rows <= 0.0f) panels.pop_back();
     }
-    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"TAA", nullptr}, {"TAAJitter", nullptr}}));
+    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"TAA", nullptr}, {"TAAJitter", nullptr}, {"TAAOverlayFix", nullptr}, {"TAANoFXAA", nullptr}, {"TAARawSamples", nullptr}, {"TAASharpen", nullptr}, {"TAACrisp", nullptr}}));
     // How the mod works with the game itself, as in Studio's group of the same name (same order).
     Entries game;
     for (const Field& f : fields()) {

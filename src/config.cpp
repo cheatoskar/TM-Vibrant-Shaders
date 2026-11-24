@@ -148,6 +148,11 @@ const std::vector<Field>& fields() {
 
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
+        TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
+        TMVS_FIELD("TAANoFXAA", "TAA replaces FXAA", "Image quality", Bool, taaNoFxaa, 0.0f, 1.0f),
+        TMVS_FIELD("TAASharpen", "TAA sharpening", "Image quality", Float, taaSharpen, 0.0f, 1.0f),
+        TMVS_FIELD("TAARawSamples", "TAA raw samples", "Image quality", Bool, taaRawSamples, 0.0f, 1.0f),
+        TMVS_FIELD("TAACrisp", "TAA crispness", "Image quality", Float, taaCrisp, 0.0f, 1.0f),
         TMVS_FIELD("FXAA", "Edge smoothing", "Image quality", Bool, fxaa, 0.0f, 1.0f),
         TMVS_FIELD("SMAA", "SMAA instead of FXAA", "Image quality", Bool, smaa, 0.0f, 1.0f),
         TMVS_FIELD("Sharpen", "Sharpening", "Image quality", Float, sharpen, 0.0f, 1.0f),
@@ -571,7 +576,7 @@ std::string presetFromText(const std::wstring& text, const std::string& fallback
 bool isSystemField(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "DisableGameMSAA") || !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "AutoQuality") ||
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -980,6 +985,7 @@ void resetLookFields(Settings& s) {
 Settings shareCodeBase() {
     Settings s;
     s.sharpen = 0.35f; // the default until 1.4
+    s.taa = true;      // the default until 2.0 (off since: it smears moving things); old codes keep their meaning
     return s;
 }
 
@@ -1612,6 +1618,8 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepReplayOnly = s.cinematicOnlyInReplays;
     const Settings keepVideo = s; // the video export's settings (Video*) and VR's (Vr*): all of them belong to the installation
     const bool keepJitter = s.taaJitter;
+    const bool keepTaaOverlayFix = s.taaOverlayFix, keepTaaNoFxaa = s.taaNoFxaa, keepTaaRaw = s.taaRawSamples;
+    const float keepTaaSharpen = s.taaSharpen, keepTaaCrisp = s.taaCrisp;
     const float keepScale = s.renderScale, keepFsrSharpness = s.fsrSharpness;
     const float keepTrail = s.neonTrail, keepTrailWidth = s.trailWidth, keepTrailDuration = s.trailDuration;
     const bool keepTrailTyres = s.trailTyres;
@@ -1668,6 +1676,11 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoHdrPeak = keepVideo.videoHdrPeak;
     s.videoHdrWhite = keepVideo.videoHdrWhite;
     s.taaJitter = keepJitter;
+    s.taaOverlayFix = keepTaaOverlayFix;
+    s.taaNoFxaa = keepTaaNoFxaa;
+    s.taaRawSamples = keepTaaRaw;
+    s.taaSharpen = keepTaaSharpen;
+    s.taaCrisp = keepTaaCrisp;
     s.renderScale = keepScale;
     s.fsrSharpness = keepFsrSharpness;
     // VR (Misc & VR) belongs to the installation too: a preset, and the load of settings.ini that
@@ -2287,6 +2300,11 @@ void Config::load() {
         settings.videoHdrWhite = std::clamp(static_cast<float>(_wtof(target)), 100.0f, 400.0f);
     }
     settings.taaJitter = GetPrivateProfileIntW(L"Settings", L"TAAJitter", 1, ini) != 0;
+    settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
+    settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;
+    settings.taaRawSamples = GetPrivateProfileIntW(L"Settings", L"TAARawSamples", 0, ini) != 0;
+    if (GetPrivateProfileStringW(L"Settings", L"TAASharpen", L"", target, 32, ini)) settings.taaSharpen = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
+    if (GetPrivateProfileStringW(L"Settings", L"TAACrisp", L"", target, 32, ini)) settings.taaCrisp = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
     if (GetPrivateProfileStringW(L"Settings", L"RenderScale", L"", target, 32, ini)) {
         settings.renderScale = std::clamp(static_cast<float>(_wtof(target)), 0.5f, 1.0f);
     }

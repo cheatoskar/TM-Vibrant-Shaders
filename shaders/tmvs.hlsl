@@ -4123,7 +4123,8 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     float3 e = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
     float3 f = tex2Dlod(s0, float4(uv + float2(t.x, 0), 0, 0)).rgb;
     float3 h = tex2Dlod(s0, float4(uv + float2(0, t.y), 0, 0)).rgb;
-    if (u_Post.y <= 0.001) return float4(lerp(e * drop.z, flake.rgb, flake.a), 1);
+    // u_Pass1.x: TAASharpen (0 unless TAA ran this frame).
+    if (u_Post.y <= 0.001 && u_Pass1.x <= 0.001) return float4(lerp(e * drop.z, flake.rgb, flake.a), 1);
     float3 mn = min(min(min(d, e), min(f, b)), h);
     float3 mx = max(max(max(d, e), max(f, b)), h);
     float3 amp = saturate(min(mn, 2.0 - mx) / max(mx, 1e-4));
@@ -4131,6 +4132,21 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     float peak = -1.0 / lerp(8.0, 5.0, saturate(u_Post.y));
     float3 w = amp * peak;
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
+    if (u_Post.y <= 0.001) c = e;
+    if (u_Pass1.x > 0.001) {
+        // TAA's history is a little blurred over a wider reach than the cross above sees: the 3x3
+        // around the pixel (1 2 1 weights), the difference added back, kept between the 3x3's
+        // darkest and brightest so edges don't ring.
+        float3 a = tex2Dlod(s0, float4(uv + float2(-t.x, -t.y), 0, 0)).rgb;
+        float3 g = tex2Dlod(s0, float4(uv + float2(t.x, -t.y), 0, 0)).rgb;
+        float3 i = tex2Dlod(s0, float4(uv + float2(-t.x, t.y), 0, 0)).rgb;
+        float3 k = tex2Dlod(s0, float4(uv + float2(t.x, t.y), 0, 0)).rgb;
+        float3 blur = (e * 4.0 + (b + d + f + h) * 2.0 + a + g + i + k) / 16.0;
+        float3 lo = min(mn, min(min(a, g), min(i, k)));
+        float3 hi = max(mx, max(max(a, g), max(i, k)));
+        // Only this term is kept inside: clamping the sum would cut off the cross's own overshoot.
+        c += clamp(e + (e - blur) * (u_Pass1.x * 1.5), lo, hi) - e;
+    }
     return float4(lerp(saturate(c * drop.z), flake.rgb, flake.a), 1);
 }
 
@@ -4205,14 +4221,22 @@ float3 historyCatmullRom(float2 uv) {
 
 // u_Pass0.xy = this frame's jitter, u_Pass0.zw = the history's jitter (uv shift of the image;
 // 0 without jitter). The history is kept unjittered: the current frame is read back shifted.
+// u_Pass1.x = 1: the overlay fix (TAAOverlayFix, see the car below), u_Pass1.y = the least share of
+// the current frame (TAACrisp, 0 = none), u_Pass1.z = 1: the jittered frame is read as it is (TAARawSamples).
 float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
-    float2 cuv = uv + u_Pass0.xy;
+    // Shifted back by the jitter and read between four pixels (bilinear), the sub-pixel samples
+    // of the jittered raster were blurred together again before they were averaged: soft and
+    // not much antialiased. Raw: pixel i of this frame goes to pixel i of the history (a sub-pixel
+    // off, which the averaging over frames turns into the supersampling), and the history is
+    // looked up where the unjittered camera saw the point.
+    const bool raw = u_Pass1.z > 0.5;
+    float2 cuv = raw ? uv : uv + u_Pass0.xy;
     float3 current = tex2Dlod(s0, float4(cuv, 0, 0)).rgb;
     float z = tex2Dlod(s2, float4(cuv, 0, 0)).w;
     if (u_Temporal.y < 0.5) return float4(current, z);
 
     float prevZ;
-    float2 prevUV = reproject(worldPosition(viewPosition(cuv, min(z, 20000.0))), prevZ) - u_Pass0.zw;
+    float2 prevUV = reproject(worldPosition(viewPosition(cuv, min(z, 20000.0))), prevZ) - u_Pass0.zw + (raw ? u_Pass0.xy : 0.0);
     // The player's car moves with the chase camera: reprojected by the camera's motion its
     // history was looked for where the road had been, failed the depth test and the car showed
     // the raw jittered frame while driving (grainy, its half-res reflections in steps; sharp
@@ -4222,7 +4246,9 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     // holds the image without jitter, so "the same place" is uv (cuv minus this frame's
     // jitter); cuv minus the last frame's jitter moved it by the difference of the two and the
     // car trembled standing still with TAA on (my test).
+    bool isCar = false;
     if (u_Mat.x > 0.5 && z < 40.0 && tex2Dlod(s13, float4(cuv, 0, 0)).g > 0.45) {
+        isCar = true;
         float2 screenUV = uv;
         float screenZ = tex2Dlod(s1, float4(screenUV, 0, 0)).a;
         if (abs(screenZ - z) < 0.03 * z + 0.05) {
@@ -4234,11 +4260,14 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
 
     // Neighbourhood statistics of the current frame (variance clipping in YCoCg), 3x3.
     float3 m1 = 0, m2 = 0;
+    float yMin = 1e4, yMax = -1e4;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             float3 s = toYCoCg(tex2Dlod(s0, float4(cuv + float2(x, y) * u_Screen.zw, 0, 0)).rgb);
             m1 += s;
             m2 += s * s;
+            yMin = min(yMin, s.x);
+            yMax = max(yMax, s.x);
         }
     }
     m1 /= 9.0;
@@ -4250,9 +4279,16 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     float speed = length((uv - prevUV) * u_Screen.xy);
     float still = 1.0 - saturate(speed / 3.0);
     float gamma = lerp(1.25, 2.25, still);
+    // Digits a mod draws onto the car (CenterSpeed's speed) carry the car's depth and material,
+    // so they are car pixels here; around their hard edges the box was wide and the old digits
+    // stayed for a second (my test). On the car the box is tight (more reflections' noise is
+    // left, the car is a small part of the image).
+    const bool overlayFix = isCar && u_Pass1.x > 0.5;
+    if (overlayFix) gamma = lerp(1.0, 1.5, still);
     float3 boxMin = m1 - sigma * gamma, boxMax = m1 + sigma * gamma;
 
     float3 history = toYCoCg(historyCatmullRom(prevUV));
+    const float historyY = history.x;
     // Clip towards the box centre.
     float3 centre = (boxMin + boxMax) * 0.5, extent = (boxMax - boxMin) * 0.5 + 1e-4;
     float3 v = history - centre;
@@ -4260,7 +4296,7 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     float m = max(a.x, max(a.y, a.z));
     if (m > 1.0) history = centre + v / m;
 
-    float weight = lerp(0.1, 0.06, still);
+    float weight = max(lerp(0.1, 0.06, still), u_Pass1.y);
     // Disocclusion and moving objects (the car, opponents): the history must have seen
     // this surface at the depth the reprojection expects.
     float historyZ = tex2Dlod(s1, float4(prevUV, 0, 0)).a;
@@ -4270,7 +4306,7 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
         // centre alone the history was thrown away there each time: edges, thin masts and stars
         // showed the raw jittered frame and shook. The history passes when its depth lies
         // between the nearest and farthest of the 3x3 around (as far apart as the jitter moves).
-        weight = lerp(0.1, 0.04, still);
+        weight = max(lerp(0.1, 0.04, still), u_Pass1.y);
         float zNear = z, zFar = z;
         [unroll] for (int j = 0; j < 9; j++) {
             float zj = tex2Dlod(s2, float4(cuv + float2(j % 3 - 1, j / 3 - 1) * u_Screen.zw, 0, 0)).w;
@@ -4309,6 +4345,14 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
         // sub-pixel changes on the waves and the mirror images' edges came through at half
         // strength and trembled (TAAJitter). Less of the current frame then, down to 0.15.
         weight = lerp(weight, max(weight, lerp(0.5, 0.15, still)), onWater);
+    }
+    // Overlay on the car: where the old and the new brightness differ by more than the 3x3 around
+    // the pixel can explain (a sub-pixel shift of an edge stays inside it, a digit that changed
+    // does not), the history is of another picture: take the new frame, nearly all of it.
+    if (overlayFix) {
+        float dY = abs(toYCoCg(current).x - historyY);
+        float change = dY / (yMax - yMin + 0.04);
+        weight = max(weight, smoothstep(0.6, 1.0, change) * smoothstep(0.1, 0.2, dY) * 0.9);
     }
     // The neon trail (s3: the HDR image, alpha above 1 where it lies) floats above the road
     // whose depth the reprojection uses: at speed its history came from the wrong place and

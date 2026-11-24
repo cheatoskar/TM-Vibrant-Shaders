@@ -57,6 +57,11 @@ struct Settings {
     float trailDuration = 0.0f;    // s until a piece fades out, 0 = the whole run
     int trailKeepRuns = 0;         // earlier runs still drawn (dimmer) after a restart, 0 = only this one
     bool taaJitter = true;          // TAA samples a different sub-pixel spot every frame (sharper, smoother)
+    bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
+    bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
+    float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
+    bool taaRawSamples = false;     // TAA reads the jittered frame as it is instead of shifting it back with a bilinear read (crisper)
+    float taaCrisp = 0.0f;          // 0..1: raises the least share of the current frame (0.04 up to 0.12): crisper, a little less calm
     bool cinematicOnlyInReplays = true; // motion blur and DOF only in replays, intros and the video export
     bool videoExportBest = true;   // the game's video export: full quality, effects on the video's clock, every supersample shaded
     int videoCodec = 1;            // the export's file: 0 the game's AVI (its codec dialog), 1 MP4 H.264, 2 MP4 HEVC, 3 MP4 AV1

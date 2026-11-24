@@ -3237,6 +3237,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, current, false);
         bind(device, 1, nullptr, false);
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
+        const float noTaaSharpen[4] = {};
+        device->SetPixelShaderConstantF(33, noTaaSharpen, 1); // no TAASharpen here (PS_Sharpen reads c33)
         runPass(device, sharpen ? kSharpen : kCopy, output, in.width, in.height);
         if (upscale) upscaleOutput(device, in, s, screen);
         profileEnd();
@@ -3948,12 +3950,16 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (lampReady) bind(device, 10, m_lampUp[0].texture, true);
     // Disabled post passes are skipped entirely, not just passed through. SMAA takes FXAA's
     // place (FXAA if its textures can't be made).
-    const bool smaa = s.fxaa && s.smaa && post && !in.floatOutput && ensureSmaa(device, in.width, in.height);
-    const bool fxaa = s.fxaa && post && !smaa;
     const bool taa = s.taa && post && temporal && m_taa[0].create(device, in.width, in.height, D3DFMT_A16B16G16R16F) &&
                      m_taa[1].create(device, in.width, in.height, D3DFMT_A16B16G16R16F);
+    // TAA with its jitter smooths the edges itself: FXAA or SMAA before it blurred twice (TAANoFXAA).
+    const bool edgeAA = s.fxaa && !(taa && s.taaJitter && s.taaNoFxaa);
+    const bool smaa = edgeAA && s.smaa && post && !in.floatOutput && ensureSmaa(device, in.width, in.height);
+    const bool fxaa = edgeAA && post && !smaa;
+    // TAASharpen: the sharpen pass also runs for it (only with TAA, not under the FSR upscale).
+    const bool taaSharpen = taa && s.taaSharpen > 0.001f;
     // Not on the HDR10 frame: the sharpen pass works on 0..1 and cuts at white.
-    const bool sharpen = s.sharpen > 0.001f && post && !upscale && !(in.floatOutput && in.hdrPeak > 0.0f);
+    const bool sharpen = (s.sharpen > 0.001f || taaSharpen) && post && !upscale && !(in.floatOutput && in.hdrPeak > 0.0f);
     // Chain: Final -> [FXAA | SMAA] -> [TAA] -> [Sharpen | Copy] -> output (RenderScale: -> EASU -> RCAS).
     // The export's frame stays float all the way (its 10 bits, its own dither at the end).
     gfx::Target* ldr = &m_ldr;
@@ -4013,7 +4019,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (taa) {
         const int previous = m_taaIndex;
         m_taaIndex ^= 1;
-        bind(device, 0, current, in.jitter[0] != 0.0f || in.jitter[1] != 0.0f);
+        bind(device, 0, current, (in.jitter[0] != 0.0f || in.jitter[1] != 0.0f) && !s.taaRawSamples);
         bind(device, 1, m_taa[previous].texture, true);
         bind(device, 2, m_nd.texture, false);
         bind(device, 3, m_hdr.texture, false); // alpha: where the neon trail lies
@@ -4022,6 +4028,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                                    longConstants[3]};
         device->SetPixelShaderConstantF(34, taaValid, 1);
         passConstants(device, in.jitter[0], in.jitter[1], m_prevJitter[0], m_prevJitter[1]);
+        const float taaTuning[4] = {s.taaOverlayFix ? 1.0f : 0.0f, s.taaCrisp * 0.1f, s.taaRawSamples ? 1.0f : 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, taaTuning, 1);
         runPass(device, kTAA, m_taa[m_taaIndex]);
         m_prevJitter[0] = in.jitter[0];
         m_prevJitter[1] = in.jitter[1];
@@ -4034,6 +4042,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, current, false);
         bind(device, 1, shelter ? m_shelter[m_shelterIndex].texture : nullptr, false);
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
+        const float sharpTuning[4] = {taaSharpen ? s.taaSharpen : 0.0f, 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, sharpTuning, 1);
         runPass(device, sharpen ? kSharpen : kCopy, output, in.width, in.height);
     }
     // Rain particles go on top of the finished image: TAA would erase thin, fast drops as
