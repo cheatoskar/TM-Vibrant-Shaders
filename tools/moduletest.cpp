@@ -337,7 +337,7 @@ int scenarioLoad(const std::wstring& root) {
         const char* kind;
     };
     for (const ThemeRun& run : {ThemeRun{HORIZON_THEME_STADIUM, 480.0f, "1"}, ThemeRun{HORIZON_THEME_STADIUM, 1150.0f, "1"},
-                                ThemeRun{HORIZON_THEME_EXCHANGE, 1150.0f, "2"}}) {
+                                ThemeRun{HORIZON_THEME_EXCHANGE, 1150.0f, "2"}, ThemeRun{HORIZON_THEME_CLASSIC, 1150.0f, "0"}}) {
         fakehost::g_style = HorizonStyle{};
         fakehost::g_style.size = sizeof(HorizonStyle);
         fakehost::g_style.scale = 1.25f;
@@ -348,7 +348,7 @@ int scenarioLoad(const std::wstring& root) {
         fakehost::g_ui.page_w = run.room;
         const int drawn = drawEverything(&panels);
         snprintf(line, sizeof(line), "ABI 1.8: every page drawn in the %s theme in a %.0f px container (%d panels, %d vertices)",
-                 run.theme == HORIZON_THEME_EXCHANGE ? "Exchange" : "Stadium", run.room, panels, drawn);
+                 run.theme == HORIZON_THEME_EXCHANGE ? "Exchange" : run.theme == HORIZON_THEME_CLASSIC ? "Classic" : "Stadium", run.room, panels, drawn);
         check(panels == 9 && drawn > 1000, line);
         checkField("theme", run.kind);
     }

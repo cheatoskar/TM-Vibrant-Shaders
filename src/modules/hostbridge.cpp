@@ -311,6 +311,8 @@ menu::Theme themeOf(const HorizonHostApi* host) {
     menu::Theme t;
     const HorizonStyle* s = host && host->style ? host->style() : nullptr;
     if (!HORIZON_STYLE_HAS(s, font_small)) return t;
+    // Classic: the host's look before the themes; our pages keep theirs (as with an older host).
+    if (s->theme == HORIZON_THEME_CLASSIC) return t;
     t.kind = s->theme == HORIZON_THEME_EXCHANGE ? menu::Theme::Exchange : menu::Theme::Stadium; // unknown: Stadium, as the host
     auto v = [](const HorizonColor& c) { return ImVec4(c.r, c.g, c.b, c.a); };
     t.accent = v(s->accent);

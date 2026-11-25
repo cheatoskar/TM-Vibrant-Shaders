@@ -42,7 +42,8 @@ extern "C" {
                                7: HORIZON_PANEL_SQUARE
                                8: themes: HorizonStyle.theme and the fields after it (HORIZON_STYLE_HAS)
                                9: the menu's glass and big titles: HorizonStyle.menu_flags and the fields
-                                  after it (blurred game picture, its tint, font_display) */
+                                  after it (blurred game picture, its tint, font_display), select_panel,
+                                  HORIZON_PANEL_OWN_TABS, HORIZON_THEME_CLASSIC */
 
 /* Dear ImGui version the host is built with (IMGUI_VERSION_NUM). Plugins that draw must be built
  * with exactly this version (default imconfig.h) and attach to the host's context, see
@@ -291,6 +292,8 @@ typedef struct HorizonColor { float r, g, b, a; } HorizonColor;
 
 #define HORIZON_THEME_STADIUM  0u /* dark ground, green accent, square corners, slanted buttons and tabs */
 #define HORIZON_THEME_EXCHANGE 1u /* grey cards, the game's colour as accent, rounded corners */
+#define HORIZON_THEME_CLASSIC  2u /* ABI minor 9: the first look (up to 0.3): blue-black, orange accent, rounded, Segoe UI,
+                                     no capitals, no slant. More values may come: draw an unknown one from the tokens. */
 
 #define HORIZON_STYLE_UPPER_LABELS 0x01u /* style_flags: section labels, tabs and buttons in capitals */
 
@@ -336,7 +339,9 @@ typedef struct HorizonStyle {
     void* font_small;            /* ImFont*: small text */
     /* ---- ABI minor 9: the menu's glass and big titles. ---- */
     uint32_t menu_flags;         /* HORIZON_MENU_* */
-    HorizonColor menu_tint;      /* over the blurred game: Stadium rgba(6,12,16,.62), Exchange rgba(20,20,20,.60) */
+    HorizonColor menu_tint;      /* over the blurred game: Stadium rgb(6,12,16), Exchange rgb(20,20,20), Classic
+                                    rgb(10,12,17); its alpha is the player's Background (General -> Display):
+                                    Light .40, Medium .62 (the default), Dark .80 */
     void* menu_blur;             /* ImTextureID (IDirect3DTexture9*): this frame's game picture, blurred, while the
                                     Horizon menu is open and the player has Blur on; NULL otherwise. Draw it over
                                     the whole display (uv 0..1), then menu_tint over it. */
