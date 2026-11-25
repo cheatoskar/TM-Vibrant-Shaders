@@ -1591,7 +1591,9 @@ float3 customSky(float3 rd, uniform int mode) {
 // bodies (smooth) went (B02 at night, my capture 176). The painted sky is a magnified texture: its
 // edges are ramps, straight from pixel to pixel; leaves and twigs are sharp, the colour jumps back
 // and forth. So foliage also needs a bend across the centre (second difference, any of the four
-// lines through it), measured on the same nine taps.
+// lines through it), measured on the same nine taps. The stands' glass roofs (also drawn over the
+// sky without depth) are smooth between their beams: there the mod's sky shows through them again,
+// as before the busy test. Keeping them by nearby geometry kept cloud bits along every cable too.
 float skyCoverage(float2 uv, float3 rd) {
     if (u_Light2.y < -0.5) return 1.0;
     float2 px = u_Screen.zw * 2.0;
