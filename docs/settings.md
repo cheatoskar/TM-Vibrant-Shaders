@@ -197,7 +197,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Headlight range (m) | `CarHeadlightRange` | 20 – 200 (90) | How far the headlights reach; the light fades with distance and ends smoothly there. Only shown with *Car headlights* above 0. *Horror* uses 90. |
 | Headlight beam | `CarHeadlightBeam` | 0 – 1 (0.5) | How strongly the light cone shows in the air, apart from the light on surfaces. Only shown with *Car headlights* above 0. *Horror* uses 0.5. |
 | Neon light spill | `NeonLight` | 0 – 2 | How much the coloured borders and signs light up the road and walls around them. With *Game light sources* the light comes only from what the game draws as light (lamps, glows, start lights) and the neon borders (by *Neon strip glow*), each in its own colour; floodlit grass, banners and car paint no longer light their surroundings. |
-| Bounce light | `GlobalIllumination` | 0 – 2 | One bounce of coloured light from surface to surface. |
+| Bounce light | `GlobalIllumination` | 0 – 2 | One bounce of coloured light from surface to surface. Averaged over frames; without TAA with even noise and a longer history held to the spread around each point, so it doesn't flicker around the car. |
 | Sun tint | `SunLight` | 0 – 1.5 | How strongly sunlit surfaces take on the sun colour. |
 | Ambient tint | `AmbientTint` | 0 – 1.5 | How strongly shaded surfaces take on the sky colour. |
 | Shadow length (m) | `ShadowLength` | 1 – 30 | How far those shadow rays travel. |

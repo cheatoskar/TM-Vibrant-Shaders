@@ -3448,8 +3448,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const int q = s.quality < 0 ? 0 : (s.quality > 2 ? 2 : s.quality);
         bind(device, 0, m_ndHalf.texture, false);
         bind(device, 1, in.color, true);
-        // Own noise sequence (also without TAA): the history below averages it out.
-        passConstants(device, kGISamples[q], 10.0f, static_cast<float>(m_frame % 64));
+        // Own noise sequence (also without TAA): the history below averages it out. Without TAA
+        // (w) both of its numbers are gradient noise, which the blur evens out better.
+        passConstants(device, kGISamples[q], 10.0f, static_cast<float>(m_frame % 64), s.taa ? 0.0f : 1.0f);
         runPass(device, kGI, m_gi[0]);
         bind(device, 0, m_gi[0].texture, false);
         bind(device, 1, m_ndHalf.texture, false);
@@ -3464,7 +3465,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, m_gi[0].texture, false);
         bind(device, 1, m_giHistory[previous].texture, true);
         bind(device, 2, m_ndHalf.texture, false);
-        passConstants(device, (m_giValid && m_temporalValid) ? 1.0f : 0.0f, 0.0f);
+        // Without TAA nothing averages after this: its own wider clamp and the car's history (y).
+        passConstants(device, (m_giValid && m_temporalValid) ? 1.0f : 0.0f, s.taa ? 0.0f : 1.0f);
         runPass(device, kGITemporal, m_giHistory[m_giIndex]);
         m_giValid = true;
     } else {

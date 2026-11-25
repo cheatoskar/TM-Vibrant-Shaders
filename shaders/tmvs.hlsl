@@ -630,7 +630,7 @@ float4 PS_BilateralBlur(float2 uv : TEXCOORD0) : COLOR0 {
 // that faces this pixel lights it with its own colour from the game's image: green from
 // the grass on the walls, red from the car on the road, blue from the neon borders.
 //   s0 = half normal/depth, s1 = scene colour (sRGB, bilinear), u_Pass0.x = samples,
-//   u_Pass0.y = radius (m). out.rgb = bounced light (linear)
+//   u_Pass0.y = radius (m), u_Pass0.z = frame, u_Pass0.w = TAA off. out.rgb = bounced light (linear)
 // ---------------------------------------------------------------------------------
 float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 nd = tex2Dlod(s0, float4(uv, 0, 0));
@@ -640,7 +640,11 @@ float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // u_Pass0.z: frame (0..63), the noise changes every frame; PS_GITemporal averages it.
     float2 seed = vpos + u_Pass0.z * 5.588238;
     float noise = frac(52.9829189 * frac(dot(seed, float2(0.06711056, 0.00583715))));
-    float noise2 = frac(hash12(vpos + 41.7) + u_Pass0.z * 0.618034);
+    // Without TAA (u_Pass0.w) the step along the spiral is interleaved gradient noise as well: the
+    // white noise of the hash came out of the blur as blotches that changed every frame.
+    float2 seed2 = vpos.yx + float2(23.0, 61.0) + u_Pass0.z * 3.141593;
+    float noise2 = u_Pass0.w > 0.5 ? frac(52.9829189 * frac(dot(seed2, float2(0.06711056, 0.00583715))))
+                                   : frac(hash12(vpos + 41.7) + u_Pass0.z * 0.618034);
     float radius = u_Pass0.y;
     float projScale = abs(u_Proj.y) * 0.5 * u_Screen.y * 0.25; // quarter-res pixels per metre at z = 1
     float radiusPx = clamp(radius * projScale / p.z, 2.0, u_Screen.y * 0.08);
@@ -668,14 +672,52 @@ float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     return float4(min(sum / samples * fade, 4.0), 1);
 }
 
+// Without TAA (u_Pass0.y) nothing averages the bounce light after this pass. The cross clamp of the
+// TAA path is far narrower than the blurred GI's blotches (its neighbours sit inside one), so it held
+// the history to this frame and the light boiled on the road around the car and on the car. Here the
+// history is clipped to the mean +- 2 standard deviations of the 3 x 3 texels two quarter-res texels
+// apart (past a blotch) and keeps a longer share (this frame at least 0.06). The car has no motion
+// vectors and moves with a chasing camera: where the camera's reprojection lands on another depth
+// (the car, the road coming out from under it) the same screen spot's history is taken if its
+// depth fits.
+float4 giTemporalOwn(float2 uv, float3 current, float z, float2 prevUV, float prevZ) {
+    float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
+    float error = any(prevUV < 0.0) || any(prevUV > 1.0) ? 1.0 : abs(history.a - prevZ) / max(prevZ, 0.1);
+    if (error > 0.03) {
+        float4 still = tex2Dlod(s1, float4(uv, 0, 0));
+        float stillError = abs(still.a - z) / max(z, 0.1);
+        if (stillError < error) {
+            history = still;
+            error = stillError;
+        }
+    }
+    float2 q = u_Screen.zw * 4.0; // quarter res
+    float3 m1 = current, m2 = current * current;
+    static const float2 ring[8] = {float2(2, 0), float2(-2, 0), float2(0, 2), float2(0, -2),
+                                   float2(2, 2), float2(-2, 2), float2(2, -2), float2(-2, -2)};
+    [unroll] for (int k = 0; k < 8; k++) {
+        float3 c = tex2Dlod(s0, float4(uv + ring[k] * q, 0, 0)).rgb;
+        m1 += c;
+        m2 += c * c;
+    }
+    m1 /= 9.0;
+    float3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+    float3 lo = min(m1 - sigma * 2.0, current) - 0.01, hi = max(m1 + sigma * 2.0, current) + 0.01;
+    history.rgb = clamp(history.rgb, lo, hi);
+    float weight = lerp(0.06, 1.0, smoothstep(0.03, 0.1, error));
+    return float4(lerp(history.rgb, current, weight), z);
+}
+
 // GI history: s0 = this frame's GI (blurred), s1 = history (rgb, view z), s2 = half
-// normal/depth, u_Pass0.x = history valid. Moving surfaces and disocclusions start over.
+// normal/depth, u_Pass0.x = history valid, u_Pass0.y = TAA off (its own clamp, giTemporalOwn).
+// Moving surfaces and disocclusions start over.
 float4 PS_GITemporal(float2 uv : TEXCOORD0) : COLOR0 {
     float3 current = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
     float z = tex2Dlod(s2, float4(uv, 0, 0)).w;
     if (u_Pass0.x < 0.5 || z >= SKY_Z) return float4(current, z);
     float prevZ;
     float2 prevUV = reproject(worldPosition(viewPosition(uv, z)), prevZ);
+    if (u_Pass0.y > 0.5) return giTemporalOwn(uv, current, z, prevUV, prevZ);
     if (any(prevUV < 0.0) || any(prevUV > 1.0)) return float4(current, z);
     float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
     float error = abs(history.a - prevZ) / max(prevZ, 0.1);
