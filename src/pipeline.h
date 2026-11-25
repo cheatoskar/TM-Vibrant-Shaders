@@ -453,6 +453,7 @@ private:
         kClearWater,
         kWaterSplash,
         kHeadlights,
+        kAOTemporal,
         kPassCount
     };
     // GPU time measured like a pass's: the CasterShadows maps drawn inside render() (in game).
@@ -541,6 +542,10 @@ private:
     gfx::Target m_ndHalf;       // half
     gfx::Target m_occlusion;    // half: AO, sun visibility
     gfx::Target m_occlusionTmp; // half
+    gfx::Target m_aoHistory[2]; // half: AO and shadows over frames (rgb, view z in a), made when used
+    int m_aoIndex = 0;
+    bool m_aoValid = false;
+    IDirect3DTexture9* m_occlusionOut = nullptr; // this frame's AO/shadow for the lighting: m_occlusion or the history
     gfx::Target m_sky;          // full: custom sky (HDR)
     gfx::Target m_gi[2];        // quarter: one-bounce global illumination, ping-pong for the blur
     gfx::Target m_giHistory[2]; // quarter: GI accumulated over frames (rgb, view z in a)
@@ -788,6 +793,9 @@ private:
         bool neonValid = false;
         gfx::Target taa[2];
         int taaIndex = 0;
+        gfx::Target aoHistory[2];
+        int aoIndex = 0;
+        bool aoValid = false;
         bool taaValid = false;
         bool temporalValid = false;
         float prevView[16] = {};

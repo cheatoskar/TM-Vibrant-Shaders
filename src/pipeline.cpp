@@ -30,7 +30,7 @@ const char* const kEntryPoints[] = {
     "PS_SmaaEdges", "PS_SmaaWeights", "PS_SmaaBlend",
     "PS_SpillSourceNeon", "PS_NeonGlow", "PS_NeonAdd", "PS_NeonTemporal",
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
-    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights",
+    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -321,6 +321,8 @@ void Pipeline::EyeHistory::destroy() {
     for (auto& t : spillHistory) t.destroy();
     for (auto& t : neonHistory) t.destroy();
     for (auto& t : taa) t.destroy();
+    for (auto& t : aoHistory) t.destroy();
+    aoValid = false;
     giValid = spillValid = neonValid = taaValid = temporalValid = havePrevious = historyValid = false;
 }
 
@@ -339,7 +341,10 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
         std::swap(m_spillHistory[i], o.spillHistory[i]);
         std::swap(m_neonHistory[i], o.neonHistory[i]);
         std::swap(m_taa[i], o.taa[i]);
+        std::swap(m_aoHistory[i], o.aoHistory[i]);
     }
+    std::swap(m_aoIndex, o.aoIndex);
+    std::swap(m_aoValid, o.aoValid);
     std::swap(m_giIndex, o.giIndex);
     std::swap(m_giValid, o.giValid);
     std::swap(m_spillIndex, o.spillIndex);
@@ -378,6 +383,9 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_ndHalf.destroy();
     m_occlusion.destroy();
     m_occlusionTmp.destroy();
+    for (auto& t : m_aoHistory) t.destroy();
+    m_aoValid = false;
+    m_occlusionOut = nullptr;
     m_sky.destroy();
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
@@ -3356,6 +3364,12 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
             bind(device, 3, casterMaps.nearMap.texture, false);
             bind(device, 4, casterMaps.farMap.texture, false);
         }
+        // Without TAA its noise stood still (grain): it turns every frame here, PS_AOTemporal averages it.
+        const bool aoNoise = s.aoTemporal && !s.taa;
+        if (aoNoise) {
+            const float turning[4] = {longConstants[0], longConstants[1], static_cast<float>(m_frame % 64), longConstants[3]};
+            device->SetPixelShaderConstantF(34, turning, 1);
+        }
         runPass(device, kOcclusionShadow, m_occlusion);
         if (casterShadows) {
             device->SetTexture(3, nullptr); // depth textures bound as textures
@@ -3368,9 +3382,28 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, m_occlusionTmp.texture, false);
         passConstants(device, 0.0f, 1.0f / hh);
         runPass(device, kBilateralBlur, m_occlusion);
+        m_occlusionOut = m_occlusion.texture;
+        // Over frames: the noise above turned this frame (aoNoise), the history averages it out (the
+        // grain on the ground around the car without TAA). Its own share: TAA, where it runs, averages too.
+        if (aoNoise && m_aoHistory[0].create(device, hw, hh, D3DFMT_A16B16G16R16F) && m_aoHistory[1].create(device, hw, hh, D3DFMT_A16B16G16R16F)) {
+            const int previous = m_aoIndex;
+            m_aoIndex ^= 1;
+            bind(device, 0, m_occlusion.texture, false);
+            bind(device, 1, m_aoHistory[previous].texture, true);
+            bind(device, 2, m_ndHalf.texture, false);
+            passConstants(device, (m_aoValid && m_temporalValid) ? 1.0f : 0.0f, 0.2f);
+            runPass(device, kAOTemporal, m_aoHistory[m_aoIndex]);
+            m_aoValid = true;
+            m_occlusionOut = m_aoHistory[m_aoIndex].texture;
+        } else {
+            m_aoValid = false;
+        }
+        device->SetPixelShaderConstantF(34, longConstants, 1); // the other passes' noise as before
     } else {
         device->SetRenderTarget(0, m_occlusion.surface);
         device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
+        m_occlusionOut = m_occlusion.texture;
+        m_aoValid = false;
     }
 
     // 2b. Volumetric light: shadow heights from the height map, then the view rays through
@@ -3601,7 +3634,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 4. Lighting composite.
     bind(device, 0, in.color, false);
     bind(device, 1, m_nd.texture, false);
-    bind(device, 2, m_occlusion.texture, false);
+    bind(device, 2, m_occlusionOut, false);
     bind(device, 3, m_ndHalf.texture, false);
     bind(device, 4, skyAverage.texture, false);
     bind(device, 5, m_sky.texture, false);
@@ -3949,7 +3982,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 2, m_rays[0].texture, true);
     bind(device, 3, m_adapted[m_adaptIndex].texture, false);
     bind(device, 4, m_nd.texture, false);
-    bind(device, 5, m_occlusion.texture, true);
+    bind(device, 5, m_occlusionOut, true);
     bind(device, 6, m_bloomDown[2].texture, true);
     // The colour look-up table: texel centres of an N^3 table (scale, offset), mix.
     const bool lut = in.lut > 0.001f && s.debugView == 0 && ensureLut(device);

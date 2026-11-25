@@ -504,6 +504,8 @@ int main(int argc, char** argv) {
             cpuMs = atof(argv[++i]);
         } else if (!strcmp(argv[i], "--plain")) {
             plainDevice = true;
+        } else if (!strcmp(argv[i], "--noaotemporal")) {
+            defaults.settings.aoTemporal = false; // AO and shadows without their history (as before 2.0)
         } else if (!strcmp(argv[i], "--jitter")) {
             jitterRaster = true;
         } else if (!strcmp(argv[i], "--focus") && i + 1 < argc) {

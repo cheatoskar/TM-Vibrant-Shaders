@@ -203,6 +203,9 @@ struct Settings {
     bool smaa = true;              // with fxaa: SMAA 1x does the edge smoothing instead of FXAA
     bool taa = false;              // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; off by default since 2.0: it smears moving things)
     float sharpen = 0.8f;
+    // Not a field (no menu row, no ini key): AO and shadows averaged over frames without TAA (PS_AOTemporal),
+    // the previewer's --noaotemporal turns it off for a comparison.
+    bool aoTemporal = true;
 };
 
 // The anti-aliasing choice as the switches the pipeline reads (they stay in the ini for old files; the

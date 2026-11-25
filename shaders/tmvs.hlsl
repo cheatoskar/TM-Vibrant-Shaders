@@ -696,6 +696,44 @@ float4 PS_GITemporal(float2 uv : TEXCOORD0) : COLOR0 {
     return float4(lerp(history.rgb, current, weight), z);
 }
 
+// AO and sun shadows over frames (half res), without TAA too: PS_OcclusionShadow's noise turns every
+// frame for this pass only, here the frames are averaged, so the grain on the ground around the car
+// (the static noise the blur could not reach at the car's edge) goes. The car has no motion vectors:
+// its shadow on the road would trail behind it, so the history is held to the range this frame's
+// neighbourhood shows, the current frame keeps a fair share, and where the depth jumps (the car's
+// silhouette) or the reprojected depth disagrees, only the current frame counts.
+//   s0 = AO/shadow (blurred, this frame), s1 = history (rgb, view z in a), s2 = half normal/depth,
+//   u_Pass0.x = history valid, u_Pass0.y = least share of this frame. out = rgb, view z.
+float4 PS_AOTemporal(float2 uv : TEXCOORD0) : COLOR0 {
+    float3 current = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float4 nd = tex2Dlod(s2, float4(uv, 0, 0));
+    float z = nd.w;
+    if (u_Pass0.x < 0.5 || z >= SKY_Z) return float4(current, z);
+    float prevZ;
+    float2 prevUV = reproject(worldPosition(viewPosition(uv, z)), prevZ);
+    if (any(prevUV < 0.0) || any(prevUV > 1.0)) return float4(current, z);
+    float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
+    float error = abs(history.a - prevZ) / max(prevZ, 0.1);
+    // The cross around it in this frame: its range (the clamp) and how far the depth jumps (an edge:
+    // the car). Two pixels out: the blur before made neighbours alike.
+    float2 t = u_Screen.zw * 2.0; // half res
+    float3 lo = current, hi = current;
+    float jump = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        float2 o = k == 0 ? float2(2, 0) : (k == 1 ? float2(-2, 0) : (k == 2 ? float2(0, 2) : float2(0, -2)));
+        float2 suv = uv + o * t;
+        float3 c = tex2Dlod(s0, float4(suv, 0, 0)).rgb;
+        lo = min(lo, c);
+        hi = max(hi, c);
+        jump = max(jump, abs(tex2Dlod(s2, float4(suv, 0, 0)).w - z) / z);
+    }
+    float3 margin = (hi - lo) * 0.15 + 0.01;
+    history.rgb = clamp(history.rgb, lo - margin, hi + margin);
+    float weight = max(u_Pass0.y, smoothstep(0.02, 0.06, error));
+    weight = max(weight, smoothstep(0.03, 0.1, jump));
+    return float4(lerp(history.rgb, current, weight), z);
+}
+
 // ---------------------------------------------------------------------------------
 // Sky helpers
 // ---------------------------------------------------------------------------------
