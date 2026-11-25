@@ -791,9 +791,9 @@ bool themeSlider(const char* id, void* value, bool isInt, float mn, float mx, co
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float cy = std::floor(p.y + h * 0.5f);
     if (exchange()) {
-        const float r = std::floor(8.0f * s), half = std::max(2.0f, std::floor(3.0f * s));
+        const float r = std::floor(7.0f * s), half = std::max(1.0f, std::floor(2.0f * s + 0.5f));
         const float x0 = p.x + r, x1 = p.x + trackW - r, gx = std::floor(x0 + (x1 - x0) * t);
-        dl->AddRectFilled(ImVec2(x0 - half, cy - half), ImVec2(x1 + half, cy + half), themeColour(g_theme.field), half);
+        dl->AddRectFilled(ImVec2(x0 - half, cy - half), ImVec2(x1 + half, cy + half), rgba(255, 255, 255, 0.16f), half);
         dl->AddRectFilled(ImVec2(x0 - half, cy - half), ImVec2(gx + half, cy + half), themeColour(hovered || active ? g_theme.accent2 : g_theme.accent), half);
         dl->AddCircleFilled(ImVec2(gx, cy), r, rgba(255, 255, 255, 1.0f), 24);
     } else {
@@ -803,7 +803,7 @@ bool themeSlider(const char* id, void* value, bool isInt, float mn, float mx, co
         const float gx = std::floor(x0 + (x1 - x0) * t);
         dl->AddRectFilled(ImVec2(x0, cy - half), ImVec2(gx, cy + half), rgba(255, 255, 255, 1.0f));
         const float gw = std::floor(4.0f * s), gh = std::floor(9.0f * s);
-        dl->AddRectFilled(ImVec2(gx - gw, cy - gh), ImVec2(gx + gw, cy + gh), active ? themeColour(g_theme.accent) : rgba(255, 255, 255, hovered ? 1.0f : 0.95f));
+        dl->AddRectFilled(ImVec2(gx - gw, cy - gh), ImVec2(gx + gw, cy + gh), active || hovered ? themeColour(g_theme.accent) : rgba(255, 255, 255, 1.0f));
     }
     char text[48];
     if (isInt) ImFormatString(text, sizeof(text), "%d", *static_cast<int*>(value));
