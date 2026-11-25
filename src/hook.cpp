@@ -7,6 +7,8 @@
 #include "config.h"
 #include "depth.h"
 #include "log.h"
+#include "gfx.h"
+#include <string>
 #include <windows.h>
 #include <d3d9.h>
 #include <cstdint>
@@ -335,18 +337,46 @@ void logCreateFailure(IDirect3DDevice9* device, const char* what, HRESULT hr) {
              memory, n);
 }
 
+// After preReset every render target of ours is gone. One still alive (a release forgotten, as the
+// TAA overlay mask once was: every switch to fullscreen hung) would make the Reset fail: it is named
+// in the log (size, format, the code that made it) and freed here. Returns how many there were.
+size_t freeLeftoverTargets(const char* when) {
+    std::string report;
+    const size_t live = gfx::liveTargets(&report);
+    if (!live) return 0;
+    TMVS_LOG("Reset: %zu render target(s) of this mod still alive %s, freed now (a bug in this mod, please report): %s", live, when,
+             report.c_str());
+    gfx::releaseLiveTargets();
+    return live;
+}
+
 // --- Detours ---------------------------------------------------------------
 
 HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
     if (foreignDevice(device)) return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
     if (g_callbacks.preReset) g_callbacks.preReset();
+    freeLeftoverTargets("before the Reset");
     if (params && g_callbacks.adjustPresentParams) g_callbacks.adjustPresentParams(params);
     // The call goes on through every hook on Reset: with CenterSpeed, ours then its (or the other
     // way round), each freeing its own D3DPOOL_DEFAULT resources before d3d9 resets. One left
     // alive (a hook the call went around) makes every Reset fail: the game keeps retrying, the
     // window stays white or black.
+    const D3DPRESENT_PARAMETERS asked = params ? *params : D3DPRESENT_PARAMETERS{};
     HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
     static unsigned s_failed = 0; // failed Resets in a row
+    if (FAILED(hr) && params && device->TestCooperativeLevel() == D3DERR_DEVICENOTRESET) {
+        // Once more after releasing everything of ours again, so the game is never stuck because
+        // of this mod. Still failing: something of another mod's (or the game's) lives on.
+        if (g_callbacks.preReset) g_callbacks.preReset();
+        const size_t freed = freeLeftoverTargets("after the failed Reset");
+        *params = asked; // d3d9 may have written the back buffer size into them
+        const HRESULT again = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+        if (!s_failed || SUCCEEDED(again)) {
+            TMVS_LOG("Reset: tried once more after releasing this mod's resources again (%zu left over) -> 0x%08lx%s", freed, again,
+                     SUCCEEDED(again) ? "" : "; not this mod's then: CenterSpeed, Horizon Host or another mod keeps one alive");
+        }
+        hr = again;
+    }
     if (FAILED(hr) && s_failed++ > 0) return hr; // logged at the first of the series
     TMVS_LOG("Reset -> 0x%08lx (%ux%u fmt=%s ms=%d autoDepth=%d %s windowed=%d)", hr, params->BackBufferWidth,
              params->BackBufferHeight, tracer::formatName(params->BackBufferFormat), params->MultiSampleType,
@@ -1341,6 +1371,7 @@ void hostedAdjustPresentParams(D3DPRESENT_PARAMETERS* params) {
 void hostedBeforeReset(IDirect3DDevice9* device) {
     if (!g_hosted || foreignDevice(device)) return;
     if (g_callbacks.preReset) g_callbacks.preReset();
+    freeLeftoverTargets("before the Reset");
 }
 
 void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr) {

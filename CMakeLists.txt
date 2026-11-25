@@ -227,6 +227,19 @@ if(Python3_Interpreter_FOUND)
     VERBATIM)
   add_custom_target(check_legacy_dev_keys ALL DEPENDS "${TMVS_DEVKEYS_STAMP}")
   add_dependencies(tm_vibrant_shaders check_legacy_dev_keys)
+  # Every D3DPOOL_DEFAULT member of the pipeline is released before a device Reset (one left alive
+  # made every switch to fullscreen hang).
+  set(TMVS_RESET_STAMP "${CMAKE_CURRENT_BINARY_DIR}/check_reset_release.stamp")
+  add_custom_command(
+    OUTPUT "${TMVS_RESET_STAMP}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TMVS_RESET_STAMP}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
+    COMMENT "check_reset_release"
+    VERBATIM)
+  add_custom_target(check_reset_release ALL DEPENDS "${TMVS_RESET_STAMP}")
+  add_dependencies(tm_vibrant_shaders check_reset_release)
 else()
   message(WARNING "Python 3 not found: tools/check_legacy_dev_keys.py does not run with the build")
 endif()

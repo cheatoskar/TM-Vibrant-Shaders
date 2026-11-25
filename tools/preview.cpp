@@ -1270,6 +1270,13 @@ int main(int argc, char** argv) {
 
     pipeline.release();
     pipelineB.release();
+    // In game a device Reset fails while any render target lives (tools/check_reset_release.py checks
+    // the pipeline's list): after the release none may be left.
+    std::string leftover;
+    if (const size_t live = gfx::liveTargets(&leftover)) {
+        fprintf(stderr, "%zu render target(s) still alive after the pipelines' release: %s\n", live, leftover.c_str());
+        failures++;
+    }
     for (auto& t : g_casterTex) {
         if (t) t->Release();
     }

@@ -42,11 +42,20 @@ struct Target {
     UINT width = 0;
     UINT height = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN;
+    unsigned generation = 0; // releaseLiveTargets() makes every older one invalid (its texture is gone)
 
     bool create(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fmt);
     void destroy();
-    bool valid() const { return surface != nullptr; }
+    bool valid() const;
 };
+
+// Every Target alive right now (D3DPOOL_DEFAULT: one alive makes a device Reset fail). Before a Reset
+// all should be gone. liveTargets() writes one line per Target ("2560x1440 fmt=21 made at
+// TMVibrantShaders.dll+0x1234", the code that called create) and returns the count;
+// releaseLiveTargets() frees them all, whoever still holds them (their Target turns invalid, the next
+// create() makes it again).
+size_t liveTargets(std::string* report = nullptr);
+size_t releaseLiveTargets();
 
 // Full-screen pass helper: vs_3_0 quad (ps_3_0 requires a vs_3_0 vertex shader).
 class Quad {

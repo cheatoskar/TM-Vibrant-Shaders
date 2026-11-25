@@ -393,6 +393,8 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_ldr2.destroy();
     m_materials.destroy();
     m_materialIds.destroy();
+    m_overlay.destroy(); // left out once: every Reset (fullscreen) failed while it lived
+    m_overlayOn = false;
     m_depthCopy.destroy();
     m_clouds.destroy();
     m_reflect.destroy();
