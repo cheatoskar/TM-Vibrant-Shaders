@@ -6,6 +6,9 @@ struct ImFont;
 namespace tmshaders {
 class Pipeline;
 class AutoQuality;
+namespace menu {
+struct Theme;
+}
 
 namespace overlay {
 
@@ -48,8 +51,8 @@ void pollHotkeys();                       // the hotkeys alone, for a frame the 
 bool readyForHorizon();
 // titleFont: the host's title font (HorizonStyle::font_title), null: its current font. uiScale, room:
 // Horizon's UI scale and the width of the container the page is drawn in (plugin ABI 1.4 ui_metrics;
-// 0: not given, our own scale and the content region).
-bool drawPageForHorizon(int page, ImFont* titleFont = nullptr, float uiScale = 0.0f, float room = 0.0f);
+// 0: not given, our own scale and the content region). theme: the host's look (ABI 1.8; null: ours).
+bool drawPageForHorizon(int page, ImFont* titleFont = nullptr, float uiScale = 0.0f, float room = 0.0f, const menu::Theme* theme = nullptr);
 // The host's crash guard stopped a page in the middle: the menu's state for that draw is put back.
 void abortPageForHorizon();
 // Set when the user asks for a shader reload from the menu; cleared by the caller.

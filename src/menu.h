@@ -51,7 +51,31 @@ struct ResourcePacks {
     virtual std::string applyNow() = 0; // switches the loaded map's textures; a line saying how it went
 };
 
+// Horizon Host's look (plugin ABI 1.8 themes) for the pages drawn in its menu. Kind None: an older host or our
+// own F8 menu, which keep the menu's own look.
+struct Theme {
+    enum Kind : int { None = 0, Stadium = 1, Exchange = 2 };
+    int kind = None;
+    ImVec4 accent{}, accent2{}, accentDeep{}, accentInk{}; // accentInk: text on accentDeep
+    ImVec4 text{}, text2{}, muted{}, line{};
+    ImVec4 surface{}, surface3{}, field{}, fieldBorder{}, button{}, buttonHover{};
+    float radiusSm = 0.0f, radius = 0.0f, radiusPill = 0.0f; // pixels, scaled
+    ImFont* fontBody = nullptr;  // null: the current font
+    ImFont* fontLabel = nullptr; // labels, values, section headers (Stadium: Barlow Condensed Bold)
+    ImFont* fontSmall = nullptr;
+    ImFont* fontDisplay = nullptr; // big titles (ABI 1.9; null: the title font)
+    // The game's picture blurred, over the whole display (ABI 1.9 menu_blur, while the player has Blur on): drawn
+    // behind the pages under the tint. 0: none, the tint alone. tint: the host's menu_tint (alpha 0: ours).
+    ImTextureID blur = 0;
+    ImVec4 tint{};
+};
+
 struct Host {
+    // Horizon Host's theme for its menu's pages (kind None: the menu's own look).
+    Theme theme;
+    // Stadium's round page tabs: asks the host to show page `id` in its menu (true: it does, the next draw
+    // is that page's). Null or false: the tabs switch the page inside the host's current one.
+    std::function<bool(int)> selectPage;
     // The Resource packs page (null: no such page, TrackMania 2).
     ResourcePacks* resourcePacks = nullptr;
     // The Misc page: minimap, split times, finish effects (null: no such page, a build without

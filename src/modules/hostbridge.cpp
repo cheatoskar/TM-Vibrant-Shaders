@@ -46,6 +46,7 @@ void* g_hostAllocUser = nullptr;
 bool g_captureWanted = false; // horizon::capture's last answer (the flag follows the pre_present module)
 float g_lastUiScale = 0.0f;   // what the last page drawn for the host got (ABI 1.4 ui_metrics; the tests read it)
 float g_lastUiRoom = 0.0f;
+int g_lastTheme = 0;         // ... and its theme (menu::Theme::Kind)
 
 bool validModule(int module) {
     return module >= 0 && module < modules::kCount;
@@ -304,14 +305,54 @@ float hostScale(const HorizonHostApi* host) {
     return 0.0f;
 }
 
+// Horizon Host 0.3.3 with plugin ABI 1.8: the player's theme (Stadium or Exchange) as style fields after the 1.7
+// ones; it switches live, so it is read for every draw. An older host: kind None, the pages keep our own look.
+menu::Theme themeOf(const HorizonHostApi* host) {
+    menu::Theme t;
+    const HorizonStyle* s = host && host->style ? host->style() : nullptr;
+    if (!HORIZON_STYLE_HAS(s, font_small)) return t;
+    t.kind = s->theme == HORIZON_THEME_EXCHANGE ? menu::Theme::Exchange : menu::Theme::Stadium; // unknown: Stadium, as the host
+    auto v = [](const HorizonColor& c) { return ImVec4(c.r, c.g, c.b, c.a); };
+    t.accent = v(s->accent);
+    t.accent2 = v(s->accent2);
+    t.accentDeep = v(s->accent_deep);
+    t.accentInk = v(s->accent_ink);
+    t.text = v(s->text);
+    t.text2 = v(s->text2);
+    t.muted = v(s->muted);
+    t.line = v(s->line);
+    t.surface = v(s->surface);
+    t.surface3 = v(s->surface3);
+    t.field = v(s->field);
+    t.fieldBorder = v(s->field_border);
+    t.button = v(s->button);
+    t.buttonHover = v(s->button_hover);
+    t.radiusSm = s->radius_sm;
+    t.radius = s->radius;
+    t.radiusPill = s->radius_pill;
+    t.fontBody = static_cast<ImFont*>(s->font_body);
+    t.fontLabel = static_cast<ImFont*>(s->font_label);
+    t.fontSmall = static_cast<ImFont*>(s->font_small);
+    // ABI 1.9: the menu's glass. menu_blur is this frame's game picture, blurred, while the player has Blur on
+    // (NULL otherwise: the tint alone); menu_tint goes over it.
+    if (HORIZON_STYLE_HAS(s, menu_blur)) {
+        t.tint = v(s->menu_tint);
+        t.blur = reinterpret_cast<ImTextureID>(s->menu_blur);
+    }
+    if (HORIZON_STYLE_HAS(s, font_display)) t.fontDisplay = static_cast<ImFont*>(s->font_display);
+    return t;
+}
+
 // ready: overlay::readyForHorizon(), asked in our own context before the switch.
 void drawPage(int page, bool ready, const HorizonHostApi* host) {
     const HorizonUiMetrics* m = uiMetricsOf(host);
     const float room = m && m->page_w > 0.0f ? m->page_w : 0.0f;
     g_lastUiScale = hostScale(host);
     g_lastUiRoom = room;
+    const menu::Theme theme = themeOf(host);
+    g_lastTheme = theme.kind;
     if (!ready) ImGui::TextDisabled("Starts with the game's first frame.");
-    else if (!overlay::drawPageForHorizon(page, hostTitleFont(host), g_lastUiScale, room)) ImGui::TextDisabled("Not available in this game.");
+    else if (!overlay::drawPageForHorizon(page, hostTitleFont(host), g_lastUiScale, room, &theme)) ImGui::TextDisabled("Not available in this game.");
 }
 
 void HORIZON_CALL drawPanel(void* user) {
@@ -496,13 +537,13 @@ std::string query() {
     snprintf(text, sizeof(text),
              "hosted=%d;refused=%d;owner=%s;attached=%d%d%d%d;enabled=%d%d%d%d;deviceOwner=%d;presentOwner=%d;shadersBlocked=%d;"
              "effects=%d;clipsAllowed=%d;upscaling=%d;packs=%d;hostKeys=%d;settingsVersion=%d;preset=%s;device=%d;capture=%d;"
-             "uiScale=%.2f;uiRoom=%.0f",
+             "uiScale=%.2f;uiRoom=%.0f;theme=%d",
              modules::hosted() ? 1 : 0, g_refused ? 1 : 0, g_refused ? g_owner.c_str() : (g_claimed ? "modules" : ""),
              g_slots[0].attached, g_slots[1].attached, g_slots[2].attached, g_slots[3].attached, g_slots[0].enabled, g_slots[1].enabled,
              g_slots[2].enabled, g_slots[3].enabled, deviceOwner(), presentOwner(), config.shadersBlocked() ? 1 : 0,
              config.settings.enabled ? 1 : 0, clips::allowed() ? 1 : 0, modules::on(modules::kUpscaling) ? 1 : 0,
              modules::on(modules::kPacks) ? 1 : 0, keys::hostOwned() ? 1 : 0, config.settingsVersionRead(), config.preset.c_str(),
-             hook::hasGameDevice() ? 1 : 0, g_captureWanted ? 1 : 0, g_lastUiScale, g_lastUiRoom);
+             hook::hasGameDevice() ? 1 : 0, g_captureWanted ? 1 : 0, g_lastUiScale, g_lastUiRoom, g_lastTheme);
     return text;
 }
 

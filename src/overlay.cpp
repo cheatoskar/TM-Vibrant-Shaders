@@ -741,12 +741,13 @@ bool readyForHorizon() {
     return ImGui::GetIO().Fonts->IsBuilt();
 }
 
-bool drawPageForHorizon(int page, ImFont* titleFont, float uiScale, float room) {
+bool drawPageForHorizon(int page, ImFont* titleFont, float uiScale, float room, const menu::Theme* theme) {
     if (!g_initialized || !g_drawDevice) return false;
     menu::Host host;
     fillHost(host, g_drawDevice, false);
     host.uiScale = uiScale;
     host.uiRoom = room;
+    if (theme) host.theme = *theme;
     return menu::drawPageForHost(page, host, titleFont);
 }
 
