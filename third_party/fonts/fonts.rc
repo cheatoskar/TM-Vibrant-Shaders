@@ -1,0 +1,6 @@
+// Barlow and Barlow Condensed (SIL Open Font License 1.1, OFL-Barlow.txt) for the menu's Stadium theme, embedded as
+// RCDATA. Ids: menu::kFontResourceBase (src/menu.cpp) + 0..3. The same files as Horizon Host's assets/fonts (SHA256SUMS).
+300 RCDATA "Barlow-Regular.ttf"
+301 RCDATA "Barlow-Medium.ttf"
+302 RCDATA "BarlowCondensed-Bold.ttf"
+303 RCDATA "BarlowCondensed-ExtraBoldItalic.ttf"

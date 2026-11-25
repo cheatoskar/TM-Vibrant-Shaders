@@ -30,6 +30,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Barlow, Barlow Condensed
+
+Fonts of the menu's Stadium theme (https://github.com/jpt/barlow), by the Barlow Project Authors. Embedded in `TMVibrantShaders.dll` (`third_party/fonts`, the same files as Horizon Host's). Released under the SIL Open Font License 1.1 (`third_party/fonts/OFL-Barlow.txt`).
+
 ## minimp3
 
 MP3 decoder for the weather sounds (https://github.com/lieff/minimp3). Compiled into `TMVibrantShaders.dll` and the ManiaPlanet `d3d11.dll`. Released under CC0 1.0 Universal (public domain), no conditions.

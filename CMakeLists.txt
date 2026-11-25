@@ -208,7 +208,8 @@ add_library(tm_vibrant_shaders SHARED
   src/exports.def
   "${CMAKE_CURRENT_BINARY_DIR}/plugin_version.rc"
   sounds/sounds.rc
-  thumbnails/thumbnails.rc)
+  thumbnails/thumbnails.rc
+  third_party/fonts/fonts.rc)
 target_link_libraries(tm_vibrant_shaders PRIVATE tmvs_runtime tmvs_core winmm shell32 winhttp)
 
 # The 2006-engine dev.ini key (LegacyCensus) never acts on another game: the dev.ini is
@@ -357,7 +358,8 @@ add_library(tmvs_core_module SHARED
   src/modules/coreexports.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/core_version.rc"
   sounds/sounds.rc
-  thumbnails/thumbnails.rc)
+  thumbnails/thumbnails.rc
+  third_party/fonts/fonts.rc)
 target_link_libraries(tmvs_core_module PRIVATE tmvs_runtime tmvs_clips tmvs_core winmm shell32 winhttp)
 target_include_directories(tmvs_core_module PRIVATE third_party/horizon)
 target_compile_options(tmvs_core_module PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc /permissive- /utf-8>)
@@ -495,7 +497,7 @@ add_dependencies(tmvs_horizontest tmvs_fakehorizonhost tmvs_fakehorizonhost_old)
 
 # Menu preview: the F8 menu rendered outside the game into PNGs, every page at a screen size (the menu's
 # scale follows the height), on a hidden window's device (development tool).
-add_executable(tmvs_menupreview tools/menupreview.cpp src/menu.cpp src/update.cpp
+add_executable(tmvs_menupreview tools/menupreview.cpp src/menu.cpp src/update.cpp third_party/fonts/fonts.rc
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
