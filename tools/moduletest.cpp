@@ -321,6 +321,37 @@ int scenarioLoad(const std::wstring& root) {
     check(panels == 9 && narrow > 1000, line);
     checkField("uiScale", "1.25");
     checkField("uiRoom", "480");
+    checkField("theme", "0"); // no style: our own look
+
+    // ABI 1.8/1.9 (Horizon Host 0.3.3): the pages in the host's theme, in the narrow container and in a wide one
+    // (Stadium: round page tabs, the help panel beside the rows). The style's fonts are null (the host's current
+    // font stands in) and the blur is off: the tint alone. A 1.7 style (no theme fields) keeps our own look.
+    struct ThemeRun {
+        uint32_t theme;
+        float room;
+        const char* kind;
+    };
+    for (const ThemeRun& run : {ThemeRun{HORIZON_THEME_STADIUM, 480.0f, "1"}, ThemeRun{HORIZON_THEME_STADIUM, 1150.0f, "1"},
+                                ThemeRun{HORIZON_THEME_EXCHANGE, 1150.0f, "2"}}) {
+        fakehost::g_style = HorizonStyle{};
+        fakehost::g_style.size = sizeof(HorizonStyle);
+        fakehost::g_style.scale = 1.25f;
+        fakehost::g_style.theme = run.theme;
+        fakehost::g_style.accent = fakehost::g_style.accent_deep = HorizonColor{0.25f, 0.91f, 0.58f, 1.0f};
+        fakehost::g_style.text = fakehost::g_style.text2 = HorizonColor{0.93f, 0.96f, 0.95f, 1.0f};
+        fakehost::g_style.menu_tint = HorizonColor{0.02f, 0.05f, 0.06f, 0.62f};
+        fakehost::g_ui.page_w = run.room;
+        const int drawn = drawEverything(&panels);
+        snprintf(line, sizeof(line), "ABI 1.8: every page drawn in the %s theme in a %.0f px container (%d panels, %d vertices)",
+                 run.theme == HORIZON_THEME_EXCHANGE ? "Exchange" : "Stadium", run.room, panels, drawn);
+        check(panels == 9 && drawn > 1000, line);
+        checkField("theme", run.kind);
+    }
+    fakehost::g_style.size = static_cast<uint32_t>(offsetof(HorizonStyle, theme)); // a 1.7 host
+    drawEverything(&panels);
+    checkField("theme", "0");
+    fakehost::g_style = HorizonStyle{};
+    fakehost::g_ui.page_w = 480.0f;
     for (auto& p : fakehost::g_plugins) {
         p->api.abi_minor = 2;
         p->api.size = static_cast<uint32_t>(offsetof(HorizonHostApi, open_page));
