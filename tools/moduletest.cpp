@@ -285,6 +285,11 @@ int scenarioLoad(const std::wstring& root) {
     check(hires && hires->key == "Shift+F12", "Capture hotkey \"photo-hires\" is Shift + the capture key");
     check(!fakehost::hotkey(tmvs, "menu") && !fakehost::hotkey(capture, "menu"), "no F8 menu key (Horizon's menu only)");
     check(upscaling->hotkeys.empty() && packs->hotkeys.empty(), "Upscaling and Packs register no hotkeys");
+    // ABI 1.9: TMVS's page draws its own round tabs in Stadium; Capture keeps the host's tab strip.
+    bool ownTabs = !tmvs->panels.empty(), captureTabs = false;
+    for (const fakehost::Panel& p : tmvs->panels) ownTabs = ownTabs && (p.flags & HORIZON_PANEL_OWN_TABS) != 0;
+    for (const fakehost::Panel& p : capture->panels) captureTabs = captureTabs || (p.flags & HORIZON_PANEL_OWN_TABS) != 0;
+    check(ownTabs && !captureTabs, "TMVS's panels ask for their own tabs (HORIZON_PANEL_OWN_TABS), Capture's don't");
 
     Device d;
     check(createDevice(d, true), "a HAL device created through the host's calls");

@@ -155,6 +155,12 @@ typedef enum HorizonEventType {
                                              With the menu open and in layout mode the window shows its frame
                                              so it can be found and moved. Host 0.3.1 (ABI minor 5); older
                                              hosts ignore it */
+#define HORIZON_PANEL_OWN_TABS 0x20u /* ABI minor 9: the plugin draws its own navigation between its pages (e.g. round
+                                        icon tabs). Set on any panel of the plugin: in Stadium the host then draws no
+                                        tab strip on the plugin's page, only the panel picked last (select_panel,
+                                        open_page; at first the Settings page, or the first panel without one). In
+                                        Exchange the host's tab strip stays: check style()->theme before drawing
+                                        your own tabs. Older hosts ignore the bit and draw the tab strip */
 
 typedef void (HORIZON_CALL* HorizonPanelDrawFn)(void* user);
 
@@ -523,6 +529,13 @@ typedef struct HorizonHostApi {
      * plugins add up. Game thread. HORIZON_ERR_INVALID_ARG: no plugin_id, or this plugin's own id. */
     HorizonResult (HORIZON_CALL* suspend_widgets)(HorizonPluginHandle plugin, const char* plugin_id, const char* key_prefix,
                                                   int32_t on);
+
+    /* ---- ABI minor 9 (check host->abi_minor >= 9, or host->size, before use) --------------------- */
+    /* Shows this panel on the plugin's page in the menu (panel_key NULL or "": the Settings page), without
+     * opening or closing the menu: the host's tab strip switches to it, or, with HORIZON_PANEL_OWN_TABS in
+     * Stadium, the page shows it. The menu stays as it is (closed: the page opens on it next time). Already
+     * shown: nothing happens. HORIZON_ERR_INVALID_ARG for a key the plugin has no panel for. Game thread. */
+    HorizonResult (HORIZON_CALL* select_panel)(HorizonPluginHandle plugin, const char* panel_key);
 } HorizonHostApi;
 
 /* ------------------------------------------------------------------ plugin exports --------------- */

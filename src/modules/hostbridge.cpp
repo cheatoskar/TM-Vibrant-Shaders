@@ -343,8 +343,31 @@ menu::Theme themeOf(const HorizonHostApi* host) {
     return t;
 }
 
+// Horizon Host with plugin ABI 1.9: select_panel shows another panel of the plugin's page without opening or
+// closing the menu (Stadium's round tabs). Null on an older host.
+typedef HorizonResult(HORIZON_CALL* SelectPanelFn)(HorizonPluginHandle plugin, const char* panelKey);
+SelectPanelFn selectPanelOf(const HorizonHostApi* host) {
+    if (!host || host->abi_minor < 9 || host->size < offsetof(HorizonHostApi, select_panel) + sizeof(SelectPanelFn)) return nullptr;
+    return host->select_panel;
+}
+
+const HorizonHostApi* g_drawHost = nullptr; // the host whose page is being drawn (for selectPage)
+int g_drawModule = -1;
+
+// menu::Host::selectPage while a page is drawn for the host: the TMVS module's panel of that page (its Settings
+// page: ""), shown through select_panel. False: no such panel or an older host (the tabs switch inside).
+bool selectPage(int page) {
+    if (g_drawModule != modules::kShaders) return false;
+    const SelectPanelFn select = selectPanelOf(g_drawHost);
+    if (!select) return false;
+    const char* key = page == settingsPage(modules::kShaders) ? "" : nullptr;
+    for (const PanelPage& p : kPanels)
+        if (p.module == modules::kShaders && p.page == page) key = p.key;
+    return key && select(g_drawHost->plugin, key) == HORIZON_OK;
+}
+
 // ready: overlay::readyForHorizon(), asked in our own context before the switch.
-void drawPage(int page, bool ready, const HorizonHostApi* host) {
+void drawPage(int module, int page, bool ready, const HorizonHostApi* host) {
     const HorizonUiMetrics* m = uiMetricsOf(host);
     const float room = m && m->page_w > 0.0f ? m->page_w : 0.0f;
     g_lastUiScale = hostScale(host);
@@ -352,14 +375,19 @@ void drawPage(int page, bool ready, const HorizonHostApi* host) {
     const menu::Theme theme = themeOf(host);
     g_lastTheme = theme.kind;
     if (!ready) ImGui::TextDisabled("Starts with the game's first frame.");
-    else if (!overlay::drawPageForHorizon(page, hostTitleFont(host), g_lastUiScale, room, &theme)) ImGui::TextDisabled("Not available in this game.");
+    g_drawHost = host;
+    g_drawModule = module;
+    const bool drawn = overlay::drawPageForHorizon(page, hostTitleFont(host), g_lastUiScale, room, &theme, selectPage);
+    g_drawHost = nullptr;
+    g_drawModule = -1;
+    if (!drawn) ImGui::TextDisabled("Not available in this game.");
 }
 
 void HORIZON_CALL drawPanel(void* user) {
     const PanelPage& p = kPanels[reinterpret_cast<intptr_t>(user)];
     const bool ready = overlay::readyForHorizon();
     const HorizonHostApi* host = g_slots[p.module].host;
-    inHostContext(host, [&p, ready, host] { drawPage(p.page, ready, host); });
+    inHostContext(host, [&p, ready, host] { drawPage(p.module, p.page, ready, host); });
 }
 
 void registerPanels(int module) {
@@ -372,7 +400,9 @@ void registerPanels(int module) {
         def.key = p.key;
         def.title = p.title;
         def.icon = p.icon;
-        def.flags = HORIZON_PANEL_MENU_PAGE;
+        // TMVS's page draws its own round tabs in Stadium (ABI 1.9): the host leaves out its tab strip there. An
+        // older host ignores the bit.
+        def.flags = HORIZON_PANEL_MENU_PAGE | (module == modules::kShaders ? HORIZON_PANEL_OWN_TABS : 0u);
         def.draw = drawPanel;
         def.user = reinterpret_cast<void*>(static_cast<intptr_t>(i));
         if (host->register_panel(host->plugin, &def) == HORIZON_OK) g_slots[module].panels.push_back(p.key);
@@ -521,7 +551,7 @@ void drawMenu(int module) {
             ImGui::TextDisabled("Remove one of the two to use the other.");
             return;
         }
-        drawPage(settingsPage(module), ready, host);
+        drawPage(module, settingsPage(module), ready, host);
     });
 }
 
