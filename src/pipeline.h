@@ -250,6 +250,10 @@ public:
     void releaseForReset();
     bool reloadShaders(IDirect3DDevice9* device);
     const std::string& lastError() const { return m_lastError; }
+    // The F8 menu's glass (Stadium theme): what the back buffer holds now, made small and soft by halving it four
+    // times (StretchRect, linear), 1/16 of its size; drawn stretched over the screen behind the menu. Outside
+    // BeginScene/EndScene. Null: it can't (a multisampled back buffer): the menu takes its tint alone.
+    IDirect3DTexture9* menuBackdrop(IDirect3DDevice9* device);
 
     // Device state is saved/restored around the pipeline (render targets excluded).
     void beginStateSave(IDirect3DDevice9* device);
@@ -580,6 +584,7 @@ private:
     void measureSeaLevel(IDirect3DDevice9* device);
     bool buildMaterialIds(IDirect3DDevice9* device, const Inputs& in);
     gfx::Target m_overlay;      // full: white where another mod's code drew (this frame; only built when it did)
+    gfx::Target m_menuBlur[4];  // 1/2 .. 1/16: the F8 menu's blurred backdrop (menuBackdrop, only while it asks)
     bool m_overlayOn = false;
     gfx::Target m_materials;    // full: the game's material classes (r light, g car, b glass, a grass)
     gfx::Target m_materialIds;  // full: F12's material ids (r = id / 255)

@@ -22,6 +22,8 @@ struct Status {
     const AutoQuality* autoQuality = nullptr;
     bool hideTools = false; // the Misc page's windows and the menus' status line stay away: the video
                             // export, photo mode, a frame capture or screenshot
+    // The F8 menu's glass in the Stadium theme: the back buffer blurred (Pipeline::menuBackdrop); null: the tint alone.
+    IDirect3DTexture9* (*menuBackdrop)(IDirect3DDevice9* device) = nullptr;
 };
 
 // Gives back the shared mouse property (TMMods.MouseOwner) if it is ours.

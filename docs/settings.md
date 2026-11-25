@@ -27,6 +27,8 @@ The menu opens over most of the screen's height and the left part of its width: 
 
 **Updates.** When the game starts, the mod asks GitHub once for the newest release (`api.github.com`, the public release list; nothing about you is sent). It never downloads or installs anything: a new version shows in the menu, you get it from the release page. Switch it off under *About → Check on startup* or *Settings* (`CheckForUpdates=0` in `settings.ini`).
 
+**Theme.** *Settings → Menu → Theme* picks the menu's look: *Stadium* (dark glass over the blurred game, the pages as round tabs across the top, rows with ◄ value ► choices and a help panel on the right when the menu is wide enough, Barlow fonts), *Exchange* (grey cards, rounded corners, the game's colour as the accent: red in Nations, blue in United, gold in ESWC, orange in Sunrise, purple in Original) or *Classic* (the menu as it was, the default). It is the same choice as TM Horizon's and not part of presets (`MenuTheme` under `[General]` in `settings.ini`: 0 Stadium, 1 Exchange, 2 Classic). Inside Horizon's menu the pages follow Horizon's theme (*General → Display*) instead; TrackMania 2 keeps the Classic look.
+
 **Customize.** The everyday settings, in panels (closed at first: click a title to open it). Some have a plainer name there than in Studio: *Brightness* is *Exposure*, *Glow* is *Bloom*, *Neon borders* is *Neon strip glow*. The panels follow the order of Studio's groups.
 
 | Section | Settings |

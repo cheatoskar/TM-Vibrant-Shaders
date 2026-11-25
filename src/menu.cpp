@@ -1243,6 +1243,28 @@ void rowIndent() {
     ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - 4.0f);
 }
 
+// A short list in a panel of switch rows (not a setting of a look): Stadium's row with a cycler, else the list
+// behind the reset column. Returns true when it changed.
+bool choiceRow(const char* label, int* value, const char* const* items, int count, const char* tooltip) {
+    ImGui::PushID(label);
+    bool changed = false;
+    if (stadium()) {
+        Row r;
+        rowBegin(r, label);
+        rowControl(r);
+        changed = cycler("##choice", value, items, count, ImVec2(r.controlW, ImGui::GetFrameHeight()));
+        if (rowEnd(r, ImGui::IsItemFocused()) && tooltip) explain(nullptr, label, tooltip);
+    } else {
+        rowIndent();
+        g_pickHovered = false;
+        changed = pick(label, value, items, count);
+        if ((ImGui::IsItemHovered() || g_pickHovered) && tooltip) explain(nullptr, label, tooltip);
+    }
+    ImGui::PopID();
+    if (changed) Config::get().markDirty();
+    return changed;
+}
+
 // A page drawn in a window of its own: the window's title bar names it already.
 bool g_inWindow = false;
 
@@ -2765,7 +2787,17 @@ bool drawSettings(Config& config, Settings& s) {
                           return false;
                       }});
     const bool hosted = modules::hosted(); // TMVS 2.0 as Horizon modules: no F8 menu of ours
-    panels.push_back({"Menu", hosted ? 2.0f : (g_host->horizon ? 4.0f : 3.0f), [&config, hosted] {
+    panels.push_back({"Menu", hosted ? 3.0f : (g_host->horizon ? 5.0f : 4.0f), [&config, hosted] {
+                          if (hosted) {
+                              // Inside Horizon's menu the pages take its theme.
+                              rowIndent();
+                              ImGui::TextDisabled("Theme follows Horizon: General > Display.");
+                          } else if (g_host->themeChoice) {
+                              // Stored as Horizon's theme numbers; shown in the order of Horizon's choice.
+                              static const char* kThemes[] = {"Stadium", "Exchange", "Classic"};
+                              choiceRow("Theme", &config.menuTheme, kThemes, 3,
+                                        "Stadium and Exchange look like TM Horizon's menu. Classic is the menu as it was.");
+                          }
                           switchRow("Live preview", &config.hoverPreview, "Hovering over a preset shows it in the game.");
                           if (!hosted) switchRow("Full-screen menu", &config.menuFull, "Off: the right part of the game stays visible.");
                           switchRow("Check for updates", &config.checkUpdates, "Checks GitHub for a new version when the game starts.");
@@ -3236,6 +3268,11 @@ void drawPageBody(const PageDef& page, Config& config, Settings& s, const Names&
     if (look) lookEdited(config, s);
 }
 
+// Stadium's frame (below, with the pages for Horizon's menu).
+int roundTabs(const std::vector<const PageDef*>& list, int active);
+void glass(bool fromTop);
+void withHelp(int id, const char* title, const char* hint, const std::function<void()>& body);
+
 void drawMenu() {
     Config& config = Config::get();
     Settings& s = config.settings;
@@ -3249,18 +3286,34 @@ void drawMenu() {
     placeWindow(config.menuFull, replace ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(620.0f * g_scale, display.x), std::min(480.0f * g_scale, display.y)), ImVec2(FLT_MAX, FLT_MAX));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * g_scale, 14.0f * g_scale));
+    // Stadium: no ground of the window's own, the blurred game under the tint instead (glass).
+    if (stadium()) ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     const bool open = ImGui::Begin("TM Vibrant Shaders", &config.showOverlay, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
+    if (stadium()) ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (!open) {
         ImGui::End();
         return;
     }
+    if (stadium()) glass(true);
     drawHeader(config, s);
 
-    ImGui::BeginChild("navigation", ImVec2(170.0f * g_scale, 0.0f));
-    drawNavigation(config);
-    ImGui::EndChild();
-    ImGui::SameLine(0.0f, 14.0f * g_scale);
+    if (stadium()) {
+        // The pages as round tabs across the top (the ones in windows of their own are reached there).
+        std::vector<const PageDef*> list;
+        for (const PageDef& page : kPageTable)
+            if (pageShown(page) && !isDetached(config, page)) list.push_back(&page);
+        const int picked = roundTabs(list, pageFor(config.menuPage).id);
+        if (picked >= 0 && picked != config.menuPage) {
+            config.menuPage = picked;
+            config.markDirty();
+        }
+    } else {
+        ImGui::BeginChild("navigation", ImVec2(170.0f * g_scale, 0.0f));
+        drawNavigation(config);
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, 14.0f * g_scale);
+    }
 
     ImGui::BeginChild("page", ImVec2(0.0f, 0.0f));
     const PageDef& page = pageFor(config.menuPage);
@@ -3274,7 +3327,7 @@ void drawMenu() {
         ImGui::SameLine();
         if (ImGui::Button("Move back")) attachPage(config, page);
     } else {
-        drawPageBody(page, config, s, config.presetNames());
+        withHelp(page.id, pageTitle(page), pageHint(page), [&] { drawPageBody(page, config, s, config.presetNames()); });
     }
     ImGui::EndChild();
     ImGui::End();
@@ -3379,6 +3432,202 @@ void lookEdited(Config& config, Settings& s) {
     if (same) config.preset = config.basePreset();
 }
 
+// --- The F8 menu's own themes ---------------------------------------------------------------
+// Without Horizon's menu (the ModLoader install, our F8 menu) the player picks the theme on the Settings page:
+// Stadium and Exchange as Horizon Host draws them (its ui_theme.h tokens, its fonts: Barlow embedded from
+// third_party/fonts, Segoe UI), or Classic, the menu as it was. setupStyle loads every font once; draw() swaps
+// the style and fonts when the theme changes.
+
+namespace {
+
+constexpr int kFontResourceBase = 300; // third_party/fonts/fonts.rc: Barlow Regular, Medium, Condensed Bold, Condensed ExtraBold Italic
+
+struct ThemeFonts {
+    ImFont* body = nullptr;
+    ImFont* title = nullptr;
+    ImFont* label = nullptr;
+    ImFont* smallFont = nullptr;
+    ImFont* display = nullptr;
+};
+ThemeFonts g_stadiumFonts, g_exchangeFonts;
+ImGuiStyle g_classicStyle; // setupStyle's
+ImFont* g_classicTitle = nullptr;
+ImFont* g_classicBody = nullptr;
+int g_ownKind = Theme::None; // the look the style and fonts are set for
+
+ImVec4 hexColour(uint32_t v, float a = 1.0f) {
+    return ImVec4(((v >> 16) & 255u) / 255.0f, ((v >> 8) & 255u) / 255.0f, (v & 255u) / 255.0f, a);
+}
+
+// An embedded font (fonts.rc) at px pixels; null when this module has none (the ManiaPlanet build).
+ImFont* embeddedFont(int index, float px) {
+    static const int s_anchor = 0; // any address inside this module
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&s_anchor), &module);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(kFontResourceBase + index), MAKEINTRESOURCEW(10)); // RT_RCDATA
+    HGLOBAL handle = resource ? LoadResource(module, resource) : nullptr;
+    void* data = handle ? LockResource(handle) : nullptr;
+    if (!data) return nullptr;
+    ImFontConfig config;
+    config.FontDataOwnedByAtlas = false; // the module's own memory
+    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, static_cast<int>(SizeofResource(module, resource)), px, &config);
+}
+
+ImFont* systemFont(const char* file, float px) {
+    char folder[MAX_PATH] = {};
+    GetWindowsDirectoryA(folder, MAX_PATH);
+    const std::string path = std::string(folder) + "\\Fonts\\" + file;
+    return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES ? ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(), px) : nullptr;
+}
+
+// Horizon's sizes (ui_style.cpp addFonts) at our scale.
+void loadThemeFonts(float s) {
+    auto first = [](ImFont* a, ImFont* b) { return a ? a : b; };
+    g_stadiumFonts.body = first(embeddedFont(0, 16.0f * s), systemFont("segoeui.ttf", 16.0f * s));
+    g_stadiumFonts.smallFont = first(embeddedFont(1, 13.5f * s), systemFont("segoeui.ttf", 13.5f * s));
+    g_stadiumFonts.label = first(embeddedFont(2, 17.0f * s), systemFont("seguisb.ttf", 17.0f * s));
+    g_stadiumFonts.title = first(embeddedFont(3, 30.0f * s), systemFont("seguisb.ttf", 30.0f * s));
+    g_stadiumFonts.display = first(embeddedFont(3, 44.0f * s), g_stadiumFonts.title);
+    g_exchangeFonts.body = systemFont("segoeui.ttf", 16.0f * s);
+    g_exchangeFonts.smallFont = systemFont("segoeui.ttf", 13.0f * s);
+    g_exchangeFonts.label = first(systemFont("seguisb.ttf", 15.0f * s), g_exchangeFonts.body);
+    g_exchangeFonts.title = first(systemFont("segoeuib.ttf", 26.0f * s), g_exchangeFonts.label);
+    g_exchangeFonts.display = first(systemFont("segoeuib.ttf", 30.0f * s), g_exchangeFonts.title);
+}
+
+// Horizon's ImGui style for a theme (ui_style.cpp applyStyle), at our scale.
+ImGuiStyle themeStyle(const Theme& t) {
+    const bool ex = t.kind == Theme::Exchange;
+    const float s = g_scale;
+    ImGuiStyle st;
+    st.WindowPadding = ImVec2(16.0f * s, 16.0f * s);
+    st.FramePadding = ImVec2(12.0f * s, 8.0f * s);
+    st.CellPadding = ImVec2(12.0f * s, 8.0f * s);
+    st.ItemSpacing = ImVec2(12.0f * s, 8.0f * s);
+    st.ItemInnerSpacing = ImVec2(8.0f * s, 4.0f * s);
+    st.IndentSpacing = 24.0f * s;
+    st.ScrollbarSize = 12.0f * s;
+    st.GrabMinSize = (ex ? 10.0f : 6.0f) * s;
+    st.WindowBorderSize = 1.0f;
+    st.ChildBorderSize = 0.0f;
+    st.PopupBorderSize = 1.0f;
+    st.FrameBorderSize = ex ? 1.0f : 0.0f;
+    st.TabBorderSize = 0.0f;
+    st.WindowRounding = t.radius;
+    st.ChildRounding = t.radius;
+    st.FrameRounding = t.radiusSm;
+    st.PopupRounding = t.radiusSm;
+    st.GrabRounding = t.radiusSm;
+    st.TabRounding = t.radiusSm;
+    st.ScrollbarRounding = ex ? 12.0f * s : 0.0f;
+    ImVec4* c = st.Colors;
+    const ImVec4 none(0.0f, 0.0f, 0.0f, 0.0f);
+    c[ImGuiCol_Text] = t.text;
+    c[ImGuiCol_TextDisabled] = t.muted;
+    c[ImGuiCol_WindowBg] = ex ? hexColour(0x303030, 0.97f) : hexColour(0x081013, 0.97f);
+    c[ImGuiCol_ChildBg] = none;
+    c[ImGuiCol_PopupBg] = ex ? hexColour(0x3e3e3e, 0.98f) : hexColour(0x151d20, 0.98f);
+    c[ImGuiCol_Border] = ex ? t.fieldBorder : t.line;
+    c[ImGuiCol_BorderShadow] = none;
+    c[ImGuiCol_FrameBg] = t.field;
+    c[ImGuiCol_FrameBgHovered] = ex ? hexColour(0x494949) : ImVec4(1.0f, 1.0f, 1.0f, 0.11f);
+    c[ImGuiCol_FrameBgActive] = ex ? t.surface3 : ImVec4(1.0f, 1.0f, 1.0f, 0.15f);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = ex ? hexColour(0x222222) : hexColour(0x151d20);
+    c[ImGuiCol_TitleBgCollapsed] = ex ? hexColour(0x222222, 0.8f) : hexColour(0x151d20, 0.8f);
+    c[ImGuiCol_MenuBarBg] = ex ? hexColour(0x3e3e3e) : hexColour(0x151d20);
+    c[ImGuiCol_ScrollbarBg] = none;
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(1.0f, 1.0f, 1.0f, 0.14f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.24f);
+    c[ImGuiCol_ScrollbarGrabActive] = ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.85f);
+    c[ImGuiCol_CheckMark] = t.accent;
+    c[ImGuiCol_SliderGrab] = t.accent;
+    c[ImGuiCol_SliderGrabActive] = t.accent2;
+    c[ImGuiCol_Button] = t.button;
+    c[ImGuiCol_ButtonHovered] = t.buttonHover;
+    c[ImGuiCol_ButtonActive] = ex ? hexColour(0x5e5e5e) : ImVec4(1.0f, 1.0f, 1.0f, 0.22f);
+    c[ImGuiCol_Header] = ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.16f);
+    c[ImGuiCol_HeaderHovered] = ex ? t.surface3 : ImVec4(1.0f, 1.0f, 1.0f, 0.09f);
+    c[ImGuiCol_HeaderActive] = ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.40f);
+    c[ImGuiCol_Separator] = t.line;
+    c[ImGuiCol_SeparatorHovered] = ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.6f);
+    c[ImGuiCol_SeparatorActive] = t.accent2;
+    c[ImGuiCol_ResizeGrip] = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+    c[ImGuiCol_ResizeGripHovered] = ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.6f);
+    c[ImGuiCol_ResizeGripActive] = t.accent2;
+    c[ImGuiCol_Tab] = ex ? hexColour(0x494949) : none;
+    c[ImGuiCol_TabHovered] = ex ? t.surface3 : t.button;
+    c[ImGuiCol_TabSelected] = ex ? t.surface3 : ImVec4(t.accentDeep.x, t.accentDeep.y, t.accentDeep.z, 0.85f);
+    c[ImGuiCol_TabSelectedOverline] = t.accent;
+    c[ImGuiCol_TableHeaderBg] = ex ? hexColour(0x494949) : hexColour(0x1b2427);
+    c[ImGuiCol_TableBorderStrong] = t.line;
+    c[ImGuiCol_TableBorderLight] = ImVec4(1.0f, 1.0f, 1.0f, 0.05f);
+    c[ImGuiCol_TableRowBg] = none;
+    c[ImGuiCol_TableRowBgAlt] = ImVec4(1.0f, 1.0f, 1.0f, 0.025f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.35f);
+    c[ImGuiCol_NavCursor] = ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.8f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
+    return st;
+}
+
+// Our own context's style and fonts for the F8 menu's theme (the menu, its windows, photo mode's panel).
+void applyOwnLook(const Theme& t) {
+    if (t.kind == g_ownKind) return;
+    g_ownKind = t.kind;
+    ImGuiIO& io = ImGui::GetIO();
+    if (t.kind == Theme::None) {
+        ImGui::GetStyle() = g_classicStyle;
+        g_fontTitle = g_classicTitle;
+        io.FontDefault = g_classicBody;
+        return;
+    }
+    ImGui::GetStyle() = themeStyle(t);
+    const ThemeFonts& f = t.kind == Theme::Stadium ? g_stadiumFonts : g_exchangeFonts;
+    g_fontTitle = f.title ? f.title : g_classicTitle;
+    io.FontDefault = f.body ? f.body : g_classicBody;
+}
+
+} // namespace
+
+Theme ownTheme(int choice, GameColour game) {
+    Theme t;
+    const float s = g_scale;
+    if (choice == kThemeExchange) {
+        // The game's colour, as on the Exchange website (Horizon's exchangeAccent): bright for lines, deep for fills.
+        uint32_t bright = 0xd92828, deep = 0xaa1c1c;
+        switch (game) {
+            case GameColour::United: bright = 0x3987e5, deep = 0x1d5f96; break;
+            case GameColour::Eswc: bright = 0xc98500, deep = 0x8a5c00; break;
+            case GameColour::Sunrise: bright = 0xd95926, deep = 0xa03d16; break;
+            case GameColour::Original: bright = 0x9085e9, deep = 0x5d4fc2; break;
+            default: break;
+        }
+        t.kind = Theme::Exchange;
+        t.accent = hexColour(bright);
+        t.accent2 = ImVec4(t.accent.x + (1.0f - t.accent.x) * 0.18f, t.accent.y + (1.0f - t.accent.y) * 0.18f, t.accent.z + (1.0f - t.accent.z) * 0.18f, 1.0f);
+        t.accentDeep = hexColour(deep);
+        t.accentInk = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        t.text = hexColour(0xeeeeee), t.text2 = hexColour(0xdddddd), t.muted = hexColour(0xa8aaae);
+        t.line = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+        t.surface = hexColour(0x3e3e3e), t.surface3 = hexColour(0x525252);
+        t.field = hexColour(0x2a2a2a), t.fieldBorder = hexColour(0x585858);
+        t.button = hexColour(0x4a4a4a), t.buttonHover = hexColour(0x555555);
+        t.radiusSm = 6.0f * s, t.radius = 10.0f * s, t.radiusPill = 15.0f * s;
+        t.tint = ImVec4(20.0f / 255.0f, 20.0f / 255.0f, 20.0f / 255.0f, 0.60f);
+        t.fontBody = g_exchangeFonts.body, t.fontLabel = g_exchangeFonts.label, t.fontSmall = g_exchangeFonts.smallFont, t.fontDisplay = g_exchangeFonts.display;
+    } else if (choice == kThemeStadium) {
+        t.kind = Theme::Stadium;
+        t.accent = hexColour(0x40e894), t.accent2 = hexColour(0x74f0b2), t.accentDeep = t.accent, t.accentInk = hexColour(0x06120d);
+        t.text = hexColour(0xeef6f2), t.text2 = hexColour(0xcfdcd6), t.muted = hexColour(0xa9bdb5);
+        t.line = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+        t.surface = hexColour(0x151d20), t.surface3 = hexColour(0x222c2f);
+        t.field = ImVec4(1.0f, 1.0f, 1.0f, 0.07f), t.fieldBorder = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
+        t.button = ImVec4(1.0f, 1.0f, 1.0f, 0.10f), t.buttonHover = ImVec4(1.0f, 1.0f, 1.0f, 0.16f);
+        t.tint = ImVec4(6.0f / 255.0f, 12.0f / 255.0f, 16.0f / 255.0f, 0.62f);
+        t.fontBody = g_stadiumFonts.body, t.fontLabel = g_stadiumFonts.label, t.fontSmall = g_stadiumFonts.smallFont, t.fontDisplay = g_stadiumFonts.display;
+    }
+    return t;
+}
+
 void setupStyle(HWND window) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::StyleColorsDark();
@@ -3428,6 +3677,19 @@ void setupStyle(HWND window) {
                                                    22.0f * g_scale);
     }
     if (!g_fontTitle) g_fontTitle = io.Fonts->AddFontDefault();
+    // The themes' fonts too (the atlas is built once); Classic is what was set up above.
+    {
+        // Only where the themes can be picked: the module that has Barlow (not the ManiaPlanet build).
+        static const int s_anchor = 0;
+        HMODULE module = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&s_anchor), &module);
+        if (FindResourceW(module, MAKEINTRESOURCEW(kFontResourceBase), MAKEINTRESOURCEW(10))) loadThemeFonts(g_scale);
+    }
+    g_classicStyle = style;
+    g_classicTitle = g_fontTitle;
+    g_classicBody = io.Fonts->Fonts[0];
+    io.FontDefault = g_classicBody;
+    g_ownKind = Theme::None;
 }
 
 float scale() {
@@ -3441,6 +3703,10 @@ ImFont* titleFont() {
 void draw(const Host& host) {
     g_host = &host;
     g_keysShown = false;
+    // The F8 menu's theme (Settings): our context's style and fonts follow it, the pages its colours.
+    applyOwnLook(host.theme);
+    g_theme = host.theme;
+    g_accent = themed() ? g_theme.accent : kOrange;
     Config& config = Config::get();
     // Shown in the game only while the pointer rests on a card (set again by the card).
     config.previewPreset.clear();
@@ -3454,6 +3720,8 @@ void draw(const Host& host) {
     // After the menu: in front of it.
     if (!host.hideDetached) drawDetachedWindows(config, menuOpen);
     if (keys::capturing() && !g_keysShown) keys::cancelCapture();
+    g_theme = Theme();
+    g_accent = kOrange;
     g_host = nullptr;
 }
 
@@ -3542,6 +3810,23 @@ void pageIcon(ImDrawList* dl, int id, ImVec2 c, float size, ImU32 col) {
             for (ImVec2 v : {at(5, 4), at(19, 4), at(15, 9), at(19, 14), at(5, 14)}) dl->PathLineTo(v);
             dl->PathStroke(col, 0, t);
             break;
+        case kVideo: // a film camera
+            dl->AddRect(at(2, 7), at(15, 17), col, 0.0f, 0, t);
+            for (ImVec2 v : {at(15, 10), at(22, 7), at(22, 17), at(15, 14)}) dl->PathLineTo(v);
+            dl->PathStroke(col, 0, t);
+            break;
+        case kPacks: // stacked layers: texture packs
+            for (ImVec2 v : {at(12, 3), at(21, 8), at(12, 13), at(3, 8)}) dl->PathLineTo(v);
+            dl->PathStroke(col, ImDrawFlags_Closed, t);
+            for (ImVec2 v : {at(3, 12.5f), at(12, 17.5f), at(21, 12.5f)}) dl->PathLineTo(v);
+            dl->PathStroke(col, 0, t);
+            for (ImVec2 v : {at(3, 16.5f), at(12, 21.5f), at(21, 16.5f)}) dl->PathLineTo(v);
+            dl->PathStroke(col, 0, t);
+            break;
+        case kClips: // a film strip
+            dl->AddRect(at(3, 4), at(21, 20), col, 0.0f, 0, t);
+            line(7, 4, 7, 20), line(17, 4, 17, 20), line(3, 12, 7, 12), line(17, 12, 21, 12);
+            break;
         case kSettings: // a cog
             ring(12, 12, 3);
             line(12, 2, 12, 5), line(12, 19, 12, 22), line(2, 12, 5, 12), line(19, 12, 22, 12);
@@ -3555,21 +3840,11 @@ void pageIcon(ImDrawList* dl, int id, ImVec2 c, float size, ImU32 col) {
     }
 }
 
-// Stadium: TMVS's pages as round icon tabs across the top with a line under them (Trackmania's graphics menu).
-// Returns the page to show: the host's tab, or the one picked here. Host::selectPage switches the host's own tab;
-// without it the page changes inside the host's tab until the host shows another one (or this page was away).
-int stadiumTabs(int hostId) {
-    static int s_hostId = -1, s_shown = -1, s_frame = -10;
-    const int frame = ImGui::GetFrameCount();
-    if (hostId != s_hostId || frame - s_frame > 1) s_shown = hostId;
-    s_hostId = hostId;
-    s_frame = frame;
-    std::vector<const PageDef*> list;
-    for (int id : kModulePages) {
-        const PageDef* page = findPage(id);
-        if (page && pageShown(*page)) list.push_back(page);
-    }
-    if (list.empty()) return hostId;
+// Stadium: pages as round icon tabs across the top with a line under them (Trackmania's graphics menu); labels
+// under the rings while there is room. Returns the page clicked (-1: none).
+int roundTabs(const std::vector<const PageDef*>& list, int active) {
+    if (list.empty()) return -1;
+    int picked = -1;
     const float s = g_scale;
     const float room = roomWidth();
     const int n = static_cast<int>(list.size());
@@ -3592,21 +3867,21 @@ int stadiumTabs(int hostId) {
         const bool clicked = ImGui::InvisibleButton("tab", ImVec2(tabW, tabH));
         const bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
-        if (clicked && page.id != s_shown && !(g_host->selectPage && g_host->selectPage(page.id))) s_shown = page.id;
-        if (hovered) ImGui::SetTooltip("%s", pageHint(page));
-        const bool active = page.id == s_shown;
-        if (active || hovered) dl->AddRectFilled(a, b, rgba(255, 255, 255, active ? 0.14f : 0.07f));
+        if (clicked) picked = page.id;
+        if (hovered) ImGui::SetTooltip(labels ? "%s" : "%s: %s", labels ? pageHint(page) : pageTitle(page), pageHint(page));
+        const bool on = page.id == active;
+        if (on || hovered) dl->AddRectFilled(a, b, rgba(255, 255, 255, on ? 0.14f : 0.07f));
         const ImVec2 c(std::floor(a.x + tabW * 0.5f), std::floor(a.y + 12.0f * s + ring * 0.5f));
-        if (active) dl->AddCircleFilled(c, ring * 0.5f, rgba(255, 255, 255, 1.0f), 40);
+        if (on) dl->AddCircleFilled(c, ring * 0.5f, rgba(255, 255, 255, 1.0f), 40);
         else dl->AddCircle(c, ring * 0.5f - stroke * 0.5f, rgba(255, 255, 255, hovered ? 1.0f : 0.85f), 40, stroke);
-        pageIcon(dl, page.id, c, ring * 0.444f, active ? rgba(8, 16, 19, 1.0f) : rgba(255, 255, 255, 1.0f));
+        pageIcon(dl, page.id, c, ring * 0.444f, on ? rgba(8, 16, 19, 1.0f) : rgba(255, 255, 255, 1.0f));
         if (labels) {
             const std::string text = upper(pageTitle(page));
             const float spacing = ls * 0.06f;
             const float w = spacedWidth(lf, ls, text, spacing);
             dl->PushClipRect(a, b, true);
             spacedText(dl, lf, ls, ImVec2(std::floor(c.x - w * 0.5f), std::floor(c.y + ring * 0.5f + 8.0f * s)),
-                       themeColour(active || hovered ? g_theme.text : g_theme.text2), text, spacing);
+                       themeColour(on || hovered ? g_theme.text : g_theme.text2), text, spacing);
             dl->PopClipRect();
         }
     }
@@ -3614,6 +3889,26 @@ int stadiumTabs(int hostId) {
     ImGui::Dummy(ImVec2(room, tabH));
     dl->AddRectFilled(ImVec2(p.x, p.y + tabH), ImVec2(p.x + room, p.y + tabH + stroke), rgba(255, 255, 255, 0.5f));
     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+    return picked;
+}
+
+// The round tabs on a page in Horizon's menu: the TMVS module's pages. Returns the page to show: the host's tab, or
+// the one picked here. Host::selectPage switches the host's own panel (ABI 1.9); without it the page changes
+// inside the host's tab until the host shows another one (or this page was away).
+int stadiumTabs(int hostId) {
+    static int s_hostId = -1, s_shown = -1, s_frame = -10;
+    const int frame = ImGui::GetFrameCount();
+    if (hostId != s_hostId || frame - s_frame > 1) s_shown = hostId;
+    s_hostId = hostId;
+    s_frame = frame;
+    std::vector<const PageDef*> list;
+    for (int id : kModulePages) {
+        const PageDef* page = findPage(id);
+        if (page && pageShown(*page)) list.push_back(page);
+    }
+    if (list.empty()) return hostId;
+    const int picked = roundTabs(list, s_shown);
+    if (picked >= 0 && picked != s_shown && !(g_host->selectPage && g_host->selectPage(picked))) s_shown = picked;
     return s_shown;
 }
 
@@ -3685,11 +3980,11 @@ void helpPanel(float w, const char* title, const char* hint) {
     ImGui::Dummy(ImVec2(w, h));
 }
 
-// Stadium: the page over the game. The blurred game (Theme::blur) under a dark tint, from here to the bottom of
-// the host's card (its tabs above stay as they are); without the blur, the tint alone.
-void glass() {
+// Stadium: the page over the game. The blurred game (Theme::blur) under a dark tint, from here (or the window's
+// top) to its bottom (the host's tabs above stay as they are); without the blur, the tint alone.
+void glass(bool fromTop) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
-    const float y = std::max(window->Pos.y, ImGui::GetCursorScreenPos().y - 4.0f * g_scale);
+    const float y = fromTop ? window->Pos.y : std::max(window->Pos.y, ImGui::GetCursorScreenPos().y - 4.0f * g_scale);
     const ImVec2 a(window->Pos.x, y), b(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y);
     if (b.y <= a.y) return;
     ImDrawList* dl = window->DrawList;
@@ -3810,7 +4105,7 @@ bool drawPageForHost(int id, const Host& host, ImFont* titleFont) {
         g_inWindow = true; // the host's tab names it: no heading of ours
         int showId = id;
         if (stadium()) {
-            glass();
+            glass(false);
             if (isModulePage(id)) showId = stadiumTabs(id);
         }
         drawHostPage(showId, config);

@@ -2183,6 +2183,7 @@ void Config::load() {
     }
     hoverPreview = GetPrivateProfileIntW(L"General", L"HoverPreview", 1, ini) != 0;
     menuFull = GetPrivateProfileIntW(L"General", L"MenuFull", 0, ini) != 0;
+    menuTheme = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"MenuTheme", 2, ini)), 0, 2);
     checkUpdates = GetPrivateProfileIntW(L"General", L"CheckForUpdates", 1, ini) != 0;
     hideForHorizon = GetPrivateProfileIntW(L"General", L"HideForHorizon", 1, ini) != 0;
     photoAuto = GetPrivateProfileIntW(L"General", L"PhotoAuto", 1, ini) != 0;
@@ -2398,6 +2399,7 @@ void Config::save() {
     }
     ini.set(L"General", L"HoverPreview", hoverPreview ? L"1" : L"0");
     ini.set(L"General", L"MenuFull", menuFull ? L"1" : L"0");
+    ini.set(L"General", L"MenuTheme", std::to_wstring(menuTheme).c_str());
     ini.set(L"General", L"CheckForUpdates", checkUpdates ? L"1" : L"0");
     ini.set(L"General", L"HideForHorizon", hideForHorizon ? L"1" : L"0");
     ini.set(L"General", L"PhotoAuto", photoAuto ? L"1" : L"0");

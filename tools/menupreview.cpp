@@ -293,10 +293,13 @@ ImGuiWindow* themedScroller() {
 
 // The menu's page child (scrolls), found by its name ("TM Vibrant Shaders/page_XXXXXXXX").
 ImGuiWindow* pageChild() {
+    ImGuiWindow* page = nullptr;
     for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
-        if (strstr(w->Name, "TM Vibrant Shaders/page_")) return w;
+        if (!strstr(w->Name, "TM Vibrant Shaders/page_")) continue;
+        if (strstr(w->Name, "tmvsRows") && w->Active) return w; // Stadium: the rows beside the help panel scroll
+        if (!strstr(w->Name, "tmvsRows")) page = w;
     }
-    return nullptr;
+    return page;
 }
 
 } // namespace
@@ -316,7 +319,8 @@ int main(int argc, char** argv) {
     std::string tag = "1080p";
     std::wstring background;
     bool detached = false;
-    std::string themeName;
+    std::string themeName, ownName;
+    bool full = false; // --full: the F8 menu over the whole screen
     std::wstring fontDir;
     ImVec2 mouse(-FLT_MAX, -FLT_MAX);
     std::vector<ImVec2> clicks;
@@ -333,6 +337,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--repo") && i + 1 < argc) g_repo = wide(argv[++i]);
         else if (!strcmp(argv[i], "--detached")) detached = true;
         else if (!strcmp(argv[i], "--theme") && i + 1 < argc) themeName = argv[++i];
+        else if (!strcmp(argv[i], "--own") && i + 1 < argc) ownName = argv[++i];
+        else if (!strcmp(argv[i], "--full")) full = true;
         else if (!strcmp(argv[i], "--fonts") && i + 1 < argc) fontDir = wide(argv[++i]);
         else if (!strcmp(argv[i], "--mouse") && i + 1 < argc) sscanf_s(argv[++i], "%f,%f", &mouse.x, &mouse.y);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
@@ -341,7 +347,7 @@ int main(int argc, char** argv) {
         }
     }
     if (fontDir.empty()) fontDir = g_repo + L"\\..\\..\\horizon-host-theme\\assets\\fonts";
-    const bool themedRun = themeName == "stadium" || themeName == "exchange";
+    const bool themedRun = themeName == "stadium" || themeName == "exchange" || themeName == "classic";
     if (background.empty()) background = g_repo + L"\\docs\\images\\realistic-start.jpg";
     CreateDirectoryW(out.c_str(), nullptr);
     // Settings from the defaults, in a folder of its own.
@@ -415,7 +421,15 @@ int main(int argc, char** argv) {
 
     if (themedRun) {
         const float s = menu::scale();
-        const PreviewTheme pt = makeTheme(themeName == "exchange", s, fontDir);
+        // Classic: the host's look before its themes, which our pages meet as an older host's (kind None).
+        PreviewTheme pt;
+        if (themeName == "classic") {
+            pt.title = menu::titleFont();
+            pt.bg = ImVec4(0.06f, 0.07f, 0.09f, 0.94f);
+            pt.card = ImVec4(1.0f, 1.0f, 1.0f, 0.03f);
+        } else {
+            pt = makeTheme(themeName == "exchange", s, fontDir);
+        }
         IDirect3DTexture9* blur = blurred(background);
         host.theme = pt.theme;
         host.theme.blur = static_cast<ImTextureID>(reinterpret_cast<intptr_t>(blur));
@@ -508,12 +522,23 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // --own stadium|exchange|classic: the F8 menu in its own theme (Settings' Theme), Stadium over the backdrop blurred.
+    IDirect3DTexture9* ownBlur = nullptr;
+    if (!ownName.empty()) {
+        config.menuTheme = ownName == "stadium" ? menu::kThemeStadium : ownName == "exchange" ? menu::kThemeExchange : menu::kThemeClassic;
+        host.themeChoice = true;
+        host.theme = menu::ownTheme(config.menuTheme, menu::GameColour::Nations);
+        ownBlur = blurred(background);
+        host.theme.blur = static_cast<ImTextureID>(reinterpret_cast<intptr_t>(ownBlur));
+        tag += "_own-" + ownName + (full ? "-full" : "");
+        config.menuFull = full;
+    }
     auto frame = [&](float dt) {
         io.DeltaTime = dt;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         io.DeltaTime = dt;
-        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        io.AddMousePosEvent(mouse.x, mouse.y);
         ImGui::NewFrame();
         if (backdrop) ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(backdrop)), ImVec2(0, 0), io.DisplaySize);
         menu::draw(host);
@@ -573,6 +598,7 @@ int main(int argc, char** argv) {
     for (auto& p : g_pictures)
         if (p.second) p.second->Release();
     if (backdrop) backdrop->Release();
+    if (ownBlur) ownBlur->Release();
     if (logo) logo->Release();
     g_device->Release();
     d3d->Release();

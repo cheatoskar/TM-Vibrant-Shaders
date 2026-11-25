@@ -5123,6 +5123,11 @@ const char* legacyName() {
     return g_legacy && g_legacyExe ? g_legacyExe->name : "";
 }
 
+const char* gameName() {
+    if (g_legacy && g_legacyExe) return g_legacyExe->name;
+    return g_build ? g_build->name : "";
+}
+
 bool exeRefused(const char** why) {
     if (why) *why = g_legacyRefusal;
     return g_legacyRefused;

@@ -70,9 +70,19 @@ struct Theme {
     ImVec4 tint{};
 };
 
+// The F8 menu's own themes (Config::menuTheme; the numbers of Horizon's HORIZON_THEME_*).
+enum : int { kThemeStadium = 0, kThemeExchange = 1, kThemeClassic = 2 };
+// The game, for Exchange's colour (as on the Exchange website).
+enum class GameColour { Nations, United, Eswc, Sunrise, Original };
+// The F8 menu's look for a theme: Horizon's colours with the menu's own fonts (Barlow embedded, Segoe UI).
+// Classic: kind None. After setupStyle.
+Theme ownTheme(int choice, GameColour game);
+
 struct Host {
-    // Horizon Host's theme for its menu's pages (kind None: the menu's own look).
+    // Horizon Host's theme for its menu's pages, or the F8 menu's own (kind None: the menu's own look).
     Theme theme;
+    // The Settings page offers the F8 menu's theme (Config::menuTheme; false: this game's menu has none).
+    bool themeChoice = false;
     // Stadium's round page tabs: asks the host to show page `id` in its menu (true: it does, the next draw
     // is that page's). Null or false: the tabs switch the page inside the host's current one.
     std::function<bool(int)> selectPage;

@@ -688,8 +688,39 @@ struct Timings : menu::PassTimings {
 } g_timings;
 
 // What the menu's pages get from this game (the F8 menu, and a page shown in Horizon's menu).
+// The game, for the Exchange theme's colour.
+static menu::GameColour gameColour() {
+    const char* name = engine::gameName();
+    if (strstr(name, "United")) return menu::GameColour::United;
+    if (strstr(name, "ESWC")) return menu::GameColour::Eswc;
+    if (strstr(name, "Sunrise")) return menu::GameColour::Sunrise;
+    if (strstr(name, "Original")) return menu::GameColour::Original;
+    return menu::GameColour::Nations;
+}
+
+// The Stadium theme's glass: the game behind the F8 menu, blurred. Horizon Host's own blur when it is there (the
+// same as behind its menu; host-owned, valid until its next call or a Reset), else the pipeline's (StretchRect
+// halvings). Null: the tint alone. Outside BeginScene/EndScene.
+typedef void*(__cdecl* BlurNowFn)(void* device, int* w, int* h);
+static ImTextureID menuBackdrop(IDirect3DDevice9* device) {
+    static BlurNowFn s_blurNow = nullptr;
+    if (!s_blurNow) {
+        for (const wchar_t* dll : {L"host.dll", L"HorizonHost.dll"}) {
+            if (HMODULE module = GetModuleHandleW(dll)) s_blurNow = reinterpret_cast<BlurNowFn>(GetProcAddress(module, "HorizonHost_BlurNow"));
+            if (s_blurNow) break;
+        }
+    }
+    int w = 0, h = 0;
+    if (void* blurred = s_blurNow ? s_blurNow(device, &w, &h) : nullptr) return static_cast<ImTextureID>(reinterpret_cast<intptr_t>(blurred));
+    IDirect3DTexture9* own = g_status.menuBackdrop ? g_status.menuBackdrop(device) : nullptr;
+    return static_cast<ImTextureID>(reinterpret_cast<intptr_t>(own));
+}
+
 void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     g_timings.p = g_status.pipeline;
+    // The F8 menu's theme (Settings; a page for Horizon's menu takes the host's instead, drawPageForHorizon).
+    host.themeChoice = true;
+    host.theme = menu::ownTheme(Config::get().menuTheme, gameColour());
     host.depthAvailable = g_status.depthAvailable;
     host.engineHooks = g_status.engineHooks;
     host.sunKnown = g_status.sunKnown;
@@ -840,6 +871,7 @@ void draw(IDirect3DDevice9* device) {
     if (menu || pinned) {
         menu::Host host;
         fillHost(host, device, capturing);
+        if (menu && host.theme.kind == menu::Theme::Stadium) host.theme.blur = menuBackdrop(device);
         menu::draw(host);
     }
     if (*photoHint) {

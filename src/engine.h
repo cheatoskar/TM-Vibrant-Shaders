@@ -56,6 +56,8 @@ bool legacy();
 bool eswc();
 // "TrackMania Sunrise" ("" not one of them), for the log and the menu.
 const char* legacyName();
+// The game: legacyName(), else the Forever build ("Nations Forever", "United Forever"; "" before install).
+const char* gameName();
 // The exe is one of those games but not the supported build (or its engine isn't where expected):
 // the mod stays off (plugin.cpp), `why` says so for the log.
 bool exeRefused(const char** why = nullptr);

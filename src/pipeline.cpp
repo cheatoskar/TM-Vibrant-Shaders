@@ -375,8 +375,26 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     }
 }
 
+IDirect3DTexture9* Pipeline::menuBackdrop(IDirect3DDevice9* device) {
+    IDirect3DSurface9* back = nullptr;
+    if (!device || FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return nullptr;
+    D3DSURFACE_DESC desc{};
+    back->GetDesc(&desc);
+    bool ok = desc.MultiSampleType == D3DMULTISAMPLE_NONE;
+    IDirect3DSurface9* from = back;
+    UINT w = desc.Width, h = desc.Height;
+    for (int i = 0; ok && i < 4; i++) {
+        w = std::max(1u, w / 2), h = std::max(1u, h / 2);
+        ok = m_menuBlur[i].create(device, w, h, D3DFMT_A8R8G8B8) && SUCCEEDED(device->StretchRect(from, nullptr, m_menuBlur[i].surface, nullptr, D3DTEXF_LINEAR));
+        from = m_menuBlur[i].surface;
+    }
+    back->Release();
+    return ok ? m_menuBlur[3].texture : nullptr;
+}
+
 void Pipeline::destroyTargets(bool keepWorld) {
     m_otherEye.destroy(); // a VR eye's history has this size too
+    for (auto& t : m_menuBlur) t.destroy(); // the F8 menu's glass: the back buffer's size
     // The screen's size: these follow the image.
     m_linearDepth.destroy();
     m_nd.destroy();

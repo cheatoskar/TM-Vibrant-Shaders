@@ -4270,6 +4270,7 @@ void onPresent(IDirect3DDevice9* device) {
     overlay::Status status;
     status.pipeline = &g_pipeline;
     status.autoQuality = &g_autoQuality;
+    status.menuBackdrop = [](IDirect3DDevice9* d) { return g_pipeline.menuBackdrop(d); };
     // Watch only under a VR mod hands the game its depth buffer back on purpose (depth::restoreGameDepth):
     // that isn't the missing depth of an MSAA game (jiink's first start showed "restart with MSAA disabled").
     status.depthAvailable = depth::texture() != nullptr || hook::observeOnly();

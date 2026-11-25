@@ -129,6 +129,9 @@ public:
     int menuSections = 0;      // F8 menu: one bit per open section (all collapsed at first)
     bool hoverPreview = true;  // F8 menu: pointing at a preset shows it in the game
     bool menuFull = false;     // F8 menu over the whole screen (else the game stays in view on the right)
+    // F8 menu's look, as Horizon Host's themes (HORIZON_THEME_*): 0 Stadium, 1 Exchange, 2 Classic (the menu before
+    // the themes, the default). Inside Horizon's menu the pages follow the host's theme instead.
+    int menuTheme = 2;
     bool checkUpdates = true;  // ask GitHub for a newer release when the game starts
     bool hideForHorizon = true; // F8 menu and its windows hidden while Horizon Host's menu is open
     // Photo mode (not in presets): on by itself with the free camera (cam 7), tiles per side
