@@ -52,8 +52,14 @@ ImTextureID picture(const std::string& preset) {
 // Settings that work from settings.ini but are not in the menu (no page, no search): Night on
 // game light is an experiment that needs a game restart and changes little, and players took it
 // for a switch for the night presets. GameLight=1 in settings.ini still turns it on.
+// The switches behind the one Anti-aliasing choice (applyAntiAliasing): kept for old files, not shown.
+// (Studio's Image quality panel still listed them: a Temporal AA switch that did nothing.)
+bool legacyAntiAliasingField(const Field& f) {
+    return !strcmp(f.key, "FXAA") || !strcmp(f.key, "SMAA") || !strncmp(f.key, "TAA", 3);
+}
+
 bool hiddenFromMenu(const Field& f) {
-    return !strcmp(f.key, "GameLight");
+    return !strcmp(f.key, "GameLight") || legacyAntiAliasingField(f);
 }
 
 bool supported(const Field& f) {
@@ -91,8 +97,7 @@ void drawPerformance() {
         {"Light shafts", {"RayMask", "RayBlur", nullptr}},
         {"Bloom", {"BloomDown", "BloomUp", nullptr}},
         {"Exposure, colour grading", {"Luminance", "Adapt", "Final"}},
-        {"Edge smoothing (FXAA, SMAA)", {"FXAA", "Smaa*", nullptr}},
-        {"Temporal AA", {"TAA", nullptr, nullptr}},
+        {"Anti-aliasing", {"FXAA", "Smaa*", "TAA"}},
         {"Sharpening", {"Sharpen", "Copy", nullptr}},
     };
     const float total = pipeline->total();
@@ -222,11 +227,6 @@ const Field* findField(const char* key) {
         if (!strcmp(f.key, key)) return &f;
     }
     return nullptr;
-}
-
-// The switches behind the one Anti-aliasing choice (applyAntiAliasing): kept for old files, not shown.
-bool legacyAntiAliasingField(const Field& f) {
-    return !strcmp(f.key, "TAA") || !strcmp(f.key, "FXAA") || !strcmp(f.key, "SMAA") || !strncmp(f.key, "TAA", 3);
 }
 
 // Settings of the installation (not of a look): changing them keeps the preset.
@@ -446,7 +446,7 @@ const char* tooltipFor(const char* key) {
 
         {"FocusDistance", "Metres to the sharp point. 0 focuses automatically."},
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
-        {"AntiAliasing", "Fast: SMAA, one frame. Best: jittered temporal AA, also smooths thin far lines (about 0.4 ms)."},
+        {"AntiAliasing", "Smooths jagged edges (SMAA). Lines thinner than a pixel can still flicker."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
@@ -598,7 +598,7 @@ bool drawField(const Field& f, Settings& s, const char* label = nullptr) {
                 static const char* kVrQualities[] = {"Full", "Balanced", "Fast"};
                 changed |= ImGui::Combo(label, value, kVrQualities, IM_ARRAYSIZE(kVrQualities));
             } else if (!strcmp(f.key, "AntiAliasing")) {
-                static const char* kAntiAliasing[] = {"Off", "Fast", "Best"};
+                static const char* kAntiAliasing[] = {"Off", "On"};
                 changed |= ImGui::Combo(label, value, kAntiAliasing, IM_ARRAYSIZE(kAntiAliasing));
             } else if (!strcmp(f.key, "Quality")) {
                 static const char* kQualities[] = {"Low (fast)", "Medium", "High"};
@@ -1602,7 +1602,7 @@ bool drawStudio(Config& config, Settings& s) {
             // Changed settings in this group (a dot on its title).
             bool marked = false;
             for (const Field& g : fields()) {
-                if (!strcmp(g.category, category) && !isMachineSetting(g) && differsFromBase(g, s, config.baseline())) marked = true;
+                if (!strcmp(g.category, category) && !isMachineSetting(g) && !hiddenFromMenu(g) && differsFromBase(g, s, config.baseline())) marked = true;
             }
             panels.push_back({category, 0.0f, [&s, category, searching] {
                                   bool l = false;

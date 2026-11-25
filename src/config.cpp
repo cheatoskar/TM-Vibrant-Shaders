@@ -146,7 +146,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("VideoHdrPeak", "HDR peak (nits)", "Cinematic", Float, videoHdrPeak, 400.0f, 4000.0f),
         TMVS_FIELD("VideoHdrWhite", "HDR paper white (nits)", "Cinematic", Float, videoHdrWhite, 100.0f, 400.0f),
 
-        TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 2.0f),
+        TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
         TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
@@ -2303,12 +2303,12 @@ void Config::load() {
         settings.videoHdrWhite = std::clamp(static_cast<float>(_wtof(target)), 100.0f, 400.0f);
     }
     settings.taaJitter = GetPrivateProfileIntW(L"Settings", L"TAAJitter", 1, ini) != 0;
-    // Anti-aliasing: one choice. A file from before it (it names TAA or FXAA) is mapped: TAA with its jitter is
-    // Best, TAA without jitter or FXAA alone Fast, neither Off. A new file starts at Best.
+    // Anti-aliasing: Off or On (SMAA). 2 (Best, the TAA of the 2.0 test builds) is On now. A file from before
+    // the choice (it names TAA or FXAA) is On with either of them, else Off. A new file starts On.
     if (GetPrivateProfileStringW(L"Settings", L"AntiAliasing", L"", target, 32, ini)) {
-        settings.antiAliasing = std::clamp(static_cast<int>(_wtoi(target)), 0, 2);
+        settings.antiAliasing = _wtoi(target) > 0 ? 1 : 0;
     } else if (GetPrivateProfileStringW(L"Settings", L"TAA", L"", target, 32, ini) || GetPrivateProfileStringW(L"Settings", L"FXAA", L"", target, 32, ini)) {
-        settings.antiAliasing = settings.taa && settings.taaJitter ? 2 : (settings.taa || settings.fxaa ? 1 : 0);
+        settings.antiAliasing = settings.taa || settings.fxaa ? 1 : 0;
     }
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
     settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;

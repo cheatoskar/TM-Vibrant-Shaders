@@ -3976,7 +3976,7 @@ float4 PS_FXAA(float2 uv : TEXCOORD0) : COLOR0 {
 // ---------------------------------------------------------------------------------
 #define SMAA_HLSL_3
 #define SMAA_RT_METRICS u_Pass0
-#define SMAA_PRESET_HIGH
+#define SMAA_PRESET_ULTRA // threshold 0.05, 32 search steps, diagonals 16, corners: its best quality
 #include "SMAA.hlsl"
 
 // s0 = LDR (gamma, as FXAA sees it) -> edges (rg). No edge: discarded, the target is cleared.

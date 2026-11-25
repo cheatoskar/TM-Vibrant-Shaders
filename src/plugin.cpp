@@ -3072,7 +3072,7 @@ void processSceneOne(IDirect3DDevice9* device) {
             }
             AutoQuality::applyVrQuality(effective, effective.vrQuality);
             if (!effective.vrLensDrops) effective.lensDrops = false;
-            if (!effective.vrTaa) effective.taa = false;
+            effective.taa = effective.vrTaa; // the menu's Anti-aliasing has no TAA; in VR its own switch decides
         }
         // The video export's own frames: this sample into the float sum, the last one finishes the
         // frame into g_own.frame (see OwnExport).

@@ -74,7 +74,7 @@ The passes of Vibrant at 2560×1440 on the GTX 1080 Ti (6.1 ms in all):
 | Reflections | 0.5 ms | 0.7 ms on a wet track |
 | Bounce light | 0.45 ms | |
 | Colour grade, bloom, tone curve | 0.4 ms | |
-| Edge smoothing (SMAA) and TAA | 0.5 ms | |
+| Anti-aliasing (SMAA) | 0.5 ms | |
 | Clouds | 0.3 ms | volumetric clouds more |
 | Volumetric light | 0.25 ms | |
 | Light shafts | up to 0.5 ms | only with the sun on screen |
@@ -159,7 +159,7 @@ effects are off right now. Details: [settings.md](settings.md) (*Auto quality*).
 - Pick the **Performance** preset, or set **Effect quality** to Low.
 - Set **Render scale** below 1 (0.77, 0.67): the game and the effects at a lower resolution, FSR 1 up to the screen
   (see above). Costs some sharpness, keeps every effect.
-- Switch off volumetric clouds and light shafts first, then long-range shadows and TAA.
+- Switch off volumetric clouds and light shafts first, then long-range shadows.
 - In the game's own options: antialiasing off (the mod does it anyway), FX post-processing off.
 - Keep the **target FPS** of auto quality at a rate your PC reaches with the shaders (e.g. 75 on a GTX 1080 Ti
   at 1440p). A target it can't reach even with everything off (240) does nothing: auto quality only acts where it can get there.
