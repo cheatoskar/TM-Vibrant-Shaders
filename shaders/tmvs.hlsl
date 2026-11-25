@@ -1586,24 +1586,33 @@ float3 customSky(float3 rd, uniform int mode) {
 // (a photo or a gradient); leaves are a busy texture: where the game's colour changes a lot within
 // a few pixels, its own picture stays. On a day sky only: a night map's sky has its stars (sharp),
 // and near the sun the game's sun disc has an edge.
+// Busy alone also took the edges of the game's painted clouds (a dark cloud against a bright
+// sunset sky): under a night sky they stayed as thin dark smoke trails over the stars, the cloud
+// bodies (smooth) went (B02 at night, my capture 176). The painted sky is a magnified texture: its
+// edges are ramps, straight from pixel to pixel; leaves and twigs are sharp, the colour jumps back
+// and forth. So foliage also needs a bend across the centre (second difference, any of the four
+// lines through it), measured on the same nine taps.
 float skyCoverage(float2 uv, float3 rd) {
     if (u_Light2.y < -0.5) return 1.0;
     float2 px = u_Screen.zw * 2.0;
     float lo = 1e3, hi = 0.0;
+    float l[9], w[9];
     [unroll] for (int j = -1; j <= 1; j++) {
         [unroll] for (int i = -1; i <= 1; i++) {
             float2 q = uv + float2(i, j) * px;
+            int k = (j + 1) * 3 + (i + 1);
+            l[k] = luma(toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb));
             // Only the sky's own neighbours: an edge against a wall or a tower is no foliage (it
             // kept the game's sky as a bright outline around everything).
-            if (tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z) {
-                float l = luma(toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb));
-                lo = min(lo, l);
-                hi = max(hi, l);
-            }
+            w[k] = tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+            lo = w[k] > 0.5 ? min(lo, l[k]) : lo;
+            hi = w[k] > 0.5 ? max(hi, l[k]) : hi;
         }
     }
     float busy = (hi - lo) / (hi + 0.05); // (no neighbour: hi 0, lo 1e3: negative, all sky)
-    float keep = smoothstep(0.08, 0.2, busy);
+    float bend = 0.0;
+    [unroll] for (int m = 0; m < 4; m++) bend = max(bend, abs(l[m] + l[8 - m] - 2.0 * l[4]) * w[m] * w[8 - m]);
+    float keep = smoothstep(0.08, 0.2, busy) * smoothstep(0.25, 0.55, bend / (hi + 0.05));
     if (u_SunView.w > 0.5) keep *= smoothstep(0.995, 0.98, dot(rd, u_SunWorld.xyz));
     return 1.0 - keep;
 }
