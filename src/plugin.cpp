@@ -19,6 +19,7 @@
 #include "misc/misc.h"
 #include "modpack.h"
 #include "modules/modules.h"
+#include "msaa.h"
 #include "overlay.h"
 #include "pipeline.h"
 #include "autoquality.h"
@@ -225,6 +226,69 @@ bool g_gbufLightValid = false; // holds the last main camera's light
 struct GBufferDraws {
     unsigned opaque = 0, written = 0, otherShader = 0, noShader = 0, otherTarget = 0, binds = 0, light = 0;
 } g_gbufDraws, g_gbufCounting;
+// MSAA (AntiAliasing On, src/msaa.h): the main camera draws into multisampled stand-ins of g_hdrScene,
+// g_hdrAdded and the depth buffer, resolved into g_hdrScene and g_hdrAdded at its end. Every draw that
+// writes depth or stencil is drawn again into the readable depth (the INTZ texture the camera began
+// with), so the effects read the same depth and stencil as without MSAA.
+struct MsaaCamera {
+    bool active = false;                // during this main camera
+    bool resolved = false;              // this camera's image came from the multisampled targets (no SMAA after it)
+    IDirect3DSurface9* depth = nullptr; // the readable depth the camera began with (not held)
+    msaa::DepthCopy copy;               // the draw being copied into it
+    bool alphaToCoverage = false;       // MSAAAlphaToCoverage for this camera
+    bool atocSet = false;               // set for the draw being made
+    unsigned draws = 0, copies = 0, atocDraws = 0, resolvedCopies = 0; // this camera
+    double copyCpuMs = 0.0;
+    LARGE_INTEGER copyStart{};
+    float clearZ = 1.0f;                // the game's last depth clear
+    bool gameMrt = false;               // the game drew into a second target during it: MSAA off from then on
+    UINT failedWidth = 0, failedHeight = 0; // the targets could not be made at this size (tried again at another)
+} g_msaa;
+
+// The targets the main camera draws into in place of the game's: multisampled during an MSAA camera.
+IDirect3DSurface9* sceneTarget() {
+    return g_msaa.active ? msaa::targets().scene : g_hdrScene.surface;
+}
+IDirect3DSurface9* addedTarget() {
+    return g_msaa.active ? msaa::targets().added : g_hdrAdded.surface;
+}
+bool multisampledTarget(IDirect3DSurface9* surface) {
+    const msaa::Targets& t = msaa::targets();
+    return surface && (surface == t.scene || surface == t.added);
+}
+
+// During an MSAA camera the depth-stencil follows render target 0: the multisampled one with a
+// multisampled target, the readable one with any other (the game's own passes in the camera: Stadium's
+// depth and shadow mask by day draw into single-sample targets with it).
+void msaaMatchDepth(IDirect3DSurface9* target) {
+    if (!g_msaa.active || !g_device) return;
+    IDirect3DSurface9* ds = nullptr;
+    g_device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    const msaa::Targets& t = msaa::targets();
+    const bool multisampled = multisampledTarget(target);
+    hook::InternalScope internal;
+    if (multisampled && ds == g_msaa.depth) g_device->SetDepthStencilSurface(t.depth);
+    else if (!multisampled && ds == t.depth) g_device->SetDepthStencilSurface(g_msaa.depth);
+}
+
+void msaaAlphaToCoverageOff(IDirect3DDevice9* device) {
+    if (!g_msaa.atocSet) return;
+    device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
+    g_msaa.atocSet = false;
+}
+
+// A camera left open at the Present (its end never came): the readable depth bound again.
+void msaaAbandon(IDirect3DDevice9* device) {
+    if (!g_msaa.active || !device) return;
+    hook::InternalScope internal;
+    msaaAlphaToCoverageOff(device);
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds && ds == msaa::targets().depth) device->SetDepthStencilSurface(g_msaa.depth);
+    g_msaa.active = false;
+}
 
 float seconds() {
     LARGE_INTEGER now;
@@ -1170,6 +1234,18 @@ void clearDepthFullSize(IDirect3DDevice9* device, DWORD flags, float z, DWORD st
 }
 
 const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, float z, DWORD stencil) {
+    if (flags & D3DCLEAR_ZBUFFER) g_msaa.clearZ = z;
+    // MSAA: a depth or stencil clear of the multisampled depth clears the readable one too (the game's
+    // passes into single-sample targets in the camera draw into it after such a clear).
+    if (g_msaa.active && (flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL))) {
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        if (ds && ds == msaa::targets().depth) {
+            hook::InternalScope internal;
+            msaa::mirrorClear(device, g_msaa.depth, count, rects, flags, z, stencil);
+        }
+    }
     if (!onScaledTarget(device)) return rects;
     if (flags & D3DCLEAR_ZBUFFER) g_rs.clearZ = z;
     const D3DVIEWPORT9& v = g_rs.logical;
@@ -1195,7 +1271,26 @@ const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT
 
 // A copy from or into the scaled target with rects in the game's numbers (a whole-surface copy
 // stretches by itself).
-void onStretchRects(IDirect3DSurface9* src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+void onStretchRects(IDirect3DSurface9** srcIn, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    // MSAA: a copy out of the multisampled image during the camera (the water's refraction takes the
+    // scene) can't stretch or convert from it: it copies from the image resolved into GameHdr's target.
+    if (g_msaa.active && multisampledTarget(*srcIn)) {
+        hook::InternalScope internal;
+        const bool added = *srcIn == msaa::targets().added;
+        IDirect3DSurface9* single = added ? g_hdrAdded.surface : g_hdrScene.surface;
+        if (single && SUCCEEDED(g_device->StretchRect(*srcIn, nullptr, single, nullptr, D3DTEXF_NONE))) {
+            *srcIn = single;
+            g_msaa.resolvedCopies++;
+        }
+    }
+    if (g_msaa.active && multisampledTarget(dst)) {
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            TMVS_LOG("msaa: the game copies into its image during the camera (Direct3D can't copy into a multisampled one): that copy is lost");
+        }
+    }
+    IDirect3DSurface9* const src = *srcIn;
     if (!g_rs.sceneScaled || !g_hdrScene.surface || (src != g_hdrScene.surface && dst != g_hdrScene.surface)) return;
     static RECT s_src, s_dst;
     if (src == g_hdrScene.surface && *srcRect) {
@@ -1662,6 +1757,175 @@ void endGBuffer(IDirect3DDevice9* device) {
     }
 }
 
+// Why this main camera can't draw multisampled with AntiAliasing On (nullptr: it can, `samples` says
+// how many), "" with anti-aliasing off.
+const char* msaaWhyNot(IDirect3DDevice9* device, const Settings& s, UINT width, UINT height, bool scaled, D3DMULTISAMPLE_TYPE* samples) {
+    *samples = D3DMULTISAMPLE_NONE;
+    if (s.antiAliasing < 1) return "";
+    if (s.msaaSamples < 2) return "MSAASamples is below 2 in settings.ini";
+    if (scaled || s.renderScale < 0.99f) return "Render scale is below 1";
+    if (s.gameGBuffer || s.gameLight) return "GameGBuffer or GameLight is on (they draw into more targets at once)";
+    if (g_gameMrt || g_msaa.gameMrt) return "the game draws into more than one target at once";
+    // The video export draws at the video's size and supersamples by itself: no second set of targets.
+    if (g_exporting) return "the video export (it supersamples by itself)";
+    const char* why = nullptr;
+    *samples = msaa::samplesFor(device, s.msaaSamples, &why);
+    if (*samples == D3DMULTISAMPLE_NONE) return why ? why : "the graphics card can't";
+    IDirect3DSurface9* ds = nullptr;
+    D3DSURFACE_DESC desc{};
+    device->GetDepthStencilSurface(&ds);
+    if (ds) {
+        ds->GetDesc(&desc);
+        ds->Release();
+    }
+    if (!ds || !depth::textureFor(ds)) return "the camera's depth buffer is not the readable one";
+    if (desc.Width < width || desc.Height < height) return "the camera's depth buffer is smaller than its image";
+    if (width == g_msaa.failedWidth && height == g_msaa.failedHeight) return "the multisampled targets could not be made at this size (video memory?)";
+    return nullptr;
+}
+
+// MSAA at the main camera's start (from beginHdr, the game's target and viewport still bound): the
+// multisampled depth goes in; the float targets are bound by beginHdr through sceneTarget/addedTarget.
+void msaaBegin(IDirect3DDevice9* device, const Settings& s, UINT width, UINT height, bool scaled) {
+    g_msaa.active = false;
+    g_msaa.resolved = false;
+    g_msaa.draws = g_msaa.copies = g_msaa.atocDraws = g_msaa.resolvedCopies = 0;
+    g_msaa.copyCpuMs = 0.0;
+    D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
+    const char* why = msaaWhyNot(device, s, width, height, scaled, &samples);
+    if (!why && !msaa::ensure(device, width, height, samples, true, &why)) {
+        g_msaa.failedWidth = width;
+        g_msaa.failedHeight = height;
+    }
+    // Each change of the choice, in plain words (a limited number of lines).
+    static const char* s_lastWhy = "start";
+    static int s_lastSamples = -1, s_lines = 0;
+    const int n = why ? 0 : static_cast<int>(samples);
+    if ((why != s_lastWhy || n != s_lastSamples) && s_lines < 30) {
+        s_lines++;
+        if (!why) {
+            if (static_cast<int>(samples) < s.msaaSamples)
+                TMVS_LOG("anti-aliasing: MSAA %dx for the game's image (%dx asked; the graphics card can't do more)", n, s.msaaSamples);
+            else TMVS_LOG("anti-aliasing: MSAA %dx for the game's image, SMAA off for it", n);
+        } else if (why[0]) {
+            TMVS_LOG("anti-aliasing: SMAA, not MSAA: %s", why);
+        }
+    }
+    s_lastWhy = why;
+    s_lastSamples = n;
+    if (why) return;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    g_msaa.depth = ds;
+    g_msaa.alphaToCoverage = s.msaaAlphaToCoverage && msaa::alphaToCoverageSupported(device);
+    if (FAILED(device->SetDepthStencilSurface(msaa::targets().depth))) return;
+    g_msaa.active = true;
+}
+
+// At the main camera's end, before anything reads the float targets: the multisampled images resolved
+// into them, the readable depth bound again.
+void msaaEnd(IDirect3DDevice9* device) {
+    g_msaa.resolved = false;
+    if (!g_msaa.active) return;
+    msaaAlphaToCoverageOff(device);
+    const msaa::Targets& t = msaa::targets();
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds == t.depth) device->SetDepthStencilSurface(g_msaa.depth);
+    g_msaa.active = false;
+    perflog::msaaSpan(device, true);
+    g_msaa.resolved = msaa::resolve(device, g_hdrScene.surface, g_hdrAddedActive ? g_hdrAdded.surface : nullptr);
+    perflog::msaaSpan(device, false);
+    perflog::msaaCamera(static_cast<int>(t.samples), g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, msaa::megabytes());
+    if (!g_msaa.resolved) {
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            TMVS_LOG("msaa: the multisampled image could not be resolved");
+        }
+    }
+    // Once per map, a few seconds in: what the copies into the readable depth were.
+    static int s_map = -1;
+    static DWORD s_since = 0;
+    if (engine::mapLoads() != s_map) {
+        if (!s_since) {
+            s_since = GetTickCount();
+        } else if (GetTickCount() - s_since > 8000) {
+            s_map = engine::mapLoads();
+            s_since = 0;
+            TMVS_LOG("msaa (map): %dx %ux%u, %u of %u draws in the main camera drawn again into the readable depth (%.2f ms CPU), %u with alpha "
+                     "to coverage, %u copies out of the image during the camera; %.0f MB",
+                     static_cast<int>(t.samples), t.width, t.height, g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, g_msaa.atocDraws,
+                     g_msaa.resolvedCopies, msaa::megabytes());
+        }
+    }
+}
+
+// MSAA, after the game's draw (hook redrawBegin): a draw into the multisampled targets that wrote
+// depth or stencil is made once more into the readable depth.
+bool onRedrawBegin(IDirect3DDevice9* device) {
+    if (!g_msaa.active || !g_scene.inMainCamera) return false;
+    hook::InternalScope internal;
+    msaaAlphaToCoverageOff(device); // the copy keeps the alpha test as it is
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (!ds || ds != msaa::targets().depth) return false;
+    g_msaa.draws++;
+    if (!msaa::writesDepthOrStencil(device)) return false;
+    QueryPerformanceCounter(&g_msaa.copyStart);
+    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy)) return false;
+    g_msaa.copies++;
+    return true;
+}
+
+void onRedrawEnd(IDirect3DDevice9* device) {
+    hook::InternalScope internal;
+    msaa::endDepthCopy(device, g_msaa.copy);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    g_msaa.copyCpuMs += static_cast<double>(now.QuadPart - g_msaa.copyStart.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart);
+}
+
+// MSAA, before each draw of the camera: an alpha-tested draw that isn't blended (fences, grids,
+// leaves) gets alpha to coverage, its cut-out edges soft as the geometry's.
+void msaaBeforeDraw(IDirect3DDevice9* device) {
+    msaaAlphaToCoverageOff(device);
+    if (!g_msaa.active || !g_scene.inMainCamera) return;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds && ds != msaa::targets().depth) {
+        // A depth buffer of the game's own beside the multisampled image: Direct3D draws nothing then
+        // (the two must have the same samples). Not seen in my traces; the log says so if it happens.
+        static bool s_logged = false;
+        IDirect3DSurface9* rt = nullptr;
+        if (!s_logged) device->GetRenderTarget(0, &rt);
+        if (rt) {
+            if (multisampledTarget(rt)) {
+                s_logged = true;
+                D3DSURFACE_DESC desc{};
+                ds->GetDesc(&desc);
+                TMVS_LOG("msaa: the game drew into the multisampled image with a depth buffer of its own (%ux%u format %u): those draws are lost",
+                         desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
+            }
+            rt->Release();
+        }
+    }
+    if (!g_msaa.alphaToCoverage) return;
+    DWORD alphaTest = FALSE, blend = FALSE;
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+    if (!alphaTest) return;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (blend) return;
+    if (!ds || ds != msaa::targets().depth) return;
+    device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
+    g_msaa.atocSet = true;
+    g_msaa.atocDraws++;
+}
+
 // At the main camera's start: the float target stands in for the game's.
 void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     g_hdrValid = false;
@@ -1742,8 +2006,11 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     RECT scissor{};
     device->GetViewport(&viewport);
     device->GetScissorRect(&scissor);
+    // MSAA: the multisampled targets stand in from here (sceneTarget, addedTarget), the float ones
+    // take their resolve at the camera's end.
+    msaaBegin(device, s, width, height, scaled);
     // The added light starts at 0 (the whole target: no scissor test for the Clear).
-    if (g_hdrAdded.create(device, width, height, D3DFMT_A16B16G16R16F) && SUCCEEDED(device->SetRenderTarget(0, g_hdrAdded.surface))) {
+    if (g_hdrAdded.create(device, width, height, D3DFMT_A16B16G16R16F) && SUCCEEDED(device->SetRenderTarget(0, addedTarget()))) {
         DWORD scissorTest = FALSE;
         device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorTest);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
@@ -1751,7 +2018,8 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissorTest);
     }
     beginGBuffer(device, width, height);
-    if (FAILED(device->SetRenderTarget(0, g_hdrScene.surface))) {
+    if (FAILED(device->SetRenderTarget(0, sceneTarget()))) {
+        msaaAbandon(device);
         device->SetRenderTarget(0, rt);
         device->SetViewport(&viewport);
         device->SetScissorRect(&scissor);
@@ -1772,7 +2040,9 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
         DWORD scissorTest = FALSE;
         device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorTest);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        device->Clear(0, nullptr, D3DCLEAR_TARGET, cleared ? g_clearedTop.color : D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0);
+        // MSAA: its depth and stencil start as the game cleared the readable one before the camera.
+        const DWORD flags = g_msaa.active ? D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : D3DCLEAR_TARGET;
+        device->Clear(0, nullptr, flags, cleared ? g_clearedTop.color : D3DCOLOR_ARGB(255, 0, 0, 0), g_msaa.clearZ, 0);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissorTest);
     }
     if (scaled) {
@@ -1908,6 +2178,7 @@ void endHdr(IDirect3DDevice9* device) {
     RECT scissor{};
     device->GetViewport(&viewport);
     device->GetScissorRect(&scissor);
+    msaaEnd(device); // MSAA: the multisampled images into g_hdrScene and g_hdrAdded first
     const RECT area = {static_cast<LONG>(viewport.X), static_cast<LONG>(viewport.Y), static_cast<LONG>(viewport.X + viewport.Width),
                        static_cast<LONG>(viewport.Y + viewport.Height)};
     g_pipeline.beginStateSave(device);
@@ -1970,13 +2241,21 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
         g_gbufLightActive = false;
         TMVS_LOG("gbuffer: the game draws into a second target itself: no normals from its shaders");
     }
+    // MSAA: a second target beside a multisampled one would have to be multisampled too. Off from the
+    // next camera on (this one may show it).
+    if (index > 0 && surface && g_msaa.active && !g_msaa.gameMrt) {
+        g_msaa.gameMrt = true;
+        TMVS_LOG("msaa: the game draws into a second target itself during the camera: MSAA off from the next frame");
+    }
     if (index != 0 || !surface) return surface;
+    IDirect3DSurface9* out = surface;
     // The game binds its target again during the camera: the float one stays.
-    if (g_hdrGame && surface == g_hdrGame) return g_hdrScene.surface;
+    if (g_hdrGame && surface == g_hdrGame) out = sceneTarget();
     // It asked for the target during the camera (GetRenderTarget gave it the float one) and
     // binds that later, for the HUD: its own target.
-    if (!g_hdrGame && surface == g_hdrScene.surface && g_hdrLastGame) return g_hdrLastGame;
-    return surface;
+    else if (!g_hdrGame && (surface == g_hdrScene.surface || multisampledTarget(surface)) && g_hdrLastGame) out = g_hdrLastGame;
+    msaaMatchDepth(out);
+    return out;
 }
 
 // Another mod's GetRenderTarget(0) (hook.cpp tells which caller is one): during the camera it is
@@ -1987,7 +2266,7 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
 // game's 8-bit target, which the camera's end overwrites.
 IDirect3DSurface9* onOtherModRenderTarget(IDirect3DSurface9* bound) {
     if (!g_hdrGame || !bound) return nullptr;
-    return bound == g_hdrScene.surface || bound == g_hdrAdded.surface ? g_hdrGame : nullptr;
+    return bound == g_hdrScene.surface || bound == g_hdrAdded.surface || multisampledTarget(bound) ? g_hdrGame : nullptr;
 }
 
 // The F12 capture's statistics of the light the game added on top (capture_NNN.add16), counted
@@ -2029,12 +2308,12 @@ void onDrawAdded(IDirect3DDevice9* device) {
     hook::InternalScope internal;
     IDirect3DSurface9* rt = nullptr;
     device->GetRenderTarget(0, &rt);
-    const bool onScene = rt == g_hdrScene.surface;
+    const bool onScene = rt && rt == sceneTarget();
     if (rt) rt->Release();
     if (!onScene) return;
     device->GetViewport(&g_addedViewport);
     device->GetScissorRect(&g_addedScissor);
-    if (FAILED(device->SetRenderTarget(0, g_hdrAdded.surface))) return;
+    if (FAILED(device->SetRenderTarget(0, addedTarget()))) return;
     device->SetViewport(&g_addedViewport);
     device->SetScissorRect(&g_addedScissor);
     g_hdrAddedBound = true;
@@ -2068,9 +2347,10 @@ void overlapBiasDone(IDirect3DDevice9* device);
 void onDrawDone(IDirect3DDevice9* device) {
     overlapBiasDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
+    msaaAlphaToCoverageOff(device);
     if (!g_hdrAddedBound) return;
     hook::InternalScope internal;
-    device->SetRenderTarget(0, g_hdrScene.surface);
+    device->SetRenderTarget(0, sceneTarget());
     device->SetViewport(&g_addedViewport);
     device->SetScissorRect(&g_addedScissor);
     g_hdrAddedBound = false;
@@ -3017,6 +3297,8 @@ void processSceneOne(IDirect3DDevice9* device) {
         smoothLook(effective, effectTime());
         // Photo mode and the video export: full quality, whatever the frame rate.
         if (!inputs.photo && !inputs.video) g_autoQuality.apply(effective);
+        // MSAA drew this camera's edges: no SMAA over them (it only softened them further).
+        if (g_msaa.resolved) effective.fxaa = false;
         // The 2006 engine (ESWC, Sunrise, Original): no material known, so the water was guessed from
         // the colour: grey road turned into mirroring water (my ESWC test, 2026-11-09; its Stadium has
         // no water at all, Sunrise's and Original's water isn't known either).
@@ -3487,6 +3769,7 @@ void onDraw(IDirect3DDevice9* device) {
     onDrawGBuffer(device); // first: an additive draw unbinds it before onDrawAdded switches the target
     onDrawAdded(device);
     onDrawScaled(device);
+    msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
         return;
@@ -3960,6 +4243,14 @@ void onPreReset() {
     g_gbuf.destroy();
     g_gbufLightActive = g_gbufLightValid = false;
     g_gbufLight.destroy();
+    // MSAA's targets (D3DPOOL_DEFAULT surfaces, not gfx::Targets: tools/check_reset_release.py checks this call).
+    msaaAbandon(g_device); // a camera left open: its multisampled depth unbound first
+    msaa::releaseDevice();
+    {
+        const bool gameMrt = g_msaa.gameMrt;
+        g_msaa = MsaaCamera();
+        g_msaa.gameMrt = gameMrt;
+    }
     g_rs.active = g_rs.pending = g_rs.sceneScaled = false;
     g_rs.depth = nullptr;
     gfx::release(g_screenSaved.decl);
@@ -3987,7 +4278,19 @@ bool onCreateDepthStencil(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fo
 }
 
 IDirect3DSurface9* onSetDepthStencil(IDirect3DSurface9* surface) {
-    return depth::substitute(surface);
+    IDirect3DSurface9* const s = depth::substitute(surface);
+    // MSAA: the camera's depth follows render target 0 (msaaMatchDepth). The multisampled one handed
+    // back after the camera (the game asked for the depth during it) is the readable one again.
+    const msaa::Targets& t = msaa::targets();
+    if (!s || !t.depth || (s != t.depth && (!g_msaa.active || s != g_msaa.depth))) return s;
+    if (!g_msaa.active) return g_msaa.depth ? g_msaa.depth : depth::surface();
+    IDirect3DSurface9* rt = nullptr;
+    {
+        hook::InternalScope internal;
+        g_device->GetRenderTarget(0, &rt);
+    }
+    if (rt) rt->Release();
+    return multisampledTarget(rt) ? t.depth : g_msaa.depth;
 }
 
 void onSetTransform(D3DTRANSFORMSTATETYPE type, const D3DMATRIX* m) {
@@ -4149,6 +4452,7 @@ void onPresent(IDirect3DDevice9* device) {
             TMVS_LOG("scene: the main camera was still open at the Present (its end never came): closed");
         }
         untagStencil(device);
+        msaaAbandon(device);
         g_scene.inMainCamera = false;
     }
     // This frame's back buffer was read at the frame end (else everything reads it here, after
@@ -4599,6 +4903,8 @@ void bootOnce() {
     deviceCallbacks.createPixelShader = onCreatePixelShader;
     deviceCallbacks.draw = onDraw;
     deviceCallbacks.drawDone = onDrawDone;
+    deviceCallbacks.redrawBegin = onRedrawBegin;
+    deviceCallbacks.redrawEnd = onRedrawEnd;
     deviceCallbacks.drawIndexed = onDrawIndexed;
     deviceCallbacks.skipDraw = onSkipDraw;
     deviceCallbacks.setViewport = onSetViewport;

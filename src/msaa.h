@@ -1,0 +1,82 @@
+#pragma once
+#include <d3d9.h>
+
+// MSAA for the game's 3D image (AntiAliasing On).
+//
+// With GameHdr the main camera draws into the mod's float target. Here that target, the target of
+// the light the game adds on top (GameHdr's added light) and a depth-stencil are multisampled
+// instead; at the camera's end both colour targets are resolved (StretchRect) into GameHdr's
+// single-sample ones and everything after it runs as before.
+//
+// The effects read the scene depth from the single-sample INTZ texture (depth.cpp). Direct3D 9 can't
+// read or resolve a multisampled depth buffer (no RESZ on NVIDIA), so every draw of the camera that
+// writes depth or stencil into the multisampled targets is drawn a second time, with the same states,
+// into the INTZ texture behind a colourless target (beginDepthCopy / endDepthCopy). The INTZ texture
+// then holds exactly the depth and stencil it held without MSAA: every effect that reads it (lighting,
+// AO, shadows, reflections, fog, water, the neon trail, photo mode, the video export) reads the same
+// numbers as before. Draws that don't write depth or stencil (glass, glows, particles) only go into
+// the multisampled targets, tested against their depth.
+//
+// The plugin binds these targets (plugin.cpp: beginHdr, onSetRenderTarget, onSetDepthStencil, the
+// draw and clear callbacks); this file owns them and the calls that work on them, so a test can
+// drive the same code without the game (tools/msaatest.cpp).
+namespace tmshaders {
+namespace msaa {
+
+// NVIDIA's alpha to coverage switch (D3DRS_ADAPTIVETESS_Y), and off again.
+constexpr DWORD kAlphaToCoverage = MAKEFOURCC('A', 'T', 'O', 'C');
+constexpr D3DFORMAT kNullTarget = static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L'));
+
+// The sample count `wanted` (2, 4 or 8) or the highest one below it that the float scene
+// (A16B16G16R16F) and a D24S8 depth buffer can both have, NONE if none. `why`: what is missing.
+D3DMULTISAMPLE_TYPE samplesFor(IDirect3DDevice9* device, int wanted, const char** why = nullptr);
+// Alpha to coverage (NVIDIA's ATOC): alpha-tested draws (fences, grids, leaves) get soft edges.
+bool alphaToCoverageSupported(IDirect3DDevice9* device);
+
+// The multisampled stand-ins of one main camera, all of the same size and sample count.
+struct Targets {
+    IDirect3DSurface9* scene = nullptr;  // A16B16G16R16F: the camera's image
+    IDirect3DSurface9* added = nullptr;  // A16B16G16R16F: the light the game adds on top (null: not made)
+    IDirect3DSurface9* depth = nullptr;  // D24S8
+    IDirect3DSurface9* colourless = nullptr; // single-sample, the size of the others: render target 0 of the depth copies
+    bool colourlessIsNull = false;       // the NULL format (no memory); else an 8-bit target with colour writes off
+    UINT width = 0, height = 0;
+    D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
+};
+
+// Makes (or keeps) the targets. False with `why` set on a failure (video memory): everything is
+// released then.
+bool ensure(IDirect3DDevice9* device, UINT width, UINT height, D3DMULTISAMPLE_TYPE samples, bool added, const char** why = nullptr);
+const Targets& targets();
+// Video memory of the targets that exist now, MB (the multisampled ones count samples x bytes).
+double megabytes();
+double megabytesFor(UINT width, UINT height, D3DMULTISAMPLE_TYPE samples, bool added);
+// Device reset or shutdown: every target goes (D3DPOOL_DEFAULT; one alive makes Reset fail).
+void releaseDevice();
+
+// Whether the draw about to be made changes the depth or the stencil buffer (depth test and depth
+// writes on, or the stencil test on with a write mask).
+bool writesDepthOrStencil(IDirect3DDevice9* device);
+
+// The second draw into the readable depth: render target 0 and the depth-stencil switched, the
+// draw's viewport and scissor rect kept (colour writes off with the 8-bit stand-in). Every other state stays.
+struct DepthCopy {
+    IDirect3DSurface9* target = nullptr; // render target 0 before (AddRef'd until endDepthCopy)
+    D3DVIEWPORT9 viewport{};
+    RECT scissor{};
+    DWORD colourWrite = 0; // the game's, while the copy turned them off (0: untouched)
+    bool active = false;
+};
+bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy);
+void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy);
+
+// A depth or stencil Clear of the multisampled depth, repeated on the readable one (the same rects,
+// viewport and scissor rect).
+bool mirrorClear(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DWORD count, const D3DRECT* rects, DWORD flags, float z,
+                 DWORD stencil);
+
+// The camera's end: the multisampled images into the single-sample ones (added: null to skip).
+bool resolve(IDirect3DDevice9* device, IDirect3DSurface9* scene, IDirect3DSurface9* added);
+
+} // namespace msaa
+} // namespace tmshaders

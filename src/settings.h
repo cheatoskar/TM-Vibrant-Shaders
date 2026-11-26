@@ -57,7 +57,11 @@ struct Settings {
     float trailDuration = 0.0f;    // s until a piece fades out, 0 = the whole run
     int trailKeepRuns = 0;         // earlier runs still drawn (dimmer) after a restart, 0 = only this one
     bool taaJitter = true;          // TAA samples a different sub-pixel spot every frame (sharper, smoother)
-    int antiAliasing = 1;           // Anti-aliasing: 0 off, 1 on (SMAA, one frame, no jitter); applyAntiAliasing() sets the switches below from it
+    int antiAliasing = 1;           // Anti-aliasing: 0 off, 1 on (MSAA where it works, else SMAA); applyAntiAliasing() sets the switches below from it
+    // Not fields (no menu row; read from settings.ini, kept by presets): the samples of On's MSAA (2, 4 or 8;
+    // 0 or 1 = SMAA only) and alpha to coverage for alpha-tested draws (fences, grids, leaves) with it.
+    int msaaSamples = 4;
+    bool msaaAlphaToCoverage = true;
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
     bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
     float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
@@ -209,7 +213,8 @@ struct Settings {
 };
 
 // The anti-aliasing choice as the switches the pipeline reads (they stay in the ini for old files; the
-// menu shows only the choice). Applied to the copy the frame renders with. On is SMAA alone: TAA with
+// menu shows only the choice). Applied to the copy the frame renders with. On is MSAA where the game's
+// image could be drawn multisampled (plugin.cpp turns SMAA off for that camera), else SMAA: TAA with
 // jitter made the car shake behind CenterSpeed's digits and far cables flicker in my test, so the menu
 // offers no TAA any more (VR keeps its own switch, VrTaa, see the plugin).
 inline void applyAntiAliasing(Settings& s) {

@@ -31,6 +31,9 @@ struct QuerySet {
     bool clipInside[kClipSpans] = {};
     int clipSpans = 0;
     bool clipOpen = false;
+    // MSAA's resolve (msaaSpan): before and after.
+    IDirect3DQuery9* msaaStamps[2] = {};
+    bool msaaIssued[2] = {};
     bool pending = false;
     unsigned frame = 0;
 };
@@ -63,6 +66,11 @@ struct Window {
     unsigned gameCpu = 0;
     unsigned scaledFrames = 0;       // RenderScale below 1 in the main camera
     double scaleSum = 0.0;
+    unsigned msaaFrames = 0;         // MSAA in the main camera
+    int msaaSamples = 0;
+    double msaaCopies = 0.0, msaaDraws = 0.0, msaaCpuMs = 0.0, msaaMb = 0.0;
+    double msaaResolveMs = 0.0;
+    unsigned msaaResolves = 0;
     std::vector<double> passes;
 } g_window;
 LARGE_INTEGER g_lastFrame{};
@@ -73,6 +81,11 @@ LARGE_INTEGER g_gameCpuBegin{};
 bool g_gameCpuOpen = false, g_gameCpuDone = false;
 double g_frameGameCpu = -1.0; // ms, -1 none
 float g_frameScale = 0.0f;    // RenderScale of this frame's main camera, 0 full size
+struct MsaaFrame {
+    int samples = 0; // 0: no MSAA this frame
+    unsigned copies = 0, draws = 0;
+    double cpuMs = 0.0, mb = 0.0;
+} g_frameMsaa;
 
 double qpcToMs() {
     if (g_toMs == 0.0) {
@@ -88,6 +101,7 @@ void releaseSet(QuerySet& s) {
     gfx::release(s.frequency);
     for (auto& q : s.stamps) gfx::release(q);
     for (auto& q : s.clipStamps) gfx::release(q);
+    for (auto& q : s.msaaStamps) gfx::release(q);
     s.clipSpans = 0;
     s.clipOpen = false;
     s.pending = false;
@@ -99,6 +113,7 @@ bool ensureSet(IDirect3DDevice9* device, QuerySet& s) {
               SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &s.frequency));
     for (auto& q : s.stamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     for (auto& q : s.clipStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
+    for (auto& q : s.msaaStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     if (!ok) releaseSet(s);
     return ok;
 }
@@ -118,6 +133,11 @@ void resolve(QuerySet& s) {
     for (int i = 0; i < s.clipSpans * 2; i++) {
         if (s.clipStamps[i]->GetData(&c[i], sizeof(UINT64), 0) != S_OK) return;
     }
+    UINT64 m[2] = {};
+    const bool msaa = s.msaaIssued[0] && s.msaaIssued[1];
+    for (int i = 0; msaa && i < 2; i++) {
+        if (s.msaaStamps[i]->GetData(&m[i], sizeof(UINT64), 0) != S_OK) return;
+    }
     s.pending = false;
     if (disjoint || frequency == 0) {
         g_havePresent = false;
@@ -130,6 +150,10 @@ void resolve(QuerySet& s) {
         const double ms = static_cast<double>(c[i * 2 + 1] - c[i * 2]) * toMs;
         g_window.clipsMs += ms;
         if (!s.clipInside[i]) g_window.clipsOutsideMs += ms;
+    }
+    if (msaa && m[1] >= m[0]) {
+        g_window.msaaResolveMs += static_cast<double>(m[1] - m[0]) * toMs;
+        g_window.msaaResolves++;
     }
     const int begin = static_cast<int>(Mark::GameBegin), gameEnd = static_cast<int>(Mark::GameEnd), modEnd = static_cast<int>(Mark::ModEnd);
     if (s.issued[begin] && s.issued[gameEnd] && t[gameEnd] >= t[begin]) {
@@ -177,11 +201,20 @@ void logWindow(const Pipeline& pipeline, double castersCpuMs) {
     if (w.clipsMs > 0.0) snprintf(clipsText, sizeof(clipsText), ", Instant replay %.2f", clips);
     const double recording = w.castersFrom >= 0.0 ? (castersCpuMs - w.castersFrom) / n : 0.0;
     // The game's main camera on the CPU, and the frames drawn with a render scale (only then).
-    char extra[160];
+    char extra[400];
     int used = snprintf(extra, sizeof(extra), ", game 3D drawing calls %.2f", w.gameCpu ? w.gameCpuMs / w.gameCpu : 0.0);
     if (w.scaledFrames > 0 && used > 0 && used < static_cast<int>(sizeof(extra))) {
-        snprintf(extra + used, sizeof(extra) - used, "; render scale %.2f on %u of %u frames", w.scaleSum / w.scaledFrames, w.scaledFrames,
-                 w.shaded);
+        used += snprintf(extra + used, sizeof(extra) - used, "; render scale %.2f on %u of %u frames", w.scaleSum / w.scaledFrames,
+                         w.scaledFrames, w.shaded);
+    }
+    // MSAA: what it costs besides the game's 3D span growing (compare that with Anti-aliasing Off).
+    if (w.msaaFrames > 0 && used > 0 && used < static_cast<int>(sizeof(extra))) {
+        const double f = static_cast<double>(w.msaaFrames);
+        snprintf(extra + used, sizeof(extra) - used,
+                 "; MSAA %dx on %u of %u frames: resolve %.2f ms GPU, %.0f of %.0f draws a frame drawn again into the readable depth (their "
+                 "GPU time is in game 3D, CPU %.2f ms), %.0f MB video memory",
+                 w.msaaSamples, w.msaaFrames, w.shaded, w.msaaResolves ? w.msaaResolveMs / w.msaaResolves : 0.0, w.msaaCopies / f, w.msaaDraws / f,
+                 w.msaaCpuMs / f, w.msaaMb);
     }
     if (w.game == 0 && w.mod == 0) {
         TMVS_LOG("perf: %.0f FPS (%.2f ms a frame) over %u shaded frames; no GPU timestamps; CPU ms a frame: mod %.2f, caster recording %.2f%s",
@@ -235,6 +268,24 @@ void clipsSpan(IDirect3DDevice9*, bool begin) {
     }
 }
 
+void msaaSpan(IDirect3DDevice9*, bool begin) {
+    if (g_current < 0) return;
+    QuerySet& s = g_sets[g_current];
+    const int i = begin ? 0 : 1;
+    if (s.msaaIssued[i] || (!begin && !s.msaaIssued[0])) return; // the first camera's only
+    s.msaaStamps[i]->Issue(D3DISSUE_END);
+    s.msaaIssued[i] = true;
+}
+
+void msaaCamera(int samples, unsigned copies, unsigned draws, double copyCpuMs, double megabytes) {
+    if (g_frameMsaa.samples > 0) return; // the first main camera of the frame
+    g_frameMsaa.samples = samples;
+    g_frameMsaa.copies = copies;
+    g_frameMsaa.draws = draws;
+    g_frameMsaa.cpuMs = copyCpuMs;
+    g_frameMsaa.mb = megabytes;
+}
+
 void addCpu(double ms) {
     g_frameCpu += ms;
 }
@@ -283,6 +334,14 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
             w.scaledFrames++;
             w.scaleSum += g_frameScale;
         }
+        if (g_frameMsaa.samples > 0) {
+            w.msaaFrames++;
+            w.msaaSamples = g_frameMsaa.samples;
+            w.msaaCopies += g_frameMsaa.copies;
+            w.msaaDraws += g_frameMsaa.draws;
+            w.msaaCpuMs += g_frameMsaa.cpuMs;
+            w.msaaMb = g_frameMsaa.mb;
+        }
         if (w.shaded >= kWindow) {
             logWindow(pipeline, castersCpuMs);
             g_window = Window();
@@ -292,6 +351,7 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
     g_frameGameCpu = -1.0;
     g_gameCpuOpen = g_gameCpuDone = false;
     g_frameScale = 0.0f;
+    g_frameMsaa = MsaaFrame();
 
     // The next frame's set, unless the GPU is that far behind (then this frame isn't measured).
     if (g_failed || !g_gpuStamps) return;
@@ -303,6 +363,7 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
         return;
     }
     memset(next.issued, 0, sizeof(next.issued));
+    memset(next.msaaIssued, 0, sizeof(next.msaaIssued));
     next.clipSpans = 0;
     next.clipOpen = false;
     next.frame = g_frame;

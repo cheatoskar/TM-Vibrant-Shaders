@@ -74,7 +74,7 @@ The passes of Vibrant at 2560×1440 on the GTX 1080 Ti (6.1 ms in all):
 | Reflections | 0.5 ms | 0.7 ms on a wet track |
 | Bounce light | 0.45 ms | |
 | Colour grade, bloom, tone curve | 0.4 ms | |
-| Anti-aliasing (SMAA) | 0.5 ms | |
+| Anti-aliasing (SMAA) | 0.5 ms | only where MSAA isn't used; MSAA's cost is in the game's 3D drawing (perf line: `MSAA 4x ...`) |
 | Clouds | 0.3 ms | volumetric clouds more |
 | Volumetric light | 0.25 ms | |
 | Light shafts | up to 0.5 ms | only with the sun on screen |
@@ -146,6 +146,10 @@ Every 2000 frames in a race `tmvs.log` gets a line like
 - **CPU**: the mod's work on the game's render thread; **game 3D drawing calls**: how long the game took to issue its scene's
   drawing (the mod's hooks in it included). About as long as *game 3D* on the GPU: the GPU was waiting for the calls, a
   render scale can't make that part faster. With a render scale the line ends with how many frames were drawn scaled.
+- **MSAA** (*Anti-aliasing* On, when it draws with MSAA): samples, on how many frames, the **resolve** on the GPU, how
+  many of the camera's draws were drawn again into the readable depth and their CPU time (inside *game 3D drawing
+  calls*), and the video memory of its targets. The rest of MSAA's GPU time is inside *game 3D*: compare that number
+  with *Anti-aliasing* Off on the same map.
 
 ## Auto quality
 

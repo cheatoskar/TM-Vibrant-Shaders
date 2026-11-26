@@ -1679,6 +1679,8 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoHdrWhite = keepVideo.videoHdrWhite;
     s.taaJitter = keepJitter;
     s.antiAliasing = keepAntiAliasing;
+    s.msaaSamples = keepVideo.msaaSamples;
+    s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     s.taaOverlayFix = keepTaaOverlayFix;
     s.taaNoFxaa = keepTaaNoFxaa;
     s.taaRawSamples = keepTaaRaw;
@@ -2311,6 +2313,9 @@ void Config::load() {
     } else if (GetPrivateProfileStringW(L"Settings", L"TAA", L"", target, 32, ini) || GetPrivateProfileStringW(L"Settings", L"FXAA", L"", target, 32, ini)) {
         settings.antiAliasing = settings.taa || settings.fxaa ? 1 : 0;
     }
+    // On's MSAA (not in the menu): 2, 4 or 8 samples, below 2 SMAA only; alpha to coverage with it.
+    settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
+    settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
     settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;
     settings.taaRawSamples = GetPrivateProfileIntW(L"Settings", L"TAARawSamples", 0, ini) != 0;

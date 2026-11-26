@@ -6,6 +6,10 @@ m_overlay, was missing from destroyTargets and every switch to fullscreen hung).
 members of class Pipeline (src/pipeline.h) of those types and fails when one is not named in the
 functions that run before a Reset (src/pipeline.cpp: destroyTargets, releaseProfile, releaseForReset).
 
+MSAA's targets (src/msaa.h) are surfaces of their own, not gfx::Targets (gfx::releaseLiveTargets does not
+see them): every IDirect3DSurface9 member of msaa::Targets must be released in releaseTargets
+(src/msaa.cpp), and the plugin's onPreReset must call msaa::releaseDevice.
+
 Run:  python tools/check_reset_release.py      (exit code 1 on a miss; runs with every build)
 """
 import os
@@ -24,10 +28,10 @@ RESOURCE = re.compile(
 FUNCTIONS = ["destroyTargets", "releaseProfile", "releaseForReset"]
 
 
-def body(source, name):
-    at = source.find("void Pipeline::%s(" % name)
+def body(source, name, prefix="Pipeline::"):
+    at = source.find("void %s%s(" % (prefix, name))
     if at < 0:
-        sys.exit("check_reset_release: Pipeline::%s not found in src/pipeline.cpp" % name)
+        sys.exit("check_reset_release: %s%s not found" % (prefix, name))
     start = source.index("{", at)
     depth = 0
     for i in range(start, len(source)):
@@ -56,6 +60,34 @@ def main():
                   "window resize) fails while it lives" % (m, " / ".join(FUNCTIONS)))
         return 1
     print("check_reset_release: %d pipeline resources, all released before a Reset" % len(members))
+    return check_msaa()
+
+
+def check_msaa():
+    with open(os.path.join(ROOT, "src", "msaa.h"), encoding="utf-8") as f:
+        header = f.read()
+    with open(os.path.join(ROOT, "src", "msaa.cpp"), encoding="utf-8") as f:
+        source = f.read()
+    with open(os.path.join(ROOT, "src", "plugin.cpp"), encoding="utf-8") as f:
+        plugin = f.read()
+    at = header.find("struct Targets {")
+    if at < 0:
+        sys.exit("check_reset_release: msaa::Targets not found in src/msaa.h")
+    targets = header[at:header.index("};", at)]
+    members = re.findall(r"IDirect3DSurface9\*\s*(\w+)\s*=", targets)
+    if len(members) < 4:
+        sys.exit("check_reset_release: only %d surfaces found in msaa::Targets; the pattern needs a look" % len(members))
+    released = body(source, "releaseTargets", "")
+    missing = [m for m in members if not re.search(r"g_targets\.%s\b" % re.escape(m), released)]
+    for m in missing:
+        print("check_reset_release: msaa::Targets::%s is not released in releaseTargets (src/msaa.cpp): a device Reset fails "
+              "while it lives" % m)
+    if "msaa::releaseDevice();" not in body(plugin, "onPreReset", ""):
+        print("check_reset_release: onPreReset (src/plugin.cpp) does not call msaa::releaseDevice()")
+        return 1
+    if missing:
+        return 1
+    print("check_reset_release: %d MSAA surfaces, all released before a Reset" % len(members))
     return 0
 
 

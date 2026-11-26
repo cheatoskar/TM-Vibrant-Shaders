@@ -149,6 +149,7 @@ add_library(tmvs_core STATIC
   src/nvenc.cpp
   src/loopback.cpp
   src/gbufpatch.cpp
+  src/msaa.cpp
   src/horizon.cpp
   src/modules/modules.cpp
   ${TMVS_SHADER_HEADERS}
@@ -228,7 +229,7 @@ if(Python3_Interpreter_FOUND)
     VERBATIM)
   add_custom_target(check_legacy_dev_keys ALL DEPENDS "${TMVS_DEVKEYS_STAMP}")
   add_dependencies(tm_vibrant_shaders check_legacy_dev_keys)
-  # Every D3DPOOL_DEFAULT member of the pipeline is released before a device Reset (one left alive
+  # Every D3DPOOL_DEFAULT member of the pipeline and every MSAA target is released before a device Reset (one left alive
   # made every switch to fullscreen hang).
   set(TMVS_RESET_STAMP "${CMAKE_CURRENT_BINARY_DIR}/check_reset_release.stamp")
   add_custom_command(
@@ -236,6 +237,7 @@ if(Python3_Interpreter_FOUND)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
     COMMAND "${CMAKE_COMMAND}" -E touch "${TMVS_RESET_STAMP}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
     COMMENT "check_reset_release"
     VERBATIM)
@@ -599,6 +601,12 @@ add_executable(tmvs_capwritertest tools/capwritertest.cpp src/capture.cpp)
 target_link_libraries(tmvs_capwritertest PRIVATE tmvs_core)
 target_compile_options(tmvs_capwritertest PRIVATE ${TMVS_OPTIONS})
 
+# MSAA test (src/msaa.h) on the real graphics card: the readable depth and stencil bit for bit as without
+# MSAA, soft edges in the resolve, the state kept around each depth copy; --bench: the cost at 2560x1440.
+add_executable(tmvs_msaatest tools/msaatest.cpp)
+target_link_libraries(tmvs_msaatest PRIVATE tmvs_core)
+target_compile_options(tmvs_msaatest PRIVATE ${TMVS_OPTIONS})
+
 # --- TMVS 2.0 tests ------------------------------------------------------------------------------
 # Module test: the four plugins and tmvs-core.dll loaded by a fake Horizon Host on a D3D9 device in a
 # hidden window, one child process per scenario (load/unload, panels, hotkeys, settings, Reset, Capture
@@ -625,7 +633,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # Documents\TrackMania\TMVS. Not the two that read the player's own files on purpose (packtest: the
 # resource packs, replaytest: the replays).
 set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
-  tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest)
+  tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)
 endif()
