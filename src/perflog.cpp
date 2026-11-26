@@ -18,12 +18,19 @@ constexpr unsigned kWindow = 2000;  // shaded frames per log line
 constexpr int kStamps = static_cast<int>(Mark::Count) + 1; // the marks, then Present
 constexpr int kPresent = static_cast<int>(Mark::Count);
 constexpr int kTopPasses = 8;
+constexpr int kClipSpans = 4;       // the clips' GPU work a frame (the frame end's copy, the grab at Present)
 
 struct QuerySet {
     IDirect3DQuery9* disjoint = nullptr;
     IDirect3DQuery9* frequency = nullptr;
     IDirect3DQuery9* stamps[kStamps] = {};
     bool issued[kStamps] = {};
+    // The clips' spans (clipsSpan), each a begin and an end; `inside`: within the mod's span (the
+    // scene's copy of "Without HUD"), not taken off the rest again.
+    IDirect3DQuery9* clipStamps[kClipSpans * 2] = {};
+    bool clipInside[kClipSpans] = {};
+    int clipSpans = 0;
+    bool clipOpen = false;
     bool pending = false;
     unsigned frame = 0;
 };
@@ -31,6 +38,10 @@ struct QuerySet {
 QuerySet g_sets[kSets];
 int g_current = -1;       // the set this frame's marks go to, -1 none
 int g_next = 0;
+// Every Present counts (also the frames left unmeasured while the GPU was too far behind): only two
+// sets of consecutive frames make a Present-to-Present span. Counting only the measured frames made
+// one span of several frames whenever sets were skipped (the "rest" of the GPU frame came out longer
+// than the whole frame, e.g. 17 ms at 153 FPS while recording clips).
 unsigned g_frame = 0;
 bool g_failed = false;     // no timestamp queries on this device
 bool g_gpuStamps = true;   // setGpuTimestamps
@@ -43,6 +54,8 @@ struct Window {
     double frameMs = 0.0;            // CPU: Present to Present, shaded frames
     double gameMs = 0.0, modMs = 0.0, gpuFrameMs = 0.0;
     unsigned game = 0, mod = 0, gpuFrames = 0;
+    double clipsMs = 0.0, clipsOutsideMs = 0.0; // the clips' GPU spans, summed over the resolved frames
+    unsigned clipFrames = 0;                     // resolved frames (with or without clips' work)
     double cpuMs = 0.0;              // the pipeline's render calls
     double castersFrom = -1.0;       // casters::cpuMs at the window's start
     double pipelineMs = 0.0;
@@ -74,6 +87,9 @@ void releaseSet(QuerySet& s) {
     gfx::release(s.disjoint);
     gfx::release(s.frequency);
     for (auto& q : s.stamps) gfx::release(q);
+    for (auto& q : s.clipStamps) gfx::release(q);
+    s.clipSpans = 0;
+    s.clipOpen = false;
     s.pending = false;
 }
 
@@ -82,6 +98,7 @@ bool ensureSet(IDirect3DDevice9* device, QuerySet& s) {
     bool ok = SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &s.disjoint)) &&
               SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &s.frequency));
     for (auto& q : s.stamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
+    for (auto& q : s.clipStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     if (!ok) releaseSet(s);
     return ok;
 }
@@ -97,12 +114,23 @@ void resolve(QuerySet& s) {
     for (int i = 0; i < kStamps; i++) {
         if (s.issued[i] && s.stamps[i]->GetData(&t[i], sizeof(UINT64), 0) != S_OK) return;
     }
+    UINT64 c[kClipSpans * 2] = {};
+    for (int i = 0; i < s.clipSpans * 2; i++) {
+        if (s.clipStamps[i]->GetData(&c[i], sizeof(UINT64), 0) != S_OK) return;
+    }
     s.pending = false;
     if (disjoint || frequency == 0) {
         g_havePresent = false;
         return;
     }
     const double toMs = 1000.0 / static_cast<double>(frequency);
+    g_window.clipFrames++;
+    for (int i = 0; i < s.clipSpans; i++) {
+        if (c[i * 2 + 1] < c[i * 2]) continue;
+        const double ms = static_cast<double>(c[i * 2 + 1] - c[i * 2]) * toMs;
+        g_window.clipsMs += ms;
+        if (!s.clipInside[i]) g_window.clipsOutsideMs += ms;
+    }
     const int begin = static_cast<int>(Mark::GameBegin), gameEnd = static_cast<int>(Mark::GameEnd), modEnd = static_cast<int>(Mark::ModEnd);
     if (s.issued[begin] && s.issued[gameEnd] && t[gameEnd] >= t[begin]) {
         g_window.gameMs += static_cast<double>(t[gameEnd] - t[begin]) * toMs;
@@ -144,6 +172,9 @@ void logWindow(const Pipeline& pipeline, double castersCpuMs) {
     }
     const double game = w.game ? w.gameMs / w.game : 0.0, mod = w.mod ? w.modMs / w.mod : 0.0;
     const double gpuFrame = w.gpuFrames ? w.gpuFrameMs / w.gpuFrames : 0.0;
+    const double clips = w.clipFrames ? w.clipsMs / w.clipFrames : 0.0, clipsOutside = w.clipFrames ? w.clipsOutsideMs / w.clipFrames : 0.0;
+    char clipsText[48] = "";
+    if (w.clipsMs > 0.0) snprintf(clipsText, sizeof(clipsText), ", Instant replay %.2f", clips);
     const double recording = w.castersFrom >= 0.0 ? (castersCpuMs - w.castersFrom) / n : 0.0;
     // The game's main camera on the CPU, and the frames drawn with a render scale (only then).
     char extra[160];
@@ -158,9 +189,9 @@ void logWindow(const Pipeline& pipeline, double castersCpuMs) {
         return;
     }
     TMVS_LOG("perf: %.0f FPS (%.2f ms a frame) over %u shaded frames; GPU ms a frame: game 3D %.2f, mod %.2f (passes %.2f: %s; "
-             "caster maps %.2f), rest of the GPU frame %.2f; CPU ms a frame: mod %.2f, caster recording %.2f%s",
-             frameMs > 0.0 ? 1000.0 / frameMs : 0.0, frameMs, w.shaded, game, mod, w.pipelineMs / n, top.c_str(), casters,
-             gpuFrame > 0.0 ? std::max(0.0, gpuFrame - game - mod) : 0.0, w.cpuMs / n, recording, extra);
+             "caster maps %.2f)%s, rest of the GPU frame %.2f; CPU ms a frame: mod %.2f, caster recording %.2f%s",
+             frameMs > 0.0 ? 1000.0 / frameMs : 0.0, frameMs, w.shaded, game, mod, w.pipelineMs / n, top.c_str(), casters, clipsText,
+             gpuFrame > 0.0 ? std::max(0.0, gpuFrame - game - mod - clipsOutside) : 0.0, w.cpuMs / n, recording, extra);
 }
 
 } // namespace
@@ -188,6 +219,22 @@ void mark(IDirect3DDevice9*, Mark which) {
     s.issued[i] = true;
 }
 
+void clipsSpan(IDirect3DDevice9*, bool begin) {
+    if (g_current < 0) return;
+    QuerySet& s = g_sets[g_current];
+    if (begin) {
+        if (s.clipOpen || s.clipSpans >= kClipSpans) return;
+        s.clipStamps[s.clipSpans * 2]->Issue(D3DISSUE_END);
+        // Between the main camera's end and the shaded image: inside the mod's span already.
+        s.clipInside[s.clipSpans] = s.issued[static_cast<int>(Mark::GameEnd)] && !s.issued[static_cast<int>(Mark::ModEnd)];
+        s.clipOpen = true;
+    } else if (s.clipOpen) {
+        s.clipStamps[s.clipSpans * 2 + 1]->Issue(D3DISSUE_END);
+        s.clipOpen = false;
+        s.clipSpans++;
+    }
+}
+
 void addCpu(double ms) {
     g_frameCpu += ms;
 }
@@ -201,10 +248,14 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
     QueryPerformanceCounter(&now);
     const double frameMs = g_lastFrame.QuadPart ? static_cast<double>(now.QuadPart - g_lastFrame.QuadPart) * qpcToMs() : 0.0;
     g_lastFrame = now;
+    g_frame++;
 
     // This frame's set: Present closes it.
     if (g_current >= 0) {
         QuerySet& s = g_sets[g_current];
+        if (s.clipOpen) { // never closed (a grab that returned early): left out
+            s.clipOpen = false;
+        }
         s.stamps[kPresent]->Issue(D3DISSUE_END);
         s.issued[kPresent] = true;
         s.disjoint->Issue(D3DISSUE_END);
@@ -252,7 +303,9 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
         return;
     }
     memset(next.issued, 0, sizeof(next.issued));
-    next.frame = ++g_frame;
+    next.clipSpans = 0;
+    next.clipOpen = false;
+    next.frame = g_frame;
     next.disjoint->Issue(D3DISSUE_BEGIN);
     g_current = g_next;
     g_next = (g_next + 1) % kSets;

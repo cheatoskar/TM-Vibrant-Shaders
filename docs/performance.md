@@ -137,8 +137,12 @@ Every 2000 frames in a race `tmvs.log` gets a line like
 - **game 3D**: the game drawing its scene (with GameHdr and GameGBuffer: into the mod's targets).
 - **mod**: from the end of the scene to the shaded image, the copies around the passes included; **passes**: the
   most expensive passes by name; **caster maps**: drawing the CasterShadows maps.
+- **Instant replay** (only while it records): the clips' own work on the GPU, the copy of the frame (and on AMD and
+  Intel the conversion and read-back); taken off the rest.
 - **rest of the GPU frame**: shadow maps of the game, HUD, menus and idle time. Near 0: the GPU is the limit.
-  Large: the CPU is (then GPU times may include waiting for it).
+  Large: the CPU is (then GPU times may include waiting for it). Measured from one Present to the next only when both
+  frames were measured (before, frames skipped while the GPU ran far behind made one span of several frames: 17 ms of
+  "rest" at 153 FPS).
 - **CPU**: the mod's work on the game's render thread; **game 3D drawing calls**: how long the game took to issue its scene's
   drawing (the mod's hooks in it included). About as long as *game 3D* on the GPU: the GPU was waiting for the calls, a
   render scale can't make that part faster. With a render scale the line ends with how many frames were drawn scaled.
