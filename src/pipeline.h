@@ -155,6 +155,9 @@ public:
         // The 2006 engine's ground materials (LegacyMaterials, with `materials`): the grass class (all their
         // ground) also gets no wet sheen (u_Neon.y), not only no dry reflection and no puddles. False: as on Forever.
         bool legacyMaterials = false;
+        // The 2006 engine (ESWC, Sunrise, Original): what the game drew white keeps its colour through
+        // the grade (snow stays white; the final pass reads the game's image for it).
+        bool legacy = false;
         // CasterShadows: draws the game's static meshes into depth maps seen from this light
         // (towards it, world space; camera: world position), inside the pipeline's state save;
         // false while no map is complete. Null: no such maps (the previewer replays no draw calls).
@@ -592,7 +595,10 @@ private:
     gfx::Target m_ldr;          // full LDR
     gfx::Target m_ldr2;         // full LDR
     gfx::Target m_depthCopy;    // capture helper (R32F)
-    gfx::Target m_clouds;       // half: volumetric clouds (in-scatter, transmittance)
+    gfx::Target m_clouds;       // half: volumetric clouds (in-scatter, transmittance), a view without history
+    gfx::Target m_cloudHistory[2]; // half: the clouds over frames (PS_Clouds), what the lighting uses
+    int m_cloudIndex = 0;
+    bool m_cloudValid = false;
     gfx::Target m_reflect;      // half: screen-space reflections
     gfx::Target m_spill[2];     // quarter: neon light spill
     gfx::Target m_spillSource;  // full: the spill's sources pixel by pixel (Quality 2), made when first used
@@ -793,6 +799,9 @@ private:
         gfx::Target spillHistory[2];
         int spillIndex = 0;
         bool spillValid = false;
+        gfx::Target cloudHistory[2];
+        int cloudIndex = 0;
+        bool cloudValid = false;
         gfx::Target neonHistory[2];
         int neonIndex = 0;
         bool neonValid = false;

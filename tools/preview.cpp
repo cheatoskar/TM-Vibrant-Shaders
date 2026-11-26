@@ -221,6 +221,7 @@ struct Job {
     bool clip = false;  // trail test: a clip of the map plays while the car drives (driving off, clipInRace on)
     bool keep = false;  // keep=1: go on from the last job's history (a sequence of captures, one per job)
     int frames = 0;     // frames=n: render n frames (0 = as many as usual)
+    bool legacy = false; // legacy=1: the older games (also Inputs::legacy)
 };
 
 struct LoadedCapture {
@@ -273,6 +274,7 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
                 s.waterSurfaces = 0.0f;
                 s.waterClarity = 0.0f;
                 applyLegacyIntensity(s, g_lastPreset, g_lastIntensity);
+                job.legacy = true;
             }
             else if (!_stricmp(w.c_str(), "keep=1")) job.keep = true;
             else if (!_strnicmp(w.c_str(), "frames=", 7)) job.frames = atoi(w.c_str() + 7);
@@ -790,6 +792,7 @@ int main(int argc, char** argv) {
         in.materialMask = loaded->materials;
         in.neonMaterials = loaded->neonMaterials;
         in.materials = loaded->materials != nullptr;
+        in.legacy = job.legacy;
         in.depth = loaded->depth;
         in.width = cap.width;
         in.height = cap.height;
