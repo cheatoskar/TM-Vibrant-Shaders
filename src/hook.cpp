@@ -522,7 +522,7 @@ HRESULT APIENTRY createDepthStencilDetour(IDirect3DDevice9* device, UINT w, UINT
 HRESULT APIENTRY stretchRectDetour(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* srcRect, IDirect3DSurface9* dst,
                                    const RECT* dstRect, D3DTEXTUREFILTERTYPE filter) {
     if (tracingGame(device)) tracer::event("StretchRect %s -> %s", tracer::describe(src), tracer::describe(dst));
-    if (gameCall(device) && g_callbacks.stretchRects) g_callbacks.stretchRects(src, &srcRect, dst, &dstRect);
+    if (gameCall(device) && g_callbacks.stretchRects) g_callbacks.stretchRects(&src, &srcRect, dst, &dstRect);
     return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, IDirect3DSurface9*, const RECT*, IDirect3DSurface9*, const RECT*,
                                        D3DTEXTUREFILTERTYPE)>(device, kStretchRect)(device, src, srcRect, dst, dstRect, filter);
 }
@@ -699,6 +699,12 @@ HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE 
     ForeignScope foreign(_ReturnAddress());
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+    if (gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device)) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+        g_callbacks.redrawEnd(device);
+    }
     foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
@@ -714,6 +720,12 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
     if (gameCall(device) && g_callbacks.drawIndexed) g_callbacks.drawIndexed(device, type, base, minIndex, vertices, start, count);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
         device, type, base, minIndex, vertices, start, count);
+    if (gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device)) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(device, type, base, minIndex, vertices, start, count);
+        g_callbacks.redrawEnd(device);
+    }
     foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
@@ -726,6 +738,12 @@ HRESULT APIENTRY drawPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMITIVETYP
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(
         device, type, count, data, stride);
+    if (gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device)) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(device, type, count, data, stride);
+        g_callbacks.redrawEnd(device);
+    }
     foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
@@ -740,6 +758,12 @@ HRESULT APIENTRY drawIndexedPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMI
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT,
                                                    const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count,
                                                                                                 indices, indexFormat, data, stride);
+    if (gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device)) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count, indices, indexFormat, data, stride);
+        g_callbacks.redrawEnd(device);
+    }
     foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
@@ -1196,6 +1220,8 @@ static void dropSubstitutions() {
     g_callbacks.setRenderTarget = nullptr;
     g_callbacks.draw = nullptr;
     g_callbacks.drawDone = nullptr;
+    g_callbacks.redrawBegin = nullptr;
+    g_callbacks.redrawEnd = nullptr;
     g_callbacks.drawIndexed = nullptr;
     g_callbacks.skipDraw = nullptr;
     g_callbacks.setTransform = nullptr;

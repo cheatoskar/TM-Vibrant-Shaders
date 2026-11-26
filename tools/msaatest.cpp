@@ -1,0 +1,581 @@
+// MSAA test (src/msaa.h), on the real graphics card, without the game.
+//
+// The same scene is drawn twice: once as without MSAA (a float target and an INTZ depth texture, as
+// GameHdr draws today) and once as the plugin draws it with AntiAliasing On (multisampled float target
+// and depth; every draw that writes depth or stencil drawn again into a second INTZ texture through
+// msaa::beginDepthCopy / endDepthCopy; a depth clear mirrored with msaa::mirrorClear). Checks:
+//   - the INTZ depth of the MSAA run is bit for bit the one without MSAA, and so is its stencil
+//     (the effects read the same numbers),
+//   - the resolved image has soft edges (values between 0 and 1) where the single-sample one has none,
+//     and about the same coverage,
+//   - draws that write neither depth nor stencil are not copied; the copy puts back render target,
+//     depth, viewport, scissor rect and colour writes,
+//   - alpha to coverage (if the card has it) softens an alpha-tested quad,
+//   - the targets' memory and, with --bench, the GPU and CPU cost at 2560x1440 for 4x and 8x.
+//
+//   tmvs_msaatest [--bench]      exit code 0: all checks passed
+#include "gfx.h"
+#include "log.h"
+#include "msaa.h"
+#include <windows.h>
+#include <d3d9.h>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <cstdlib>
+#include <vector>
+
+using namespace tmshaders;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "  ok  " : "  FAIL", what);
+    if (!ok) g_failures++;
+}
+
+constexpr D3DFORMAT kINTZ = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+
+struct Device {
+    IDirect3D9* d3d = nullptr;
+    IDirect3DDevice9* device = nullptr;
+    HWND window = nullptr;
+};
+
+bool createDevice(Device& d) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TMVSMsaaTest";
+    RegisterClassW(&wc);
+    d.window = CreateWindowW(wc.lpszClassName, L"msaatest", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+    d.d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = d.window;
+    pp.BackBufferWidth = 64;
+    pp.BackBufferHeight = 64;
+    pp.BackBufferFormat = D3DFMT_UNKNOWN;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+    // As the game: mixed vertex processing (its CreateDevice flags 0x80).
+    return d.d3d && SUCCEEDED(d.d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, d.window,
+                                                  D3DCREATE_MIXED_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp, &d.device));
+}
+
+struct Vertex {
+    float x, y, z, rhw;
+    D3DCOLOR color;
+    float u, v;
+};
+constexpr DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+
+void quad(std::vector<Vertex>& v, float x0, float y0, float x1, float y1, float z, D3DCOLOR c) {
+    const Vertex a = {x0, y0, z, 1, c, 0, 0}, b = {x1, y0, z, 1, c, 1, 0}, d = {x0, y1, z, 1, c, 0, 1}, e = {x1, y1, z, 1, c, 1, 1};
+    v.insert(v.end(), {a, b, d, d, b, e});
+}
+
+// A line `width` pixels wide from (x0, y0) to (x1, y1), as two triangles.
+void line(std::vector<Vertex>& v, float x0, float y0, float x1, float y1, float width, float z, D3DCOLOR c) {
+    const float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
+    const float nx = -dy / l * width * 0.5f, ny = dx / l * width * 0.5f;
+    const Vertex a = {x0 + nx, y0 + ny, z, 1, c, 0, 0}, b = {x1 + nx, y1 + ny, z, 1, c, 1, 0};
+    const Vertex d = {x0 - nx, y0 - ny, z, 1, c, 0, 1}, e = {x1 - nx, y1 - ny, z, 1, c, 1, 1};
+    v.insert(v.end(), {a, b, d, d, b, e});
+}
+
+// One draw of the test scene and its states.
+struct Draw {
+    std::vector<Vertex> vertices;
+    bool zwrite = true;
+    bool ztest = true;
+    bool blend = false;      // one-one, as the game's glows
+    bool stencil = false;    // writes 8 (REPLACE), as the material tagging
+    bool alphaTest = false;  // the gradient texture's alpha, ref 0x80
+};
+
+std::vector<Draw> scene(UINT w, UINT h) {
+    std::vector<Draw> draws;
+    const float W = static_cast<float>(w), H = static_cast<float>(h);
+    Draw ground;
+    quad(ground.vertices, 0, H * 0.5f, W, H, 0.9f, 0xFF404040);
+    draws.push_back(ground);
+    Draw lines; // thin slanted lines: the road edges and cables far away
+    for (int i = 0; i < 24; i++) {
+        const float y = H * (0.05f + 0.035f * i);
+        line(lines.vertices, W * 0.02f, y, W * 0.98f, y + H * 0.11f, 0.35f + 0.05f * (i % 3), 0.5f - 0.01f * i, 0xFFFFFFFF);
+    }
+    draws.push_back(lines);
+    Draw boxes; // a few solid shapes with slanted edges in front of the lines
+    for (int i = 0; i < 6; i++) {
+        Vertex a = {W * (0.1f + 0.14f * i), H * 0.3f, 0.3f, 1, 0xFFFF8040, 0, 0};
+        Vertex b = {W * (0.17f + 0.14f * i), H * 0.38f, 0.3f, 1, 0xFFFF8040, 1, 0};
+        Vertex c = {W * (0.12f + 0.14f * i), H * 0.62f, 0.35f, 1, 0xFFFF8040, 0, 1};
+        boxes.vertices.insert(boxes.vertices.end(), {a, b, c});
+    }
+    draws.push_back(boxes);
+    Draw glow; // additive glow: no depth writes, stencil bit set (the added light's mark)
+    glow.zwrite = false;
+    glow.blend = true;
+    glow.stencil = true;
+    quad(glow.vertices, W * 0.4f, H * 0.2f, W * 0.7f, H * 0.7f, 0.4f, 0xFF202010);
+    draws.push_back(glow);
+    Draw glass; // blended, no depth, no stencil: must not be copied
+    glass.zwrite = false;
+    glass.blend = true;
+    quad(glass.vertices, W * 0.05f, H * 0.05f, W * 0.3f, H * 0.4f, 0.2f, 0xFF102030);
+    draws.push_back(glass);
+    Draw fence; // alpha-tested
+    fence.alphaTest = true;
+    quad(fence.vertices, W * 0.6f, H * 0.55f, W * 0.95f, H * 0.95f, 0.25f, 0xFF80FF80);
+    draws.push_back(fence);
+    return draws;
+}
+
+// Alpha from 0 to 1 across, in steps of a texel: the alpha test cuts it at 0.5.
+IDirect3DTexture9* gradientTexture(IDirect3DDevice9* device) {
+    IDirect3DTexture9* t = nullptr;
+    if (FAILED(device->CreateTexture(64, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr))) return nullptr;
+    D3DLOCKED_RECT r{};
+    t->LockRect(0, &r, nullptr, 0);
+    for (int y = 0; y < 4; y++) {
+        DWORD* row = reinterpret_cast<DWORD*>(static_cast<unsigned char*>(r.pBits) + y * r.Pitch);
+        for (int x = 0; x < 64; x++) row[x] = (static_cast<DWORD>((x % 16) * 17) << 24) | 0xFFFFFF;
+    }
+    t->UnlockRect(0);
+    return t;
+}
+
+void setStates(IDirect3DDevice9* device, const Draw& d, IDirect3DTexture9* texture) {
+    device->SetRenderState(D3DRS_ZENABLE, d.ztest ? D3DZB_TRUE : D3DZB_FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, d.zwrite);
+    device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, d.blend);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_STENCILENABLE, d.stencil);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+    device->SetRenderState(D3DRS_STENCILREF, 8);
+    device->SetRenderState(D3DRS_STENCILWRITEMASK, 0xFF);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, d.alphaTest);
+    device->SetRenderState(D3DRS_ALPHAREF, 0x80);
+    device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    device->SetTexture(0, d.alphaTest ? texture : nullptr);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, d.alphaTest ? D3DTOP_SELECTARG1 : D3DTOP_SELECTARG2);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+}
+
+struct Run {
+    gfx::Target colour;               // A16B16G16R16F: the image (resolved for the MSAA run)
+    IDirect3DTexture9* depth = nullptr; // INTZ
+    IDirect3DSurface9* depthSurface = nullptr;
+    unsigned copies = 0, draws = 0;
+    bool stateKept = true;
+    void release() {
+        colour.destroy();
+        gfx::release(depthSurface);
+        gfx::release(depth);
+    }
+};
+
+bool makeDepth(IDirect3DDevice9* device, UINT w, UINT h, Run& r) {
+    if (FAILED(device->CreateTexture(w, h, 1, D3DUSAGE_DEPTHSTENCIL, kINTZ, D3DPOOL_DEFAULT, &r.depth, nullptr)) || !r.depth) return false;
+    r.depth->GetSurfaceLevel(0, &r.depthSurface);
+    return r.colour.create(device, w, h, D3DFMT_A16B16G16R16F);
+}
+
+bool sameState(IDirect3DDevice9* device, IDirect3DSurface9* rt, IDirect3DSurface9* ds, const D3DVIEWPORT9& vp, const RECT& sc) {
+    IDirect3DSurface9 *nowRt = nullptr, *nowDs = nullptr;
+    device->GetRenderTarget(0, &nowRt);
+    device->GetDepthStencilSurface(&nowDs);
+    D3DVIEWPORT9 nowVp{};
+    RECT nowSc{};
+    DWORD write = 0;
+    device->GetViewport(&nowVp);
+    device->GetScissorRect(&nowSc);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &write);
+    const bool same = nowRt == rt && nowDs == ds && !memcmp(&nowVp, &vp, sizeof(vp)) && !memcmp(&nowSc, &sc, sizeof(sc)) && write == 0xF;
+    if (nowRt) nowRt->Release();
+    if (nowDs) nowDs->Release();
+    return same;
+}
+
+// Draws the scene. multisampled: into msaa::targets() with the copies into r.depth, else into r's own.
+void drawScene(IDirect3DDevice9* device, const std::vector<Draw>& draws, IDirect3DTexture9* texture, Run& r, bool multisampled,
+               bool alphaToCoverage, UINT w, UINT h) {
+    const msaa::Targets& t = msaa::targets();
+    // Last frame's depth in the readable buffer: the mirrored clear has to wipe it.
+    device->SetRenderTarget(0, r.colour.surface);
+    device->SetDepthStencilSurface(r.depthSurface);
+    device->Clear(0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 0.97f, 5);
+    IDirect3DSurface9* rt = multisampled ? t.scene : r.colour.surface;
+    IDirect3DSurface9* ds = multisampled ? t.depth : r.depthSurface;
+    device->SetRenderTarget(0, rt);
+    device->SetDepthStencilSurface(ds);
+    const D3DVIEWPORT9 vp = {0, 0, w, h, 0.0f, 1.0f};
+    device->SetViewport(&vp);
+    const RECT sc = {0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
+    device->SetScissorRect(&sc);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+    if (multisampled) msaa::mirrorClear(device, r.depthSurface, 0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 1.0f, 0);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetFVF(kFvf);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    for (const Draw& d : draws) {
+        setStates(device, d, texture);
+        const bool atoc = multisampled && alphaToCoverage && d.alphaTest;
+        if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
+        const UINT prims = static_cast<UINT>(d.vertices.size() / 3);
+        device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
+        r.draws++;
+        if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
+        if (multisampled && msaa::writesDepthOrStencil(device)) {
+            msaa::DepthCopy copy;
+            if (msaa::beginDepthCopy(device, r.depthSurface, copy)) {
+                device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
+                msaa::endDepthCopy(device, copy);
+                r.copies++;
+                r.stateKept = r.stateKept && sameState(device, rt, ds, vp, sc);
+            }
+        }
+    }
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    if (multisampled) msaa::resolve(device, r.colour.surface, nullptr);
+}
+
+std::vector<float> readFloat(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT w, UINT h) {
+    std::vector<float> out;
+    IDirect3DSurface9* sys = nullptr;
+    if (FAILED(device->CreateOffscreenPlainSurface(w, h, D3DFMT_R32F, D3DPOOL_SYSTEMMEM, &sys, nullptr))) return out;
+    if (SUCCEEDED(device->GetRenderTargetData(target, sys))) {
+        D3DLOCKED_RECT r{};
+        if (SUCCEEDED(sys->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
+            out.resize(static_cast<size_t>(w) * h);
+            for (UINT y = 0; y < h; y++) memcpy(&out[y * w], static_cast<unsigned char*>(r.pBits) + y * r.Pitch, w * sizeof(float));
+            sys->UnlockRect();
+        }
+    }
+    sys->Release();
+    return out;
+}
+
+// The depth (INTZ .r) into an R32F target, read back.
+std::vector<float> readDepth(IDirect3DDevice9* device, gfx::Quad& quad, IDirect3DPixelShader9* ps, IDirect3DTexture9* depth, UINT w, UINT h) {
+    gfx::Target out;
+    std::vector<float> values;
+    if (!out.create(device, w, h, D3DFMT_R32F)) return values;
+    device->SetRenderTarget(0, out.surface);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetPixelShader(ps);
+    device->SetTexture(0, depth);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    quad.draw(device, w, h);
+    device->SetTexture(0, nullptr);
+    device->SetPixelShader(nullptr);
+    values = readFloat(device, out.surface, w, h);
+    out.destroy();
+    return values;
+}
+
+// 1 where the stencil holds 8, else 0 (a stencil-tested clear-colour quad), read back.
+std::vector<float> readStencil(IDirect3DDevice9* device, gfx::Quad& quad, IDirect3DPixelShader9* one, IDirect3DSurface9* depth, UINT w, UINT h) {
+    gfx::Target out;
+    std::vector<float> values;
+    if (!out.create(device, w, h, D3DFMT_R32F)) return values;
+    device->SetRenderTarget(0, out.surface);
+    device->SetDepthStencilSurface(depth);
+    device->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    device->SetRenderState(D3DRS_STENCILREF, 8);
+    device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetPixelShader(one);
+    quad.draw(device, w, h);
+    device->SetPixelShader(nullptr);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetDepthStencilSurface(nullptr);
+    values = readFloat(device, out.surface, w, h);
+    out.destroy();
+    return values;
+}
+
+// The colour's red channel (half floats) read back.
+std::vector<float> readRed(IDirect3DDevice9* device, gfx::Quad& quad, IDirect3DPixelShader9* red, IDirect3DTexture9* colour, UINT w, UINT h) {
+    return readDepth(device, quad, red, colour, w, h); // the same pass: .r of a texture into R32F
+}
+
+const char* kReadPS = "sampler2D s : register(s0);\nfloat4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s, uv).r; }\n";
+const char* kOnePS = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return 1.0; }\n";
+
+struct Bench {
+    double gpuMs = 0.0, cpuMs = 0.0;
+};
+
+// 2560x1440: `meshes` draws of a dense grid across the screen (front to back, depth writes), the way
+// without MSAA and the MSAA way with its copies and resolve. GPU time by timestamps, CPU time by the clock.
+Bench bench(IDirect3DDevice9* device, D3DMULTISAMPLE_TYPE samples, int meshes, bool copies = true) {
+    const UINT w = 2560, h = 1440;
+    Bench result;
+    Run r;
+    if (!makeDepth(device, w, h, r)) return result;
+    if (samples != D3DMULTISAMPLE_NONE && !msaa::ensure(device, w, h, samples, true)) {
+        r.release();
+        return result;
+    }
+    // A patch of a 40x24 grid of small quads (1920 triangles) an eighth of the screen wide and high; each
+    // mesh is one at its own place and depth: about 4.7 times the screen covered, as a busy track view.
+    const int cols = 40, rows = 24;
+    const float pw = w / 8.0f, ph = h / 8.0f;
+    std::vector<Vertex> grid;
+    for (int y = 0; y < rows; y++) {
+        for (int x = 0; x < cols; x++) {
+            const float x0 = pw * x / cols, y0 = ph * y / rows, x1 = pw * (x + 1) / cols, y1 = ph * (y + 1) / rows;
+            const Vertex a = {x0, y0, 0, 1, 0xFF808080, 0, 0}, b = {x1, y0 + 0.4f, 0, 1, 0xFF808080, 1, 0};
+            const Vertex c = {x0 + 0.3f, y1, 0, 1, 0xFF808080, 0, 1}, d = {x1, y1, 0, 1, 0xFF808080, 1, 1};
+            grid.insert(grid.end(), {a, b, c, c, b, d});
+        }
+    }
+    IDirect3DVertexBuffer9* vb = nullptr;
+    const UINT perMesh = static_cast<UINT>(grid.size());
+    device->CreateVertexBuffer(perMesh * meshes * sizeof(Vertex), D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &vb, nullptr);
+    if (!vb) {
+        r.release();
+        return result;
+    }
+    Vertex* p = nullptr;
+    vb->Lock(0, 0, reinterpret_cast<void**>(&p), 0);
+    for (int m = 0; m < meshes; m++) {
+        const float z = 0.1f + 0.8f * static_cast<float>((m * 37) % meshes) / meshes;
+        const float ox = (w - pw) * static_cast<float>((m * 53) % 97) / 96.0f, oy = (h - ph) * static_cast<float>((m * 29) % 89) / 88.0f;
+        for (UINT i = 0; i < perMesh; i++) {
+            p[m * perMesh + i] = grid[i];
+            p[m * perMesh + i].x += ox;
+            p[m * perMesh + i].y += oy;
+            p[m * perMesh + i].z = z;
+        }
+    }
+    vb->Unlock();
+    IDirect3DQuery9 *disjoint = nullptr, *begin = nullptr, *end = nullptr, *freq = nullptr;
+    device->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &disjoint);
+    device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &begin);
+    device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &end);
+    device->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &freq);
+    const msaa::Targets& t = msaa::targets();
+    const bool ms = samples != D3DMULTISAMPLE_NONE;
+    const int frames = 30;
+    double gpu = 0.0, cpu = 0.0;
+    int measured = 0;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    for (int frame = 0; frame < frames + 3; frame++) {
+        device->BeginScene();
+        if (disjoint) disjoint->Issue(D3DISSUE_BEGIN);
+        if (begin) begin->Issue(D3DISSUE_END);
+        LARGE_INTEGER c0, c1;
+        QueryPerformanceCounter(&c0);
+        device->SetRenderTarget(0, ms ? t.scene : r.colour.surface);
+        device->SetDepthStencilSurface(ms ? t.depth : r.depthSurface);
+        device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+        if (ms) msaa::mirrorClear(device, r.depthSurface, 0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 1.0f, 0);
+        device->SetVertexShader(nullptr);
+        device->SetPixelShader(nullptr);
+        device->SetFVF(kFvf);
+        device->SetStreamSource(0, vb, 0, sizeof(Vertex));
+        Draw opaque;
+        setStates(device, opaque, nullptr);
+        for (int m = 0; m < meshes; m++) {
+            device->DrawPrimitive(D3DPT_TRIANGLELIST, m * perMesh, perMesh / 3);
+            if (ms && copies && msaa::writesDepthOrStencil(device)) {
+                msaa::DepthCopy copy;
+                if (msaa::beginDepthCopy(device, r.depthSurface, copy)) {
+                    device->DrawPrimitive(D3DPT_TRIANGLELIST, m * perMesh, perMesh / 3);
+                    msaa::endDepthCopy(device, copy);
+                }
+            }
+        }
+        if (ms) msaa::resolve(device, r.colour.surface, nullptr);
+        QueryPerformanceCounter(&c1);
+        if (end) end->Issue(D3DISSUE_END);
+        if (disjoint) disjoint->Issue(D3DISSUE_END);
+        if (freq) freq->Issue(D3DISSUE_END);
+        device->EndScene();
+        UINT64 b = 0, e = 0, fr = 0;
+        BOOL dis = TRUE;
+        if (disjoint && begin && end && freq) {
+            while (disjoint->GetData(&dis, sizeof(dis), D3DGETDATA_FLUSH) == S_FALSE) {}
+            while (begin->GetData(&b, sizeof(b), D3DGETDATA_FLUSH) == S_FALSE) {}
+            while (end->GetData(&e, sizeof(e), D3DGETDATA_FLUSH) == S_FALSE) {}
+            while (freq->GetData(&fr, sizeof(fr), D3DGETDATA_FLUSH) == S_FALSE) {}
+        }
+        if (frame >= 3 && !dis && fr) {
+            gpu += static_cast<double>(e - b) * 1000.0 / static_cast<double>(fr);
+            cpu += static_cast<double>(c1.QuadPart - c0.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
+            measured++;
+        }
+    }
+    if (measured) {
+        result.gpuMs = gpu / measured;
+        result.cpuMs = cpu / measured;
+    }
+    gfx::release(disjoint);
+    gfx::release(begin);
+    gfx::release(end);
+    gfx::release(freq);
+    vb->Release();
+    r.release();
+    return result;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const bool doBench = argc > 1 && !strcmp(argv[1], "--bench");
+    Device d;
+    if (!createDevice(d)) {
+        printf("msaatest: no Direct3D 9 device\n");
+        return 2;
+    }
+    IDirect3DDevice9* device = d.device;
+    D3DADAPTER_IDENTIFIER9 id{};
+    d.d3d->GetAdapterIdentifier(D3DADAPTER_DEFAULT, 0, &id);
+    printf("msaatest on %s\n", id.Description);
+
+    const char* why = nullptr;
+    const D3DMULTISAMPLE_TYPE samples = msaa::samplesFor(device, 4, &why);
+    printf("  samples for 4x: %d%s%s\n", static_cast<int>(samples), why ? ", " : "", why ? why : "");
+    const D3DMULTISAMPLE_TYPE eight = msaa::samplesFor(device, 8, &why);
+    printf("  samples for 8x: %d\n", static_cast<int>(eight));
+    check(msaa::samplesFor(device, 1, &why) == D3DMULTISAMPLE_NONE && why, "MSAASamples below 2: none, with a reason (the SMAA fallback)");
+    printf("  alpha to coverage: %s\n", msaa::alphaToCoverageSupported(device) ? "yes" : "no");
+    printf("  memory at 2560x1440: 4x %.0f MB, 8x %.0f MB (image, added light, depth)\n",
+           msaa::megabytesFor(2560, 1440, D3DMULTISAMPLE_4_SAMPLES, true), msaa::megabytesFor(2560, 1440, D3DMULTISAMPLE_8_SAMPLES, true));
+    if (samples == D3DMULTISAMPLE_NONE) {
+        printf("msaatest: this card has no MSAA for the float image; the plugin uses SMAA\n");
+        return 0;
+    }
+
+    const UINT w = 640, h = 360;
+    gfx::Quad quad;
+    IDirect3DPixelShader9* readPS = gfx::compilePixelShader(device, kReadPS, "main", "MsaaTestRead");
+    IDirect3DPixelShader9* onePS = gfx::compilePixelShader(device, kOnePS, "main", "MsaaTestOne");
+    IDirect3DTexture9* texture = gradientTexture(device);
+    if (!quad.init(device) || !readPS || !onePS || !texture) {
+        printf("msaatest: shaders or texture failed\n");
+        return 2;
+    }
+    const std::vector<Draw> draws = scene(w, h);
+    const bool atoc = msaa::alphaToCoverageSupported(device);
+    for (int pass = 0; pass < 2; pass++) {
+        const D3DMULTISAMPLE_TYPE n = pass == 0 ? samples : (eight != D3DMULTISAMPLE_NONE ? eight : samples);
+        printf("%dx:\n", static_cast<int>(n));
+        check(msaa::ensure(device, w, h, n, true), "targets made");
+        const msaa::Targets& t = msaa::targets();
+        printf("  depth copies through %s\n", t.colourlessIsNull ? "the NULL format" : "an 8-bit target");
+        Run single, multi;
+        if (!makeDepth(device, w, h, single) || !makeDepth(device, w, h, multi)) {
+            printf("msaatest: targets failed\n");
+            return 2;
+        }
+        device->BeginScene();
+        drawScene(device, draws, texture, single, false, false, w, h);
+        drawScene(device, draws, texture, multi, true, atoc, w, h);
+        const std::vector<float> depthA = readDepth(device, quad, readPS, single.depth, w, h);
+        const std::vector<float> depthB = readDepth(device, quad, readPS, multi.depth, w, h);
+        const std::vector<float> stencilA = readStencil(device, quad, onePS, single.depthSurface, w, h);
+        const std::vector<float> stencilB = readStencil(device, quad, onePS, multi.depthSurface, w, h);
+        const std::vector<float> redA = readRed(device, quad, readPS, single.colour.texture, w, h);
+        const std::vector<float> redB = readRed(device, quad, readPS, multi.colour.texture, w, h);
+        device->EndScene();
+        if (depthA.empty() || depthB.empty() || stencilA.empty() || stencilB.empty() || redA.empty() || redB.empty()) {
+            printf("msaatest: read-back failed\n");
+            return 2;
+        }
+        // The colours the single-sample image has (each draw's and their blends): a resolved pixel with a
+        // value none of them has is a soft edge.
+        std::vector<int> palette;
+        for (float a : redA) {
+            const int q = static_cast<int>(lroundf(a * 4096.0f));
+            if (std::find(palette.begin(), palette.end(), q) == palette.end()) palette.push_back(q);
+        }
+        size_t depthDiff = 0, stencilDiff = 0, written = 0, marked = 0, soft = 0, cleared = 0;
+        double sumA = 0.0, sumB = 0.0;
+        for (size_t i = 0; i < depthA.size(); i++) {
+            depthDiff += memcmp(&depthA[i], &depthB[i], sizeof(float)) != 0;
+            stencilDiff += stencilA[i] != stencilB[i];
+            written += depthB[i] < 1.0f;
+            cleared += depthB[i] == 1.0f || depthB[i] <= 0.91f; // none of the 0.97 left from "last frame"
+            marked += stencilB[i] > 0.5f;
+            const int q = static_cast<int>(lroundf(redB[i] * 4096.0f));
+            bool known = false;
+            for (int p : palette) known = known || abs(p - q) <= 2;
+            soft += !known;
+            sumA += redA[i];
+            sumB += redB[i];
+        }
+        printf("  %zu of %zu pixels with depth, %zu with the stencil mark; %u of %u draws copied\n", written, depthA.size(), marked, multi.copies,
+               multi.draws);
+        check(written > depthA.size() / 3 && marked > 1000, "the scene wrote depth and stencil");
+        check(depthDiff == 0, "readable depth bit for bit as without MSAA");
+        check(stencilDiff == 0, "stencil as without MSAA");
+        check(cleared == depthA.size(), "the mirrored clear wiped the readable depth");
+        check(multi.copies == 5, "5 of 6 draws copied (ground, lines, shapes, fence; the glow for its stencil; not the glass)");
+        check(multi.stateKept, "render target, depth, viewport, scissor rect and colour writes kept after each copy");
+        printf("  %zu colours without MSAA; %zu resolved pixels between them (soft edges); mean red %.4f without, %.4f with\n", palette.size(),
+               soft, sumA / redA.size(), sumB / redB.size());
+        check(soft > 2000, "the resolved image has soft edges");
+        check(fabs(sumA - sumB) / sumA < 0.05, "about the same coverage (mean within 5%)");
+        single.release();
+        multi.release();
+    }
+    msaa::releaseDevice();
+    check(msaa::targets().scene == nullptr && msaa::megabytes() == 0.0, "releaseDevice lets every target go");
+
+    if (doBench) {
+        printf("bench at 2560x1440, 300 draws of 1920 triangles, the screen covered 4.7 times (depth writes):\n");
+        const Bench none = bench(device, D3DMULTISAMPLE_NONE, 300);
+        printf("  without MSAA: GPU %.2f ms, CPU %.2f ms\n", none.gpuMs, none.cpuMs);
+        for (D3DMULTISAMPLE_TYPE n : {samples, eight}) {
+            if (n == D3DMULTISAMPLE_NONE) continue;
+            const Bench plain = bench(device, n, 300, false);
+            const Bench b = bench(device, n, 300);
+            printf("  MSAA %dx with copies and resolve: GPU %.2f ms (+%.2f; without the copies %.2f), CPU %.2f ms (+%.3f ms, %.1f us a copy)\n",
+                   static_cast<int>(n), b.gpuMs, b.gpuMs - none.gpuMs, plain.gpuMs, b.cpuMs, b.cpuMs - none.cpuMs,
+                   (b.cpuMs - plain.cpuMs) * 1000.0 / 300.0);
+            msaa::releaseDevice();
+        }
+    }
+
+    gfx::release(texture);
+    gfx::release(readPS);
+    gfx::release(onePS);
+    quad.destroy();
+    device->Release();
+    d.d3d->Release();
+    printf(g_failures ? "msaatest: %d check(s) failed\n" : "msaatest: all checks passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

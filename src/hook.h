@@ -20,6 +20,10 @@ struct DeviceCallbacks {
     void (*draw)(IDirect3DDevice9* device) = nullptr;
     // After the game's draw (GameHdr: an additive draw's own target is unbound again).
     void (*drawDone)(IDirect3DDevice9* device) = nullptr;
+    // After the game's draw, before drawDone: true = the same draw is made once more (MSAA: into the
+    // readable depth, msaa.h), then redrawEnd puts the targets back.
+    bool (*redrawBegin)(IDirect3DDevice9* device) = nullptr;
+    void (*redrawEnd)(IDirect3DDevice9* device) = nullptr;
     // An indexed draw, after `draw`, with its parameters (CasterShadows keeps static meshes).
     void (*drawIndexed)(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start,
                         UINT count) = nullptr;
@@ -42,7 +46,8 @@ struct DeviceCallbacks {
     // rects to use instead, or the given ones. The Clear's flags and values: a depth clear of the
     // scaled target is repeated at the full size.
     const D3DRECT* (*clearRects)(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, float z, DWORD stencil) = nullptr;
-    void (*stretchRects)(IDirect3DSurface9* src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) = nullptr;
+    // MSAA: the source may be replaced (a copy out of the multisampled image takes its resolve).
+    void (*stretchRects)(IDirect3DSurface9** src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) = nullptr;
     // GetRenderTarget(0) called from another mod's DLL (not the game, not this plugin, not a system
     // DLL): the surface to report instead of `bound` (null: `bound`). GameHdr: the game's own
     // target while the float one stands in, so CenterSpeed finds the car drawn into the back buffer.

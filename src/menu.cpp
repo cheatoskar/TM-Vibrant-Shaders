@@ -494,7 +494,7 @@ const char* tooltipFor(const char* key) {
 
         {"FocusDistance", "Metres to the sharp point. 0 focuses automatically."},
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
-        {"AntiAliasing", "Smooths jagged edges (SMAA). Lines thinner than a pixel can still flicker."},
+        {"AntiAliasing", "Smooths jagged edges. Uses MSAA where the card can, else SMAA."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},

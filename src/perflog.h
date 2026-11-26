@@ -29,6 +29,11 @@ enum class Mark {
 void mark(IDirect3DDevice9* device, Mark mark);
 // Instant replay's GPU work: a timestamp at its begin and at its end (a few spans a frame).
 void clipsSpan(IDirect3DDevice9* device, bool begin);
+// MSAA (msaa.h): a timestamp before and after the resolve at the main camera's end, and what the
+// camera cost besides: `copies` of its `draws` drawn again into the readable depth (their GPU time is
+// in the game's 3D span), their CPU time, the targets' video memory. First main camera of a frame.
+void msaaSpan(IDirect3DDevice9* device, bool begin);
+void msaaCamera(int samples, unsigned copies, unsigned draws, double copyCpuMs, double megabytes);
 // CPU time the mod spent this frame outside the game (the pipeline's render calls).
 void addCpu(double ms);
 // RenderScale: this frame's main camera is drawn at that scale (the line says on how many frames:
