@@ -4021,7 +4021,10 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // the tone curve pulled lamps and the surfaces they light to grey). s8 = the game's image.
     // Not with EngineLights: the lamps glow as the game drew them, nothing needs putting back.
     const bool mapNight = in.sunColorKnown && classifyMood(in.sunColor) == Mood::Night && s.debugView == 0 && !engineLights;
-    if (mapNight) bind(device, 8, in.color, false);
+    // The older games: the grade keeps the colour of what the game drew white (s8 too, c33.z).
+    const bool keepWhites = in.legacy && s.debugView == 0;
+    if (mapNight || keepWhites) bind(device, 8, in.color, false);
+    lampScale[2] = keepWhites ? 1.0f : 0.0f;
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
     // Where the depth of field blurs, the lamps aren't put back sharp: s9 = its focus distance.
     if (dofFocus) bind(device, 9, dofFocus, false);

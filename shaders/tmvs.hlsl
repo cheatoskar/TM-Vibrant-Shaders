@@ -3910,6 +3910,29 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     c *= u_Grade0.x * exp2(autoEv);
 
     c = grade(c);
+    // The older games (u_Pass1.z, s8 = the game's image): what the game drew white keeps its colour.
+    // TMO's snow is a little cream in the game already (sRGB 214, 205, 199). Their presets push the
+    // grade further than on Forever (config: applyLegacyIntensity), and saturation, vibrance (it lifts
+    // the dullest colours most), the warm white balance and the warm sun on top of that turned it
+    // orange-beige (Vibrant, Golden Hour; my screen 182), the snow in shade too. Bright, nearly grey
+    // pixels of the game take half its own tint at the graded brightness, the sunlit ones (the
+    // brightest) a fifth of the sun's colour on top: Golden Hour's low sun still warms them a little.
+    // Sand, dirt, wood, the light stone of Rally's walls (grey 0.09 against the snow's 0.03; my capture
+    // 166) and the sky keep the grade. Two taps between four pixels each: the snow
+    // texture's grain alone looked colourful pixel by pixel.
+    [branch] if (u_Pass1.z > 0.0) {
+        float2 o = u_Screen.zw * 1.5;
+        float3 drawn = (tex2Dlod(s8, float4(uv + o, 0, 0)).rgb + tex2Dlod(s8, float4(uv - o, 0, 0)).rgb) * 0.5;
+        float top = max(drawn.r, max(drawn.g, drawn.b));
+        float grey = (top - min(drawn.r, min(drawn.g, drawn.b))) / max(top, 1e-3);
+        float keep = smoothstep(0.35, 0.55, top) * (1.0 - smoothstep(0.035, 0.08, grey)) * u_Pass1.z;
+        if (tex2Dlod(s4, float4(uv, 0, 0)).w >= SKY_Z) keep = 0.0;
+        float3 drawnLinear = toLinear(drawn);
+        float3 tint = lerp(float3(1, 1, 1), drawnLinear / max(luma(drawnLinear), 1e-4), 0.5);
+        float3 sunTint = u_SunColor.rgb / max(luma(u_SunColor.rgb), 1e-3);
+        tint *= lerp(float3(1, 1, 1), sunTint, 0.2 * smoothstep(0.6, 0.85, top) * (u_SunView.w > 0.5 ? u_SunWorld.w : 0.0));
+        c = lerp(c, luma(c) * tint, keep);
+    }
     // u_Pass0.w above 1: the HDR10 video, the curve runs on up to its peak (in the game's whites).
     const bool hdr = u_Pass0.w > 1.0;
     c = tonemap(c, hdr ? u_Pass0.w : 1.0);
