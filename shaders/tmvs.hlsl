@@ -1594,8 +1594,17 @@ float3 customSky(float3 rd, uniform int mode) {
 // lines through it), measured on the same nine taps. The stands' glass roofs (also drawn over the
 // sky without depth) are smooth between their beams: there the mod's sky shows through them again,
 // as before the busy test. Keeping them by nearby geometry kept cloud bits along every cable too.
-float skyCoverage(float2 uv, float3 rd) {
-    if (u_Light2.y < -0.5) return 1.0;
+// The edge pixels that passed both were still half the game's sky: a dark cloud's outline against
+// a sunset is a mix of the two, and under a night sky it stayed as a thin grey rim around every
+// cloud (Horror's real night on a sunset map, my screen 183). The thing in front is the dark end of
+// the nine taps, the sky behind it the bright end: a pixel keeps the game's picture by its share of
+// the dark end only (alpha), and that picture is taken down to the dark end's brightness (y) - the
+// cloud's or the leaf's own colour, without the sky mixed in. Sky seen between leaves is replaced
+// too now.
+// x = how much of the pixel is sky (the mod's sky over it), y = the game's colour scaled to the
+// thing in front.
+float2 skyCoverage(float2 uv, float3 rd) {
+    if (u_Light2.y < -0.5) return float2(1.0, 1.0);
     float2 px = u_Screen.zw * 2.0;
     float lo = 1e3, hi = 0.0;
     float l[9], w[9];
@@ -1616,7 +1625,8 @@ float skyCoverage(float2 uv, float3 rd) {
     [unroll] for (int m = 0; m < 4; m++) bend = max(bend, abs(l[m] + l[8 - m] - 2.0 * l[4]) * w[m] * w[8 - m]);
     float keep = smoothstep(0.08, 0.2, busy) * smoothstep(0.25, 0.55, bend / (hi + 0.05));
     if (u_SunView.w > 0.5) keep *= smoothstep(0.995, 0.98, dot(rd, u_SunWorld.xyz));
-    return 1.0 - keep;
+    float alpha = saturate((hi - l[4]) / max(hi - lo, 1e-4));
+    return float2(1.0 - keep * alpha, saturate(lo / max(l[4], 1e-4)));
 }
 
 // Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
@@ -1628,9 +1638,10 @@ float4 skyPass(float2 uv, uniform int mode) {
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
     // instruction slots left for it).
-    float cover = skyCoverage(uv, rd);
+    float2 coverage = skyCoverage(uv, rd);
+    float cover = coverage.x;
     // The foliage kept gets the night as the ground does (the lighting pass: bluer, darker).
-    float3 game = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+    float3 game = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb) * coverage.y;
     game = lerp(game, luma(game) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
     return float4(lerp(game, min(c, 12.0), cover), cover);
 }
