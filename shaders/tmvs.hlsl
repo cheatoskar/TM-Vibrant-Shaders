@@ -1779,9 +1779,14 @@ float4 PS_Shelter(float2 uv : TEXCOORD0) : COLOR0 {
 }
 
 // ---------------------------------------------------------------------------------
-// Volumetric clouds (half res): a ray-marched cumulus layer, lit by the sun. Rendered
-// for every pixel as if it were sky; the lighting pass composites it over sky pixels.
-//   s7 = tiling cloud noise (r: Perlin-Worley, g/b/a: Worley octaves)
+// Volumetric clouds (half res): a ray-marched cumulus layer, lit by the sun or the moon.
+// Rendered for every pixel as if it were sky; the lighting pass composites it over sky pixels.
+// Over frames: each frame starts its march at another depth and the result is blended into the
+// last frame's clouds, found where the cloud layer was seen then. The layer sits behind
+// everything, so nothing hides it from one frame to the next and the history always fits.
+//   s4 = sky average (1x1), s5 = last frame's clouds (bilinear), s7 = tiling cloud noise
+//   (r: Perlin-Worley, g/b/a: Worley octaves)
+//   u_Pass0.x = share of this frame (1 = no history), u_Pass0.y = frame (0..63)
 //   out.rgb = in-scattered light, out.a = transmittance
 // ---------------------------------------------------------------------------------
 float cloudShape(float3 p, float heightFrac) {
@@ -1789,18 +1794,20 @@ float cloudShape(float3 p, float heightFrac) {
     float4 n = tex3Dlod(s7, float4((p + wind) / 5600.0, 0));
     float shape = n.r * 0.75 + n.g * 0.25;
     // Flat, dense bottoms and rounded, thinning tops.
-    float profile = smoothstep(0.0, 0.12, heightFrac) * smoothstep(1.0, 0.45, heightFrac);
+    float profile = smoothstep(0.0, 0.1, heightFrac) * smoothstep(1.0, 0.5, heightFrac);
     float coverage = u_Clouds.y;
-    return saturate((shape * profile - (1.0 - coverage)) / max(coverage, 0.05));
+    // Half the old ramp: the edge of a cloud is a few dozen metres, not a few hundred (soft grey
+    // cotton with no outline, my screen 181).
+    return saturate((shape * profile - (1.0 - coverage * 0.9)) / max(coverage * 0.3, 0.05));
 }
 
-float cloudDensity(float3 p, float heightFrac) {
-    float d = cloudShape(p, heightFrac);
-    if (d <= 0.0) return 0.0;
-    // Erode the edges with finer noise (wisps).
+float cloudDensity(float3 p, float heightFrac, float d) {
+    // Erode the edges with finer noise: billows on the sides, wisps underneath.
     float3 wind = float3(u_Proj2.z * 50.0, -u_Proj2.z * 9.0, u_Proj2.z * 19.0) * (0.4 + u_Nature.z * 4.0);
-    float4 n = tex3Dlod(s7, float4((p + wind) / 1300.0, 0));
-    float erode = (1.0 - (n.g * 0.5 + n.b * 0.3 + n.a * 0.2)) * 0.45;
+    float4 n = tex3Dlod(s7, float4((p + wind) / 620.0, 0));
+    float detail = n.g * 0.5 + n.b * 0.3 + n.a * 0.2;
+    detail = lerp(1.0 - detail, detail, saturate(heightFrac * 4.0)); // wispy below, billowy above
+    float erode = detail * 0.6;
     return saturate((d - erode) / (1.0 - erode));
 }
 
@@ -1813,46 +1820,81 @@ float4 PS_Clouds(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float t1 = min((base + thickness - camY) / rd.y, t0 + thickness * 5.0);
     float steps = u_Quality.z;
     float dt = (t1 - t0) / steps;
-    float t = t0 + dt * ign(vpos);
+    // Gradient noise turned by the golden ratio each frame: over the frames every pixel samples
+    // the whole step, the history averages that out (no pattern left, also without TAA).
+    float jitter = frac(52.9829189 * frac(dot(vpos, float2(0.06711056, 0.00583715))) + u_Pass0.y * 0.618034);
+    float t = t0 + dt * jitter;
     float3 cam = cameraWorld();
 
     bool sunKnown = u_SunView.w > 0.5;
     float3 sun = sunKnown ? u_SunWorld.xyz : float3(0, 1, 0);
     float mu = dot(rd, sun);
-    // Dual-lobe phase: bright silver lining towards the sun, some back scattering.
-    float phase = (henyeyGreenstein(mu, 0.6) * 0.7 + henyeyGreenstein(mu, -0.2) * 0.3) * 4.0 * PI;
     float day = sunKnown ? u_SunWorld.w : 0.2;
-    float3 sunLight = u_SunColor.rgb / max(luma(u_SunColor.rgb), 0.1) * 1.8 * day;
+    // The sun's (or the moon's) colour at its strength: on a night map the game's "sun" is the
+    // moon, daylight 0.35 at most (pipeline: gameNight).
+    float3 sunLight = u_SunColor.rgb / max(luma(u_SunColor.rgb), 0.1) * 2.2 * day;
+    // Night map (u_Light2.y -1): moonlight is weak and nearly white to the eye; the game's violet
+    // "moon colour" made violet smoke of them.
+    if (u_Light2.y < -0.5) sunLight = lerp(luma(u_SunColor.rgb).xxx, u_SunColor.rgb, 0.35) / max(luma(u_SunColor.rgb), 0.1) * 0.8 * day;
     float4 skyAvg = tex2Dlod(s4, float4(0.5, 0.5, 0, 0));
-    float3 ambient = lerp(skyAvg.rgb, u_SkyColor.rgb * 0.45, 0.5) * (0.35 + 0.65 * day);
+    // Light from the sky dome: the sky the scene has. The preset's sky colour only by day: at night
+    // it lit the clouds as bright as a day sky would, flat grey smoke on a dark sky (screen 181).
+    float3 ambient = skyAvg.rgb * (u_Light2.y < -0.5 ? 0.55 : 0.8) + u_SkyColor.rgb * 0.25 * day * day;
+    // Two lobes: a bright silver lining towards the sun, a little back scattering.
+    float phaseFwd = henyeyGreenstein(mu, 0.65) * 4.0 * PI;
+    float phaseBack = henyeyGreenstein(mu, -0.15) * 4.0 * PI;
 
     float transmittance = 1.0;
     float3 scattered = 0;
+    float depthSum = 0.0, depthWeight = 0.0;
     [loop] for (int i = 0; i < (int)steps; i++) {
         float3 pos = cam + rd * t;
         float hf = (pos.y - base) / thickness;
-        float d = cloudDensity(pos, hf);
-        if (d > 0.003) {
-            // Optical depth towards the sun (4 growing steps through the coarse shape).
-            float od = 0.0;
-            [unroll] for (int j = 1; j <= 4; j++) {
-                float3 lp = pos + sun * (j * j * 55.0);
-                od += cloudShape(lp, (lp.y - base) / thickness) * (j * 2 - 1) * 55.0;
+        float shape = cloudShape(pos, hf);
+        [branch] if (shape > 0.0) {
+            float d = cloudDensity(pos, hf, shape);
+            if (d > 0.003) {
+                // Optical depth towards the light (4 growing steps through the coarse shape).
+                float od = 0.0;
+                [unroll] for (int j = 1; j <= 4; j++) {
+                    float3 lp = pos + sun * (j * j * 45.0);
+                    od += cloudShape(lp, (lp.y - base) / thickness) * (j * 2 - 1) * 45.0;
+                }
+                // Beer's law in three octaves standing in for multiple scattering (Wrenninge):
+                // the sunlit side bright, the core and the far side dark but never black.
+                float direct = exp(-od * 0.016) * (phaseFwd * 0.7 + phaseBack * 0.3) +
+                               exp(-od * 0.004) * 0.45 * lerp(phaseFwd, 1.0, 0.6) +
+                               exp(-od * 0.001) * 0.18;
+                // Powder: thin edges facing the light scatter less of it back (dark-edged billows
+                // seen with the sun behind, bright rims seen against it).
+                float powder = lerp(1.0 - exp(-d * 12.0), 1.0, saturate(mu * 0.5 + 0.5));
+                // Sky light: from above, the bottoms see less of it.
+                float skyLit = lerp(0.2, 1.0, saturate(hf * 1.4)) * lerp(1.0, 0.6, saturate(d));
+                float3 light = sunLight * direct * powder + ambient * skyLit * 1.1;
+                float stepT = exp(-0.05 * d * dt);
+                float absorbed = transmittance * (1.0 - stepT);
+                scattered += absorbed * light;
+                depthSum += absorbed * t;
+                depthWeight += absorbed;
+                transmittance *= stepT;
+                if (transmittance < 0.02) break;
             }
-            // Beer's law plus a softer term standing in for multiple scattering.
-            float lightT = max(exp(-od * 0.012), exp(-od * 0.003) * 0.35);
-            float powder = 1.0 - exp(-d * 6.0);
-            float3 light = sunLight * lightT * phase * lerp(0.6, 1.0, powder) + ambient * lerp(0.45, 1.1, hf);
-            float stepT = exp(-0.03 * d * dt);
-            scattered += transmittance * light * (1.0 - stepT);
-            transmittance *= stepT;
-            if (transmittance < 0.02) break;
         }
         t += dt;
     }
     // Far clouds dissolve into the horizon haze.
     float fade = exp(-t0 / 22000.0) * smoothstep(0.012, 0.07, rd.y);
-    return float4(scattered * fade, lerp(1.0, transmittance, fade));
+    float4 current = float4(scattered * fade, lerp(1.0, transmittance, fade));
+    if (u_Pass0.x >= 1.0) return current;
+
+    // Where the layer was seen last frame: at the depth the light came from (the base without
+    // clouds). Wind moves it by metres a second at a kilometre or more: no smear to speak of.
+    float hit = depthWeight > 1e-3 ? depthSum / depthWeight : t0;
+    float prevZ;
+    float2 prevUV = reproject(cam + rd * hit, prevZ);
+    if (prevZ <= 0.0 || any(prevUV < 0.0) || any(prevUV > 1.0)) return current;
+    float4 history = tex2Dlod(s5, float4(prevUV, 0, 0));
+    return lerp(history, current, u_Pass0.x);
 }
 
 // ---------------------------------------------------------------------------------

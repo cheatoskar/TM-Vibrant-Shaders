@@ -218,8 +218,17 @@ bool Pipeline::compileAll(IDirect3DDevice9* device) {
     IDirect3DPixelShader9* compiled[kPassCount] = {};
     m_lastError.clear();
     bool ok = true;
+    // TMVS_SHADERS_ONLY=PS_Clouds,PS_Final (previewer, with --shaders): only these from disk, the
+    // rest precompiled. A full compile from disk takes minutes (the skies).
+    char only[512] = {};
+    if (fromDisk && !GetEnvironmentVariableA("TMVS_SHADERS_ONLY", only, sizeof(only))) only[0] = 0;
     for (int i = 0; i < kPassCount; i++) {
-        if (fromDisk) {
+        bool disk = fromDisk;
+        if (disk && only[0]) {
+            const std::string list = std::string(",") + only + ",";
+            disk = list.find(std::string(",") + kEntryPoints[i] + ",") != std::string::npos;
+        }
+        if (disk) {
             compiled[i] = gfx::compilePixelShader(device, source, kEntryPoints[i], "tmvs.hlsl", &m_lastError);
         } else {
             const HRESULT hr = device->CreatePixelShader(reinterpret_cast<const DWORD*>(kPrecompiledShaders[i].code), &compiled[i]);
@@ -319,11 +328,12 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
 void Pipeline::EyeHistory::destroy() {
     for (auto& t : giHistory) t.destroy();
     for (auto& t : spillHistory) t.destroy();
+    for (auto& t : cloudHistory) t.destroy();
     for (auto& t : neonHistory) t.destroy();
     for (auto& t : taa) t.destroy();
     for (auto& t : aoHistory) t.destroy();
     aoValid = false;
-    giValid = spillValid = neonValid = taaValid = temporalValid = havePrevious = historyValid = false;
+    giValid = spillValid = cloudValid = neonValid = taaValid = temporalValid = havePrevious = historyValid = false;
 }
 
 void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
@@ -339,6 +349,7 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     for (int i = 0; i < 2; i++) {
         std::swap(m_giHistory[i], o.giHistory[i]);
         std::swap(m_spillHistory[i], o.spillHistory[i]);
+        std::swap(m_cloudHistory[i], o.cloudHistory[i]);
         std::swap(m_neonHistory[i], o.neonHistory[i]);
         std::swap(m_taa[i], o.taa[i]);
         std::swap(m_aoHistory[i], o.aoHistory[i]);
@@ -349,6 +360,8 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     std::swap(m_giValid, o.giValid);
     std::swap(m_spillIndex, o.spillIndex);
     std::swap(m_spillValid, o.spillValid);
+    std::swap(m_cloudIndex, o.cloudIndex);
+    std::swap(m_cloudValid, o.cloudValid);
     std::swap(m_neonIndex, o.neonIndex);
     std::swap(m_neonValid, o.neonValid);
     std::swap(m_taaIndex, o.taaIndex);
@@ -423,6 +436,8 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_overlayOn = false;
     m_depthCopy.destroy();
     m_clouds.destroy();
+    for (auto& t : m_cloudHistory) t.destroy();
+    m_cloudValid = false;
     m_reflect.destroy();
     m_clearWater.destroy();
     for (auto& t : m_spill) t.destroy();
@@ -3529,6 +3544,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     }
     const gfx::Target& skyAverage = m_skyAverage[m_skyIndex];
     const bool clouds = s.volumetricClouds > 0.0f && ensureCloudNoise(device);
+    IDirect3DTexture9* cloudsOut = m_clouds.texture;
     if (clouds) {
         bind(device, 4, skyAverage.texture, false);
         device->SetTexture(7, m_cloudNoise);
@@ -3539,8 +3555,33 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(7, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         device->SetSamplerState(7, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP);
         device->SetSamplerState(7, D3DSAMP_SRGBTEXTURE, FALSE);
-        runPass(device, kClouds, m_clouds);
+        // Over frames (PS_Clouds): each frame marches from another depth and is blended into the
+        // last one's clouds. One frame alone showed the march's steps as a hatching along every
+        // cloud edge, and TAA (where it runs) smeared it more than it averaged it (my screen 181).
+        // A repeat of the frame (the export's sub-pixel samples) reads the history without moving
+        // it on; other views (no history of their own) get one frame as before.
+        const float cloudFrame = static_cast<float>(m_frame % 64);
+        const bool cloudHistory = m_cloudHistory[0].create(device, hw, hh, D3DFMT_A16B16G16R16F) &&
+                                  m_cloudHistory[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
+        if (cloudHistory && step) {
+            const int previous = m_cloudIndex;
+            m_cloudIndex ^= 1;
+            bind(device, 5, m_cloudHistory[previous].texture, true);
+            passConstants(device, (m_cloudValid && m_temporalValid) ? 0.1f : 1.0f, cloudFrame);
+            runPass(device, kClouds, m_cloudHistory[m_cloudIndex]);
+            m_cloudValid = true;
+            cloudsOut = m_cloudHistory[m_cloudIndex].texture;
+        } else {
+            const bool read = cloudHistory && m_cloudValid && m_temporalValid;
+            if (read) bind(device, 5, m_cloudHistory[m_cloudIndex].texture, true);
+            passConstants(device, read ? 0.1f : 1.0f, cloudFrame);
+            runPass(device, kClouds, m_clouds);
+            cloudsOut = m_clouds.texture;
+        }
+        device->SetTexture(5, nullptr);
         device->SetTexture(7, nullptr);
+    } else {
+        m_cloudValid = false;
     }
 
     // 3b. Reflections and neon light spill.
@@ -3658,7 +3699,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 3, m_ndHalf.texture, false);
     bind(device, 4, skyAverage.texture, false);
     bind(device, 5, m_sky.texture, false);
-    bind(device, 6, m_clouds.texture, true);
+    bind(device, 6, cloudsOut, true);
     bind(device, 8, m_reflect.texture, true);
     bind(device, 9, m_spillHistory[m_spillIndex].texture, true);
     bind(device, 10, m_rays[1].texture, true);
