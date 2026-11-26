@@ -1,6 +1,7 @@
 #include "nvenc.h"
 #include "log.h"
 #include <windows.h>
+#include <d3d9.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <nvEncodeAPI.h>
@@ -809,6 +810,425 @@ int Session::reorderDelay() const {
 }
 
 const std::string& Session::summary() const {
+    return m->summary;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The encoder on the game's Direct3D 9 device (Instant replay).
+
+struct D3D9Session::Impl {
+    enum class State { Free, Filling, Encoding, Collected };
+    struct Slot {
+        IDirect3DSurface9* surface = nullptr;
+        NV_ENC_REGISTERED_PTR registered = nullptr;
+        NV_ENC_INPUT_PTR mapped = nullptr;
+        NV_ENC_OUTPUT_PTR output = nullptr;
+        HANDLE event = nullptr; // manual reset: close() and collect() may both wait for it
+        State state = State::Free;
+    };
+    IDirect3DDevice9* device = nullptr;
+    void* encoder = nullptr;
+    int width = 0, height = 0;
+    std::vector<Slot> slots;
+    std::deque<int> flight; // slots being encoded, in the order they went in
+    bool closing = false;    // close() runs: collect() starts no read
+    bool reading = false;    // collect() reads a picture (without the lock)
+    mutable std::mutex lock;
+    std::vector<uint8_t> header;
+    std::string summary;
+
+    NV_ENCODE_API_FUNCTION_LIST& fn() { return g_lib.fn; }
+
+    std::string fail(const char* what, NVENCSTATUS status) {
+        std::string text = strf("%s: %s (%d)", what, statusName(status), static_cast<int>(status));
+        if (encoder && fn().nvEncGetLastErrorString) {
+            const char* detail = fn().nvEncGetLastErrorString(encoder);
+            if (detail && *detail) text += std::string(", ") + detail;
+        }
+        return text;
+    }
+
+    void unmap(Slot& s) {
+        if (s.mapped) fn().nvEncUnmapInputResource(encoder, s.mapped);
+        s.mapped = nullptr;
+    }
+
+    // Everything released (`guard` holds `lock`): a read under way ends first (a second at most),
+    // then the frames on their way are waited for (the card must be done with a surface before it
+    // goes), half a second at most in all (a lost device may never finish them).
+    void release(std::unique_lock<std::mutex>& guard) {
+        closing = true;
+        for (int i = 0; reading && i < 1000; i++) {
+            guard.unlock();
+            Sleep(1);
+            guard.lock();
+        }
+        closing = false;
+        const ULONGLONG deadline = GetTickCount64() + 500;
+        for (int i : flight) {
+            const ULONGLONG now = GetTickCount64();
+            if (slots[i].event && now < deadline) WaitForSingleObject(slots[i].event, static_cast<DWORD>(deadline - now));
+        }
+        flight.clear();
+        for (Slot& s : slots) {
+            if (encoder) {
+                unmap(s);
+                if (s.registered) fn().nvEncUnregisterResource(encoder, s.registered);
+                if (s.output) fn().nvEncDestroyBitstreamBuffer(encoder, s.output);
+                if (s.event) {
+                    NV_ENC_EVENT_PARAMS p{};
+                    p.version = NV_ENC_EVENT_PARAMS_VER;
+                    p.completionEvent = s.event;
+                    fn().nvEncUnregisterAsyncEvent(encoder, &p);
+                }
+            }
+            if (s.event) CloseHandle(s.event);
+            if (s.surface) s.surface->Release();
+        }
+        slots.clear();
+        if (encoder) fn().nvEncDestroyEncoder(encoder);
+        encoder = nullptr;
+        device = nullptr;
+    }
+};
+
+D3D9Session::D3D9Session() : m(std::make_unique<Impl>()) {}
+
+D3D9Session::~D3D9Session() {
+    // Not on the device's thread perhaps: an open session is left behind (close() releases it).
+}
+
+bool D3D9Session::open(void* deviceIn, int width, int height, double fps, double bitrate, double gopSeconds, int slotCount, std::string& error) {
+    std::unique_lock<std::mutex> guard(m->lock);
+    if (m->encoder) m->release(guard);
+    const Support& s = support();
+    if (!s.ok) {
+        error = s.why;
+        return false;
+    }
+    if (!s.h264) {
+        error = "no H.264 on this card";
+        return false;
+    }
+    IDirect3DDevice9* device = static_cast<IDirect3DDevice9*>(deviceIn);
+    NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS p{};
+    p.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
+    p.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
+    p.device = device;
+    p.apiVersion = NVENCAPI_VERSION;
+    NVENCSTATUS st = g_lib.fn.nvEncOpenEncodeSessionEx(&p, &m->encoder);
+    if (st != NV_ENC_SUCCESS) {
+        if (m->encoder) g_lib.fn.nvEncDestroyEncoder(m->encoder);
+        m->encoder = nullptr;
+        error = strf("no encode session on the game's Direct3D 9 device: %s (%d)", statusName(st), static_cast<int>(st));
+        return false;
+    }
+    m->device = device;
+    m->width = width;
+    m->height = height;
+    void* enc = m->encoder;
+    const GUID& codec = NV_ENC_CODEC_H264_GUID;
+    if (!caps(enc, codec, NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT)) {
+        error = "the encoder can't run asynchronously here";
+        m->release(guard);
+        return false;
+    }
+    if (width > caps(enc, codec, NV_ENC_CAPS_WIDTH_MAX) || height > caps(enc, codec, NV_ENC_CAPS_HEIGHT_MAX)) {
+        error = strf("%dx%d is beyond the card's %dx%d", width, height, caps(enc, codec, NV_ENC_CAPS_WIDTH_MAX), caps(enc, codec, NV_ENC_CAPS_HEIGHT_MAX));
+        m->release(guard);
+        return false;
+    }
+    // The clips' settings for NVENC on its own device (src/clips/encoder.cpp): P4, no B-frames, no
+    // lookahead, no AQ, one pass, VBR.
+    const int preset = 4;
+    const GUID& presetId = *presetGuid(preset);
+    NV_ENC_PRESET_CONFIG presetConfig{};
+    presetConfig.version = NV_ENC_PRESET_CONFIG_VER;
+    presetConfig.presetCfg.version = NV_ENC_CONFIG_VER;
+    st = m->fn().nvEncGetEncodePresetConfigEx(enc, codec, presetId, NV_ENC_TUNING_INFO_HIGH_QUALITY, &presetConfig);
+    if (st != NV_ENC_SUCCESS) {
+        error = m->fail("nvEncGetEncodePresetConfigEx", st);
+        m->release(guard);
+        return false;
+    }
+    UINT32 num = 0, den = 1;
+    if (std::fabs(fps - std::round(fps)) < 1e-4) {
+        num = static_cast<UINT32>(std::lround(fps));
+    } else {
+        num = static_cast<UINT32>(std::lround(fps * 1000.0));
+        den = 1000;
+    }
+    const uint32_t gop = static_cast<uint32_t>(std::max(1L, std::lround(fps * (gopSeconds > 0.0 ? gopSeconds : 2.0))));
+    NV_ENC_CONFIG cfg = presetConfig.presetCfg;
+    cfg.version = NV_ENC_CONFIG_VER;
+    cfg.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
+    cfg.gopLength = gop;
+    cfg.frameIntervalP = 1;
+    NV_ENC_RC_PARAMS& rc = cfg.rcParams;
+    rc.version = NV_ENC_RC_PARAMS_VER;
+    rc.rateControlMode = NV_ENC_PARAMS_RC_VBR;
+    rc.averageBitRate = static_cast<uint32_t>(bitrate);
+    rc.maxBitRate = static_cast<uint32_t>(std::min(bitrate * 1.5, 4.0e9));
+    rc.vbvBufferSize = static_cast<uint32_t>(std::min(bitrate * 2.0, 4.0e9));
+    rc.vbvInitialDelay = 0;
+    rc.targetQuality = 0;
+    rc.targetQualityLSB = 0;
+    rc.enableMinQP = rc.enableMaxQP = rc.enableInitialRCQP = 0;
+    rc.enableAQ = 0;
+    rc.enableTemporalAQ = 0;
+    rc.aqStrength = 0;
+    rc.enableLookahead = 0;
+    rc.lookaheadDepth = 0;
+    rc.multiPass = NV_ENC_MULTI_PASS_DISABLED;
+    rc.zeroReorderDelay = 0;
+    NV_ENC_CONFIG_H264& c = cfg.encodeCodecConfig.h264Config;
+    c.idrPeriod = gop;
+    c.repeatSPSPPS = 1;
+    c.chromaFormatIDC = 1;
+    c.inputBitDepth = c.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+    c.entropyCodingMode = NV_ENC_H264_ENTROPY_CODING_MODE_CABAC;
+    c.useBFramesAsRef = NV_ENC_BFRAME_REF_MODE_DISABLED;
+    // BT.709 studio range: the encoder's own RGB to YUV conversion follows the colour matrix
+    // given here (my measurement in tools/clipsbench --colours: within 1 of BT.709 on each).
+    setVui(c.h264VUIParameters, false);
+    NV_ENC_INITIALIZE_PARAMS init{};
+    init.version = NV_ENC_INITIALIZE_PARAMS_VER;
+    init.encodeGUID = codec;
+    init.presetGUID = presetId;
+    init.encodeWidth = init.darWidth = init.maxEncodeWidth = static_cast<uint32_t>(width);
+    init.encodeHeight = init.darHeight = init.maxEncodeHeight = static_cast<uint32_t>(height);
+    init.frameRateNum = num;
+    init.frameRateDen = den;
+    init.enablePTD = 1;
+    init.enableEncodeAsync = 1;
+    init.encodeConfig = &cfg;
+    init.tuningInfo = NV_ENC_TUNING_INFO_HIGH_QUALITY;
+    st = m->fn().nvEncInitializeEncoder(enc, &init);
+    if (st != NV_ENC_SUCCESS) {
+        error = m->fail("nvEncInitializeEncoder", st);
+        m->release(guard);
+        return false;
+    }
+    m->summary = strf("VBR %.1f Mbit/s, peak %.1f, P%d, 0 B-frames, lookahead 0, AQ off, one pass", rc.averageBitRate / 1e6, rc.maxBitRate / 1e6, preset);
+    m->slots.resize(static_cast<size_t>(std::max(2, slotCount)));
+    for (Impl::Slot& slot : m->slots) {
+        HRESULT hr = device->CreateRenderTarget(static_cast<UINT>(width), static_cast<UINT>(height), D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                                &slot.surface, nullptr);
+        if (FAILED(hr) || !slot.surface) {
+            error = strf("no %dx%d surface for the encoder (0x%08lx)", width, height, static_cast<unsigned long>(hr));
+            m->release(guard);
+            return false;
+        }
+        NV_ENC_REGISTER_RESOURCE r{};
+        r.version = NV_ENC_REGISTER_RESOURCE_VER;
+        r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+        r.width = static_cast<uint32_t>(width);
+        r.height = static_cast<uint32_t>(height);
+        r.pitch = 0;
+        r.resourceToRegister = slot.surface;
+        r.bufferFormat = NV_ENC_BUFFER_FORMAT_ARGB;
+        r.bufferUsage = NV_ENC_INPUT_IMAGE;
+        st = m->fn().nvEncRegisterResource(enc, &r);
+        if (st != NV_ENC_SUCCESS) {
+            error = m->fail("nvEncRegisterResource", st);
+            m->release(guard);
+            return false;
+        }
+        slot.registered = r.registeredResource;
+        NV_ENC_CREATE_BITSTREAM_BUFFER out{};
+        out.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
+        st = m->fn().nvEncCreateBitstreamBuffer(enc, &out);
+        if (st != NV_ENC_SUCCESS) {
+            error = m->fail("nvEncCreateBitstreamBuffer", st);
+            m->release(guard);
+            return false;
+        }
+        slot.output = out.bitstreamBuffer;
+        slot.event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        NV_ENC_EVENT_PARAMS ev{};
+        ev.version = NV_ENC_EVENT_PARAMS_VER;
+        ev.completionEvent = slot.event;
+        st = slot.event ? m->fn().nvEncRegisterAsyncEvent(enc, &ev) : NV_ENC_ERR_OUT_OF_MEMORY;
+        if (st != NV_ENC_SUCCESS) {
+            if (slot.event) CloseHandle(slot.event);
+            slot.event = nullptr;
+            error = m->fail("nvEncRegisterAsyncEvent", st);
+            m->release(guard);
+            return false;
+        }
+    }
+    std::vector<uint8_t> header(1024);
+    uint32_t headerSize = 0;
+    NV_ENC_SEQUENCE_PARAM_PAYLOAD payload{};
+    payload.version = NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER;
+    payload.inBufferSize = static_cast<uint32_t>(header.size());
+    payload.spsppsBuffer = header.data();
+    payload.outSPSPPSPayloadSize = &headerSize;
+    st = m->fn().nvEncGetSequenceParams(enc, &payload);
+    if (st != NV_ENC_SUCCESS) {
+        error = m->fail("nvEncGetSequenceParams", st);
+        m->release(guard);
+        return false;
+    }
+    header.resize(headerSize);
+    m->header = header;
+    return true;
+}
+
+bool D3D9Session::isOpen() const {
+    std::lock_guard<std::mutex> guard(m->lock);
+    return m->encoder != nullptr;
+}
+
+int D3D9Session::surface(void** out) {
+    std::lock_guard<std::mutex> guard(m->lock);
+    *out = nullptr;
+    if (!m->encoder) return -1;
+    for (Impl::Slot& s : m->slots) {
+        if (s.state == Impl::State::Collected) {
+            m->unmap(s);
+            s.state = Impl::State::Free;
+        }
+    }
+    for (size_t i = 0; i < m->slots.size(); i++) {
+        if (m->slots[i].state == Impl::State::Free) {
+            m->slots[i].state = Impl::State::Filling;
+            *out = m->slots[i].surface;
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void* D3D9Session::slotSurface(int slot) {
+    std::lock_guard<std::mutex> guard(m->lock);
+    if (slot < 0 || slot >= static_cast<int>(m->slots.size()) || m->slots[slot].state != Impl::State::Filling) return nullptr;
+    return m->slots[slot].surface;
+}
+
+void D3D9Session::giveBack(int slot) {
+    std::lock_guard<std::mutex> guard(m->lock);
+    if (slot >= 0 && slot < static_cast<int>(m->slots.size()) && m->slots[slot].state == Impl::State::Filling) m->slots[slot].state = Impl::State::Free;
+}
+
+bool D3D9Session::encode(int slot, int64_t frame, bool key, std::string& error) {
+    std::lock_guard<std::mutex> guard(m->lock);
+    if (!m->encoder || slot < 0 || slot >= static_cast<int>(m->slots.size()) || m->slots[slot].state != Impl::State::Filling) {
+        error = "no surface to encode";
+        return false;
+    }
+    Impl::Slot& s = m->slots[slot];
+    const int index = slot;
+    NV_ENC_MAP_INPUT_RESOURCE map{};
+    map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
+    map.registeredResource = s.registered;
+    NVENCSTATUS st = m->fn().nvEncMapInputResource(m->encoder, &map);
+    if (st != NV_ENC_SUCCESS) {
+        s.state = Impl::State::Free;
+        error = m->fail("nvEncMapInputResource", st);
+        return false;
+    }
+    s.mapped = map.mappedResource;
+    ResetEvent(s.event);
+    NV_ENC_PIC_PARAMS pic{};
+    pic.version = NV_ENC_PIC_PARAMS_VER;
+    pic.inputWidth = static_cast<uint32_t>(m->width);
+    pic.inputHeight = static_cast<uint32_t>(m->height);
+    pic.inputPitch = 0;
+    pic.inputBuffer = s.mapped;
+    pic.outputBitstream = s.output;
+    pic.bufferFmt = map.mappedBufferFmt;
+    pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+    pic.inputTimeStamp = static_cast<uint64_t>(frame);
+    pic.inputDuration = 1;
+    pic.frameIdx = static_cast<uint32_t>(frame);
+    pic.completionEvent = s.event;
+    if (key) pic.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
+    const LARGE_INTEGER encoded = stepStart();
+    st = m->fn().nvEncEncodePicture(m->encoder, &pic);
+    noteSlow("nvEncEncodePicture (Direct3D 9)", encoded, static_cast<uint64_t>(frame));
+    if (st != NV_ENC_SUCCESS) {
+        // No B-frames, no lookahead: every picture comes out of its own call (NEED_MORE_INPUT would be a bug).
+        m->unmap(s);
+        s.state = Impl::State::Free;
+        error = m->fail("nvEncEncodePicture", st);
+        return false;
+    }
+    s.state = Impl::State::Encoding;
+    m->flight.push_back(index);
+    return true;
+}
+
+void D3D9Session::close() {
+    std::unique_lock<std::mutex> guard(m->lock);
+    m->release(guard);
+}
+
+void D3D9Session::abandon() {
+    std::lock_guard<std::mutex> guard(m->lock);
+    m->slots.clear();
+    m->flight.clear();
+    m->encoder = nullptr;
+    m->device = nullptr;
+}
+
+bool D3D9Session::collect(unsigned waitMs, const PacketSink& sink, std::string& error) {
+    // The encoder's calls here run without the session's lock: nvEncUnlockBitstream waited for the
+    // device's thread in my test (tools/clipsbench) while that thread waited for the lock. The slot
+    // is marked as being read instead; close() waits for that to end.
+    int index = -1;
+    HANDLE event = nullptr;
+    NV_ENC_OUTPUT_PTR output = nullptr;
+    void* encoder = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(m->lock);
+        if (!m->encoder || m->closing || m->flight.empty() || m->reading) return true;
+        index = m->flight.front();
+        event = m->slots[index].event;
+        output = m->slots[index].output;
+        encoder = m->encoder;
+        m->reading = true;
+    }
+    bool ok = true, done = false;
+    if (WaitForSingleObject(event, waitMs) == WAIT_OBJECT_0) {
+        done = true;
+        NV_ENC_LOCK_BITSTREAM lock{};
+        lock.version = NV_ENC_LOCK_BITSTREAM_VER;
+        lock.outputBitstream = output;
+        const NVENCSTATUS st = g_lib.fn.nvEncLockBitstream(encoder, &lock);
+        if (st != NV_ENC_SUCCESS) {
+            ok = false;
+            error = strf("nvEncLockBitstream: %s (%d)", statusName(st), static_cast<int>(st));
+        } else {
+            Packet p;
+            p.data = static_cast<const uint8_t*>(lock.bitstreamBufferPtr);
+            p.size = lock.bitstreamSizeInBytes;
+            p.pts = static_cast<int64_t>(lock.outputTimeStamp);
+            p.key = lock.pictureType == NV_ENC_PIC_TYPE_IDR;
+            ok = sink(p);
+            g_lib.fn.nvEncUnlockBitstream(encoder, output);
+            if (!ok) error = "the picture could not be stored";
+        }
+    }
+    std::lock_guard<std::mutex> guard(m->lock);
+    m->reading = false;
+    if (done && !m->flight.empty() && m->flight.front() == index) {
+        m->flight.pop_front();
+        m->slots[index].state = Impl::State::Collected; // unmapped on the device's thread (surface())
+    }
+    return ok;
+}
+
+int D3D9Session::inFlight() const {
+    std::lock_guard<std::mutex> guard(m->lock);
+    return static_cast<int>(m->flight.size());
+}
+
+const std::vector<uint8_t>& D3D9Session::sequenceHeader() const {
+    return m->header;
+}
+
+const std::string& D3D9Session::summary() const {
     return m->summary;
 }
 

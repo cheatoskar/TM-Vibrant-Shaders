@@ -4627,6 +4627,7 @@ void bootOnce() {
     // device hook waited for (1.4.3 had none of it before the hook).
     clips::boot(clips::Host::Tmvs);
     clips::setInternalCalls(hook::beginInternal, hook::endInternal);
+    clips::setGpuMarks(perflog::clipsSpan);
 }
 
 } // namespace
@@ -4673,6 +4674,7 @@ void startClips() {
     s_started = true;
     clips::boot(clips::Host::Tmvs);
     clips::setInternalCalls(hook::beginInternal, hook::endInternal);
+    clips::setGpuMarks(perflog::clipsSpan);
 }
 
 bool active() {

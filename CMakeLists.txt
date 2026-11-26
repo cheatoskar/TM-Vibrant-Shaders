@@ -307,6 +307,12 @@ add_executable(tmvs_clipstest tools/clipstest.cpp)
 target_link_libraries(tmvs_clipstest PRIVATE tmvs_clips tmvs_core winmm)
 target_compile_options(tmvs_clipstest PRIVATE ${TMVS_OPTIONS})
 
+# Clips bench: the frame rate a GPU-bound D3D9 "game" frame keeps with and without the clips
+# (development tool, tools/clipsbench.cpp).
+add_executable(tmvs_clipsbench tools/clipsbench.cpp)
+target_link_libraries(tmvs_clipsbench PRIVATE tmvs_clips tmvs_core winmm)
+target_compile_options(tmvs_clipsbench PRIVATE ${TMVS_OPTIONS})
+
 # The standalone's ModLoader folder: cmake --build build --config Release --target clips_zip
 #   dist/TM-Clips.zip: TM Clips/description.yaml, TM Clips/<version>/description.yaml + TMClips.dll, README.txt
 set(TMCLIPS_STAGE "${CMAKE_CURRENT_BINARY_DIR}/package-clips")
@@ -618,7 +624,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # The test tools write their log and data next to them (tools/testenv.cpp), never into the player's
 # Documents\TrackMania\TMVS. Not the two that read the player's own files on purpose (packtest: the
 # resource packs, replaytest: the replays).
-set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest
+set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)

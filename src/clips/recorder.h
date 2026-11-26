@@ -31,6 +31,9 @@ struct RecorderSetup {
     bool sound = true;
     int soundSource = 0;      // Settings::soundSource: 0 the game, 1 the game and the microphone, 2 everything the PC plays
     double seconds = 60.0;    // the buffer
+    // Not empty: the pictures come encoded already (putPicture; NVENC on the game's device, the
+    // grabber's), this describes their encoder. No encoder of the recorder's own then, no frames.
+    std::string external;
 };
 
 struct SaveJob {
@@ -76,6 +79,11 @@ public:
     // was shown.
     uint8_t* acquire();
     void submit(int64_t time);
+    // RecorderSetup::external: an encoded picture (H.264 Annex B) of the frame shown at `time`, in
+    // order, straight into the buffer (copied). Any thread.
+    void putPicture(const uint8_t* data, size_t size, bool key, int64_t time);
+    // RecorderSetup::external: a frame left out (no free surface on the card): counted as dropped.
+    void noteDropped();
 
     // Saving: the span is taken out of the buffer once the buffer reached its end (or 2 s later).
     void save(const SaveJob& job);

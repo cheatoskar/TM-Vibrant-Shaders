@@ -4,6 +4,7 @@
 #include "clips/recorder.h"
 #include "clips/settings.h"
 #include "keys.h"
+#include "nvenc.h"
 #include "log.h"
 #include "imgui.h"
 #include <windows.h>
@@ -59,7 +60,12 @@ struct Active {
     Settings settings;
     bool startLogged = false;
     bool failLogged = false;
+    bool direct = false;      // NVENC on the game's device (the grabber's), no read-back
 } g_active;
+
+// The device NVENC couldn't open on (another card's, or no NVENC): the read-back path there.
+IDirect3DDevice9* g_directRefused = nullptr;
+double g_directRetryAt = 0.0; // after a reset the direct encoder opens again, not before this
 
 double g_nextDue = 0.0;     // the next frame to take (seconds)
 bool g_sceneThisFrame = false; // "Without HUD": the host shaded a scene this frame (sceneDone)
@@ -172,10 +178,29 @@ int effectiveBuffer() {
     return adaptiveBufferSeconds(g_authorMs, g_settings.keySeconds, std::min(600, most));
 }
 
-void startRecording(int width, int height) {
+void startRecording(IDirect3DDevice9* device, int width, int height) {
     handOverPending();
     if (g_recorder) g_recorder->stop();
-    g_grabber.releaseDevice();
+    // NVENC on the game's device when the card has it (Encoder: Auto or NVIDIA): the frame is encoded
+    // where it is, nothing is read back (the read-back cost my test about 30% of the frame rate,
+    // src/clips/grabber.h). Kept open from the recording before when the size and rates are the same.
+    bool direct = false;
+    if (g_settings.encoder != 2 && device && device != g_directRefused) {
+        std::string why;
+        const int64_t t0 = now100ns();
+        const bool wasOpen = g_grabber.directOpen();
+        direct = g_grabber.openDirect(device, width, height, g_settings.fps, g_settings.bitrate * 1e6, why);
+        if (direct && !wasOpen)
+            TMVS_LOG("clips: NVENC opened on the game's Direct3D 9 device in %.0f ms (no read-back)", static_cast<double>(now100ns() - t0) / 1e4);
+        if (!direct) {
+            g_directRefused = device;
+            TMVS_LOG("clips: no NVENC on the game's device (%s): frames are read back to the encoder", why.c_str());
+        }
+    }
+    if (!direct) {
+        g_grabber.readbackOnly();
+        g_grabber.releaseDevice();
+    }
     RecorderSetup r;
     r.width = width;
     r.height = height;
@@ -185,6 +210,11 @@ void startRecording(int width, int height) {
     r.sound = g_settings.sound;
     r.soundSource = g_settings.soundSource;
     r.seconds = effectiveBuffer();
+    if (direct) {
+        char text[96];
+        snprintf(text, sizeof(text), "NVENC H.264 %dx%d %d fps on the game's device, ", width, height, g_settings.fps);
+        r.external = text + g_grabber.directSummary() + ", " + venc::nvenc::support().adapter;
+    }
     g_recorder->start(r);
     g_active = Active();
     g_active.have = true;
@@ -192,6 +222,7 @@ void startRecording(int width, int height) {
     g_active.height = height;
     g_active.seconds = static_cast<int>(r.seconds);
     g_active.settings = g_settings;
+    g_active.direct = direct;
     g_nextDue = 0.0;
     g_cost = Cost();
     g_cost.since = seconds();
@@ -415,6 +446,19 @@ void logStats(double now) {
     static RecorderStats s_last;
     const int in = r.framesIn - s_last.framesIn, encoded = r.framesEncoded - s_last.framesEncoded;
     const double encodeMs = encoded > 0 ? (r.encodeMs - s_last.encodeMs) / encoded : 0.0;
+    if (g_active.direct) {
+        // NVENC on the game's device: copy and encode on the game's thread, nothing read back.
+        TMVS_LOG("clips: last %.0f s: %d frames taken, %d left out (no free encoder surface), %d left out (Horizon on screen), %d pictures "
+                 "encoded; game thread %.2f ms a frame taken (copy and queue %.2f, encode and pictures back %.2f, slowest %.2f); NVENC on the "
+                 "game's device, no read-back; buffer %.0f s, %.1f MB",
+                 now - g_cost.since, g_cost.grabbed, g_cost.skipped, g_cost.covered, encoded,
+                 g_cost.grabbed ? (g_cost.grabMs + g_cost.collectMs) / g_cost.grabbed : 0.0, g_cost.grabbed ? g_cost.grabMs / g_cost.grabbed : 0.0,
+                 g_cost.grabbed ? g_cost.collectMs / g_cost.grabbed : 0.0, g_cost.maxMs, r.bufferSeconds, r.bufferBytes / 1048576.0);
+        s_last = r;
+        g_cost = Cost();
+        g_cost.since = now;
+        return;
+    }
     TMVS_LOG("clips: last %.0f s: %d frames taken, %d left out (read-back busy), %d left out (Horizon on screen), %d dropped (encoder behind); game thread %.2f ms a frame "
              "taken (copy and convert %.2f, read back %.2f, slowest %.2f); encoder %.2f ms a frame (slowest %.1f); buffer %.0f s, %.1f MB",
              now - g_cost.since, g_cost.grabbed, g_cost.skipped, g_cost.covered, r.framesDropped - s_last.framesDropped,
@@ -536,6 +580,15 @@ void boot(Host host) {
             }
         }
     }
+    // What NVENC offers is looked up once (a D3D11 device of its own, about 400 ms in the module test):
+    // here on a thread of its own, not on the game's when the first recording opens the encoder.
+    if (g_settings.enabled && g_settings.encoder != 2) {
+        if (HANDLE probe = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+                venc::nvenc::support();
+                return 0;
+            }, nullptr, 0, nullptr))
+            CloseHandle(probe);
+    }
     MemoryBarrier();
     g_ready = true;
 }
@@ -554,6 +607,10 @@ void setPaused(bool paused) {
 
 void setInternalCalls(void (*begin)(), void (*end)()) {
     Grabber::setInternalCalls(begin, end);
+}
+
+void setGpuMarks(void (*mark)(IDirect3DDevice9*, bool)) {
+    Grabber::setGpuMarks(mark);
 }
 
 bool wantsScene() {
@@ -583,14 +640,19 @@ bool g_presentCovered = false; // the back buffer at present() carries another m
 // back buffer. backUsable false: it carries another mod's interface, only a copy may be taken.
 void takeFrame(IDirect3DDevice9* device, IDirect3DSurface9* back, int w, int h, double now, bool frameEndSeen, bool frameEndCopy,
                bool backUsable) {
-    // Frames back from the card go to the encoder.
+    // Frames back from the card go to the encoder (direct: the copies the card has done go to the
+    // encoder on the device, its pictures to the buffer).
     const int64_t c0 = now100ns();
-    g_grabber.collect([](const PlaneReadback::Frame& f, int64_t time) {
-        uint8_t* dst = g_recorder->acquire();
-        if (!dst) return;
-        PlaneReadback::pack(f, dst);
-        g_recorder->submit(time);
-    });
+    if (g_active.direct) {
+        g_grabber.pump(device, [](const uint8_t* data, size_t size, bool key, int64_t time) { g_recorder->putPicture(data, size, key, time); });
+    } else {
+        g_grabber.collect([](const PlaneReadback::Frame& f, int64_t time) {
+            uint8_t* dst = g_recorder->acquire();
+            if (!dst) return;
+            PlaneReadback::pack(f, dst);
+            g_recorder->submit(time);
+        });
+    }
     const double collectMs = static_cast<double>(now100ns() - c0) / 1e4;
     // This frame, if it is due.
     const double period = 1.0 / std::max(1, g_settings.fps);
@@ -758,7 +820,7 @@ void present(IDirect3DDevice9* device) {
             TMVS_LOG("clips: recording again with a %d s buffer (was %d s): this map's author time", bufferNow, g_active.seconds);
         else if (g_active.have)
             TMVS_LOG("clips: recording again (%dx%d, the size or a setting changed)", w, h);
-        startRecording(w, h);
+        startRecording(device, w, h);
     }
     switch (g_recorder->state()) {
     case Recorder::State::Starting:
@@ -772,6 +834,19 @@ void present(IDirect3DDevice9* device) {
         g_status = "Can't record: " + g_recorder->failure();
         break;
     case Recorder::State::Running: {
+        // After a device reset the direct encoder opens again (the buffer keeps what it holds; the
+        // next picture is a key frame). Refused then: recording again with the read-back.
+        if (g_active.direct && !g_grabber.directOpen() && now >= g_directRetryAt) {
+            std::string why;
+            if (g_grabber.openDirect(device, w, h, g_settings.fps, g_settings.bitrate * 1e6, why)) {
+                TMVS_LOG("clips: NVENC open again on the game's device");
+            } else {
+                g_directRefused = device;
+                TMVS_LOG("clips: NVENC didn't open again on the game's device (%s): recording again with the read-back", why.c_str());
+                startRecording(device, w, h);
+                break;
+            }
+        }
         if (!g_active.startLogged) {
             g_active.startLogged = true;
             const RecorderStats limits = g_recorder->stats();
@@ -796,7 +871,8 @@ void present(IDirect3DDevice9* device) {
 }
 
 void preReset() {
-    g_grabber.releaseDevice();
+    g_grabber.releaseDevice(); // direct: the encoder too (its surfaces are in the default pool)
+    g_directRetryAt = seconds() + 1.0;
 }
 
 void postReset() {}

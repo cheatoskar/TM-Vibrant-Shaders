@@ -6,7 +6,7 @@
 // tone: 20 s at 60 fps, the run from 5 s to 15 s, cut 3 s before and after. The file is checked with
 // ffprobe when it is on the PATH (duration, streams, size), else by its MP4 boxes. --device: the NV12
 // passes on a Direct3D 9 device (colours, cost per frame on the "game's" thread), and the recorder
-// end to end with them.
+// end to end with them; NVENC on the device itself (Grabber::openDirect) across a device reset.
 //
 //   tmvs_clipstest [--software] [--device] [--keep] [--out <folder>]     (exit code 0 = passed)
 #include "clips/encoder.h"
@@ -1012,6 +1012,120 @@ void testDevice(const std::wstring& folder, bool keep) {
     DestroyWindow(window);
 }
 
+// NVENC on the Direct3D 9 device itself (Grabber::openDirect): frames copied at the "frame end",
+// encoded once the card has done the copy, the pictures into the recorder; a device reset in the
+// middle (everything of the encoder's must be released before it, or Reset fails), the encoder
+// opened again after it, and a clip saved across the reset.
+void testDirect(const std::wstring& folder, bool keep) {
+    printf("direct (NVENC on the device)\n");
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TMClipsTestDirect";
+    RegisterClassW(&wc);
+    HWND window = CreateWindowW(wc.lpszClassName, L"clipstest", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+    IDirect3D9* d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = window;
+    pp.BackBufferWidth = 2560;
+    pp.BackBufferHeight = 1440;
+    pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+    IDirect3DDevice9* device = nullptr;
+    if (!d3d || FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp,
+                                         &device))) {
+        check(false, "a Direct3D 9 device");
+        return;
+    }
+    Grabber g;
+    std::string why;
+    const int64_t o0 = now100ns();
+    if (!g.openDirect(device, 1920, 1080, 60, 12e6, why)) {
+        printf("  not here (%s)\n", why.c_str());
+        device->Release();
+        d3d->Release();
+        DestroyWindow(window);
+        return;
+    }
+    printf("  opened in %.0f ms: %s\n", (now100ns() - o0) / 1e4, g.directSummary().c_str());
+    Recorder rec;
+    RecorderSetup setup;
+    setup.width = 1920;
+    setup.height = 1080;
+    setup.fps = 60;
+    setup.bitrate = 12e6;
+    setup.seconds = 30;
+    setup.sound = false;
+    setup.external = "NVENC on the test's device, " + g.directSummary();
+    rec.start(setup);
+    waitRunning(rec);
+    check(rec.state() == Recorder::State::Running, ("recorder running: " + rec.description() + rec.failure()).c_str());
+    int pictures = 0, keys = 0, taken = 0, keysAfterReset = -1;
+    bool resetOk = false, reopened = false;
+    double grabMs = 0.0;
+    const auto put = [&](const uint8_t* data, size_t size, bool key, int64_t time) {
+        pictures++;
+        if (key) keys++;
+        if (keysAfterReset < 0 && reopened) keysAfterReset = key ? 1 : 0;
+        rec.putPicture(data, size, key, time);
+    };
+    const int64_t start = now100ns();
+    for (int i = 0; i < 480; i++) {
+        if (i == 240) {
+            // A device reset (fullscreen, Alt+Tab): the grabber lets go of everything first.
+            g.releaseDevice();
+            resetOk = SUCCEEDED(device->Reset(&pp));
+            reopened = resetOk && g.openDirect(device, 1920, 1080, 60, 12e6, why);
+        }
+        g.pump(device, put);
+        device->BeginScene();
+        device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(i % 256, (i * 3) % 256, 128), 1.0f, 0);
+        IDirect3DSurface9* back = nullptr;
+        device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
+        const bool copied = back && g.copy(device, back, 1920, 1080); // the frame end, inside the scene
+        device->EndScene();
+        if (copied && g.grab(device, nullptr, 1920, 1080, now100ns())) {
+            taken++;
+            grabMs += g.lastGrabMs;
+        }
+        if (back) back->Release();
+        device->Present(nullptr, nullptr, nullptr, nullptr);
+        while (now100ns() - start < static_cast<int64_t>((i + 1) * 1e7 / 60.0)) Sleep(1);
+    }
+    for (int k = 0; k < 50; k++) {
+        g.pump(device, put);
+        Sleep(5);
+    }
+    check(resetOk, "device reset with the direct encoder open (everything released before it)");
+    check(reopened, ("the direct encoder opens again after the reset" + (reopened ? std::string() : ": " + why)).c_str());
+    char what[200];
+    snprintf(what, sizeof(what), "%d of 480 frames taken, %d pictures out, %d key frames (1 s apart), game thread %.2f ms a frame taken", taken, pictures,
+             keys, grabMs / std::max(1, taken));
+    check(taken >= 470 && pictures >= taken - 8 && keys >= 8, what);
+    check(keysAfterReset == 1, "the first picture after the reset is a key frame");
+    SaveJob job;
+    job.path = folder + L"\\clipstest_direct.mp4";
+    job.to = now100ns();
+    job.from = job.to - 60000000; // 6 s: across the reset
+    job.what = "last 6 s";
+    rec.save(job);
+    SaveResult r;
+    for (int i = 0; i < 500 && !rec.takeResult(r); i++) Sleep(10);
+    printf("  %s\n", r.line.c_str());
+    check(r.ok, "saved 6 s across the reset");
+    rec.stop();
+    if (r.ok) checkFile(job.path, r.seconds, false, 1920, 1080);
+    if (r.ok && !keep) DeleteFileW(job.path.c_str());
+    g.releaseDevice();
+    device->Release();
+    d3d->Release();
+    DestroyWindow(window);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1065,6 +1179,7 @@ int main(int argc, char** argv) {
     testRecorderStop(folder, keep, software);
     testLastRunSave(folder, keep, software);
     if (device) testDevice(folder, keep);
+    if (device) testDirect(folder, keep);
     printf("%s (%d failed)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;
 }
