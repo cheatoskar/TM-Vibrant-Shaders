@@ -4438,11 +4438,37 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
 
 // Utility: raw depth (INTZ) -> R32F, used for frame captures.
 // u_Pass0.xy = where the copied area starts, u_Pass0.zw = its size (uv of the source)
-// Pass: where the game's water material lies (1x1, read back by the CPU). TMUF Island reports no
+// Pass: where the game's water material lies (2x1, read back by the CPU). TMUF Island reports no
 // sea level: measured here, the sea gets the exact water plane (waves, reflections) like a
 // reported one. s0 = full normal/depth, s1 = materials (b water).
-// out = sum of the heights, count, lowest, highest
+// out (left pixel) = sum of the heights, count, lowest, highest
+// Right pixel: is there water around the car (WaterSplash)? u_Pass1 = the car's tyres (world x, z) at
+// the water's height (y), w 1 = known. 48 points on rings 2.5 - 22 m around it, at that height: those
+// the camera sees (nothing in front of them) count, and of them those on the water material. The
+// height alone fired the splash on a Stadium dirt road near 8 m (Lasse Stadium Short 03, my screen 199).
+// out = points on water, points seen
 float4 PS_WaterLevel(float2 uv : TEXCOORD0) : COLOR0 {
+    [branch] if (uv.x > 0.5) {
+        if (u_Pass1.w < 0.5) return 0;
+        float onWater = 0.0, seen = 0.0;
+        [loop] for (int ring = 0; ring < 4; ring++) {
+            float radius = ring == 0 ? 2.5 : (ring == 1 ? 6.0 : (ring == 2 ? 12.0 : 22.0));
+            [loop] for (int k = 0; k < 12; k++) {
+                float a = (k + ring * 0.5) * 0.5235988;
+                float3 v = worldToViewDir(float3(u_Pass1.x + cos(a) * radius, u_Pass1.y, u_Pass1.z + sin(a) * radius) - cameraWorld());
+                if (v.z < 0.3) continue;
+                float2 q = projectToUV(v);
+                if (any(q < 0.0) || any(q > 1.0)) continue;
+                // Seen: nothing in front of it (the ground may lie below it: Stadium's dirt is under the
+                // water blocks' height, 7.4 - 7.9 m, and the camera sees through the point to it).
+                float zq = tex2Dlod(s0, float4(q, 0, 0)).w;
+                if (zq >= SKY_Z || zq < v.z - (0.4 + v.z * 0.01)) continue;
+                seen += 1.0;
+                onWater += tex2Dlod(s1, float4(q, 0, 0)).b > 0.5 ? 1.0 : 0.0;
+            }
+        }
+        return float4(onWater, seen, 0, 0);
+    }
     float sum = 0.0, n = 0.0, lo = 1e6, hi = -1e6;
     [loop] for (int j = 0; j < 16; j++) {
         [loop] for (int i = 0; i < 24; i++) {

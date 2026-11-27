@@ -500,6 +500,7 @@ private:
     void updateWater(const Inputs& inputs, const Settings& settings, float dt);
     void drawWater(IDirect3DDevice9* device, const Inputs& inputs, const Settings& settings);
     bool waterLevelOf(const Inputs& inputs, float y, float& level) const;
+    bool waterAroundCar(const Inputs& inputs) const;
     bool ensureTrail(IDirect3DDevice9* device);
     static std::string trailSource();
     void drawTrail(IDirect3DDevice9* device, const Inputs& in, const Settings& s, float dt);
@@ -578,7 +579,7 @@ private:
     gfx::Target m_lampUp[kLampLevels - 1];
     gfx::Target m_luminance;    // 1x1
     gfx::Target m_adapted[2];   // 1x1 ping-pong
-    gfx::Target m_waterLevel[2];          // 1x1: the water material on screen (sum of heights, count, lowest, highest)
+    gfx::Target m_waterLevel[2];          // 2x1: the water material on screen (sum of heights, count, lowest, highest); water around the car
     IDirect3DSurface9* m_waterRead = nullptr; // system memory copy of one of them
     IDirect3DQuery9* m_waterDone = nullptr;   // an event after the pending one's pass: the GPU got there
     int m_waterPending = -1;              // the one drawn and not read yet
@@ -588,7 +589,7 @@ private:
     bool m_seaKnown = false;
     bool m_waterMaterialSeen = false;     // this map's water was seen as the game's water material
     bool m_materialsOn = false;           // the material mask exists this frame
-    void measureSeaLevel(IDirect3DDevice9* device);
+    void measureSeaLevel(IDirect3DDevice9* device, const Inputs& inputs);
     bool buildMaterialIds(IDirect3DDevice9* device, const Inputs& in);
     gfx::Target m_overlay;      // full: white where another mod's code drew (this frame; only built when it did)
     gfx::Target m_menuBlur[4];  // 1/2 .. 1/16: the F8 menu's blurred backdrop (menuBackdrop, only while it asks)
@@ -744,6 +745,14 @@ private:
     float m_waterExitTime = -1e9f;   // when the car came out, for the drips, and how much it carried
     float m_waterDrip = 0.0f;
     float m_waterLogTime = -1e9f;    // the log says one splash a second
+    // Water around the car (PS_WaterLevel's right pixel, with the sea level's readback): when it last
+    // saw water on the rings around the tyres, and when it last saw them all dry. A splash needs
+    // water seen there, unless nothing around the car could be seen lately (as before then).
+    float m_carWaterTime = -1e9f, m_carDryTime = -1e9f;
+    float m_carProbeTime = 0.0f;     // the effects' clock of the probe being read back
+    float m_carProbe[2] = {};        // its points on water, points seen
+    float m_waterRefuseLogTime = -1e9f;
+    int m_carAroundLogged = -1;      // what the log said last (1 water, 0 dry)
     // Neon trail: the car's positions in a ring buffer texture (xyz, time stamp; < 0 = a new
     // line starts here, 0 = no car found), drawn as a glowing ribbon.
     static constexpr UINT kTrailWidth = 128, kTrailHeight = 128;

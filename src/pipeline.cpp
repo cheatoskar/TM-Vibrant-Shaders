@@ -2692,6 +2692,14 @@ bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
     return true;
 }
 
+// Whether the car may be in water: water was seen around it in the last 2 s, or the rings saw nothing
+// lately to tell (the probe not running: no materials, the camera looking away, the car's own view).
+bool Pipeline::waterAroundCar(const Inputs& in) const {
+    const float sinceWater = in.time - m_carWaterTime, sinceDry = in.time - m_carDryTime;
+    if (sinceWater >= 0.0f && sinceWater < 2.0f) return true;
+    return !(sinceDry >= 0.0f && sinceDry < 2.0f);
+}
+
 namespace {
 // How big the splash is for a car this fast, coming in this steeply: a car that skims in flat
 // throws up less than one that drops in.
@@ -2721,9 +2729,18 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
     const float moved = sqrtf((p[0] - m_waterPrev[0]) * (p[0] - m_waterPrev[0]) + (p[1] - m_waterPrev[1]) * (p[1] - m_waterPrev[1]) +
                               (p[2] - m_waterPrev[2]) * (p[2] - m_waterPrev[2]));
     if (!m_waterValid || moved > 150.0f * dt + 1.0f) {
-        m_waterIn = depth > 0.05f;
+        m_waterIn = depth > 0.05f && waterAroundCar(in);
         m_waterInFor = 0.0f;
         if (!m_waterIn) m_waterWake = 0.0f;
+    } else if (!m_waterIn && depth > 0.05f && !waterAroundCar(in)) {
+        // Under the water's height, but the rings around the car showed dry ground and no water lately:
+        // a dirt road or a lawn at the water blocks' height, a valley under the sea level. No splash.
+        if (in.time - m_waterRefuseLogTime >= 5.0f || in.time < m_waterRefuseLogTime) {
+            m_waterRefuseLogTime = in.time;
+            TMVS_LOG("water: tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f, but no water around the car (last seen %.1f s ago, "
+                     "dry %.1f s ago; %.0f of %.0f points on water): no splash",
+                     depth, level, p[0], p[2], in.time - m_carWaterTime, in.time - m_carDryTime, m_carProbe[0], m_carProbe[1]);
+        }
     } else if (!m_waterIn && depth > 0.05f) {
         // Where it crossed the surface, between the last frame and this one.
         const float before = level - m_waterPrevBottom;
@@ -2744,7 +2761,10 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
             e.time = in.time;
             if (in.time - m_waterLogTime >= 1.0f || in.time < m_waterLogTime) {
                 m_waterLogTime = in.time;
-                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f)", speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength);
+                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f): tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f; "
+                         "water around the car seen %.1f s ago (%.0f of %.0f points)",
+                         speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength, depth, level, p[0], p[2], in.time - m_carWaterTime,
+                         m_carProbe[0], m_carProbe[1]);
             }
         }
         m_waterIn = true;
@@ -3377,7 +3397,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         return true;
     }
     // 1a. The sea the game reports no height for (TMUF Island), from its water material.
-    if (step && materials && s.waterSurfaces > 0.0f && ((in.water[2] >= 0.0f && in.water[2] < 0.5f) || in.water[2] > 1.5f)) measureSeaLevel(device);
+    if (step && materials && s.waterSurfaces > 0.0f && in.water[2] >= 0.0f) measureSeaLevel(device, in);
 
     // 1b. Long-range shadows: update the world-space height map.
     // Extra cameras (replay blends) use the map as it is: it follows the main camera.
@@ -4334,7 +4354,7 @@ void Pipeline::finishRender(IDirect3DDevice9* device, const Inputs& in, BOOL sof
 // 0.6 m) is the sea. GetRenderTargetData waits for everything queued before it: read two frames
 // later regardless, it stalled the CPU until the GPU had caught up (92 ms in the previewer, up
 // to the 3 frames the game lets the GPU fall behind in game, 4 times a second).
-void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
+void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
     // Not there after 6 frames (the previewer, which queues frames without presenting them): read
     // anyway, as before. Asked without D3DGETDATA_FLUSH: with it the call itself waited for the
     // GPU (23 ms on my card, the export's plane copies showed it); the game's Present flushes.
@@ -4343,13 +4363,25 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
     if (m_waterPending >= 0 && m_frame - m_waterDrawn >= 2 && done) {
         const gfx::Target& t = m_waterLevel[m_waterPending];
         m_waterPending = -1;
-        if (!m_waterRead) device->CreateOffscreenPlainSurface(1, 1, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &m_waterRead, nullptr);
+        if (!m_waterRead) device->CreateOffscreenPlainSurface(2, 1, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &m_waterRead, nullptr);
         D3DLOCKED_RECT locked{};
         if (m_waterRead && t.surface && SUCCEEDED(device->GetRenderTargetData(t.surface, m_waterRead)) &&
             SUCCEEDED(m_waterRead->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-            float v[4];
-            memcpy(v, locked.pBits, sizeof(v));
+            float both[8];
+            memcpy(both, locked.pBits, sizeof(both));
             m_waterRead->UnlockRect();
+            const float* v = both;
+            // Water around the car: seen on the water material, or seen and all dry.
+            m_carProbe[0] = both[4];
+            m_carProbe[1] = both[5];
+            const int around = both[4] >= 1.0f ? 1 : (both[5] >= 6.0f ? 0 : -1);
+            if (around == 1) m_carWaterTime = m_carProbeTime;
+            if (around == 0) m_carDryTime = m_carProbeTime;
+            if (around >= 0 && around != m_carAroundLogged) {
+                m_carAroundLogged = around;
+                TMVS_LOG("water: around the car (near the water's height): %s (%.0f of %.0f points seen on the water material)",
+                         around ? "water" : "dry ground, no splash there", both[4], both[5]);
+            }
             if (v[1] >= 8.0f && !m_waterMaterialSeen) {
                 m_waterMaterialSeen = true;
                 TMVS_LOG("pipeline: the map's water is the game's water material (%.0f points)", v[1]);
@@ -4363,11 +4395,19 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
             }
         }
     }
-    if (m_waterPending < 0 && m_frame % 15 == 0) {
+    // The car's tyres near the water's height (WaterSplash): every 4th frame, so the water around it is
+    // known by the time it gets there (a splash is decided the frame the tyres go under).
+    float level = 0.0f;
+    const float bottom = in.carPosePosition[1] + in.carPoseUp[1] * in.carWheels[3];
+    const bool carProbe = in.carPoseKnown && waterLevelOf(in, bottom, level) && fabsf(bottom - level) < 4.0f;
+    if (m_waterPending < 0 && m_frame % (carProbe ? 4 : 15) == 0) {
         const int i = m_waterIndex ^= 1;
-        if (m_waterLevel[i].create(device, 1, 1, D3DFMT_A32B32G32R32F)) {
+        if (m_waterLevel[i].create(device, 2, 1, D3DFMT_A32B32G32R32F)) {
             bind(device, 0, m_nd.texture, false);
             bind(device, 1, m_materialTexture, false);
+            const float car[4] = {in.carPosePosition[0], level, in.carPosePosition[2], carProbe ? 1.0f : 0.0f};
+            device->SetPixelShaderConstantF(33, car, 1);
+            m_carProbeTime = in.time;
             runPass(device, kWaterLevel, m_waterLevel[i]);
             if (!m_waterDone) device->CreateQuery(D3DQUERYTYPE_EVENT, &m_waterDone);
             if (m_waterDone) m_waterDone->Issue(D3DISSUE_END);
