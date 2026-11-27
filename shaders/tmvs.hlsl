@@ -433,7 +433,9 @@ float longShadowGrid(float3 pView, float3 nView) {
     // and the step off the face with it: a low light grazing the face drew it in a dithered pattern
     // of dark grid cells (my screen 215, the barrier wall 330 m off at sunset), changing with the
     // camera. Those fade out between three and six cells; the screen-space trace shades what is near.
-    // Floors keep them (a wall's foot in its shadow), with a soft change between (a wall's rounded top).
+    // Floors keep them near the camera (a wall's foot in its shadow), with a soft change between (a wall's
+    // rounded top); far away a floor's own window grows too (3 cells every 60 m): a lawn 160 m off at
+    // sunset was half shaded by its own bumps in blotches (my screen 225, the grid from the depth).
     float cell3 = 3.0 / u_LightGrid2.x / 1024.0;
     // Farther away the face's own top reaches farther (its normal wavers more): 3 cells near, 3 more
     // every 120 m (the stadium's facade 150 m off in vertical dotted streaks, my screen 225).
@@ -450,7 +452,7 @@ float longShadowGrid(float3 pView, float3 nView) {
         // And farther along the ray 3 cm per metre more (about 2 degrees of sun): a low sun grazes the
         // ground, and its gentle rise (heights from the depth) shaded it in a dither.
         float lv = level + floor01 * (0.6 * saturate(1.0 - (tc - t0) / (cell3 * 0.667)) + tc * 0.03);
-        if (c.r > 5000.0) occlusion += saturate((c.r - lv) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w) * lerp(saturate((tc - t0) / own - 1.0), 1.0, floor01);
+        if (c.r > 5000.0) occlusion += saturate((c.r - lv) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w) * lerp(saturate((tc - t0) / own - 1.0), saturate((tc - t0) / (cell3 * pView.z / 60.0 + 1e-3) - 1.0), floor01);
     }
     return occlusion * 0.25;
 }
@@ -2650,20 +2652,26 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
     float2 halfTexel = u_Screen.zw * 2.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0;
+    float wsum = 0, match = 0;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
             float4 nd = tex2Dlod(s3, float4(suv, 0, 0));
             float2 f = 1.0 - abs(uv - suv) / halfTexel;
-            float w = max(f.x * f.y, 0.001);
-            w *= exp(-abs(nd.w - z) / (0.03 * z + 0.05));
-            w *= pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002;
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
+            float w = max(f.x * f.y, 0.001) * m;
+            match = max(match, m);
             sum += tex2Dlod(s2, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
     }
-    return wsum > 1e-4 ? sum / wsum : 1.0;
+    // Thin things (a pipe, a pole, a truss 1 - 3 pixels wide, a car's edge from afar) often have none
+    // of the four half-res texels on them: the least wrong one (the wall or road behind, lit or in
+    // shadow) came through, a different one from pixel to pixel - a speckled strip along the arches'
+    // pipes (my screen 211), a dotted ring around a distant car. Without a texel that matches them
+    // they get less and less of this pass's darkening (the game's own shading and shadows stay):
+    // softer, never speckled.
+    return lerp(1.0, sum / max(wsum, 1e-6), smoothstep(0.05, 0.3, match));
 }
 
 // Rain on every surface, not only the road: thin streams running down steep wet surfaces
@@ -2721,20 +2729,21 @@ float3 upsampleGI(float2 uv, float z, float3 n) { // from quarter res, depths fr
     float2 halfTexel = u_Screen.zw * 4.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0;
+    float wsum = 0, match = 0;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
             float4 nd = tex2Dlod(s3, float4(suv, 0, 0));
             float2 f = 1.0 - abs(uv - suv) / halfTexel;
-            float w = max(f.x * f.y, 0.001);
-            w *= exp(-abs(nd.w - z) / (0.03 * z + 0.05));
-            w *= pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002;
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
+            float w = max(f.x * f.y, 0.001) * m;
+            match = max(match, m);
             sum += tex2Dlod(s11, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
     }
-    return wsum > 1e-4 ? sum / wsum : 0.0;
+    // As upsampleOcclusion: no matching texel (a thin thing), no bounce light rather than the wrong one.
+    return sum / max(wsum, 1e-6) * smoothstep(0.05, 0.3, match);
 }
 
 // Light sources in the game's LDR image: lamps and neon strips. Returns 0..1.
@@ -2981,8 +2990,10 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // height, 32 px at 1440p), those within 35 % of the pixel's brightness only: a dark seam, a
     // tyre or a barrier next to the road leaves no lighter halo on it. The road's average stays
     // as dark as before. Only in the EngineLights entry points (PS_Lighting has no slots left
-    // and is as it was); CleanHighlights off is the old look. Hard weights, not a ramp: the
-    // GameLight entry point is at its slot limit.
+    // and is as it was); CleanHighlights off is the old look. The weights ramp down from 15 to 50 %:
+    // hard ones (in or out) flipped from pixel to pixel on a textured wall or stand, the average with
+    // them and the tame with the average - a checkered dither over the stands and walls far away (my
+    // screens 215, 217, 235; the tame halves its strength over two steps of its ramp).
     float glare = 0.0;
     if (engine) {
         float around = luma(c);
@@ -2993,7 +3004,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
             float2 dir = float2(0.92387953, 0.38268343); // 22.5 degrees, turned by 45 each tap
             [loop] for (int k = 0; k < 8; k++) {
                 float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
-                sum += float2(t, 1.0) * (abs(t - centre) < centre * 0.35 ? 1.0 : 0.0);
+                sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4));
                 dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
             }
             around = toLinear(sum.x / sum.y).x; // grey: its luma
@@ -3143,8 +3154,18 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // The sky's colour at the brightness of white (shadows and ambient occlusion take it on).
     const float3 skyTint = u_SkyColor.rgb / max(luma(u_SkyColor.rgb), 1e-3);
     if (u_SunView.w > 0.5) {
-        float ndl = saturate(dot(nLight, u_SunView.xyz));
-        shadow = lerp(1.0, sunVis, u_Light.z * saturate(ndl * 4.0));
+        float ndlRaw = dot(nLight, u_SunView.xyz);
+        float ndl = saturate(ndlRaw);
+        // The shadow's full strength on everything the sun reaches, half on what faces away from it (the
+        // game has darkened that side already). It took N.L x 4 before: under a low sun (5 degrees at sunset)
+        // ground, roofs and stands sit at N.L 0.05 - 0.15, and the normal rebuilt from the depth wavers
+        // by as much far away, so every shadow there came out in a checker and streaks of stronger and
+        // weaker pixels (my screens 215, 225, 235, 236; with the caster maps, in game and in the previewer's
+        // --casters splat).
+        // Floors keep the old strength, by the sun's height alone (a low sun gave flat ground a third of
+        // the shadow; the same for every pixel of it, so no checker).
+        float floorUp = smoothstep(0.75, 0.92, nWorld.y);
+        shadow = lerp(1.0, sunVis, u_Light.z * lerp(1.0 - 0.5 * smoothstep(0.0, -0.6, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
         // In shadow: lose direct light and take on the sky's colour.
         float shadowed = (1.0 - shadow);
         c *= lerp(1.0, 0.32, shadowed);
