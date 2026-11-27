@@ -703,7 +703,6 @@ using DrawPassFn = void(__fastcall*)(void*, void*, void*);
 DrawShaderFn g_drawShader = nullptr;
 DrawPassFn g_drawPass = nullptr;
 const void* g_currentShader = nullptr; // the material being drawn (null between draws)
-uintptr_t g_currentItem = 0;           // its scene item (currentItem)
 // dev.ini LegacyCensus as read (engine::legacyCensus, before install). The dev.ini is shared with
 // Forever's TMVS: the key takes effect only through installLegacy, which copies it into the flag below
 // once a 2006-engine game is recognised; every other game logs it as ignored.
@@ -1664,12 +1663,10 @@ int skipCarDraw(const void* shader, uintptr_t item) {
 void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* visual) {
     const void* previous = g_currentShader;
     g_currentShader = shader;
-    const uintptr_t previousItem = g_currentItem;
-    g_currentItem = corpusItem(corpus);
     if (g_shaderCensus) censusShader(shader);
     // The block this draw belongs to gives the device wrapper its depth bias rank (blockorder.h).
     const int previousRank = blockorder::beginDraw(corpus, false);
-    const int car = g_hideCars ? skipCarDraw(shader, g_currentItem) : 0;
+    const int car = g_hideCars ? skipCarDraw(shader, corpusItem(corpus)) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(shader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawShader(self, edx, shader, corpus, tree, visual);
@@ -1677,7 +1674,6 @@ void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corp
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
-    g_currentItem = previousItem;
 }
 
 void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
@@ -1685,9 +1681,7 @@ void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     g_currentShader = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(delayed) + kDelayedRenderShader);
     if (g_shaderCensus) censusShader(g_currentShader);
     const int previousRank = blockorder::beginDraw(delayed, true);
-    const uintptr_t previousItem = g_currentItem;
-    g_currentItem = delayedItem(delayed);
-    const int car = g_hideCars ? skipCarDraw(g_currentShader, g_currentItem) : 0;
+    const int car = g_hideCars ? skipCarDraw(g_currentShader, delayedItem(delayed)) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(g_currentShader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawPass(self, edx, delayed);
@@ -1695,7 +1689,6 @@ void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
-    g_currentItem = previousItem;
 }
 
 bool isSunLight(const void* corpusLight) {
@@ -4848,6 +4841,28 @@ bool raceGhostTimes(std::vector<int>& checkpoints, int& raceTime) {
     return true;
 }
 
+int raceGhostPositions(float (*out)[3], int max) {
+    if (g_legacy || !g_build || !g_build->interpolatedLocation || !g_race || GetTickCount() - g_racePlayerTick > 300) return 0;
+    int n = 0;
+    __try {
+        const BYTE* race = static_cast<const BYTE*>(g_race);
+        const DWORD count = *reinterpret_cast<const DWORD*>(race + kRaceGhosts);
+        const BYTE* const* ghosts = *reinterpret_cast<const BYTE* const* const*>(race + kRaceGhosts + 4);
+        if (count > 64 || (count && !ghosts)) return 0;
+        for (DWORD i = 0; i < count && n < max; i++) {
+            if (!ghosts[i]) continue;
+            void* vehicle = nullptr;
+            const float* iso = drawnLocation(*reinterpret_cast<const BYTE* const*>(ghosts[i] + kGhostMobil), vehicle);
+            if (!iso) continue;
+            for (int k = 0; k < 3; k++) out[n][k] = iso[9 + k];
+            n++;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return n;
+}
+
 namespace {
 // The vehicle's async world speed (inside __try): only a CSceneVehicleCar of this build.
 bool vehicleSpeed(const BYTE* player, float& speed) {
@@ -5333,10 +5348,6 @@ bool legacyMaterialsActive() {
 
 const void* currentShader() {
     return g_currentShader;
-}
-
-uintptr_t currentItem() {
-    return g_currentItem;
 }
 
 Material currentMaterial() {

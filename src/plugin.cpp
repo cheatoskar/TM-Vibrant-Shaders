@@ -36,6 +36,7 @@
 #include "tm_shaders_version.h"
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <d3d9.h>
 #include <psapi.h> // K32EnumProcessModules (the log when no game device turns up)
@@ -2382,25 +2383,34 @@ void logOverlayFrame() {
 
 void overlapBiasDone(IDirect3DDevice9* device);
 
-// GhostColor / GhostVisibility. The game draws ghost cars see-through: every draw of a ghost (body,
-// glass, brake discs) is blended, additively (one-one) in TMUF (my log 2026-11-27: blend 2/2). The
-// player's car is drawn solid, so a car is a ghost when its scene item (engine::currentItem: one per
-// car) had no solid car draw in this or the last frame; the player's own additive parts (brake disc
-// glow) stay as they are, its lights are another material.
-// Additive ghosts: the source scaled per colour channel by colour x 2 x visibility (D3DRS_BLENDFACTOR as
-// SRCBLEND, DESTBLEND stays one): 0.5 is the game's brightness, 1 twice it (the draw is made a second
-// time for the part above 1, hook redrawBegin). Alpha-blended ghosts: colour x visibility over the rest
-// of the background. White and 0 leave the draw alone. Only render states of the draw, put back after
-// it: nothing of the game's data or the race changes. Not tied to Settings::enabled.
+// GhostColor / GhostVisibility. The game draws a ghost car see-through: its car draws are blended (my log
+// 2026-11-27, TMUF: the car glass shader SportCarGlassPC3 multiplied (9/1) and added (2/2), the brake
+// discs added). The player's car has draws under the same shaders, and the scene item of a draw doesn't
+// tell the cars apart (my second log), so a draw counts as a ghost's by where it is drawn: its world
+// position (casters::drawWorld, from the game's own constants) within 3 m of an opponent ghost
+// (engine::raceGhostPositions) and more than 4 m from the player's car (engine::carLocation). Anything
+// unsure is left alone: no ghost or car position this frame, the ghost and the car close together (the
+// start), a draw without a world matrix, a shader that isn't a car's (Vehicles\...GrassMark, wheel
+// marks, smoke, dust: only files with "Car" in the name), another blend.
+// Additive draws (2/2): the source scaled per colour channel by colour x 2 x visibility (D3DRS_BLENDFACTOR
+// as SRCBLEND, DESTBLEND stays one): 0.5 is the game's brightness, 1 twice it (the draw is made a second
+// time for the part above 1, hook redrawBegin). Alpha-blended ones (5/6): colour x visibility over the
+// rest of the background. Multiplied ones (9/1) stay. White and 0 leave every draw alone. Only render
+// states of the draw, put back after it: nothing of the game's data or the race changes.
 struct GhostBlend {
     bool active = false;
     DWORD src = 0, dst = 0, factor = 0;
     DWORD first = 0, second = 0; // the blend factor of the draw and of its second time (0: none)
     bool redrawing = false;
 } g_ghostBlend;
-std::unordered_set<uintptr_t> g_solidCars[2]; // car items drawn solid: [g_solidNow] this frame, the other the last
-int g_solidNow = 0;
-unsigned g_solidFrame = ~0u;
+
+struct GhostFrame {
+    unsigned frame = ~0u;
+    float ghosts[8][3] = {};
+    int count = 0;
+    float car[3] = {};
+    bool carKnown = false;
+} g_ghostFrame;
 
 bool blendFactorSupported(IDirect3DDevice9* device) {
     static int s_state = -1;
@@ -2417,53 +2427,97 @@ DWORD ghostFactor(const float colour[3], float k) {
     return D3DCOLOR_ARGB(c(1.0f), c(colour[0]), c(colour[1]), c(colour[2]));
 }
 
+// A car's own shader (the body, glass, brake discs): a Vehicles file with "Car" in its name, not marks,
+// smoke or dust. Kept per shader for the map.
+bool carShader(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_known.clear();
+    }
+    const auto it = s_known.find(shader);
+    if (it != s_known.end()) return it->second;
+    wchar_t path[512] = {};
+    bool car = false;
+    if (engine::materialFile(shader, path, 512)) {
+        const wchar_t* file = wcsrchr(path, L'\\');
+        file = file ? file + 1 : path;
+        car = wcsstr(path, L"Vehicles\\") && wcsstr(file, L"Car") && !wcsstr(file, L"Mark") && !wcsstr(file, L"Particle") &&
+              !wcsstr(file, L"Smoke") && !wcsstr(file, L"Dust") && !wcsstr(file, L"Chunk");
+    }
+    if (s_known.size() < 4096) s_known[shader] = car;
+    return car;
+}
+
+float distance(const float a[3], const float b[3]) {
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return sqrtf(x * x + y * y + z * z);
+}
+
 void ghostBeforeDraw(IDirect3DDevice9* device) {
     g_ghostBlend.second = 0;
-    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
-    const engine::Material material = engine::currentMaterial();
-    if (material != engine::Material::Car && material != engine::Material::Glass) return;
-    const uintptr_t item = engine::currentItem();
-    if (!item) return;
-    if (g_solidFrame != g_frame) {
-        g_solidFrame = g_frame;
-        g_solidNow ^= 1;
-        g_solidCars[g_solidNow].clear();
-    }
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller() || engine::legacy()) return;
     DWORD blend = FALSE;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!blend) {
-        DWORD zwrite = FALSE;
-        device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
-        if (zwrite && g_solidCars[g_solidNow].size() < 64) g_solidCars[g_solidNow].insert(item);
-        return;
+    if (!blend) return;
+    const engine::Material material = engine::currentMaterial();
+    if (material != engine::Material::Car && material != engine::Material::Glass) return;
+    const void* shader = engine::currentShader();
+    if (!shader || !carShader(shader)) return;
+    if (g_ghostFrame.frame != g_frame) {
+        g_ghostFrame.frame = g_frame;
+        g_ghostFrame.count = engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
+        g_ghostFrame.carKnown = engine::carLocation(g_ghostFrame.car);
+        // Once per map, a few seconds in: whether the ghosts' positions are readable (my log).
+        static int s_map = -1;
+        static DWORD s_since = 0;
+        if (engine::mapLoads() != s_map) {
+            if (!s_since) s_since = GetTickCount();
+            else if (GetTickCount() - s_since > 5000) {
+                s_map = engine::mapLoads();
+                s_since = 0;
+                TMVS_LOG("ghost: %d ghost position(s) readable, your car's %s", g_ghostFrame.count, g_ghostFrame.carKnown ? "too" : "not");
+            }
+        }
     }
-    const bool ghost = !g_solidCars[0].count(item) && !g_solidCars[1].count(item);
     DWORD src = 0, dst = 0, op = D3DBLENDOP_ADD;
     device->GetRenderState(D3DRS_SRCBLEND, &src);
     device->GetRenderState(D3DRS_DESTBLEND, &dst);
     device->GetRenderState(D3DRS_BLENDOP, &op);
     const bool additive = src == D3DBLEND_ONE && dst == D3DBLEND_ONE && op == D3DBLENDOP_ADD;
     const bool alpha = src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD;
-    // Once per map: every see-through car material and its blend, ghost or not (my log).
+    // Where it is drawn, and whose it is.
+    float world[4][3] = {};
+    const bool placed = g_scene.haveView && g_scene.haveProjection && casters::drawWorld(device, g_scene.view, g_scene.projection, world);
+    float toGhost = 1e9f, toCar = g_ghostFrame.carKnown && placed ? distance(world[3], g_ghostFrame.car) : 1e9f;
+    for (int i = 0; placed && i < g_ghostFrame.count; i++) toGhost = std::min(toGhost, distance(world[3], g_ghostFrame.ghosts[i]));
+    const char* verdict = nullptr;
+    if (!placed) verdict = "no world matrix, left alone";
+    else if (!g_ghostFrame.carKnown || g_ghostFrame.count == 0) verdict = "no ghost or car position, left alone";
+    else if (toCar < 4.0f) verdict = "at your car, left alone";
+    else if (toGhost > 3.0f) verdict = "near no ghost, left alone";
+    else if (!(additive || alpha)) verdict = "a ghost's, another blend, left alone";
+    const bool ghost = verdict == nullptr;
+    // Once per map: every see-through car shader, its blend and what was made of it (my log).
     {
         static int s_map = -1, s_lines = 0;
-        static std::set<std::tuple<const void*, DWORD, DWORD, bool>> s_seen;
+        static std::set<std::tuple<const void*, DWORD, DWORD, const char*>> s_seen;
         if (s_map != engine::mapLoads()) {
             s_map = engine::mapLoads();
             s_seen.clear();
         }
-        if (s_lines < 60 && s_seen.insert({engine::currentShader(), src, dst, ghost}).second) {
+        if (s_lines < 80 && s_seen.insert({shader, src, dst, verdict}).second) {
             s_lines++;
             wchar_t file[512] = {};
-            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
-            TMVS_LOG("ghost: a see-through car draw under %ls, blend %lu/%lu op %lu, %s (%s)", file, src, dst, op,
-                     ghost ? "a ghost (its car has no solid draw)" : "a solid car's part, left as it is",
-                     additive || alpha ? "can be tinted" : "not tinted: another blend");
+            if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+            TMVS_LOG("ghost: see-through car draw under %ls, blend %lu/%lu op %lu, %.1f m from a ghost, %.1f m from your car: %s", file, src, dst,
+                     op, toGhost < 1e8f ? toGhost : -1.0f, toCar < 1e8f ? toCar : -1.0f, ghost ? "a ghost's, tinted when set" : verdict);
         }
     }
     const Settings& s = Config::get().settings;
     const bool white = s.ghostColor[0] >= 0.999f && s.ghostColor[1] >= 0.999f && s.ghostColor[2] >= 0.999f;
-    if (!ghost || (white && s.ghostVisibility <= 0.0f) || !(additive || alpha) || !blendFactorSupported(device)) return;
+    if (!ghost || (white && s.ghostVisibility <= 0.0f) || !blendFactorSupported(device)) return;
     hook::InternalScope internal;
     g_ghostBlend.src = src;
     g_ghostBlend.dst = dst;
