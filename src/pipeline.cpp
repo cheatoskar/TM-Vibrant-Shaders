@@ -418,6 +418,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_aoValid = false;
     m_occlusionOut = nullptr;
     m_sky.destroy();
+    m_skyEnv.destroy();
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
     m_hdr.destroy();
@@ -483,6 +484,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     gfx::release(m_heightDepth);
     gfx::release(m_cloudNoise);
     gfx::release(m_waterAtlas);
+    gfx::release(m_waterWaves);
     gfx::release(m_lut);
     gfx::release(m_smaaArea);
     gfx::release(m_smaaSearch);
@@ -2623,6 +2625,53 @@ bool Pipeline::ensureWaterAtlas(IDirect3DDevice9* device) {
     return true;
 }
 
+bool Pipeline::bindWaterWaves(IDirect3DDevice9* device, int stage) {
+    static bool s_failed = false; // one try per session, as the atlas
+    if (!m_waterWaves && !s_failed) {
+        const std::vector<std::vector<uint32_t>> levels = waterfx::buildWaves();
+        const UINT n = waterfx::kWaveSize, count = static_cast<UINT>(levels.size());
+        IDirect3DTexture9* staging = nullptr;
+        bool ok = SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr));
+        for (UINT level = 0; ok && level < count; level++) {
+            const UINT size = n >> level;
+            D3DLOCKED_RECT rect{};
+            ok = SUCCEEDED(staging->LockRect(level, &rect, nullptr, 0));
+            if (!ok) break;
+            for (UINT y = 0; y < size; y++)
+                memcpy(static_cast<BYTE*>(rect.pBits) + static_cast<size_t>(y) * rect.Pitch, &levels[level][static_cast<size_t>(y) * size], size * 4);
+            staging->UnlockRect(level);
+        }
+        ok = ok && SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &m_waterWaves, nullptr)) &&
+             SUCCEEDED(device->UpdateTexture(staging, m_waterWaves));
+        gfx::release(staging);
+        if (!ok) {
+            gfx::release(m_waterWaves);
+            s_failed = true;
+            TMVS_LOG("water: the waves' texture could not be made (no waves)");
+        } else {
+            // Seen at a flat angle a pixel covers metres along the view and centimetres across it:
+            // anisotropic filtering keeps the waves across the view where trilinear alone would blur
+            // them all away (or, without mips, alias them into a checker).
+            D3DCAPS9 caps{};
+            device->GetDeviceCaps(&caps);
+            const bool aniso = (caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC);
+            m_wavesAnisotropy = aniso ? (caps.MaxAnisotropy < 8 ? caps.MaxAnisotropy : 8) : 0;
+            TMVS_LOG("water: waves' texture %ux%u, %u levels, anisotropy %lu", n, n, count, m_wavesAnisotropy);
+        }
+    }
+    if (!m_waterWaves) return false;
+    device->SetTexture(stage, m_waterWaves);
+    device->SetSamplerState(stage, D3DSAMP_MINFILTER, m_wavesAnisotropy > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, m_wavesAnisotropy > 1 ? m_wavesAnisotropy : 1);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, 0);
+    return true;
+}
+
 // The height of the water surface nearest `y`: the Stadium water blocks' (one height), the sea the
 // engine reports or the measured one. False: none is known.
 bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
@@ -2641,6 +2690,14 @@ bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
         if (fabsf(levels[i] - y) < fabsf(level - y)) level = levels[i];
     }
     return true;
+}
+
+// Whether the car may be in water: water was seen around it in the last 2 s, or the rings saw nothing
+// lately to tell (the probe not running: no materials, the camera looking away, the car's own view).
+bool Pipeline::waterAroundCar(const Inputs& in) const {
+    const float sinceWater = in.time - m_carWaterTime, sinceDry = in.time - m_carDryTime;
+    if (sinceWater >= 0.0f && sinceWater < 2.0f) return true;
+    return !(sinceDry >= 0.0f && sinceDry < 2.0f);
 }
 
 namespace {
@@ -2672,9 +2729,18 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
     const float moved = sqrtf((p[0] - m_waterPrev[0]) * (p[0] - m_waterPrev[0]) + (p[1] - m_waterPrev[1]) * (p[1] - m_waterPrev[1]) +
                               (p[2] - m_waterPrev[2]) * (p[2] - m_waterPrev[2]));
     if (!m_waterValid || moved > 150.0f * dt + 1.0f) {
-        m_waterIn = depth > 0.05f;
+        m_waterIn = depth > 0.05f && waterAroundCar(in);
         m_waterInFor = 0.0f;
         if (!m_waterIn) m_waterWake = 0.0f;
+    } else if (!m_waterIn && depth > 0.05f && !waterAroundCar(in)) {
+        // Under the water's height, but the rings around the car showed dry ground and no water lately:
+        // a dirt road or a lawn at the water blocks' height, a valley under the sea level. No splash.
+        if (in.time - m_waterRefuseLogTime >= 5.0f || in.time < m_waterRefuseLogTime) {
+            m_waterRefuseLogTime = in.time;
+            TMVS_LOG("water: tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f, but no water around the car (last seen %.1f s ago, "
+                     "dry %.1f s ago; %.0f of %.0f points on water): no splash",
+                     depth, level, p[0], p[2], in.time - m_carWaterTime, in.time - m_carDryTime, m_carProbe[0], m_carProbe[1]);
+        }
     } else if (!m_waterIn && depth > 0.05f) {
         // Where it crossed the surface, between the last frame and this one.
         const float before = level - m_waterPrevBottom;
@@ -2695,7 +2761,10 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
             e.time = in.time;
             if (in.time - m_waterLogTime >= 1.0f || in.time < m_waterLogTime) {
                 m_waterLogTime = in.time;
-                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f)", speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength);
+                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f): tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f; "
+                         "water around the car seen %.1f s ago (%.0f of %.0f points)",
+                         speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength, depth, level, p[0], p[2], in.time - m_carWaterTime,
+                         m_carProbe[0], m_carProbe[1]);
             }
         }
         m_waterIn = true;
@@ -3328,7 +3397,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         return true;
     }
     // 1a. The sea the game reports no height for (TMUF Island), from its water material.
-    if (step && materials && s.waterSurfaces > 0.0f && ((in.water[2] >= 0.0f && in.water[2] < 0.5f) || in.water[2] > 1.5f)) measureSeaLevel(device);
+    if (step && materials && s.waterSurfaces > 0.0f && in.water[2] >= 0.0f) measureSeaLevel(device, in);
 
     // 1b. Long-range shadows: update the world-space height map.
     // Extra cameras (replay blends) use the map as it is: it follows the main camera.
@@ -3509,6 +3578,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     }
 
     // 3. Custom sky, the average sky colour (fog), volumetric clouds.
+    bool skyEnv = false;
     if (s.skyMode > 0) {
         bind(device, 0, m_nd.texture, false);
         bind(device, 2, in.color, false); // the coverage test (foliage drawn over the game's sky)
@@ -3525,7 +3595,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                           1.0f / m_rays[0].width, 1.0f / m_rays[0].height);
         }
         const int mode = s.skyMode < 1 ? 1 : (s.skyMode > 5 ? 5 : s.skyMode);
+        const float onScreen[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, onScreen, 1);
         runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_sky);
+        // The same sky in every direction above the horizon (c33 x 1, 512 x 512, stereographic), for
+        // what the water and wet surfaces mirror off screen (the lighting pass, s7). About 7 % of a
+        // 1080p sky pass. Not the ring world (its shader has no slots left for it).
+        skyEnv = mode != 5 && (s.wetness > 0.0f || s.reflections > 0.0f || s.waterSurfaces > 0.0f) &&
+                 (m_skyEnv.valid() || m_skyEnv.create(device, 512, 512, D3DFMT_A16B16G16R16F));
+        if (skyEnv) {
+            const float environment[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+            device->SetPixelShaderConstantF(33, environment, 1);
+            runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_skyEnv);
+        }
     }
     const float dt = m_historyValid ? fmaxf(in.time - m_lastTime, 0.0f) : 0.0f;
     if (step) m_lastTime = in.time;
@@ -3688,6 +3770,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
         device->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         bind(device, 13, m_materialTexture, false);
+        bindWaterWaves(device, 12);
         passConstants(device, s.waterClarity, 0.0f);
         runPass(device, kClearWater, m_clearWater);
         device->SetTexture(5, nullptr);
@@ -3702,11 +3785,14 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 4, skyAverage.texture, false);
     bind(device, 5, m_sky.texture, false);
     bind(device, 6, cloudsOut, true);
+    bind(device, 7, skyEnv ? m_skyEnv.texture : nullptr, true); // unbound: alpha 1, the plain sky colours
     bind(device, 8, m_reflect.texture, true);
     bind(device, 9, m_spillHistory[m_spillIndex].texture, true);
     bind(device, 10, m_rays[1].texture, true);
     bind(device, 11, m_giHistory[m_giIndex].texture, false);
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
+    // WaterSurfaces: the waves' slope (s12; unbound, the shader reads no waves).
+    if (s.waterSurfaces > 0.0f) bindWaterWaves(device, 12);
     if (in.hdr) bind(device, 0, in.hdr, false); // GameHdr: light above 1.0 (the guesses in there clamp it)
     if (lightingColour != (in.hdr ? in.hdr : in.color)) bind(device, 0, lightingColour, false); // WaterClarity
     // EngineLights: light sources from the game, not guessed (s14 = what its additive draws added).
@@ -3720,6 +3806,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     device->SetTexture(14, nullptr);
     device->SetTexture(10, nullptr);
     device->SetTexture(11, nullptr);
+    device->SetTexture(7, nullptr);
     device->SetTexture(8, nullptr);
     device->SetTexture(9, nullptr);
     if (neonPass) {
@@ -4269,7 +4356,7 @@ void Pipeline::finishRender(IDirect3DDevice9* device, const Inputs& in, BOOL sof
 // 0.6 m) is the sea. GetRenderTargetData waits for everything queued before it: read two frames
 // later regardless, it stalled the CPU until the GPU had caught up (92 ms in the previewer, up
 // to the 3 frames the game lets the GPU fall behind in game, 4 times a second).
-void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
+void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
     // Not there after 6 frames (the previewer, which queues frames without presenting them): read
     // anyway, as before. Asked without D3DGETDATA_FLUSH: with it the call itself waited for the
     // GPU (23 ms on my card, the export's plane copies showed it); the game's Present flushes.
@@ -4278,13 +4365,25 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
     if (m_waterPending >= 0 && m_frame - m_waterDrawn >= 2 && done) {
         const gfx::Target& t = m_waterLevel[m_waterPending];
         m_waterPending = -1;
-        if (!m_waterRead) device->CreateOffscreenPlainSurface(1, 1, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &m_waterRead, nullptr);
+        if (!m_waterRead) device->CreateOffscreenPlainSurface(2, 1, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &m_waterRead, nullptr);
         D3DLOCKED_RECT locked{};
         if (m_waterRead && t.surface && SUCCEEDED(device->GetRenderTargetData(t.surface, m_waterRead)) &&
             SUCCEEDED(m_waterRead->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-            float v[4];
-            memcpy(v, locked.pBits, sizeof(v));
+            float both[8];
+            memcpy(both, locked.pBits, sizeof(both));
             m_waterRead->UnlockRect();
+            const float* v = both;
+            // Water around the car: seen on the water material, or seen and all dry.
+            m_carProbe[0] = both[4];
+            m_carProbe[1] = both[5];
+            const int around = both[4] >= 1.0f ? 1 : (both[5] >= 6.0f ? 0 : -1);
+            if (around == 1) m_carWaterTime = m_carProbeTime;
+            if (around == 0) m_carDryTime = m_carProbeTime;
+            if (around >= 0 && around != m_carAroundLogged) {
+                m_carAroundLogged = around;
+                TMVS_LOG("water: around the car (near the water's height): %s (%.0f of %.0f points seen on the water material)",
+                         around ? "water" : "dry ground, no splash there", both[4], both[5]);
+            }
             if (v[1] >= 8.0f && !m_waterMaterialSeen) {
                 m_waterMaterialSeen = true;
                 TMVS_LOG("pipeline: the map's water is the game's water material (%.0f points)", v[1]);
@@ -4298,11 +4397,19 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
             }
         }
     }
-    if (m_waterPending < 0 && m_frame % 15 == 0) {
+    // The car's tyres near the water's height (WaterSplash): every 4th frame, so the water around it is
+    // known by the time it gets there (a splash is decided the frame the tyres go under).
+    float level = 0.0f;
+    const float bottom = in.carPosePosition[1] + in.carPoseUp[1] * in.carWheels[3];
+    const bool carProbe = in.carPoseKnown && waterLevelOf(in, bottom, level) && fabsf(bottom - level) < 4.0f;
+    if (m_waterPending < 0 && m_frame % (carProbe ? 4 : 15) == 0) {
         const int i = m_waterIndex ^= 1;
-        if (m_waterLevel[i].create(device, 1, 1, D3DFMT_A32B32G32R32F)) {
+        if (m_waterLevel[i].create(device, 2, 1, D3DFMT_A32B32G32R32F)) {
             bind(device, 0, m_nd.texture, false);
             bind(device, 1, m_materialTexture, false);
+            const float car[4] = {in.carPosePosition[0], level, in.carPosePosition[2], carProbe ? 1.0f : 0.0f};
+            device->SetPixelShaderConstantF(33, car, 1);
+            m_carProbeTime = in.time;
             runPass(device, kWaterLevel, m_waterLevel[i]);
             if (!m_waterDone) device->CreateQuery(D3DQUERYTYPE_EVENT, &m_waterDone);
             if (m_waterDone) m_waterDone->Issue(D3DISSUE_END);

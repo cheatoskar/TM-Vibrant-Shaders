@@ -3407,11 +3407,6 @@ void processSceneOne(IDirect3DDevice9* device) {
                 effective.waterSurfaces = 0.0f;
                 effective.waterClarity = 0.0f;
             }
-            // Their dry track reflection is only a sheen (LegacyGloss): at a preset's full value every
-            // road and platform mirrored the sky and the start banner (Sunrise, my screen 167, Vibrant
-            // 0.65). The game knows no glass, metal or polished floor there to keep it for; flat ground
-            // is all the dry reflection lands on. 1 = as before.
-            effective.reflections *= std::clamp(effective.legacyGloss, 0.0f, 1.0f);
             // Their own sky is a photo with its clouds painted in (TMO's Snow, my screen 168): the
             // volumetric clouds drew round puffs over them, half-res and cut off against the painted
             // ones. Under the game's sky they stay off there; the mod's own skies keep them.
@@ -3420,6 +3415,13 @@ void processSceneOne(IDirect3DDevice9* device) {
             const int look = Config::get().builtInLook();
             if (look >= 0) applyLegacyIntensity(effective, static_cast<Preset>(look), Config::get().intensity);
         }
+        // The dry track reflection is only a sheen (LegacyGloss) on the 2006 engine's roads and on United
+        // Forever's other environments (Bay, Coast, Island, Desert, Rally, Snow): at a preset's full value
+        // every road and platform mirrored the sky and the start banner (Sunrise, my screen 167, Vibrant
+        // 0.65), and Bay's asphalt mirrored the bridge's pillars and lamps like a polished floor (my
+        // screen 198, Reflections 0.7). The presets' mirror is tuned for Stadium's track; those roads are
+        // plain asphalt. Lights still show as soft streaks in them. 1 = as before.
+        if (engine::legacy() || !engine::stadium()) effective.reflections *= std::clamp(effective.legacyGloss, 0.0f, 1.0f);
         if (inputs.video) {
             effective.quality = 2;
             // The game's supersampling is the anti-aliasing. TAA would run on the first of its
