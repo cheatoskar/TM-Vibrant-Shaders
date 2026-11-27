@@ -698,6 +698,7 @@ FreeCamFn g_freeCamSet = nullptr;
 using ZClipFn = void(__fastcall*)(void*, void*, float, void*, void*);
 ZClipFn g_zclip = nullptr;
 bool g_fullViewDistance = false; // no adaptive view distance (photo mode)
+float g_viewDistance = 0.0f;     // ViewDistance in metres, 0 off
 using DrawShaderFn = void(__fastcall*)(void*, void*, void*, void*, void*, void*);
 using DrawPassFn = void(__fastcall*)(void*, void*, void*);
 DrawShaderFn g_drawShader = nullptr;
@@ -1284,8 +1285,47 @@ void patchFx(int which, void* detour) {
 
 // Full view distance: the adaptive cut is skipped for this camera and frame, and comes back
 // on its own afterwards (its state is untouched).
+// ViewDistance: the same function's cut, at a fixed distance. CHmsCamera::ZClipCompute (TMNF 0x0053fc80):
+// with +0x194 off it skips the adaptation; with +0x174 set it takes min(+0x178, the camera's far x 0.99)
+// as the far plane of the render frustum (GmFrustum::SetFarZ), which the zones and their blocks are
+// culled against. Only the main camera (reflections and shadow maps keep theirs); the game's own state is
+// put back after the call, so the launcher's ZClip keeps adapting as before.
+constexpr size_t kZClipFar = 0x178;
+constexpr size_t kCameraFarBase = 0x130;   // the camera's far (+0x124 added when +0x118 is set)
+
+void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect) {
+    BYTE* camera = static_cast<BYTE*>(self);
+    int* enabled = reinterpret_cast<int*>(camera + kZClipEnabled);
+    int* cuts = reinterpret_cast<int*>(camera + kZClipCuts);
+    float* farZ = reinterpret_cast<float*>(camera + kZClipFar);
+    const int wasEnabled = *enabled, wasCutting = *cuts;
+    const float wasFar = *farZ;
+    const float limit = wasCutting && wasFar > 0.0f ? std::min(wasFar, g_viewDistance) : g_viewDistance;
+    static int s_logged = 0;
+    static float s_last = -1.0f;
+    if (limit != s_last && s_logged < 10) {
+        s_logged++;
+        s_last = limit;
+        float own = *reinterpret_cast<const float*>(camera + kCameraFarBase);
+        if (*reinterpret_cast<const int*>(camera + 0x118)) own += *reinterpret_cast<const float*>(camera + 0x124);
+        TMVS_LOG("engine: view distance %.0f m (the game's own far plane %.0f m%s)", limit, own,
+                 own <= limit ? ": nothing to cut" : "");
+    }
+    *enabled = 0;
+    *cuts = 1;
+    *farZ = limit;
+    g_zclip(self, edx, speed, frustum, rect);
+    *enabled = wasEnabled;
+    *cuts = wasCutting;
+    *farZ = wasFar;
+}
+
 void __fastcall zclipDetour(void* self, void* edx, float speed, void* frustum, void* rect) {
     if (!g_fullViewDistance) {
+        if (g_viewDistance > 0.0f && self && self == g_mainCamera) {
+            zclipLimited(self, edx, speed, frustum, rect);
+            return;
+        }
         g_zclip(self, edx, speed, frustum, rect);
         return;
     }
@@ -5427,6 +5467,10 @@ IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t
 
 bool neonMaterialsKnown() {
     return g_drawShader && g_drawPass && g_textureNames;
+}
+
+void viewDistanceLimit(float metres) {
+    g_viewDistance = metres > 0.0f ? metres : 0.0f;
 }
 
 void fullViewDistance(bool full) {

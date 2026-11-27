@@ -133,7 +133,7 @@ int costGroupOf(const char* key) {
         {"NeonLight", 9}, {"Floodlights", 10}, {"Lamp*", 10}, {"CarHeadlight*", 11}, {"Fog*", 11}, {"Haze*", 11}, {"Wetness", 11},
         {"Puddles", 11}, {"SnowCover", 11}, {"GrassDetail", 11}, {"Rain", 12}, {"Snow", 12}, {"WaterSplash", 12}, {"Water*", 13},
         {"MotionBlur", 14}, {"DepthOfField", 14}, {"FocusDistance", 14}, {"BokehSize", 14}, {"DofAutofocus", 14}, {"GodRay*", 15},
-        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"Sharpen", 19},
+        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"Sharpen", 19},
     };
     if (!key || !*key) return -1;
     for (const auto& m : kMap) {
@@ -281,7 +281,7 @@ const Field* findField(const char* key) {
 bool isMachineSetting(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "AutoQuality") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "DisableGameMSAA") ||
            !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "ViewDistance") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -294,6 +294,7 @@ bool isRelevant(const Field& f, const Settings& s) {
     auto is = [&f](const char* key) { return !strcmp(f.key, key); };
     const int sky = s.skyMode;
     if (is("SkyRotation")) return sky >= 2;
+    if (is("MSAASamples")) return s.antiAliasing >= 1;
     if (is("CloudAmount")) return sky == 1;
     if (is("StarAmount")) return sky >= 1;
     if (is("SkyBrightness")) return sky >= 1;
@@ -495,6 +496,8 @@ const char* tooltipFor(const char* key) {
         {"FocusDistance", "Metres to the sharp point. 0 focuses automatically."},
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
         {"AntiAliasing", "Smooths jagged edges. Uses MSAA where the card can, else SMAA."},
+        {"MSAASamples", "Higher is smoother but slower. 4x is the best balance."},
+        {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
@@ -990,6 +993,16 @@ bool drawField(const Field& f, Settings& s, const char* label = nullptr) {
             } else if (!strcmp(f.key, "AntiAliasing")) {
                 static const char* kAntiAliasing[] = {"Off", "On"};
                 changed |= pick(label, value, kAntiAliasing, IM_ARRAYSIZE(kAntiAliasing));
+            } else if (!strcmp(f.key, "MSAASamples")) {
+                static const char* kSamples[] = {"2x", "4x", "8x"};
+                int choice = *value >= 8 ? 2 : (*value >= 4 ? 1 : 0);
+                if (pick(label, &choice, kSamples, IM_ARRAYSIZE(kSamples))) {
+                    *value = 2 << choice;
+                    changed = true;
+                }
+            } else if (!strcmp(f.key, "ViewDistance")) {
+                static const char* kDistances[] = {"Full", "1500 m", "1000 m", "700 m", "500 m"};
+                changed |= pick(label, value, kDistances, IM_ARRAYSIZE(kDistances));
             } else if (!strcmp(f.key, "Quality")) {
                 static const char* kQualities[] = {"Low (fast)", "Medium", "High"};
                 changed |= pick(label, value, kQualities, IM_ARRAYSIZE(kQualities));
@@ -2033,6 +2046,7 @@ bool drawCustomize(Config& config, Settings& s) {
                                     {"CinematicOnlyInReplays", nullptr}}));
     panels.push_back(settingsPanel("Image quality", s,
                                    {{"AntiAliasing", "Anti-aliasing"},
+                                    {"MSAASamples", "Anti-aliasing quality"},
                                     {"Sharpen", "Sharpening"},
                                     {"Quality", "Effect quality"},
                                     {"AutoQuality", "Auto quality"}}));
@@ -2832,7 +2846,7 @@ bool drawSettings(Config& config, Settings& s) {
         panels.push_back(settingsPanel("Video export", s, {{"VideoExportBest", nullptr}}));
         if (panels.back().rows <= 0.0f) panels.pop_back();
     }
-    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}}));
+    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}, {"MSAASamples", nullptr}}));
     // How the mod works with the game itself, as in Studio's group of the same name (same order).
     Entries game;
     for (const Field& f : fields()) {

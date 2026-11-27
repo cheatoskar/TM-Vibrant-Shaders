@@ -34,6 +34,12 @@ void clipsSpan(IDirect3DDevice9* device, bool begin);
 // in the game's 3D span), their CPU time, the targets' video memory. First main camera of a frame.
 void msaaSpan(IDirect3DDevice9* device, bool begin);
 void msaaCamera(int samples, unsigned copies, unsigned draws, double copyCpuMs, double megabytes);
+// The game's other cameras (RenderCameraBegin/End outside the main camera), by their target: a cube map
+// face (the car's reflection), a square texture, any other one (water reflections, the menus' 3D). Their
+// GPU and CPU time go in a second log line with the "rest" split into before the main camera and after
+// the shaded image (HUD, menus): what the game spends besides its 3D scene.
+enum class CameraKind { Cube, Square, Other, Count };
+void otherCamera(IDirect3DDevice9* device, bool begin, CameraKind kind);
 // CPU time the mod spent this frame outside the game (the pipeline's render calls).
 void addCpu(double ms);
 // RenderScale: this frame's main camera is drawn at that scale (the line says on how many frames:

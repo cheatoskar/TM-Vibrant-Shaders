@@ -3880,6 +3880,12 @@ void onFrameBegin() {
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
     }
     updateVideoExport();
+    {
+        // View distance: off for the video export (photo mode turns it off in the engine itself).
+        static const float kMetres[] = {0.0f, 1500.0f, 1000.0f, 700.0f, 500.0f};
+        const int step = Config::get().settings.viewDistance;
+        engine::viewDistanceLimit(g_exporting || step < 1 || step > 4 ? 0.0f : kMetres[step]);
+    }
     updateLens();
     updateJitter();
     g_cameraIndex = 0;
@@ -3919,6 +3925,20 @@ void onCameraBegin(void* camera) {
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
     } else if (rt) {
+        // Where the game's other cameras go, for the perf log (perflog::otherCamera).
+        {
+            D3DSURFACE_DESC d{};
+            rt->GetDesc(&d);
+            IDirect3DCubeTexture9* cube = nullptr;
+            perflog::CameraKind kind = perflog::CameraKind::Other;
+            if (SUCCEEDED(rt->GetContainer(IID_IDirect3DCubeTexture9, reinterpret_cast<void**>(&cube))) && cube) {
+                cube->Release();
+                kind = perflog::CameraKind::Cube;
+            } else if (d.Width == d.Height) {
+                kind = perflog::CameraKind::Square;
+            }
+            perflog::otherCamera(g_device, true, kind);
+        }
         if (g_exporting) {
             D3DSURFACE_DESC exportDesc{};
             rt->GetDesc(&exportDesc);
@@ -4347,6 +4367,7 @@ void onCameraEnd(void* camera, const engine::CameraInfo&) {
             traceMatrix("scene proj", g_scene.projection);
         }
     }
+    if (!g_scene.inMainCamera && g_device) perflog::otherCamera(g_device, false, perflog::CameraKind::Other);
     if (g_scene.inMainCamera && g_device) {
         perflog::mark(g_device, perflog::Mark::GameEnd);
         endGBuffer(g_device);

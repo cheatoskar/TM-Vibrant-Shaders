@@ -19,6 +19,8 @@ constexpr int kStamps = static_cast<int>(Mark::Count) + 1; // the marks, then Pr
 constexpr int kPresent = static_cast<int>(Mark::Count);
 constexpr int kTopPasses = 8;
 constexpr int kClipSpans = 4;       // the clips' GPU work a frame (the frame end's copy, the grab at Present)
+constexpr int kCameraSpans = 24;    // the game's other cameras a frame (6 cube faces, reflections, ...)
+constexpr int kCameraKinds = static_cast<int>(CameraKind::Count);
 
 struct QuerySet {
     IDirect3DQuery9* disjoint = nullptr;
@@ -34,6 +36,11 @@ struct QuerySet {
     // MSAA's resolve (msaaSpan): before and after.
     IDirect3DQuery9* msaaStamps[2] = {};
     bool msaaIssued[2] = {};
+    // The game's other cameras (otherCamera), each a begin and an end, and their kind.
+    IDirect3DQuery9* cameraStamps[kCameraSpans * 2] = {};
+    int cameraKind[kCameraSpans] = {};
+    int cameraSpans = 0;
+    bool cameraOpen = false;
     bool pending = false;
     unsigned frame = 0;
 };
@@ -71,6 +78,12 @@ struct Window {
     double msaaCopies = 0.0, msaaDraws = 0.0, msaaCpuMs = 0.0, msaaMb = 0.0;
     double msaaResolveMs = 0.0;
     unsigned msaaResolves = 0;
+    // The game besides its main camera: its other cameras (GPU over the resolved frames, CPU and count
+    // over the shaded ones), the GPU from the last Present to the main camera and from the shaded image
+    // to Present.
+    double cameraGpuMs[kCameraKinds] = {}, cameraCpuMs[kCameraKinds] = {}, cameraCount[kCameraKinds] = {};
+    double beforeMs = 0.0, afterMs = 0.0;
+    unsigned beforeFrames = 0, afterFrames = 0;
     std::vector<double> passes;
 } g_window;
 LARGE_INTEGER g_lastFrame{};
@@ -86,6 +99,12 @@ struct MsaaFrame {
     unsigned copies = 0, draws = 0;
     double cpuMs = 0.0, mb = 0.0;
 } g_frameMsaa;
+// This frame's other cameras on the CPU (otherCamera).
+double g_frameCameraCpu[kCameraKinds] = {};
+unsigned g_frameCameras[kCameraKinds] = {};
+LARGE_INTEGER g_cameraCpuBegin{};
+int g_cameraCpuKind = -1;
+int g_cameraNesting = 0;
 
 double qpcToMs() {
     if (g_toMs == 0.0) {
@@ -102,6 +121,9 @@ void releaseSet(QuerySet& s) {
     for (auto& q : s.stamps) gfx::release(q);
     for (auto& q : s.clipStamps) gfx::release(q);
     for (auto& q : s.msaaStamps) gfx::release(q);
+    for (auto& q : s.cameraStamps) gfx::release(q);
+    s.cameraSpans = 0;
+    s.cameraOpen = false;
     s.clipSpans = 0;
     s.clipOpen = false;
     s.pending = false;
@@ -114,6 +136,7 @@ bool ensureSet(IDirect3DDevice9* device, QuerySet& s) {
     for (auto& q : s.stamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     for (auto& q : s.clipStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     for (auto& q : s.msaaStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
+    for (auto& q : s.cameraStamps) ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q));
     if (!ok) releaseSet(s);
     return ok;
 }
@@ -138,6 +161,10 @@ void resolve(QuerySet& s) {
     for (int i = 0; msaa && i < 2; i++) {
         if (s.msaaStamps[i]->GetData(&m[i], sizeof(UINT64), 0) != S_OK) return;
     }
+    UINT64 cam[kCameraSpans * 2] = {};
+    for (int i = 0; i < s.cameraSpans * 2; i++) {
+        if (s.cameraStamps[i]->GetData(&cam[i], sizeof(UINT64), 0) != S_OK) return;
+    }
     s.pending = false;
     if (disjoint || frequency == 0) {
         g_havePresent = false;
@@ -155,6 +182,9 @@ void resolve(QuerySet& s) {
         g_window.msaaResolveMs += static_cast<double>(m[1] - m[0]) * toMs;
         g_window.msaaResolves++;
     }
+    for (int i = 0; i < s.cameraSpans; i++) {
+        if (cam[i * 2 + 1] >= cam[i * 2]) g_window.cameraGpuMs[s.cameraKind[i]] += static_cast<double>(cam[i * 2 + 1] - cam[i * 2]) * toMs;
+    }
     const int begin = static_cast<int>(Mark::GameBegin), gameEnd = static_cast<int>(Mark::GameEnd), modEnd = static_cast<int>(Mark::ModEnd);
     if (s.issued[begin] && s.issued[gameEnd] && t[gameEnd] >= t[begin]) {
         g_window.gameMs += static_cast<double>(t[gameEnd] - t[begin]) * toMs;
@@ -168,6 +198,14 @@ void resolve(QuerySet& s) {
         if (g_havePresent && s.frame == g_lastPresentFrame + 1 && t[kPresent] > g_lastPresent && s.issued[begin]) {
             g_window.gpuFrameMs += static_cast<double>(t[kPresent] - g_lastPresent) * toMs;
             g_window.gpuFrames++;
+            if (t[begin] >= g_lastPresent) {
+                g_window.beforeMs += static_cast<double>(t[begin] - g_lastPresent) * toMs;
+                g_window.beforeFrames++;
+            }
+        }
+        if (s.issued[modEnd] && t[kPresent] >= t[modEnd]) {
+            g_window.afterMs += static_cast<double>(t[kPresent] - t[modEnd]) * toMs;
+            g_window.afterFrames++;
         }
         g_lastPresent = t[kPresent];
         g_lastPresentFrame = s.frame;
@@ -225,6 +263,22 @@ void logWindow(const Pipeline& pipeline, double castersCpuMs) {
              "caster maps %.2f)%s, rest of the GPU frame %.2f; CPU ms a frame: mod %.2f, caster recording %.2f%s",
              frameMs > 0.0 ? 1000.0 / frameMs : 0.0, frameMs, w.shaded, game, mod, w.pipelineMs / n, top.c_str(), casters, clipsText,
              gpuFrame > 0.0 ? std::max(0.0, gpuFrame - game - mod - clipsOutside) : 0.0, w.cpuMs / n, recording, extra);
+    // The rest, split: before the main camera (the game's other cameras, its shadow maps, the wait for
+    // the CPU) and after the shaded image (the HUD, the menus, the mod's overlay). GPU spans include idle.
+    const double resolved = w.clipFrames ? static_cast<double>(w.clipFrames) : 1.0;
+    static const char* kKinds[kCameraKinds] = {"into cube maps", "into square targets", "into other targets"};
+    std::string cameras;
+    for (int k = 0; k < kCameraKinds; k++) {
+        if (w.cameraCount[k] <= 0.0) continue;
+        char part[160];
+        snprintf(part, sizeof(part), "%s%.1f a frame %s: GPU %.2f, CPU %.2f", cameras.empty() ? "" : "; ", w.cameraCount[k] / n, kKinds[k],
+                 w.cameraGpuMs[k] / resolved, w.cameraCpuMs[k] / n);
+        cameras += part;
+    }
+    TMVS_LOG("perf: the game besides its 3D scene, ms a frame: GPU before its main camera %.2f, after the shaded image (HUD, menus) %.2f; "
+             "its other cameras: %s",
+             w.beforeFrames ? w.beforeMs / w.beforeFrames : 0.0, w.afterFrames ? w.afterMs / w.afterFrames : 0.0,
+             cameras.empty() ? "none" : cameras.c_str());
 }
 
 } // namespace
@@ -286,6 +340,38 @@ void msaaCamera(int samples, unsigned copies, unsigned draws, double copyCpuMs, 
     g_frameMsaa.mb = megabytes;
 }
 
+void otherCamera(IDirect3DDevice9*, bool begin, CameraKind kind) {
+    const int k = static_cast<int>(kind);
+    if (k < 0 || k >= kCameraKinds) return;
+    if (begin) {
+        if (g_cameraNesting++ > 0) return; // nested: the outer one counts
+        g_cameraCpuKind = k;
+        QueryPerformanceCounter(&g_cameraCpuBegin);
+        g_frameCameras[k]++;
+    } else if (g_cameraNesting > 0 && --g_cameraNesting > 0) {
+        return;
+    } else if (g_cameraCpuKind >= 0) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        g_frameCameraCpu[g_cameraCpuKind] += static_cast<double>(now.QuadPart - g_cameraCpuBegin.QuadPart) * qpcToMs();
+        g_cameraCpuKind = -1;
+    } else {
+        return;
+    }
+    if (g_current < 0) return;
+    QuerySet& s = g_sets[g_current];
+    if (begin) {
+        if (s.cameraOpen || s.cameraSpans >= kCameraSpans) return;
+        s.cameraStamps[s.cameraSpans * 2]->Issue(D3DISSUE_END);
+        s.cameraKind[s.cameraSpans] = k;
+        s.cameraOpen = true;
+    } else if (s.cameraOpen) {
+        s.cameraStamps[s.cameraSpans * 2 + 1]->Issue(D3DISSUE_END);
+        s.cameraOpen = false;
+        s.cameraSpans++;
+    }
+}
+
 void addCpu(double ms) {
     g_frameCpu += ms;
 }
@@ -307,6 +393,7 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
         if (s.clipOpen) { // never closed (a grab that returned early): left out
             s.clipOpen = false;
         }
+        s.cameraOpen = false; // a camera still open at Present: left out
         s.stamps[kPresent]->Issue(D3DISSUE_END);
         s.issued[kPresent] = true;
         s.disjoint->Issue(D3DISSUE_END);
@@ -334,6 +421,10 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
             w.scaledFrames++;
             w.scaleSum += g_frameScale;
         }
+        for (int k = 0; k < kCameraKinds; k++) {
+            w.cameraCpuMs[k] += g_frameCameraCpu[k];
+            w.cameraCount[k] += g_frameCameras[k];
+        }
         if (g_frameMsaa.samples > 0) {
             w.msaaFrames++;
             w.msaaSamples = g_frameMsaa.samples;
@@ -352,6 +443,12 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
     g_gameCpuOpen = g_gameCpuDone = false;
     g_frameScale = 0.0f;
     g_frameMsaa = MsaaFrame();
+    for (int k = 0; k < kCameraKinds; k++) {
+        g_frameCameraCpu[k] = 0.0;
+        g_frameCameras[k] = 0;
+    }
+    g_cameraCpuKind = -1;
+    g_cameraNesting = 0;
 
     // The next frame's set, unless the GPU is that far behind (then this frame isn't measured).
     if (g_failed || !g_gpuStamps) return;
@@ -366,6 +463,8 @@ void frame(IDirect3DDevice9* device, const Pipeline& pipeline, bool shaded, doub
     memset(next.msaaIssued, 0, sizeof(next.msaaIssued));
     next.clipSpans = 0;
     next.clipOpen = false;
+    next.cameraSpans = 0;
+    next.cameraOpen = false;
     next.frame = g_frame;
     next.disjoint->Issue(D3DISSUE_BEGIN);
     g_current = g_next;

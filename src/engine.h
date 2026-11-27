@@ -143,6 +143,10 @@ void skipGameFx(bool skip);
 // No adaptive view distance (the launcher's "ZClip" cuts the far blocks when the frame rate
 // drops) while true: the photo mode wants the whole map.
 void fullViewDistance(bool full);
+// ViewDistance: the main camera draws nothing beyond `metres` (0: as far as the game does). The
+// game's own cut (ZClip) with a fixed distance: the render frustum's far plane, which its zones are
+// culled against, so far blocks are not drawn at all. fullViewDistance wins (photo mode).
+void viewDistanceLimit(float metres);
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
