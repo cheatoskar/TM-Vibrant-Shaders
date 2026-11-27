@@ -720,6 +720,9 @@ private:
     IDirect3DTexture9* m_waterWaves = nullptr;
     DWORD m_wavesAnisotropy = 0; // the sampler's anisotropy for them (0: plain trilinear)
     gfx::Target m_clearWater;
+    // The custom sky in every direction above the horizon (stereographic, PS_Sky* with c33 x 1): what
+    // the reflections mirror off screen.
+    gfx::Target m_skyEnv;
     // WaterSplash: the car and the water. An entry is where the tyres went under, its velocity and
     // strength (0..1) and when (the effects' clock); the newest four are kept and drawn while young.
     struct WaterEntry {

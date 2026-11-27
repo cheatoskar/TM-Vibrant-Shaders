@@ -418,6 +418,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_aoValid = false;
     m_occlusionOut = nullptr;
     m_sky.destroy();
+    m_skyEnv.destroy();
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
     m_hdr.destroy();
@@ -3555,6 +3556,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     }
 
     // 3. Custom sky, the average sky colour (fog), volumetric clouds.
+    bool skyEnv = false;
     if (s.skyMode > 0) {
         bind(device, 0, m_nd.texture, false);
         bind(device, 2, in.color, false); // the coverage test (foliage drawn over the game's sky)
@@ -3571,7 +3573,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                           1.0f / m_rays[0].width, 1.0f / m_rays[0].height);
         }
         const int mode = s.skyMode < 1 ? 1 : (s.skyMode > 5 ? 5 : s.skyMode);
+        const float onScreen[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, onScreen, 1);
         runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_sky);
+        // The same sky in every direction above the horizon (c33 x 1, 512 x 512, stereographic), for
+        // what the water and wet surfaces mirror off screen (the lighting pass, s7). About 7 % of a
+        // 1080p sky pass. Not the ring world (its shader has no slots left for it).
+        skyEnv = mode != 5 && (s.wetness > 0.0f || s.reflections > 0.0f || s.waterSurfaces > 0.0f) &&
+                 (m_skyEnv.valid() || m_skyEnv.create(device, 512, 512, D3DFMT_A16B16G16R16F));
+        if (skyEnv) {
+            const float environment[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+            device->SetPixelShaderConstantF(33, environment, 1);
+            runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_skyEnv);
+        }
     }
     const float dt = m_historyValid ? fmaxf(in.time - m_lastTime, 0.0f) : 0.0f;
     if (step) m_lastTime = in.time;
@@ -3749,6 +3763,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 4, skyAverage.texture, false);
     bind(device, 5, m_sky.texture, false);
     bind(device, 6, cloudsOut, true);
+    bind(device, 7, skyEnv ? m_skyEnv.texture : nullptr, true); // unbound: alpha 1, the plain sky colours
     bind(device, 8, m_reflect.texture, true);
     bind(device, 9, m_spillHistory[m_spillIndex].texture, true);
     bind(device, 10, m_rays[1].texture, true);
@@ -3769,6 +3784,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     device->SetTexture(14, nullptr);
     device->SetTexture(10, nullptr);
     device->SetTexture(11, nullptr);
+    device->SetTexture(7, nullptr);
     device->SetTexture(8, nullptr);
     device->SetTexture(9, nullptr);
     if (neonPass) {

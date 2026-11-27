@@ -87,6 +87,7 @@ sampler2D s4 : register(s4);
 sampler2D s5 : register(s5);
 sampler2D s6 : register(s6);
 sampler3D s7 : register(s7); // tiling cloud noise (volume texture)
+sampler2D s7e : register(s7); // the sky in every direction above the horizon (lighting pass: skyEnvUV)
 sampler2D s8 : register(s8);
 sampler2D s9 : register(s9);
 sampler2D s10 : register(s10); // volumetric light (lighting pass)
@@ -1636,12 +1637,27 @@ float2 skyCoverage(float2 uv, float3 rd) {
     return float2(1.0 - keep * alpha, saturate(lo / max(l[4], 1e-4)));
 }
 
+// The sky environment (u_Pass1.x = 1): the same sky over the whole upper half of the sky, not only
+// what is on screen, for the reflections (the lighting pass, s7). A stereographic map: the zenith
+// in the middle, the horizon on the circle that touches the edges. Its alpha is 0 (an unbound
+// sampler reads 1 there).
+float2 skyEnvUV(float3 r) { return r.xz / (1.0 + abs(r.y)) * 0.5 + 0.5; }
+
 // Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
-// colour (the coverage test). alpha = how much of the pixel is sky.
+// colour (the coverage test). alpha = how much of the pixel is sky. u_Pass1.x = 1: the environment.
 float4 skyPass(float2 uv, uniform int mode) {
-    if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
-    float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
-    float3 c = customSky(rd, mode);
+    // Not the ring world (5): it is at the slot limit (the pipeline makes no environment for it).
+    bool env = mode != 5 && u_Pass1.x > 0.5;
+    float2 q = uv * 2.0 - 1.0;
+    q /= max(length(q), 1.0); // outside the circle: the horizon (bilinear taps at its edge)
+    float q2 = dot(q, q);
+    float3 rd = float3(2.0 * q.x, 1.0 - q2, 2.0 * q.y) / (1.0 + q2);
+    if (!env) {
+        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
+        rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
+    }
+    float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
+    if (env) return float4(min(c, 12.0), 0);
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
     // instruction slots left for it).
@@ -2325,6 +2341,18 @@ float rainStreaks(float3 rd, float sceneDist) {
     return acc;
 }
 
+// Under a night sky: the haze between the camera and the sky in direction `d`, as the lighting pass's
+// aerial perspective puts it over the far water and ground (its colour, after their night darkening).
+// The custom sky had none: the sea ended in a hard line, a pale band under a black sky (my screens
+// 189-191). rgb = its colour, a = how much (0 by day).
+float4 nightHaze(float3 d, float daylight, float4 skyAvg) {
+    float falloff = max(u_Atmo.y * 0.012, 1e-4);
+    float haze = (u_Atmo.x * 0.0009 + u_Snow.x * 0.005) * u_Sky3.w * exp(-u_UpView.w * falloff) / (max(d.y, 1e-4) * falloff);
+    float3 fog = lerp(u_SkyColor.rgb * 0.7 * (0.3 + 0.7 * daylight), skyAvg.rgb, skyAvg.a * 0.75);
+    fog = lerp(fog, luma(fog) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
+    return float4(fog, (1.0 - exp(-haze)) * u_Sky.y);
+}
+
 float3 skyReflection(float3 r, float4 skyAvg, float daylight) {
     float3 zenith = u_SkyColor.rgb * (0.2 + 0.8 * daylight) * 0.8;
     return lerp(skyAvg.rgb, zenith, saturate(r.y * 1.5));
@@ -2792,6 +2820,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         }
         // Day-for-night on the game's own sky (storm, manual night setting).
         if (u_Sky.x < 0.5) c = lerp(c, luma(c) * float3(0.85, 0.9, 1.0), saturate(u_Sky.y * 1.6)) * lerp(1.0, 0.3, u_Sky.y);
+        // Under a night sky the haze lies over the horizon too (nightHaze). Not in the GameLight entry
+        // point (its temp registers).
+        if (!gameLight && u_Sky.y > 0.0) {
+            float4 haze = nightHaze(rd, daylight, skyAvg);
+            c = lerp(c, haze.rgb, haze.a);
+        }
         if (u_Clouds.x > 0.0) {
             float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
             // Lightning lights the cloud layer from inside.
@@ -3088,15 +3122,22 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             }
             ssr = lerp(ssr, soft / 10.0, soften);
         }
-        // Standing water reads as a mirror even from above (the eye adapts to it): strongly
-        // where it mirrors objects and lights, gently where it only mirrors the sky (a pale
-        // sky everywhere made puddles look like camouflage patches).
-        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle, water) * lerp(0.1, 0.4, ssr.a));
+        // Standing water reads as a mirror even from above (the eye adapts to it). Puddles strongly
+        // where they mirror objects and lights, gently where they only mirror the sky (a pale sky
+        // everywhere made puddles look like camouflage patches). The game's water mirrors the sky as
+        // much as what the trace hits: it took 0.1 where the trace showed the sky, reflections came and
+        // went with the camera's angle, and looking down at the water left nothing of the sky in it
+        // (my screens 191-194).
+        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * 0.4));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
-        // Where the reflection traced nothing: the sky we draw in the mirrored direction, where
-        // that is on screen (planets, the black hole, stars in the far water), else its average.
+        // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
+        // its own pixels (sharp stars, planets, the black hole), elsewhere the sky environment (s7:
+        // the same sky all round). Before, off screen it was a plain average and a dark zenith: no
+        // sky at the screen's left and right edges, none looking down, a hard edge at the horizon.
         float3 skyR = skyReflection(r, skyAvg, daylight);
         if (u_Sky.x > 0.5) {
+            float4 env = tex2Dlod(s7e, float4(skyEnvUV(r), 0, 0));
+            skyR = lerp(env.rgb, skyR, env.a);
             float3 rv = worldToViewDir(r);
             if (rv.z > 0.01) {
                 float2 suv = projectToUV(rv * 100.0) + distort * 2.0;
@@ -3111,6 +3152,14 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
                     skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7);
                 }
             }
+            // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
+            if (!gameLight && u_Sky.y > 0.0) {
+                float4 haze = nightHaze(r, daylight, skyAvg);
+                skyR = lerp(skyR, haze.rgb, haze.a);
+            }
+            // The night below darkens the surfaces (x 0.16); the sky is already the night's: what it
+            // mirrors stays as bright as the sky above the horizon (the water was black against it).
+            skyR /= lerp(1.0, 0.16, u_Sky.y);
         }
         float3 refl = lerp(skyR, ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
