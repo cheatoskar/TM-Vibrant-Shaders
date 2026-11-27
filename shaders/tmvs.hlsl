@@ -2983,7 +2983,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     // --- Sun and sky light ---
     float ao = lerp(1.0, occ.r, u_Light.x);
-    float sunVis = occ.g;
+    // The car (the game's material g 1, PS_LightingEngine only: the others are at their limits): the shadows of the maps
+    // (casters, long shadows; b), not the screen-space trace. Traced at half resolution from normals
+    // rebuilt from the depth, the car's curved panels shaded themselves in stripes one half-res
+    // column wide under a low sun (A01 at sunset; my screen 185, the rear fenders). What the maps
+    // hold (a bridge, the stands) still shades it.
+    float sunVis = engine && !gameLight ? lerp(occ.g, occ.b, saturate(mat.g * 2.0 - 1.0)) : occ.g;
     float shadow = 1.0;
     // The sky's colour at the brightness of white (shadows and ambient occlusion take it on).
     const float3 skyTint = u_SkyColor.rgb / max(luma(u_SkyColor.rgb), 1e-3);
