@@ -4320,11 +4320,14 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     amp = sqrt(amp);
     float peak = -1.0 / lerp(8.0, 5.0, saturate(u_Post.y));
     float3 w = amp * peak;
-    // Not below a few steps of 8 bits: the cross weighs the flattest areas most, and at Sharpen 0.8
-    // it multiplied the final pass's dither (1/255) and the game's fine texture grain about five
-    // times (my screen 186: grain over the pylons, road borders and the sides in a photo). Edges and
-    // texture detail above 12/255 are sharpened as before.
-    w *= smoothstep(3.0 / 255.0, 12.0 / 255.0, max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b)));
+    // Edges only: the cross weighs the flattest areas most, and at Sharpen 0.8 it multiplied the
+    // final pass's dither (1/255) and the game's texture grain (my screen 186: grain over the
+    // pylons, road borders and the track's sides; with MSAA there is no FXAA before it). On capture
+    // 186 as in the game the image without sharpening is a little calmer than the game's own (its
+    // high frequencies 6.8 against 7.8 on a pylon), the full cross made it 18.4. Faded in between
+    // 24/255 and 96/255 of local contrast: outlines, lines and seams sharpen, surfaces stay at the
+    // game's grain (8.8).
+    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b)));
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
     if (u_Post.y <= 0.001) c = e;
     if (u_Pass1.x > 0.001) {
