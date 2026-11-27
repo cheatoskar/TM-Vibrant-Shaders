@@ -29,6 +29,13 @@ constexpr UINT kCheckBudget = 40000;    // meshes looked at per frame (the near 
 // kept a fraction of a second later than it would have been, long before its shadow is near.
 constexpr unsigned kChecksPerFrame = 700;
 constexpr unsigned kMaxStride = 16;
+// Settled: no mesh kept for kSettledAfterMs (the map around the car is recorded). Then far fewer
+// draws are checked (each still every 64th frame at most, about a second); the next mesh kept goes
+// back to the full rate. The perf line's caster recording drops to about a quarter (my log: 0.52 ms
+// a frame on a big map before).
+constexpr unsigned kSettledChecksPerFrame = 160;
+constexpr unsigned kSettledMaxStride = 64;
+constexpr DWORD kSettledAfterMs = 3000;
 constexpr DWORD kStaticAfterMs = 500;   // seen again this much later at the same place: static
 constexpr float kNearHalf = 160.0f;     // the near map: +-160 m around the camera (horizontally),
 constexpr float kNearBelow = 50.0f;     // this far below it
@@ -172,6 +179,8 @@ DWORD g_lastSweep = 0;
 DWORD g_lastLog = 0;
 bool g_firstLog = false;
 bool g_full = false;
+size_t g_settledCount = 0;           // casters kept when the count last changed
+DWORD g_settledSince = 0;            // and when
 double g_toMs = 0.0;
 double g_cpuTotal = 0.0; // the recording's and the maps' CPU time since the start (perflog)
 
@@ -1479,8 +1488,16 @@ double cpuMs() {
 }
 
 void frameDone() {
-    g_stride = (g_frameDraws + kChecksPerFrame - 1) / kChecksPerFrame;
-    g_stride = g_stride < 1 ? 1 : (g_stride > kMaxStride ? kMaxStride : g_stride);
+    const DWORD now = GetTickCount();
+    if (g_casters.size() != g_settledCount || !g_settledSince) {
+        g_settledCount = g_casters.size();
+        g_settledSince = now;
+    }
+    const bool settled = now - g_settledSince > kSettledAfterMs;
+    const unsigned checks = settled ? kSettledChecksPerFrame : kChecksPerFrame;
+    const unsigned maxStride = settled ? kSettledMaxStride : kMaxStride;
+    g_stride = (g_frameDraws + checks - 1) / checks;
+    g_stride = g_stride < 1 ? 1 : (g_stride > maxStride ? maxStride : g_stride);
     g_phase = (g_phase + 1) % g_stride;
     g_frameDraws = 0;
     // A map where nothing was kept after 1200 frames of recording: the stats once, so the log says why

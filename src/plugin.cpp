@@ -1927,12 +1927,51 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
         }
     }
     if (!g_msaa.alphaToCoverage) return;
-    DWORD alphaTest = FALSE, blend = FALSE;
+    DWORD alphaTest = FALSE, blend = FALSE, func = D3DCMP_ALWAYS, ref = 0;
     device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
     if (!alphaTest) return;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     if (blend) return;
     if (!ds || ds != msaa::targets().depth) return;
+    // Only cut-outs (fences, grids, leaves): the texture's alpha must be a mask, else ATOC makes the
+    // whole surface see-through (TMUF's turbo pads, capture 237). Judged once per texture and map.
+    device->GetRenderState(D3DRS_ALPHAFUNC, &func);
+    device->GetRenderState(D3DRS_ALPHAREF, &ref);
+    if (func != D3DCMP_GREATER && func != D3DCMP_GREATEREQUAL) return;
+    {
+        static std::unordered_map<uint64_t, bool> s_cutout;
+        static int s_map = -1, s_lines = 0;
+        if (s_map != engine::mapLoads()) {
+            s_map = engine::mapLoads();
+            s_cutout.clear();
+            s_lines = 0;
+        }
+        IDirect3DBaseTexture9* texture = nullptr;
+        device->GetTexture(0, &texture);
+        if (!texture) return;
+        const uint64_t key = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)) << 8) ^ (ref & 0xff);
+        auto it = s_cutout.find(key);
+        if (it == s_cutout.end()) {
+            double share = -1.0;
+            const bool cutout = msaa::cutoutTexture(texture, ref & 0xff, &share);
+            if (s_cutout.size() < 4096) it = s_cutout.emplace(key, cutout).first;
+            if (s_lines < 40) {
+                s_lines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                if (share < 0.0)
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): texture alpha not readable, no alpha to coverage", file, ref & 0xff);
+                else
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): %.0f%% of its visible texels see-through, %s", file, ref & 0xff, share * 100.0,
+                             cutout ? "alpha to coverage" : "not a cut-out, no alpha to coverage");
+            }
+            texture->Release();
+            if (!cutout) return;
+        } else {
+            texture->Release();
+            if (!it->second) return;
+        }
+    }
     device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
     g_msaa.atocSet = true;
     g_msaa.atocDraws++;
@@ -3880,6 +3919,12 @@ void onFrameBegin() {
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
     }
     updateVideoExport();
+    {
+        // View distance: off for the video export (photo mode turns it off in the engine itself).
+        static const float kMetres[] = {0.0f, 1500.0f, 1000.0f, 700.0f, 500.0f};
+        const int step = Config::get().settings.viewDistance;
+        engine::viewDistanceLimit(g_exporting || step < 1 || step > 4 ? 0.0f : kMetres[step]);
+    }
     updateLens();
     updateJitter();
     g_cameraIndex = 0;
@@ -3919,6 +3964,20 @@ void onCameraBegin(void* camera) {
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
     } else if (rt) {
+        // Where the game's other cameras go, for the perf log (perflog::otherCamera).
+        {
+            D3DSURFACE_DESC d{};
+            rt->GetDesc(&d);
+            IDirect3DCubeTexture9* cube = nullptr;
+            perflog::CameraKind kind = perflog::CameraKind::Other;
+            if (SUCCEEDED(rt->GetContainer(IID_IDirect3DCubeTexture9, reinterpret_cast<void**>(&cube))) && cube) {
+                cube->Release();
+                kind = perflog::CameraKind::Cube;
+            } else if (d.Width == d.Height) {
+                kind = perflog::CameraKind::Square;
+            }
+            perflog::otherCamera(g_device, true, kind);
+        }
         if (g_exporting) {
             D3DSURFACE_DESC exportDesc{};
             rt->GetDesc(&exportDesc);
@@ -4080,10 +4139,11 @@ void onDraw(IDirect3DDevice9* device) {
 // rank among the blocks overlapping at its spot (1..7, placed later = higher); that draw gets a
 // small depth bias toward the camera, rank times one step, so the block placed last wins.
 //
-// Where: the game's own opaque draws of the main camera (depth test and depth writes on, no
-// blending). Not the shadow and reflection cameras (not the main camera, the shadows of a block
-// come from its geometry anyway), not the mod's passes (hook::InternalScope: casters.cpp, the
-// light passes, ImGui never reach these callbacks), not blended draws (glass, glows).
+// Where: every depth-tested draw of a ranked block in the main camera, its passes that only test
+// depth (blended or not) included, so they meet their own first pass's biased depth. Not the shadow
+// and reflection cameras (not the main camera, the shadows of a block come from its geometry
+// anyway), not the mod's passes (hook::InternalScope: casters.cpp, the light passes, ImGui never
+// reach these callbacks).
 //
 // The bias is in depth units (0..1) added to the depth the draw writes, so the step is a number
 // of depth buffer steps (ULP) at every distance. Two coplanar faces differ by about 1 to 2 ULP
@@ -4147,11 +4207,14 @@ void overlapBiasBegin(IDirect3DDevice9* device) {
     const int rank = overlapRank(device);
     if (rank <= 0) return;
     if (!overlapBiasSupported(device)) return;
-    DWORD z = FALSE, zwrite = FALSE, blend = FALSE;
+    // Every depth-tested draw of the block, its later passes too: a pass that only tests (depth writes
+    // off, LESSEQUAL or EQUAL against the first pass's depth, often blended: lightmap, detail, glow)
+    // without the bias lands r * 4 ULP behind its own first pass and fails in some pixels and not in
+    // others, so the block's look flickered where it overlaps (capture 240, TMUF Sonar). With the
+    // same bias on all its passes they meet their own depth again; the other block stays behind.
+    DWORD z = FALSE;
     device->GetRenderState(D3DRS_ZENABLE, &z);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
-    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!z || !zwrite || blend) return;
+    if (!z) return;
     device->GetRenderState(D3DRS_DEPTHBIAS, &g_overlapSavedBias);
     device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &g_overlapSavedSlope);
     const int r = rank > 7 ? 7 : rank;
@@ -4347,6 +4410,7 @@ void onCameraEnd(void* camera, const engine::CameraInfo&) {
             traceMatrix("scene proj", g_scene.projection);
         }
     }
+    if (!g_scene.inMainCamera && g_device) perflog::otherCamera(g_device, false, perflog::CameraKind::Other);
     if (g_scene.inMainCamera && g_device) {
         perflog::mark(g_device, perflog::Mark::GameEnd);
         endGBuffer(g_device);

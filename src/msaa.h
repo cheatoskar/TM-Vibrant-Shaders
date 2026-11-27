@@ -33,6 +33,20 @@ D3DMULTISAMPLE_TYPE samplesFor(IDirect3DDevice9* device, int wanted, const char*
 // Alpha to coverage (NVIDIA's ATOC): alpha-tested draws (fences, grids, leaves) get soft edges.
 bool alphaToCoverageSupported(IDirect3DDevice9* device);
 
+// Whether a texture's alpha is a cut-out mask, so alpha to coverage only softens its edges. ATOC turns
+// the alpha of every pixel that passes the alpha test into coverage: a texture whose alpha means
+// something else (TMUF's turbo pads: alpha well below 1 on the whole pad, the alpha test only cuts
+// what is near 0) came out see-through, the checkpoint lines and lamps behind showing (capture 237).
+// A cut-out keeps nearly all texels that pass the test opaque; only its edges are in between.
+// Counts, among the texels of one mip level whose alpha passes `ref` (D3DCMP_GREATER(EQUAL)), those
+// below kOpaqueAlpha. False: a format it can't read (then no ATOC).
+constexpr unsigned kOpaqueAlpha = 230;
+constexpr double kMaxSoftShare = 0.15; // more of the visible texels in between: not a cut-out
+bool alphaCounts(D3DFORMAT format, const BYTE* data, UINT pitch, UINT width, UINT height, DWORD ref, unsigned& visible, unsigned& soft);
+// The same for a texture (its first mip level of at most 256 texels a side, locked read-only; a
+// texture that can't be locked: false).
+bool cutoutTexture(IDirect3DBaseTexture9* texture, DWORD ref, double* softShare = nullptr);
+
 // The multisampled stand-ins of one main camera, all of the same size and sample count.
 struct Targets {
     IDirect3DSurface9* scene = nullptr;  // A16B16G16R16F: the camera's image

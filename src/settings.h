@@ -62,10 +62,14 @@ struct Settings {
     int trailKeepRuns = 0;         // earlier runs still drawn (dimmer) after a restart, 0 = only this one
     bool taaJitter = true;          // TAA samples a different sub-pixel spot every frame (sharper, smoother)
     int antiAliasing = 1;           // Anti-aliasing: 0 off, 1 on (MSAA where it works, else SMAA); applyAntiAliasing() sets the switches below from it
-    // Not fields (no menu row; read from settings.ini, kept by presets): the samples of On's MSAA (2, 4 or 8;
-    // 0 or 1 = SMAA only) and alpha to coverage for alpha-tested draws (fences, grids, leaves) with it.
+    // The samples of On's MSAA (2, 4 or 8 in the menu, Anti-aliasing quality; 0 or 1 in settings.ini = SMAA
+    // only; a machine setting, kept by presets; a change applies at the next frame) and alpha to coverage
+    // for alpha-tested draws (fences, grids, leaves) with it (not in the menu).
     int msaaSamples = 4;
     bool msaaAlphaToCoverage = true;
+    // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
+    // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.
+    int viewDistance = 0;
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
     bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
     float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
