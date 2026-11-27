@@ -147,9 +147,6 @@ void fullViewDistance(bool full);
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
 const void* currentShader();
-// The scene item (CHmsItem) of the draw call being made: one per car, so a car's draws can be told
-// from another car's (ghosts). 0 between draws, without the hooks or not known.
-uintptr_t currentItem();
 // The menu or photo mode used this Esc press: the game doesn't see it (it would pause) until
 // the key is released.
 void swallowEscape();
@@ -276,6 +273,10 @@ bool mapOpen();
 // up axis in the world (unit length), its roof's way: on a banked curve, a wall or in a loop
 // the road's up under the car.
 bool carLocation(float position[3], float up[3] = nullptr);
+// Where the race's opponent ghosts are drawn now (world positions; CTrackManiaRace +0x520, each
+// CGameCtnGhost's CGameMobil +0x90, its vehicle's GetInterpolatedLocation, checked as carLocation
+// checks it). The count, at most `max`; 0: none or not readable (and always on the 2006 engine).
+int raceGhostPositions(float (*out)[3], int max);
 // The car's whole pose, for the spray from its tyres: while a race runs the player's car (as
 // carLocation), in the replay editor, its video export and replays the car the clip's cameras
 // show. False otherwise.
