@@ -265,6 +265,9 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
     scale(s.highlightBoost, 1.0f, 0.5f);
     scale(s.borderGlow, 1.0f, 1.0f);
     scale(s.reflections, 0.0f, 1.0f);
+    // The water (its mirror, waves and clarity) too: it looked the same from Low to Extreme.
+    scale(s.waterSurfaces, 0.0f, 1.0f);
+    scale(s.waterClarity, 0.0f, 1.0f);
     scale(s.autoExposure, 0.0f, 1.0f);
     scale(s.lensFlare, 0.0f, 1.0f);
     scale(s.chromaticAberration, 0.0f, 1.0f);

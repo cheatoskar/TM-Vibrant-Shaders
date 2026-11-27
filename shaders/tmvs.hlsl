@@ -66,6 +66,7 @@ float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their
                                     // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground off the road) gets no wet sheen either; their dirt road (g .30, LegacyWetDirtRoads) keeps it
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
+float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, z the fine layer's share
                                     // y (EngineLights): the part of the added light taken from the lamp's core, 1 - Floodlights x (1 - LampGlare) (0 = as before, below 0 brighter); z: the part added over the sky (LampSkyHalos: Floodlights x (1 - LampGlare); 0 = dropped, as before); w: Floodlights for the light they spill (1 = as before)
 float4 u_LightGrid : register(c52); // LongShadowQuality 1: horizontal light direction (world x, z), the light grid's corner along it and across it (m)
 float4 u_LightGrid2 : register(c53); // 1 / light grid size (m), horizontal length of the light direction, margin growth per m of ray, range (m; 0 = s2 is the height map)
@@ -2048,13 +2049,17 @@ float2 waveLayer(float2 xz, float2 cs, float tile, float2 drift, float4 fp) {
 }
 
 // fp = the view's direction on the water (xy), the pixel's width across it (z) and length along it (w).
+// u_Wave: x the slope, y 1 / the size, z the fine layer's share. Stadium's pools are small and
+// sheltered: a gentle swell twice as long, a third of the slope, the fine layer nearly gone (the
+// sea's waves there looked like many small squiggles, my screens 206-216); the sea keeps 1, 1, 1.
 float2 waveSlope(float2 xz, float t, float3 rd, float dist) {
-    float px = dist * 2.0 / (abs(u_Proj.y) * u_Screen.y);
+    float px = dist * 2.0 * u_Wave.y / (abs(u_Proj.y) * u_Screen.y);
     float4 fp = float4(normalize(rd.xz + float2(1e-5, 0.0)), px, px / max(abs(rd.y), 0.02));
+    xz *= u_Wave.y;
     float2 g = waveLayer(xz, float2(1.0, 0.0), 56.0, t * float2(0.016, 0.006), fp) * 0.6;
     g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * 0.45;
-    g += waveLayer(xz, float2(-0.743, -0.669), 7.3, t * float2(0.05, -0.045), fp) * 0.3;
-    return g * 0.35;
+    g += waveLayer(xz, float2(-0.743, -0.669), 7.3, t * float2(0.05, -0.045), fp) * (0.3 * u_Wave.z);
+    return g * (0.35 * u_Wave.x);
 }
 
 // Short grass blades seen through a few height layers (parallax), swaying in the wind.
@@ -2436,7 +2441,7 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
                 continue;
             }
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 10.0) * saturate((1.0 - t / tMax) * 3.0);
+            float confidence = saturate(edge * 4.0) * saturate((1.0 - t / tMax) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -2547,7 +2552,7 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
                 }
             }
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 10.0) * saturate((1.0 - t / maxDist) * 3.0);
+            float confidence = saturate(edge * 4.0) * saturate((1.0 - t / maxDist) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -2557,6 +2562,23 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         tPrev = t;
     }
     return 0;
+}
+
+// Pass: the reflections smoothed (half res, s0 = PS_Reflect, u_Pass0.zw = its texel). A 3 x 3 tent
+// on the colour weighted by the hit confidence (a miss gives no colour, only its 0). The trace's
+// steps and its noise left the edges of what the water mirrors dotted and frayed, the road under a
+// bridge grainy, and the half-res pixels showed as stairs (my screens 207-216: on a still frame the
+// water looked noisier than the game's own).
+float4 PS_ReflectFilter(float2 uv : TEXCOORD0) : COLOR0 {
+    float4 sum = 0;
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float4 s = tex2Dlod(s0, float4(uv + float2(i, j) * u_Pass0.zw, 0, 0));
+            float k = (2.0 - abs(i)) * (2.0 - abs(j));
+            sum += float4(s.rgb * s.a, s.a) * k;
+        }
+    }
+    return float4(sum.rgb / max(sum.a, 1e-4), sum.a / 16.0);
 }
 
 // ---------------------------------------------------------------------------------
