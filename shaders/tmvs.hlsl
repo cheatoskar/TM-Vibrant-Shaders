@@ -860,7 +860,12 @@ float3 stars(float3 rd, float density) {
 }
 
 // Milky way: a dusty band of glowing gas along a great circle.
-float3 galaxy(float3 rd) {
+// 2.0: smooth gas read as smoke, not as a milky way: a band in front of the night sky over the flags,
+// grey with a brown bulge, brighter than the sky around it by a factor of five after the night
+// exposure (my screen 199). A real one is made of faint stars: the band is now grainy (star clouds in
+// two sizes), about a third as bright, cold grey-blue all along (the bulge was warm), and the faint red
+// nebulae are half as strong.
+float3 galaxy(float3 rd, uniform bool grainy) {
     float3 bandNormal = normalize(float3(0.35, 0.55, 0.76));
     float band = dot(rd, bandNormal);
     float core = exp(-band * band * 18.0);
@@ -869,14 +874,20 @@ float3 galaxy(float3 rd) {
     float dust = smoothstep(0.45, 0.75, fbm(rd * 9.0 - 7.0));
     float3 axis = normalize(cross(bandNormal, float3(0, 1, 0)));
     float bulge = pow(saturate(dot(rd, axis) * 0.5 + 0.5), 6.0);
-    // 2.0: the band's gas in the cold grey-white of a real milky way (it was pink and purple), dimmer.
-    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.82, 0.8, 0.78), gas);
-    col = lerp(col, float3(0.95, 0.85, 0.7), bulge);
-    float3 g = col * (core * (0.005 + gas * 0.028) * (1.0 + bulge * 1.0) + wide * 0.001);
-    g *= 1.0 - dust * core * 0.65;
+    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.74, 0.78, 0.86), gas);
+    col = lerp(col, float3(0.84, 0.85, 0.88), bulge);
+    // Not under Ring World (grainy false): its shader went past the 3900-slot check, the band stays
+    // smooth there.
+    float grain = 1.0;
+    if (grainy) {
+        grain = noise3(rd * 70.0) * 0.6 + noise3(rd * 160.0 + 5.0) * 0.4;
+        grain = 0.2 + 1.6 * grain * grain;
+    }
+    float3 g = col * (core * (0.0022 + gas * 0.0105) * (1.0 + bulge * 0.6) * grain + wide * 0.0005);
+    g *= 1.0 - dust * core * 0.75;
     // Faint nebula clouds elsewhere: hardly there, a dim red and a dim blue (were a purple veil).
     float neb = pow(fbm(rd * 2.5 + 11.0), 3.0);
-    g += float3(0.35, 0.12, 0.12) * neb * 0.012 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
+    g += float3(0.35, 0.12, 0.12) * neb * 0.006 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
     return g;
 }
 
@@ -922,9 +933,9 @@ float3 orion(float3 rd) {
     return sum * saturate(u_Sky2.y);
 }
 
-float3 spaceBackground(float3 rd) {
+float3 spaceBackground(float3 rd, uniform bool grainy) {
     // 2.0: a darker, nearly black night (it was a blue-violet glow) and Orion.
-    return galaxy(rd) * 1.8 + stars(rd, u_Sky2.y) + orion(rd) + float3(0.0015, 0.0022, 0.0045);
+    return galaxy(rd, grainy) * 1.8 + stars(rd, u_Sky2.y) + orion(rd) + float3(0.0015, 0.0022, 0.0045);
 }
 
 // Shooting stars: every few seconds one streaks across the upper sky.
@@ -1017,7 +1028,7 @@ float4 diskSample(float3 x, float3 dir, float3 n, float3 e1, float3 e2) {
 // space-time, so the shadow, the photon ring and the disk lensed over and under the hole
 // all come out of the bending itself.
 //   bh = direction of the hole, dist = camera distance in Schwarzschild radii (size).
-float3 blackHoleSky(float3 rd, float3 bh, float dist) {
+float3 blackHoleSky(float3 rd, float3 bh, float dist, uniform bool grainy) {
     float3x3 frame = skyFrame(bh);
     float cosA = dot(rd, bh);
     float angle = acos(clamp(cosA, -1.0, 1.0));
@@ -1080,7 +1091,7 @@ float3 blackHoleSky(float3 rd, float3 bh, float dist) {
         float deflect = dist > 0.0 ? 2.0 / (dist * max(sin(angle), 1e-4)) : 0.0;
         outDir = deflect > 0.0 ? normalize(rd + normalize(bh - rd * cosA + 1e-5) * deflect) : rd;
     }
-    col += background * spaceBackground(outDir);
+    col += background * spaceBackground(outDir, grainy);
     if (dist <= 0.0) return col;
     // Soft glow of the inner disk scattered around the hole (feeds the bloom).
     // Light of the inner disk scattered around the hole: a tight hot glow and a wide halo
@@ -1267,7 +1278,7 @@ float3 ringWorldSky(float3 rd) {
 
     // Background: stars, galaxy and a small, far black hole (with its lensing).
     // (No black hole: distance 0, just the stars - one copy of the background either way.)
-    float3 col = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / (u_BlackHole.w * 0.55) : 0.0);
+    float3 col = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / (u_BlackHole.w * 0.55) : 0.0, false);
     // The sun as a star (with a black hole, the hole is the light).
     if (u_BlackHole.w <= 0.0) {
         float mu = dot(rd, sun);
@@ -1456,7 +1467,7 @@ float3 clearSky(float3 rd) {
         col = lerp(col, cloudCol, cover * smoothstep(0.01, 0.15, rd.y) * 0.9);
     }
     // Night: fade to a starry sky.
-    col += spaceBackground(rd) * saturate(1.0 - day * 1.5) * 0.6;
+    col += spaceBackground(rd, true) * saturate(1.0 - day * 1.5) * 0.6;
     return col;
 }
 
@@ -1568,7 +1579,7 @@ float3 customSky(float3 rd, uniform int mode) {
     if (mode == 1) {
         c = clearSky(rd);
     } else if (mode == 2) {
-        c = spaceBackground(rd);
+        c = spaceBackground(rd, true);
         float3 moon = normalize(rotateY(float3(0.4, 0.5, -0.75), u_Sky.z));
         float m = dot(rd, moon);
         c += float3(0.9, 0.95, 1.0) * (smoothstep(0.9993, 0.9996, m) * 3.0 + pow(saturate(m), 400.0) * 0.4);
@@ -1576,7 +1587,7 @@ float3 customSky(float3 rd, uniform int mode) {
         c = c * (1.0 - planet.a) + planet.rgb * 0.5;
         c += meteors(rd, saturate(u_Sky2.y));
     } else if (mode == 3) {
-        c = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / u_BlackHole.w : 0.0);
+        c = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / u_BlackHole.w : 0.0, true);
         float3 pdir = dirFromAngles(u_Planet.z, u_Planet.w);
         float4 planet = ringedPlanet(rd, normalize(blackHoleDirection() * 0.45 - pdir * 0.75 + float3(0, 0.35, 0)), pdir);
         c = c * (1.0 - planet.a) + planet.rgb;
@@ -1585,7 +1596,7 @@ float3 customSky(float3 rd, uniform int mode) {
         c = ringWorldSky(rd);
         c += meteors(rd, saturate(u_Sky2.y) * 0.6);
     } else {
-        c = spaceBackground(rd) * 0.7;
+        c = spaceBackground(rd, true) * 0.7;
         c += meteors(rd, saturate(u_Sky2.y));
         // Below the horizon: dark ground haze (the space skies go on: you're in space).
         c = lerp(c, c * 0.15 + float3(0.01, 0.012, 0.02), smoothstep(0.0, -0.08, rd.y));
