@@ -174,6 +174,8 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("CleanWater", "Clean water", "Game integration", Bool, cleanWater, 0.0f, 1.0f),
         TMVS_FIELD("WaterFarReflections", "Far water reflections", "Game integration", Bool, waterFarReflections, 0.0f, 1.0f),
         TMVS_FIELD("OverlapFix", "Overlapping blocks: last placed on top", "Game integration", Bool, overlapFix, 0.0f, 1.0f),
+        TMVS_FIELD("GhostColor", "Ghost colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
+        TMVS_FIELD("GhostVisibility", "Ghost visibility", "Game integration", Float, ghostVisibility, 0.0f, 1.0f),
         TMVS_FIELD("ReadableGameDepth", "Effects in replays", "Game integration", Bool, readableGameDepth, 0.0f, 1.0f),
         TMVS_FIELD("ShadeMenuBars", "Replay menu shading", "Game integration", Bool, shadeMenuBars, 0.0f, 1.0f),
         TMVS_FIELD("VrEffects", "Effects in VR", "Game integration", Bool, vrEffects, 0.0f, 1.0f),
@@ -581,14 +583,15 @@ bool isSystemField(const Field& f) {
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
-           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2);
+           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }
 
 void readFields(Settings& settings, const wchar_t* ini, const wchar_t* section, bool includeSystem, bool onlyTrail = false) {
     char* base = reinterpret_cast<char*>(&settings);
     for (const Field& f : fields()) {
         if (!includeSystem && isSystemField(f)) continue;
-        if (onlyTrail && strcmp(f.key, "NeonTrail") != 0 && strncmp(f.key, "Trail", 5) != 0) continue;
+        // The machine settings read with the field table (the others are read one by one below).
+        if (onlyTrail && strcmp(f.key, "NeonTrail") != 0 && strncmp(f.key, "Trail", 5) != 0 && strncmp(f.key, "Ghost", 5) != 0) continue;
         wchar_t key[64], value[128];
         swprintf(key, 64, L"%hs", f.key);
         if (!GetPrivateProfileStringW(section, key, L"", value, 128, ini)) continue;
@@ -1679,6 +1682,8 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoHdrWhite = keepVideo.videoHdrWhite;
     s.taaJitter = keepJitter;
     s.antiAliasing = keepAntiAliasing;
+    memcpy(s.ghostColor, keepVideo.ghostColor, sizeof(s.ghostColor));
+    s.ghostVisibility = keepVideo.ghostVisibility;
     s.msaaSamples = keepVideo.msaaSamples;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     s.taaOverlayFix = keepTaaOverlayFix;
