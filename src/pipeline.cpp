@@ -31,6 +31,7 @@ const char* const kEntryPoints[] = {
     "PS_SpillSourceNeon", "PS_NeonGlow", "PS_NeonAdd", "PS_NeonTemporal",
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
     "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
+    "PS_LightSurface", "PS_LightSurfaceEngine", "PS_LightSurfaceGameLight",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -281,6 +282,7 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
     for (auto& t : m_giHistory) ok &= t.create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     m_giValid = false;
     ok &= m_hdr.create(device, width, height, D3DFMT_A16B16G16R16F);
+    for (auto& t : m_lit) ok &= t.create(device, width, height, D3DFMT_A16B16G16R16F);
     ok &= m_rays[0].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_rays[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     UINT bw = width, bh = height;
@@ -423,6 +425,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
     m_hdr.destroy();
+    for (auto& t : m_lit) t.destroy();
     for (auto& t : m_rays) t.destroy();
     for (auto& t : m_bloomDown) t.destroy();
     for (auto& t : m_bloomUp) t.destroy();
@@ -3288,13 +3291,17 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const float lampGlareTaken = lampLight ? fminf(fmaxf(s.lampGlare, 0.0f), 1.0f) : 0.0f;
     const float lampCore = floodlights * (1.0f - lampGlareTaken);
     const bool lampNight = skyReplacesSun(s) || (in.sunColorKnown && classifyMood(in.sunColor) == Mood::Night);
-    const float lampSky = s.lampSkyHalos && lampMask && lampNight ? lampCore : 0.0f;
+    // Over our own sky at night always (not only with LampSkyHalos): the lamps' cones and halos are
+    // drawn over the sky without depth, and the night sky painted over them (my screens 231/232).
+    const float lampSky = (s.lampSkyHalos || s.skyMode > 0) && lampMask && lampNight ? 1.0f : 0.0f;
     const float waterConstants[4] = {s.cleanWater && waterKnown ? 1.0f : 0.0f, 1.0f - lampCore, lampSky, floodlights};
     device->SetPixelShaderConstantF(51, waterConstants, 1);
     // c59 (u_Wave): the waves' slope, 1 / size and fine layer. Stadium's pools (water blocks, kind 2)
     // calm: a swell twice as long, a third of the slope, the fine ripples nearly gone; the sea as built.
     const bool pools = in.water[2] > 1.5f;
-    const float waveConstants[4] = {pools ? 0.35f : 1.0f, pools ? 0.5f : 1.0f, pools ? 0.2f : 1.0f, 0.0f};
+    // No fine layer anywhere (its 7 m waves read as micro-ripples that flickered); the sea's swell
+    // 1.4 times as long.
+    const float waveConstants[4] = {pools ? 0.35f : 0.9f, pools ? 0.5f : 0.7f, 0.0f, 0.0f};
     device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
@@ -3813,7 +3820,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // what the game's lamps light. A pass of its own: without it PS_LightingEngine is as it was.
     const bool gameLight = engineLights && in.gameLight && s.gameLight;
     if (gameLight) bind(device, 15, in.gameLight, false);
+    // Two passes (the one was out of instruction slots and temp registers): the surface up to the
+    // reflections into the four m_lit targets at once, then the reflections, haze, night and lights
+    // from them into m_hdr. Pass B reads m_lit on s2, s9, s11 and s13 (what only pass A needs).
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, m_lit[i].surface);
+    runPass(device, gameLight ? kLightSurfaceGameLight : (engineLights ? kLightSurfaceEngine : kLightSurface), m_lit[0]);
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, nullptr);
+    bind(device, 2, m_lit[0].texture, false);
+    bind(device, 9, m_lit[1].texture, false);
+    bind(device, 11, m_lit[2].texture, false);
+    bind(device, 13, m_lit[3].texture, false);
     runPass(device, gameLight ? kLightingGameLight : (engineLights ? kLightingEngine : kLighting), m_hdr);
+    device->SetTexture(2, nullptr);
+    device->SetTexture(13, nullptr);
     if (gameLight) device->SetTexture(15, nullptr);
     device->SetTexture(14, nullptr);
     device->SetTexture(10, nullptr);
