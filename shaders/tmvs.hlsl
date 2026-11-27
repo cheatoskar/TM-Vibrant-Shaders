@@ -2836,7 +2836,31 @@ float lampLight(float2 uv, float dist) {
 // without the guess it has room, and PS_Lighting stays exactly as it was.
 // gameLight (PS_LightingGameLight, GameLight): engine, and the night spares what the game's lamps
 // light, by the game's own light (s15).
-float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
+// The lighting in two passes (my split of 2026-11-27: the one pass was at 3900 instruction slots
+// and out of temp registers, no room left for a fix). Pass A (PS_LightSurface*) shades the surface
+// up to the reflections and writes what the rest needs into four float targets (MRT); pass B
+// (PS_Lighting*) adds the reflections, the haze, the night and the lights. Each part as it was:
+// the image is the same but for the float targets' rounding.
+//   o0 = colour (linear, before the reflections), wet    o1 = waves' slope xy, water, puddle
+//   o2 = glow (the lights' own, added at the end), dry   o3 = bounce light (GI), sun visibility
+// Sky pixels: o0 = the finished sky.
+struct SurfaceOut {
+    float4 o0 : COLOR0;
+    float4 o1 : COLOR1;
+    float4 o2 : COLOR2;
+    float4 o3 : COLOR3;
+};
+
+SurfaceOut surfaceOut(float4 a, float4 b, float4 c, float4 d) {
+    SurfaceOut o;
+    o.o0 = a;
+    o.o1 = b;
+    o.o2 = c;
+    o.o3 = d;
+    return o;
+}
+
+SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
     // s0: with GameHdr the game's float image: the colour keeps the light its 8-bit target cut
     // (a floodlit ramp, the car body: texture instead of flat white). The lamp guess and the
     // glow work on the 0..1 range they were tuned on.
@@ -2864,53 +2888,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float veil = u_Snow.x > 0.0 ? snowVeil(rd, sceneDist) : 0.0;
     float4 volume = volumetricLight(uv, rd, daylight);
 
-    if (nd.w >= SKY_Z) {
-        if (u_Sky.x > 0.5) {
-            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb; // with the game's foliage over its sky kept (skyCoverage)
-        } else {
-            // Game sky: richer gradient, glow around the sun.
-            float horizon = 1.0 - saturate(rd.y * 3.0);
-            float3 graded = lerp(c, c * c / max(luma(c), 1e-3), 0.35); // deepen saturation
-            graded *= 1.0 + horizon * 0.25;
-            c = lerp(c, graded, u_Atmo.w);
-            if (u_SunView.w > 0.5) {
-                float mu = dot(rd, u_SunWorld.xyz);
-                c += sunScatter(rd, u_Rays.z * 0.5) * daylight;
-                // The sun as on the clear sky: a soft core that blooms and a wider glow, no disc with an
-                // edge (the game's own sun flare is hidden). All of it follows Sun glow (0 in storms).
-                float sunMu = saturate(mu);
-                c += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5) * u_Rays.z * daylight;
-            }
-        }
-        // Day-for-night on the game's own sky (storm, manual night setting).
-        if (u_Sky.x < 0.5) c = lerp(c, luma(c) * float3(0.85, 0.9, 1.0), saturate(u_Sky.y * 1.6)) * lerp(1.0, 0.3, u_Sky.y);
-        // Under a night sky the haze lies over the horizon too (nightHaze). Not in the GameLight entry
-        // point (its temp registers).
-        if (!gameLight && u_Sky.y > 0.0) {
-            float4 haze = nightHaze(rd, daylight, skyAvg);
-            c = lerp(c, haze.rgb, haze.a);
-        }
-        if (u_Clouds.x > 0.0) {
-            float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
-            // Lightning lights the cloud layer from inside.
-            float3 inner = float3(0.75, 0.8, 1.0) * u_Light2.z * (1.0 - cloud.a) * 1.4;
-            c = c * lerp(1.0, cloud.a, u_Clouds.x) + (cloud.rgb * lerp(1.0, 0.45, u_Sky.y) + inner) * u_Clouds.x;
-        }
-        c += float3(0.6, 0.65, 0.85) * u_Light2.z * 0.3 * saturate(rd.y * 3.0 + 0.3);
-        // Not in the GameLight entry point: there it ran out of temp registers (the bolt's noise on
-        // top of the sky branch) once the waves became texture reads.
-        if (!gameLight) c += lightningBolt(rd);
-        if (u_SunView.w > 0.5) c += volume.rgb;
-        if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + 0.03) * streaks;
-        if (u_Snow.x > 0.0) {
-            c = lerp(c, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.35) * (1.0 - saturate(rd.y * 1.5)));
-            c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
-        }
-        // LampSkyHalos: a lamp's halo reaches past what the lamp sits on, over the sky; the sky
-        // above replaced it and cut the halo at the silhouette (a hard edge along the arch).
-        [branch] if (engine && u_Water2.z > 0.0) c += added * (1.0 + u_Rays.w * u_Engine.y) * u_Water2.z;
-        return float4(c, 1);
-    }
+    if (nd.w >= SKY_Z) return surfaceOut(0, 0, 0, 0); // the sky: pass B
 
     float3 n = nd.xyz;
     float3 p = viewPosition(uv, nd.w);
@@ -3156,6 +3134,110 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         c += spill * u_Light2.x * 4.0 * lerp(1.0, 2.0, saturate(dist / 120.0)) * lerp(0.15, 1.0, saturate(luma(c) * 5.0)) * ao * (1.0 - emissive);
     }
 
+    // One bounce of light (added in pass B, after the reflections): the surface's own colour (the
+    // game's image is the best albedo there is) times the light bounced onto it, less where it's
+    // occluded. The game's image is already shaded (darker than the true albedo), hence the boost.
+    float3 bounce = u_Volume.z > 0.0 ? albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r) : 0.0;
+    return surfaceOut(float4(c, wet), float4(slope, water, puddle), float4(glow, dry), float4(bounce, shadow));
+}
+
+// Pass B: s2/s9/s11/s13 = pass A's o0..o3 (point sampled), the rest as for pass A. The sky is drawn
+// here (pass A leaves it).
+float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
+    float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
+    // As in pass A.
+    float3 cGame = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float3 c = toLinear(cGame);
+    float3 added = 0;
+    if (engine && u_Engine.x > 0.5) {
+        float3 surface = toLinear(max(cGame - tex2Dlod(s14, float4(uv, 0, 0)).rgb, 0.0));
+        added = max(c - surface, 0.0);
+        c = surface;
+    }
+    float3 rdView = normalize(viewPosition(uv, 1.0));
+    float3 rd = viewToWorldDir(rdView);
+    float daylight = u_SunWorld.w;
+    float4 skyAvg = tex2Dlod(s4, float4(0.5, 0.5, 0, 0));
+    float sceneDist = nd.w >= SKY_Z ? SKY_Z : length(viewPosition(uv, nd.w));
+    float streaks = u_Weather.y > 0.0 ? rainStreaks(rd, sceneDist) : 0.0;
+    float veil = u_Snow.x > 0.0 ? snowVeil(rd, sceneDist) : 0.0;
+    float4 volume = volumetricLight(uv, rd, daylight);
+    if (nd.w >= SKY_Z) {
+        if (u_Sky.x > 0.5) {
+            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb; // with the game's foliage over its sky kept (skyCoverage)
+        } else {
+            // Game sky: richer gradient, glow around the sun.
+            float horizon = 1.0 - saturate(rd.y * 3.0);
+            float3 graded = lerp(c, c * c / max(luma(c), 1e-3), 0.35); // deepen saturation
+            graded *= 1.0 + horizon * 0.25;
+            c = lerp(c, graded, u_Atmo.w);
+            if (u_SunView.w > 0.5) {
+                float mu = dot(rd, u_SunWorld.xyz);
+                c += sunScatter(rd, u_Rays.z * 0.5) * daylight;
+                // The sun as on the clear sky: a soft core that blooms and a wider glow, no disc with an
+                // edge (the game's own sun flare is hidden). All of it follows Sun glow (0 in storms).
+                float sunMu = saturate(mu);
+                c += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5) * u_Rays.z * daylight;
+            }
+        }
+        // Day-for-night on the game's own sky (storm, manual night setting).
+        if (u_Sky.x < 0.5) c = lerp(c, luma(c) * float3(0.85, 0.9, 1.0), saturate(u_Sky.y * 1.6)) * lerp(1.0, 0.3, u_Sky.y);
+        // Under a night sky the haze lies over the horizon too (nightHaze). Not in the GameLight entry
+        // point (its temp registers).
+        if (!gameLight && u_Sky.y > 0.0) {
+            float4 haze = nightHaze(rd, daylight, skyAvg);
+            c = lerp(c, haze.rgb, haze.a);
+        }
+        if (u_Clouds.x > 0.0) {
+            float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
+            // Lightning lights the cloud layer from inside.
+            float3 inner = float3(0.75, 0.8, 1.0) * u_Light2.z * (1.0 - cloud.a) * 1.4;
+            c = c * lerp(1.0, cloud.a, u_Clouds.x) + (cloud.rgb * lerp(1.0, 0.45, u_Sky.y) + inner) * u_Clouds.x;
+        }
+        c += float3(0.6, 0.65, 0.85) * u_Light2.z * 0.3 * saturate(rd.y * 3.0 + 0.3);
+        // Not in the GameLight entry point: there it ran out of temp registers (the bolt's noise on
+        // top of the sky branch) once the waves became texture reads.
+        if (!gameLight) c += lightningBolt(rd);
+        if (u_SunView.w > 0.5) c += volume.rgb;
+        if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + 0.03) * streaks;
+        if (u_Snow.x > 0.0) {
+            c = lerp(c, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.35) * (1.0 - saturate(rd.y * 1.5)));
+            c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
+        }
+        // LampSkyHalos: a lamp's halo reaches past what the lamp sits on, over the sky; the sky
+        // above replaced it and cut the halo at the silhouette (a hard edge along the arch).
+        [branch] if (engine && u_Water2.z > 0.0) c += added * (1.0 + u_Rays.w * u_Engine.y) * u_Water2.z;
+        return float4(c, 1);
+    }
+    float4 l0 = tex2Dlod(s2, float4(uv, 0, 0));
+    float4 l1 = tex2Dlod(s9, float4(uv, 0, 0));
+    float4 l2 = tex2Dlod(s11, float4(uv, 0, 0));
+    float4 l3 = tex2Dlod(s13, float4(uv, 0, 0));
+    float3 nLight = nd.xyz;
+    float2 o = u_Screen.zw * 3.0;
+    [loop] for (int k = 0; k < 4; k++) {
+        float2 dir = k == 0 ? float2(1, 1) : (k == 1 ? float2(-1, 1) : (k == 2 ? float2(1, -1) : float2(-1, -1)));
+        float4 s4 = tex2Dlod(s3, float4(uv + dir * o, 0, 0));
+        nLight += s4.xyz * (abs(s4.w - nd.w) < 0.02 * nd.w ? 1.0 : 0.0);
+    }
+    nLight = normalize(nLight);
+    float3 nWorld = viewToWorldDir(nLight);
+    float3 world = worldPosition(viewPosition(uv, nd.w));
+    float flatness = smoothstep(0.8, 0.97, nWorld.y);
+    float dist = sceneDist;
+    c = l0.rgb;
+    float wet = l0.a;
+    float2 slope = l1.xy;
+    float water = l1.z, puddle = l1.w;
+    float3 glow = l2.rgb;
+    float dry = l2.a;
+    float shadow = l3.a;
+    float polish = saturate(u_Nature.w - 1.0);
+    float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
+    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish));
+    polish *= dry;
+    float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * 0.75));
+
     // --- Reflections ---
     if (reflectivity > 0.0) {
         float3 r = reflect(rd, nRefl);
@@ -3246,10 +3328,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     c = rainOnSurfaces(c, world, nWorld, dist, skyAvg.rgb * 0.8 + 0.04, puddle);
 
-    // One bounce of light: the surface's own colour (the game's image is the best albedo
-    // there is) times the light bounced onto it, less where it's occluded. The game's image
-    // is already shaded (darker than the true albedo), hence the boost.
-    if (u_Volume.z > 0.0) c += albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r);
+    c += l3.rgb; // one bounce of light (pass A)
 
     // Aerial perspective: exponential height fog lit by the sky and the sun. Haze distance
     // (u_Sky3.w) brings it nearer: the same haze over a shorter way.
@@ -3308,6 +3387,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 float4 PS_Lighting(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, false, false); }
 float4 PS_LightingEngine(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, true, false); }
 float4 PS_LightingGameLight(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, true, true); }
+SurfaceOut PS_LightSurface(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, false, false); }
+SurfaceOut PS_LightSurfaceEngine(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, true, false); }
+SurfaceOut PS_LightSurfaceGameLight(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, true, true); }
 
 // ---------------------------------------------------------------------------------
 // Neon light spill: coloured light sources light up the surfaces around them.

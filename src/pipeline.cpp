@@ -31,6 +31,7 @@ const char* const kEntryPoints[] = {
     "PS_SpillSourceNeon", "PS_NeonGlow", "PS_NeonAdd", "PS_NeonTemporal",
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
     "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
+    "PS_LightSurface", "PS_LightSurfaceEngine", "PS_LightSurfaceGameLight",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -281,6 +282,7 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
     for (auto& t : m_giHistory) ok &= t.create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     m_giValid = false;
     ok &= m_hdr.create(device, width, height, D3DFMT_A16B16G16R16F);
+    for (auto& t : m_lit) ok &= t.create(device, width, height, D3DFMT_A16B16G16R16F);
     ok &= m_rays[0].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_rays[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     UINT bw = width, bh = height;
@@ -423,6 +425,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
     m_hdr.destroy();
+    for (auto& t : m_lit) t.destroy();
     for (auto& t : m_rays) t.destroy();
     for (auto& t : m_bloomDown) t.destroy();
     for (auto& t : m_bloomUp) t.destroy();
@@ -3813,7 +3816,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // what the game's lamps light. A pass of its own: without it PS_LightingEngine is as it was.
     const bool gameLight = engineLights && in.gameLight && s.gameLight;
     if (gameLight) bind(device, 15, in.gameLight, false);
+    // Two passes (the one was out of instruction slots and temp registers): the surface up to the
+    // reflections into the four m_lit targets at once, then the reflections, haze, night and lights
+    // from them into m_hdr. Pass B reads m_lit on s2, s9, s11 and s13 (what only pass A needs).
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, m_lit[i].surface);
+    runPass(device, gameLight ? kLightSurfaceGameLight : (engineLights ? kLightSurfaceEngine : kLightSurface), m_lit[0]);
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, nullptr);
+    bind(device, 2, m_lit[0].texture, false);
+    bind(device, 9, m_lit[1].texture, false);
+    bind(device, 11, m_lit[2].texture, false);
+    bind(device, 13, m_lit[3].texture, false);
     runPass(device, gameLight ? kLightingGameLight : (engineLights ? kLightingEngine : kLighting), m_hdr);
+    device->SetTexture(2, nullptr);
+    device->SetTexture(13, nullptr);
     if (gameLight) device->SetTexture(15, nullptr);
     device->SetTexture(14, nullptr);
     device->SetTexture(10, nullptr);
