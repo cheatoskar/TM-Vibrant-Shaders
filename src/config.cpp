@@ -300,7 +300,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.ambientTint, 0.25f, 0.4f, 0.48f);
             at(s.globalIllumination, 0.25f, 0.38f, 0.45f);
             at(s.gameSunColor, 0.92f, 0.82f, 0.75f);
-            at(s.godRays, 0.35f, 0.9f, 1.4f);
+            at(s.godRays, 0.35f, 0.9f, 1.2f); // High was 1.4: a touch less (my test 2026-11-27)
             at(s.volumetricLight, 0.1f, 0.3f, 0.45f);
             at(s.volumetricClouds, 0.0f, 0.2f, 0.35f);
             at(s.fogSunScatter, 0.25f, 0.45f, 0.6f);
@@ -338,7 +338,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.longShadows, 0.6f, 0.7f, 0.8f);
             at(s.volumetricLight, 0.0f, 0.15f, 0.28f);
             at(s.fogDensity, 0.05f, 0.1f, 0.15f);
-            at(s.godRays, 0.0f, 0.5f, 1.0f);
+            at(s.godRays, 0.0f, 0.5f, 0.85f); // High was 1.0: a touch less (my test 2026-11-27)
             at(s.sunGlow, 0.2f, 0.3f, 0.35f);
             at(s.highlightBoost, 1.8f, 2.0f, 2.25f);
             at(s.bloom, 0.03f, 0.04f, 0.045f);
