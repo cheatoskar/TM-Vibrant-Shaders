@@ -3276,7 +3276,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float shadow = l3.a;
     float polish = saturate(u_Nature.w - 1.0);
     float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
-    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish));
+    // A dry road by day is a soft sheen, not a mirror: at most half (the preset's Reflections 0.6 made
+    // every sign a sharp mirror image in the asphalt, my screens 219, 222, 238/239). Polished (1..2)
+    // stays the showroom floor it asks for.
+    float dryOnly = dry * (1.0 - max(max(wet, puddle), water)) * (1.0 - polish);
+    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish) * (1.0 - 0.5 * dryOnly));
     polish *= dry;
     // The water's mirrored sky takes three quarters of the waves' slope (a quarter before, and a
     // floor of 0.4 to the reflection: seen flat the water became one grey mirror sheet without waves,
@@ -3298,7 +3302,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // speckles from the half-res ray hits. Puddles and water stay sharp.
         float soften = max(polish, wet * (1.0 - max(puddle, water)));
         // Reflection blur (u_Sky3.z): the dry track becomes a glossy sheen instead of a mirror.
-        float blurDry = u_Sky3.z * dry;
+        // Dry: always well blurred (at least 0.75 of ReflectionBlur's range), and what the trace hits
+        // only as a faint gloss (a quarter): no sharp signs mirrored in a dry road.
+        float blurDry = max(u_Sky3.z, 0.75 * dryOnly) * dry;
         soften = max(soften, blurDry);
         if (soften > 0.0) {
             // A disc of 8 taps, turned per pixel (TAA averages the turns into a smooth blur,
@@ -3313,6 +3319,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             }
             ssr = lerp(ssr, soft / 10.0, soften);
         }
+        ssr.a *= 1.0 - 0.75 * dryOnly;
         // Standing water reads as a mirror even from above (the eye adapts to it). Puddles strongly
         // where they mirror objects and lights, gently where they only mirror the sky (a pale sky
         // everywhere made puddles look like camouflage patches). The game's water mirrors the sky as
