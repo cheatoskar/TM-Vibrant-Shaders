@@ -572,8 +572,9 @@ const char* tooltipFor(const char* key) {
         {"Lightning", "How often lightning strikes: a bolt, a flash over the track, thunder."},
         {"ReflectionBlur", "Blurs the dry track's reflection into a soft sheen."},
         {"TrailColor", "The colour of the neon trail."},
-        {"GhostColor", "Tints the ghost cars. White keeps the game's look."},
-        {"GhostVisibility", "How bright the ghost cars are. 0.5 is the game's brightness, 0 keeps its look."},
+        {"GhostTint", "Off: the game's own ghost. On: ghost cars in your colour."},
+        {"GhostColor", "The ghost cars' colour (Ghost colour On)."},
+        {"GhostVisibility", "From faint to strong. 0.5 is about the game's brightness."},
         {"TrailWidth", "Width of the trail, in metres."},
         {"MotionBlur", "Blur from camera movement. 1 is one full frame of movement."},
         {"DepthOfField", "Blurs what is in front of and behind the point in focus."},
@@ -922,7 +923,19 @@ bool pick(const char* label, int* value, const char* const* items, int count) {
 
 // One setting as a widget. Returns true when the look changed (-> preset becomes Custom). Stadium: a row with the
 // label on the left and the control on the right (bools as Off/On); else the control with its label after it.
+bool drawFieldRow(const Field& f, Settings& s, const char* label);
+
+// A row; Ghost colour's colour and visibility greyed out while it is off (they do nothing then).
 bool drawField(const Field& f, Settings& s, const char* label = nullptr) {
+    const bool off = (!strcmp(f.key, "GhostColor") || !strcmp(f.key, "GhostVisibility")) && !s.ghostTint;
+    if (!off) return drawFieldRow(f, s, label);
+    ImGui::BeginDisabled();
+    const bool changed = drawFieldRow(f, s, label);
+    ImGui::EndDisabled();
+    return changed;
+}
+
+bool drawFieldRow(const Field& f, Settings& s, const char* label) {
     if (!supported(f)) return false;
     char* base = reinterpret_cast<char*>(&s);
     if (!label) label = f.label;
