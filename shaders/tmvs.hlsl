@@ -363,7 +363,13 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
 
 float casterShadow(float3 pView, float3 nView, float2 jitter) {
     // Off the surface a little along its normal: grazing light must not find the surface itself.
-    float4 w = float4(worldPosition(pView) + viewToWorldDir(nView) * (0.1 + 0.002 * pView.z), 1.0);
+    // And as far towards the light: the normal is rebuilt from the depth and tilts from pixel to
+    // pixel on curved panels, and a low sun (A01 at sunset, 5 degrees) lit and shaded the Stadium
+    // car's fenders column by column (my screen 185); the step towards the light holds for any
+    // normal. Twice the normal's step where the light grazes the surface.
+    float3 nWorld = viewToWorldDir(nView);
+    float r = 0.1 + 0.002 * pView.z;
+    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - saturate(dot(nWorld, u_SunWorld.xyz))) + u_SunWorld.xyz * r * 2.0, 1.0);
     float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter) : -1.0;
     if (s < 0.0 && u_Far.x > 0.5) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter);
     return s;
