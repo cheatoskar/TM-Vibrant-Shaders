@@ -223,12 +223,24 @@ Fn original(IDirect3DDevice9* device, Slot slot) {
     return reinterpret_cast<Fn>(originalFor(device, slot));
 }
 
+// Other hooks (the Horizon Client, dgVoodoo, overlays) write into the same method tables from their own threads and
+// put the page's protection back right after. Between our VirtualProtect and the write the page could turn
+// read-only again: a crash at the game's start (my TMUF test 2026-11-27, writePointer from the 50 ms factory
+// check). WriteProcessMemory makes the page writable itself and fails instead of crashing; the guarded write is
+// the fallback.
 bool writePointer(void** slot, void* value) {
+    SIZE_T written = 0;
+    if (WriteProcessMemory(GetCurrentProcess(), slot, &value, sizeof(value), &written) && written == sizeof(value)) return true;
     DWORD previous = 0;
     if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &previous)) return false;
-    *slot = value;
+    bool ok = true;
+    __try {
+        *slot = value;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
     VirtualProtect(slot, sizeof(void*), previous, &previous);
-    return true;
+    return ok;
 }
 
 bool tracingGame(IDirect3DDevice9* device) {
