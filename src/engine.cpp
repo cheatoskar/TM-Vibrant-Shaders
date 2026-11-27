@@ -827,14 +827,45 @@ void* g_shooter = nullptr;      // the video shooter whose DoShoot ran last
 unsigned g_shootFrame = 0;      // and in which frame (g_engineFrames)
 
 uintptr_t rebase(uintptr_t linkAddress) {
-    return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) - kPreferredBase + linkAddress;
+    static const uintptr_t s_module = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); // the exe never moves
+    return s_module - kPreferredBase + linkAddress;
 }
 
+// readable(): each VirtualQuery is a system call, and the engine reads asked it thousands of times a frame
+// (the race's class walk byte by byte for auto photo mode: 17% of the game thread in my CPU profile, 2026-11-27,
+// TMUF with the effects off). A region found committed and readable is kept for the rest of the frame
+// (g_engineFrames), a few per thread; a page the game frees within that frame is still behind the reads' SEH.
+// Counted for the perf line (readableStats).
+struct ReadableRegion {
+    uintptr_t from = 0, to = 0;
+    unsigned frame = ~0u;
+};
+constexpr int kReadableRegions = 16;
+thread_local ReadableRegion t_regions[kReadableRegions];
+thread_local int t_nextRegion = 0;
+volatile LONG g_readableQueries = 0, g_readableHits = 0;
+
 bool readable(const void* p, size_t size) {
+    const uintptr_t from = reinterpret_cast<uintptr_t>(p), to = from + size;
+    if (to < from) return false;
+    const unsigned frame = g_engineFrames;
+    for (const ReadableRegion& r : t_regions) {
+        if (r.frame == frame && from >= r.from && to <= r.to) {
+            g_readableHits++;
+            return true;
+        }
+    }
+    g_readableQueries++;
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(p, &mbi, sizeof(mbi))) return false;
     if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return reinterpret_cast<const BYTE*>(p) + size <= reinterpret_cast<const BYTE*>(mbi.BaseAddress) + mbi.RegionSize;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = base + mbi.RegionSize;
+    ReadableRegion& slot = t_regions[t_nextRegion];
+    t_nextRegion = (t_nextRegion + 1) % kReadableRegions;
+    slot.from = base;
+    slot.to = end;
+    slot.frame = frame;
+    return to <= end;
 }
 
 void** vtable(const GameBuild& build) {
@@ -2587,6 +2618,21 @@ int __fastcall frameBeginDetour(void* self, void* edx) {
     }
     logDisplayConfig();
     g_engineFrames++;
+    {
+        // Once a minute: what the memory checks cost (a system call each, readable()).
+        static DWORD s_since = 0;
+        static unsigned s_frames = 0;
+        const DWORD now = GetTickCount();
+        if (!s_since) s_since = now;
+        s_frames++;
+        if (now - s_since >= 60000) {
+            const LONG queries = InterlockedExchange(&g_readableQueries, 0), hits = InterlockedExchange(&g_readableHits, 0);
+            TMVS_LOG("perf: engine memory checks %.1f system calls a frame (%.0f answered from the frame's cache)",
+                     static_cast<double>(queries) / s_frames, static_cast<double>(hits) / s_frames);
+            s_since = now;
+            s_frames = 0;
+        }
+    }
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
     return g_frameBegin(self, edx);
 }
@@ -5153,10 +5199,33 @@ RaceKind raceKind() {
         return s.otherRace ? RaceKind::Unknown : RaceKind::None;
     }
     if (!g_build || !g_app) return RaceKind::None;
+    // The class walk runs only when the race object or its class (vtable) changes: photo mode asks every
+    // frame, and the walk is dozens of memory checks.
+    static const void* s_race = nullptr;
+    static uintptr_t s_vtable = 0;
+    static RaceKind s_kind = RaceKind::None;
+    static const char* s_class = "";
     __try {
         const BYTE* app = static_cast<const BYTE*>(g_app);
         if (!readable(app + kAppRace, sizeof(void*))) return RaceKind::Unknown;
-        return kindOfRace(*reinterpret_cast<void* const*>(app + kAppRace));
+        void* race = *reinterpret_cast<void* const*>(app + kAppRace);
+        if (!race) {
+            s_race = nullptr;
+            return RaceKind::None;
+        }
+        if (!readable(race, sizeof(void*))) return RaceKind::Unknown;
+        const uintptr_t table = *static_cast<const uintptr_t*>(race);
+        if (race == s_race && table == s_vtable) {
+            g_raceClass = s_class;
+            return s_kind;
+        }
+        const RaceKind kind = kindOfRace(race);
+        if (kind == RaceKind::Unknown) return kind; // not readable this time: asked again next frame
+        s_race = race;
+        s_vtable = table;
+        s_kind = kind;
+        s_class = g_raceClass;
+        return kind;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return RaceKind::Unknown;
     }
