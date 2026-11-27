@@ -3403,7 +3403,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
             const float turning[4] = {longConstants[0], longConstants[1], static_cast<float>(m_frame % 64), longConstants[3]};
             device->SetPixelShaderConstantF(34, turning, 1);
         }
+        bind(device, 5, m_materialsOn ? m_materialTexture : nullptr, false); // the car (u_Mat.x)
         runPass(device, kOcclusionShadow, m_occlusion);
+        device->SetTexture(5, nullptr);
         if (casterShadows) {
             device->SetTexture(3, nullptr); // depth textures bound as textures
             device->SetTexture(4, nullptr);
