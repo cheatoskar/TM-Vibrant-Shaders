@@ -4126,6 +4126,7 @@ void castersTick() {
     // 10 x 3.7 km (Sunrise, 2.4 m a texel). 1500 m from the camera covers a map of 32 x 32 blocks of
     // 32 m from any point of it (corner to corner 1448 m); Forever keeps every static mesh (its confirmed state).
     casters::setFarLimit(engine::legacy() ? 1500.0f : 0.0f);
+    casters::setPhoto(photo::active());
     static int s_loads = -1, s_closes = -1, s_removed = -1;
     if (engine::mapLoads() != s_loads || engine::mapCloses() != s_closes) {
         s_loads = engine::mapLoads();

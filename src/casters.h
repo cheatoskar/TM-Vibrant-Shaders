@@ -61,6 +61,8 @@ void excludeAround(const float* point, float radius);
 // that, are far scenery (the backdrop around the track): not kept, so the whole-track map covers the
 // track and not kilometres of it (Sunrise: 10 x 3.7 km, 2.4 m a texel). 0: no limit (Forever).
 void setFarLimit(float metres);
+// Photo mode: the near map twice as wide (its shadows reach the stands and arches), redrawn on a change.
+void setPhoto(bool photo);
 // CPU time of the recording and of drawing the maps since the start, ms (the perf log).
 double cpuMs();
 
