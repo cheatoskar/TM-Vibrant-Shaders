@@ -25,6 +25,8 @@
 //                             angle degrees, mode 1 the splash, 2 driving through the water, 3 dripping
 //                             after it came out; default 24, 40, 1)
 //     --carfar <m>            with --carpose: the car this far ahead of the camera, level (the headlights seen from afar)
+//     --posegap <n>           with --carpose: the engine loses the car every n-th frame, the last one
+//                             too (the older games' gaps; the headlights must stay on)
 //     --carpose <deg>         spray test: the engine's car pose where the depth finder sees the
 //                             car, turned by deg from the camera's level forward (sliding), moving
 //                             with --drive
@@ -441,6 +443,7 @@ int main(int argc, char** argv) {
     // sliding sideways), moving with the camera's --drive.
     float carPoseYaw = 0.0f;
     bool carPoseSet = false;
+    int poseGap = 0;                     // --posegap n: every n-th frame (and the last) without the engine's car pose
     float carFar = 0.0f;                 // --carfar d: with --carpose, the car d metres ahead of the camera (level), not where the depth finder sees it
     float splash[4] = {-1.0f, 24.0f, 40.0f, 1.0f}; // --splash: a car that isn't there enters the water (Inputs::splashTest)
     const char* compare = nullptr;       // --compare: the preset on the split's other side
@@ -524,6 +527,8 @@ int main(int argc, char** argv) {
             sscanf(argv[++i], "%f,%f,%f,%f", &splash[0], &splash[1], &splash[2], &splash[3]);
         } else if (!strcmp(argv[i], "--carfar") && i + 1 < argc) {
             carFar = static_cast<float>(atof(argv[++i]));
+        } else if (!strcmp(argv[i], "--posegap") && i + 1 < argc) {
+            poseGap = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--carpose") && i + 1 < argc) {
             carPoseYaw = static_cast<float>(atof(argv[++i]));
             carPoseSet = true;
@@ -985,7 +990,7 @@ int main(int argc, char** argv) {
                 for (int j = 0; j < 3; j++) driven.carPosition[j] = carEnd[j] + carDir[j] * back * step;
             }
             if (posed) {
-                driven.carPoseKnown = true;
+                driven.carPoseKnown = poseGap <= 0 || (frames - 1 - frame) % poseGap != 0;
                 // The depth finder hits the car's tail: its middle (between the axles) is about
                 // 1.6 m ahead of that (and carEnd is 0.25 m towards the camera).
                 const float* V = cap.view;
