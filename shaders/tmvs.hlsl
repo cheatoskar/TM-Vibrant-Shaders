@@ -92,6 +92,7 @@ sampler2D s9 : register(s9);
 sampler2D s10 : register(s10); // volumetric light (lighting pass)
 sampler2D s11 : register(s11); // global illumination (lighting pass)
 sampler3D s12 : register(s12); // colour look-up table (final pass)
+sampler2D s12w : register(s12); // the waves' slope (lighting, clear water: waterfx::buildWaves), wrapped, with mips
 sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top
 sampler2D s14 : register(s14); // the light the game's additive draws added, float (lighting pass, EngineLights)
 sampler2D s15 : register(s15); // GameLight: the light the game's shaders lit each surface with (rgb) and its distance from the eye (w, 0 = none) (lighting pass)
@@ -1941,6 +1942,18 @@ float waterTolerance(float level) {
     return clamp(0.15 + abs(cameraWorld().y - level) * 0.001, 0.15, 0.4);
 }
 
+// How far one step of the depth moves a point at `uv` up or down in the world: the stored view z
+// (FP16: 11 significant bits, a step of up to 0.1 % of z, half of it as rounding) and, further out,
+// the game's 24-bit depth itself (near plane 0.2 m: a step of z^2 x 3e-7, 1.2 m at 2 km, 19 m at
+// 8 km). Far out from a high camera that is more than any tolerance above: the plane test failed
+// row by row, and the sea came out as horizontal streaks of the game's grey water and of
+// reflections that started from the stepped depth (my screens 195-197: y off by 30 m and more in
+// rows from a camera 7.8 km up). viewPosition(uv, 1) is the view ray at z = 1: its world y is how
+// much y changes with z.
+float depthStepHeight(float2 uv, float z) {
+    return z * (0.0006 + z * 3e-7) * abs(viewToWorldDir(viewPosition(uv, 1.0)).y);
+}
+
 // How well a point lies on the game's water (u_Water.z = 1): 1 on it, 0 off it. `level` = the
 // water height it was compared with.
 float waterLevelMatch(float3 world, out float level) {
@@ -1992,23 +2005,28 @@ float2 rippleSlope(float2 xz, float t) {
     return g * 0.3;
 }
 
-// Gentle swell plus fine chop for open water. `footprint` = metres per pixel on the water
-// (along the view): waves shorter than ~2 pixels can't be shown and only alias into moire
-// and grain at a distance, so each one fades out before it gets there.
-float2 waveSlope(float2 xz, float t, float footprint) {
-    float2 g = 0;
-    float2 d0 = float2(0.8, 0.6), d1 = float2(-0.4, 0.92), d2 = float2(0.97, -0.24), d3 = float2(-0.7, -0.7);
-    float px = 3.0 * footprint; // no wave under 3 pixels of this: it only aliases
-    g += d0 * cos(dot(d0, xz) * 0.9 + t * 1.3) * 0.05 * saturate(7.0 / px - 1.0);
-    g += d1 * cos(dot(d1, xz) * 1.7 + t * 1.9) * 0.035 * saturate(3.7 / px - 1.0);
-    g += d2 * cos(dot(d2, xz) * 3.1 + t * 2.6) * 0.025 * saturate(2.0 / px - 1.0);
-    g += d3 * cos(dot(d3, xz) * 5.3 + t * 3.4) * 0.015 * saturate(1.2 / px - 1.0);
-    float chop = saturate(0.5 / px - 1.0);
-    if (chop > 0.0) {
-        float2 q = xz * 2.0 + t * 0.6;
-        g += float2(noise2(q + float2(0.08, 0)) - noise2(q - float2(0.08, 0)), noise2(q + float2(0, 0.08)) - noise2(q - float2(0, 0.08))) * 0.35 * chop;
-    }
-    return g;
+// Open water's waves: three layers of one tiling wave field (s12, waterfx::buildWaves: a few
+// hundred waves of random direction and length, r g = slope, b = 1 when bound), each turned, sized
+// and drifting its own way: 56, 21 and 7.3 m tiles at 0, 67 and -138 degrees, so the sum doesn't
+// repeat where one could see it. Before, four even cosines (7 m and shorter) made a regular checker
+// far out and looked too small and too close together (my screens 189-194).
+// Read with the pixel's footprint on the water (`rd` = view ray, `dist` = its length): across the
+// view a pixel is `px` wide, along it px / |rd.y| long. The mips and anisotropic filtering average
+// the waves a pixel can't show: far out the water calms down instead of aliasing into streaks.
+float2 waveLayer(float2 xz, float2 cs, float tile, float2 drift, float4 fp) {
+    float2x2 turn = float2x2(cs.x, -cs.y, cs.y, cs.x) / tile;
+    float4 w = tex2Dgrad(s12w, mul(turn, xz) + drift, mul(turn, fp.xy * fp.w), mul(turn, float2(-fp.y, fp.x) * fp.z));
+    return mul((w.rg * 2.0 - 1.0) * w.b, float2x2(cs.x, -cs.y, cs.y, cs.x)); // back to the world's axes
+}
+
+// fp = the view's direction on the water (xy), the pixel's width across it (z) and length along it (w).
+float2 waveSlope(float2 xz, float t, float3 rd, float dist) {
+    float px = dist * 2.0 / (abs(u_Proj.y) * u_Screen.y);
+    float4 fp = float4(normalize(rd.xz + float2(1e-5, 0.0)), px, px / max(abs(rd.y), 0.02));
+    float2 g = waveLayer(xz, float2(1.0, 0.0), 56.0, t * float2(0.016, 0.006), fp) * 0.6;
+    g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * 0.45;
+    g += waveLayer(xz, float2(-0.743, -0.669), 7.3, t * float2(0.05, -0.045), fp) * 0.3;
+    return g * 0.35;
 }
 
 // Short grass blades seen through a few height layers (parallax), swaying in the wind.
@@ -2312,6 +2330,15 @@ float3 skyReflection(float3 r, float4 skyAvg, float daylight) {
     return lerp(skyAvg.rgb, zenith, saturate(r.y * 1.5));
 }
 
+// A ray mirrored up from the water can't meet the water: a hit there is the depth's steps (the
+// stepped depth lies in front of the plane in places). The game's water material says so at any
+// distance; the plane test alone failed far out in rows (FP16 depth), and the sea mirrored itself
+// in grey fans and shards around the islands (my screen 196).
+bool reflectsWater(float2 quv, float sceneZ) {
+    float level;
+    return tex2Dlod(s13, float4(quv, 0, 0)).b > 0.5 || waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1;
+}
+
 // Far water reflections (WaterFarReflections, u_Pass0.x of PS_Reflect): the reflection on the
 // game's water (Clean water, on the exact plane), traced to the screen's edge. The general trace
 // below ends after 120 m, and after only 40 m on water 10 m from the camera: the stands, the
@@ -2344,8 +2371,7 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
         float sceneZ = tex2Dlod(s1, float4(quv, 0, 0)).w;
         float delta = rayZ - sceneZ;
         // Only what stands above the water can be mirrored in it (as below).
-        float level;
-        if (delta > 0.0 && waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1) delta = -1.0;
+        if (delta > 0.0 && reflectsWater(quv, sceneZ)) delta = -1.0;
         float t = length(viewPosition(quv, rayZ) - p);
         // The ray's depth changes by a long way in one step across the screen: a thin mast or a
         // banner's rim fell between two steps and the mirror image came out in dashes and holes.
@@ -2393,7 +2419,10 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     if (nd.w >= SKY_Z) return 0;
     float3 nWorld = viewToWorldDir(nd.xyz);
     bool glossy = (u_Weather.x > 0.0 || u_Nature.w > 0.0) && nWorld.y > 0.5;
-    bool water = u_Weather.w > 0.0 && u_Water.z != 0.0 && nWorld.y > 0.9;
+    // The game's water material (with its height known) is water whatever the normal rebuilt from
+    // the depth says: far out that normal tilts with the depth's steps, row by row (streaks).
+    bool matWater = u_Water.z > 0.5 && tex2Dlod(s13, float4(uv, 0, 0)).b > 0.5;
+    bool water = u_Weather.w > 0.0 && u_Water.z != 0.0 && (nWorld.y > 0.9 || matWater);
     if (!glossy && !water) return 0;
 
     float3 p = viewPosition(uv, nd.w);
@@ -2404,14 +2433,14 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     if (water && u_Water.z > 0.5) {
         float waterY;
         float3 world = worldPosition(p);
-        float match = waterLevelMatch(world, waterY);
+        float match = max(waterLevelMatch(world, waterY), matWater && (abs(world.y - waterY) < 1.0 + depthStepHeight(uv, nd.w) * 2.0 || nd.w > 600.0) ? 1.0 : 0.0);
         // Clean water: this pass reads the half-res depth, the nearest of each 2x2 pixels, at
         // the 2x2's centre: the point comes out up to half a full-res pixel in front of the plane,
         // above the water by about that pixel's height. From a high camera at mid distance that
         // is more than the tolerance: whole rows of the water missed the plane and traced from
         // the stepped depth, unchecked (horizontal streaks of the ramps in the channels).
         // The ground lies 1 m above the water, well beyond one pixel up to 600 m.
-        onWater = u_Water2.x > 0.5 ? abs(world.y - waterY) < waterTolerance(waterY) * 0.8 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 : match > 0.5;
+        onWater = match > 0.5 || (u_Water2.x > 0.5 && abs(world.y - waterY) < waterTolerance(waterY) * 0.8 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 + depthStepHeight(uv, nd.w));
         if (onWater) {
             float3 rdView = normalize(viewPosition(uv, 1.0));
             p = worldToViewDir(waterSurface(viewToWorldDir(rdView), waterY, world) - cameraWorld());
@@ -2434,7 +2463,14 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float tPrev = 0.05;
     // A polished dry track is a mirror: finer steps so the reflection holds together.
     float steps = (u_Nature.w > 1.0 ? 48.0 : 32.0) * (photo ? 2.0 : 1.0);
-    [branch] if (onWater && u_Water2.x > 0.5 && u_Pass0.x > 0.5) return traceWaterFar(p, r, noise, steps);
+    // A ray that comes back towards the camera (looking down at the water from high above) finds
+    // nothing it could mirror on screen: what it meets there faces away from it or lies behind what
+    // the camera sees, and a hit is the depth's steps (grey fans and shards around the islands, my
+    // screen 196). It fades out to the sky between level and 17 degrees towards the camera.
+    [branch] if (onWater && u_Water2.x > 0.5 && u_Pass0.x > 0.5) {
+        float4 far = traceWaterFar(p, r, noise, steps);
+        return float4(far.rgb, far.a * saturate(1.0 + r.z / 0.3));
+    }
     [loop] for (int i = 1; i <= (int)steps; i++) {
         float t = (i - 1 + noise) / steps;
         t = t * t * maxDist + 0.1;
@@ -2448,8 +2484,7 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         // (FP16, z-fight snap) and lies in front of the plane in places: the water "hit"
         // itself and mirrored itself in rows (stripes at mid distance). Only what stands
         // above the water can be mirrored in it.
-        float level;
-        if (onWater && delta > 0.0 && waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1) delta = -1.0;
+        if (onWater && delta > 0.0 && reflectsWater(quv, sceneZ)) delta = -1.0;
         if (delta > 0.0 && delta < 0.4 + t * 0.1) {
             // Refine between the last two steps.
             float a = tPrev, b = t;
@@ -2764,7 +2799,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             c = c * lerp(1.0, cloud.a, u_Clouds.x) + (cloud.rgb * lerp(1.0, 0.45, u_Sky.y) + inner) * u_Clouds.x;
         }
         c += float3(0.6, 0.65, 0.85) * u_Light2.z * 0.3 * saturate(rd.y * 3.0 + 0.3);
-        c += lightningBolt(rd);
+        // Not in the GameLight entry point: there it ran out of temp registers (the bolt's noise on
+        // top of the sky branch) once the waves became texture reads.
+        if (!gameLight) c += lightningBolt(rd);
         if (u_SunView.w > 0.5) c += volume.rgb;
         if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + 0.03) * streaks;
         if (u_Snow.x > 0.0) {
@@ -2889,7 +2926,14 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float water = waterMask(c, nWorld, world, nd.w, emissive);
     // The game's own water material (the TMUF sea, which reports no height): water wherever
     // it is flat, at any distance.
-    water = max(water, mat.b * smoothstep(0.9, 0.98, nWorld.y) * u_Weather.w);
+    // With its height known the material's water is flat by definition: the plane, not the normal
+    // rebuilt from the depth (far out it tilts with the depth's steps, row by row: streaks). Beyond
+    // 600 m the material alone: the depth there can't tell the plane, and the z-fight snap pulls
+    // whole runs of pixels beside an island off it (dark fans across the sea). Not in the GameLight
+    // entry point (its temp registers).
+    float offPlane = min(abs(world.y - u_Water.x), abs(world.y - u_Water.y));
+    float depthStep = gameLight ? 0.0 : depthStepHeight(uv, nd.w);
+    water = max(water, mat.b * (!gameLight && u_Water.z > 0.5 ? max(step(offPlane, 1.0 + depthStep * 2.0), step(600.0, nd.w)) : smoothstep(0.9, 0.98, nWorld.y)) * u_Weather.w);
     // Grass at the water's height (Island shores, the Stadium lawn 1 m above its water blocks)
     // is no water. Puddles and this only in the EngineLights entry points: PS_Lighting has
     // no slots left (3900).
@@ -2945,11 +2989,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             xz = waterSurface(rd, waterY, world).xz;
         }
         if (u_Weather.y > 0.0) slope = rippleSlope(xz, t) * u_Weather.y * (puddle + water + wet * 0.25);
-        if (water > 0.0) {
-            // A pixel on the water is stretched along the view by 1 / |rd.y|.
-            float footprint = dist / (abs(u_Proj.y) * 0.5 * u_Screen.y * max(abs(rd.y), 0.05));
-            slope += waveSlope(xz, t, footprint) * water;
-        }
+        if (water > 0.0) slope += waveSlope(xz, t, rd, dist) * water;
         // Rough wet asphalt breaks the reflection up.
         if (wet > 0.0) {
             float2 q = world.xz * 6.0;
@@ -4845,7 +4885,7 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // with the plain tolerance (15 - 40 cm) rows of pixels failed it by a few centimetres,
     // and the game's grey water showed through them as pale streaks (20 - 150 m from a camera
     // high above the pool; the reflection pass allows a pixel the same way).
-    float allow = 0.5 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5;
+    float allow = 0.5 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 + depthStepHeight(uv, nd.w) * 2.0;
     float onPlane = 1.0 - smoothstep(allow * 0.7, allow, abs(world.y - level));
     float blend = saturate(clarity * 2.0) * onPlane;
     [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
@@ -4878,7 +4918,7 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // The bottom seen through the waves wobbles by decimetres: at a few centimetres a pixel that
     // is a pattern of wavy bands (the sand moves with every wave), so the refraction fades with
     // the pixel size (gone at 12 cm, 40 m away from a camera 25 m up) and with distance.
-    float2 slope = waveSlope(surf.xz, t, footprint) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
+    float2 slope = waveSlope(surf.xz, t, rd, length(surf - cam)) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
     float3 refracted = refract(rd, normalize(float3(-slope.x * 0.8, 1.0, -slope.y * 0.8)), 0.752);
     float cosT = max(-refracted.y, 0.25);
     float2 floorXZ = surf.xz + refracted.xz * (depth / cosT);

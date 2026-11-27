@@ -483,6 +483,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     gfx::release(m_heightDepth);
     gfx::release(m_cloudNoise);
     gfx::release(m_waterAtlas);
+    gfx::release(m_waterWaves);
     gfx::release(m_lut);
     gfx::release(m_smaaArea);
     gfx::release(m_smaaSearch);
@@ -2623,6 +2624,53 @@ bool Pipeline::ensureWaterAtlas(IDirect3DDevice9* device) {
     return true;
 }
 
+bool Pipeline::bindWaterWaves(IDirect3DDevice9* device, int stage) {
+    static bool s_failed = false; // one try per session, as the atlas
+    if (!m_waterWaves && !s_failed) {
+        const std::vector<std::vector<uint32_t>> levels = waterfx::buildWaves();
+        const UINT n = waterfx::kWaveSize, count = static_cast<UINT>(levels.size());
+        IDirect3DTexture9* staging = nullptr;
+        bool ok = SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr));
+        for (UINT level = 0; ok && level < count; level++) {
+            const UINT size = n >> level;
+            D3DLOCKED_RECT rect{};
+            ok = SUCCEEDED(staging->LockRect(level, &rect, nullptr, 0));
+            if (!ok) break;
+            for (UINT y = 0; y < size; y++)
+                memcpy(static_cast<BYTE*>(rect.pBits) + static_cast<size_t>(y) * rect.Pitch, &levels[level][static_cast<size_t>(y) * size], size * 4);
+            staging->UnlockRect(level);
+        }
+        ok = ok && SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &m_waterWaves, nullptr)) &&
+             SUCCEEDED(device->UpdateTexture(staging, m_waterWaves));
+        gfx::release(staging);
+        if (!ok) {
+            gfx::release(m_waterWaves);
+            s_failed = true;
+            TMVS_LOG("water: the waves' texture could not be made (no waves)");
+        } else {
+            // Seen at a flat angle a pixel covers metres along the view and centimetres across it:
+            // anisotropic filtering keeps the waves across the view where trilinear alone would blur
+            // them all away (or, without mips, alias them into a checker).
+            D3DCAPS9 caps{};
+            device->GetDeviceCaps(&caps);
+            const bool aniso = (caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC);
+            m_wavesAnisotropy = aniso ? (caps.MaxAnisotropy < 8 ? caps.MaxAnisotropy : 8) : 0;
+            TMVS_LOG("water: waves' texture %ux%u, %u levels, anisotropy %lu", n, n, count, m_wavesAnisotropy);
+        }
+    }
+    if (!m_waterWaves) return false;
+    device->SetTexture(stage, m_waterWaves);
+    device->SetSamplerState(stage, D3DSAMP_MINFILTER, m_wavesAnisotropy > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, m_wavesAnisotropy > 1 ? m_wavesAnisotropy : 1);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, 0);
+    return true;
+}
+
 // The height of the water surface nearest `y`: the Stadium water blocks' (one height), the sea the
 // engine reports or the measured one. False: none is known.
 bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
@@ -3686,6 +3734,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
         device->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         bind(device, 13, m_materialTexture, false);
+        bindWaterWaves(device, 12);
         passConstants(device, s.waterClarity, 0.0f);
         runPass(device, kClearWater, m_clearWater);
         device->SetTexture(5, nullptr);
@@ -3705,6 +3754,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 10, m_rays[1].texture, true);
     bind(device, 11, m_giHistory[m_giIndex].texture, false);
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
+    // WaterSurfaces: the waves' slope (s12; unbound, the shader reads no waves).
+    if (s.waterSurfaces > 0.0f) bindWaterWaves(device, 12);
     if (in.hdr) bind(device, 0, in.hdr, false); // GameHdr: light above 1.0 (the guesses in there clamp it)
     if (lightingColour != (in.hdr ? in.hdr : in.color)) bind(device, 0, lightingColour, false); // WaterClarity
     // EngineLights: light sources from the game, not guessed (s14 = what its additive draws added).

@@ -492,6 +492,9 @@ private:
     bool buildOverlayMask(IDirect3DDevice9* device, const Inputs& in);
     bool ensureRain(IDirect3DDevice9* device);
     bool ensureWaterAtlas(IDirect3DDevice9* device);
+    // The waves' slope texture (waterfx::buildWaves) bound to `stage`, wrapped and filtered over its
+    // mips. False: none (the shaders then get no waves from it).
+    bool bindWaterWaves(IDirect3DDevice9* device, int stage);
     // WaterSplash: the car's tyres against the water's height (entering, in it, leaving), once per
     // frame on the effects' clock; drawWater draws what that left (inside drawRain's pass).
     void updateWater(const Inputs& inputs, const Settings& settings, float dt);
@@ -714,6 +717,8 @@ private:
     bool m_rainSupported = true;
     // Water: the pictures (waterfx.h) and the image the lighting starts from with WaterClarity.
     IDirect3DTexture9* m_waterAtlas = nullptr;
+    IDirect3DTexture9* m_waterWaves = nullptr;
+    DWORD m_wavesAnisotropy = 0; // the sampler's anisotropy for them (0: plain trilinear)
     gfx::Target m_clearWater;
     // WaterSplash: the car and the water. An entry is where the tyres went under, its velocity and
     // strength (0..1) and when (the effects' clock); the newest four are kept and drawn while young.

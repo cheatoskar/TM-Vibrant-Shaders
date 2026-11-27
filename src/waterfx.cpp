@@ -164,5 +164,78 @@ std::vector<uint32_t> buildAtlas(const std::wstring& folder, std::string* report
     return atlas;
 }
 
+std::vector<std::vector<uint32_t>> buildWaves() {
+    constexpr int W = kWaveSize;
+    constexpr float kTwoPi = 6.2831853f;
+    // The waves: whole numbers of periods across the tile (it tiles), 2 to 22 of them (none as long
+    // as the tile: it would show as one), a random ~15 % of them. A wind along (0.94, 0.34) gives the
+    // field a grain, waves across and against it stay weaker but there (no plain stripes).
+    struct Wave {
+        float kx, ky, a, phase;
+    };
+    std::vector<Wave> waves;
+    unsigned seed = 0x9E3779B9u;
+    auto random = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    const float windX = 0.94f, windY = 0.34f;
+    for (int n = -22; n <= 22; n++) {
+        for (int m = -22; m <= 22; m++) {
+            const float k = std::sqrt(static_cast<float>(m * m + n * n));
+            if (k < 2.0f || k > 22.0f) continue;
+            const float keep = random();
+            const float phase = random() * kTwoPi;
+            const float size = std::sqrt(-2.0f * std::log(std::max(random(), 1e-6f))); // Rayleigh: no two alike
+            if (keep > 0.15f) continue;
+            const float c = (m * windX + n * windY) / k;
+            const float spread = 0.25f + 0.75f * (c > 0.0f ? c * c : 0.3f * c * c);
+            // Height falls with the wave number as k^-1.75 (long waves carry the slope too).
+            waves.push_back({kTwoPi * m / W, kTwoPi * n / W, size * spread * std::pow(k, -1.75f), phase});
+        }
+    }
+    std::vector<float> sx(static_cast<size_t>(W) * W, 0.0f), sy(sx.size(), 0.0f);
+    for (int y = 0; y < W; y++) {
+        for (int x = 0; x < W; x++) {
+            float gx = 0.0f, gy = 0.0f;
+            for (const Wave& w : waves) {
+                const float s = std::sin(w.kx * x + w.ky * y + w.phase) * w.a;
+                gx -= w.kx * s;
+                gy -= w.ky * s;
+            }
+            sx[static_cast<size_t>(y) * W + x] = gx;
+            sy[static_cast<size_t>(y) * W + x] = gy;
+        }
+    }
+    double sum = 0.0;
+    for (size_t i = 0; i < sx.size(); i++) sum += sx[i] * sx[i] + sy[i] * sy[i];
+    const float scale = kWaveRms / std::max(static_cast<float>(std::sqrt(sum / (2.0 * sx.size()))), 1e-9f);
+    for (size_t i = 0; i < sx.size(); i++) {
+        sx[i] *= scale;
+        sy[i] *= scale;
+    }
+    std::vector<std::vector<uint32_t>> levels;
+    for (int size = W;; size /= 2) {
+        std::vector<uint32_t> texels(static_cast<size_t>(size) * size);
+        for (size_t i = 0; i < texels.size(); i++)
+            texels[i] = 0xFF0000FFu | (static_cast<uint32_t>(byte(0.5f + 0.5f * sx[i])) << 16) | (static_cast<uint32_t>(byte(0.5f + 0.5f * sy[i])) << 8);
+        levels.push_back(std::move(texels));
+        if (size == 1) break;
+        // The next level: the mean of 2x2 (in float, before the bytes round it).
+        const int half = size / 2;
+        std::vector<float> nx(static_cast<size_t>(half) * half), ny(nx.size());
+        for (int y = 0; y < half; y++) {
+            for (int x = 0; x < half; x++) {
+                const size_t a = static_cast<size_t>(2 * y) * size + 2 * x, b = a + size;
+                nx[static_cast<size_t>(y) * half + x] = 0.25f * (sx[a] + sx[a + 1] + sx[b] + sx[b + 1]);
+                ny[static_cast<size_t>(y) * half + x] = 0.25f * (sy[a] + sy[a + 1] + sy[b] + sy[b + 1]);
+            }
+        }
+        sx.swap(nx);
+        sy.swap(ny);
+    }
+    return levels;
+}
+
 } // namespace waterfx
 } // namespace tmshaders
