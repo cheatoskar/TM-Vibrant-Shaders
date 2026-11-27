@@ -1875,6 +1875,8 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     // A brighter ghost first (the same targets), then the copy into the readable depth.
     if (ghostRedrawBegin(device)) return true;
     if (g_msaaCopyDone || !g_msaa.active || !g_scene.inMainCamera) return false;
+    // Effects off (F7): only the anti-aliasing runs, nothing reads the depth, so no second draw.
+    if (!Config::get().settings.enabled) return false;
     g_msaaCopyDone = true;
     hook::InternalScope internal;
     msaaAlphaToCoverageOff(device); // the copy keeps the alpha test as it is
