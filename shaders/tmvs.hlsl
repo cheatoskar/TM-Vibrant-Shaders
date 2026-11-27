@@ -3984,7 +3984,12 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float3 drawn = (tex2Dlod(s8, float4(uv + o, 0, 0)).rgb + tex2Dlod(s8, float4(uv - o, 0, 0)).rgb) * 0.5;
         float top = max(drawn.r, max(drawn.g, drawn.b));
         float grey = (top - min(drawn.r, min(drawn.g, drawn.b))) / max(top, 1e-3);
-        float keep = smoothstep(0.35, 0.55, top) * (1.0 - smoothstep(0.035, 0.08, grey)) * u_Pass1.z;
+        // Soft ramps, so that where snow and dirt mix (the game blends them over a few metres) the
+        // grade comes back gradually. With grey 0.035..0.08 and brightness 0.35..0.55 the border's
+        // pixels (grey 0.02..0.10, brightness 0.69..0.83 on capture 184) flipped between the two:
+        // grey blocks in yellow dirt and yellow-orange specks in the snow. Snow (grey up to 0.04,
+        // brightness 0.93..0.98) keeps over 90 %; Rally's light stone (grey 0.09) a sixth at most.
+        float keep = smoothstep(0.45, 0.85, top) * (1.0 - smoothstep(0.02, 0.11, grey)) * u_Pass1.z;
         if (tex2Dlod(s4, float4(uv, 0, 0)).w >= SKY_Z) keep = 0.0;
         float3 drawnLinear = toLinear(drawn);
         float3 tint = lerp(float3(1, 1, 1), drawnLinear / max(luma(drawnLinear), 1e-4), 0.5);
