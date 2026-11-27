@@ -58,6 +58,8 @@ tmvs_preview --play 20 0.5                                     # play the weathe
 | `--carpose deg` | Spray test: the engine's car pose where the depth finder sees the car, turned by `deg` (sliding), moving with `--drive` |
 | `--time s`, `--water y`, `--sun x,y,z`, `--suncolor r,g,b` | Time, water height and sun for the capture |
 
+Pixel noise check: `python tools/noisecheck.py [--passes] [200 215 ...]` renders captures with the previewer of this build and counts speckles on the surfaces that are smooth in the game's own image (road, walls, sky), region by region. It fails (exit code 1) where TMVS has clearly more than the game; `--passes` names the effect that brings a region back. Run it after changing a pass that samples with noise or at half resolution.
+
 GPU clocks vary between runs; compare benchmarks by their ratio to the `LinearDepth` pass, which does a fixed amount of work.
 
 ## Project layout
