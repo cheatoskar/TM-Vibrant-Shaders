@@ -121,6 +121,7 @@ struct LightMap {
     IDirect3DSurface9* surface = nullptr;
     float a0 = 0, sa = 1, b0 = 0, sb = 1, d0 = 0, sd = 1; // light space: across (u), up (v), along (f)
     float centre[3] = {};  // the camera the near map was laid around
+    float half = 0.0f;     // the near map's half width (m)
     UINT cursor = 0;       // meshes before this one are in the map
     bool cleared = false;
     bool complete = false; // drawn through once: the shaders may use it
@@ -771,9 +772,20 @@ bool fitFar() {
 }
 
 // The near map's region around the camera.
+// Photo mode (setPhoto): twice as wide. Frame time doesn't count there and photos show what lies
+// beyond 160 m (the stands, the arches), which otherwise came from the whole-track map at 1.4 m a
+// texel: columns in stepped bands, shadows metres off their casters (its bias grows with the texel).
+// At 320 m, 16 cm a texel, still a tenth of that.
+bool g_photo = false;
+float nearHalf() {
+    return g_photo ? 2.0f * kNearHalf : kNearHalf;
+}
+
 void fitNear(LightMap& m, const float camera[3]) {
-    const float lo[3] = {camera[0] - kNearHalf, camera[1] - kNearBelow, camera[2] - kNearHalf};
-    const float hi[3] = {camera[0] + kNearHalf, camera[1] + kNearAbove, camera[2] + kNearHalf};
+    const float half = nearHalf();
+    const float lo[3] = {camera[0] - half, camera[1] - kNearBelow, camera[2] - half};
+    const float hi[3] = {camera[0] + half, camera[1] + kNearAbove, camera[2] + half};
+    m.half = half;
     float b[6];
     lightBox(lo, hi, b);
     const float d = dot3(camera, g_f);
@@ -1344,7 +1356,8 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
         if (!want) {
             const float* c = g_near[g_nearFront].centre;
             const float dx = camera[0] - c[0], dz = camera[2] - c[2];
-            want = dx * dx + dz * dz > kNearMove * kNearMove || fabsf(camera[1] - c[1]) > kNearMove * 0.5f;
+            want = dx * dx + dz * dz > kNearMove * kNearMove || fabsf(camera[1] - c[1]) > kNearMove * 0.5f ||
+                   g_near[g_nearFront].half != nearHalf();
         }
         if (want) {
             g_nearBuild = g_nearFront < 0 ? 0 : 1 - g_nearFront;
@@ -1482,6 +1495,10 @@ void frameDone() {
 
 void setFarLimit(float metres) {
     g_farLimit = metres > 0.0f ? metres : 0.0f;
+}
+
+void setPhoto(bool photo) {
+    g_photo = photo;
 }
 
 void pauseRecording(bool paused) {

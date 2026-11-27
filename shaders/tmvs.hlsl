@@ -353,6 +353,10 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
     float d = dot(w, rd) - prm.w;
+    // Past the map's depth window (along the light, beyond its far end) the cleared depth (1.0) lies in
+    // front of the receiver: everything there tested as shadowed, a dark area with the map's square
+    // texel edges that moved with the near map (it follows the camera). Not in this map.
+    if (d > 1.0) return -1.0;
     float2 t = prm.yz;
     float2 cell = uv / t - 0.5 + (jitter - 0.5);
     float2 f = frac(cell);
@@ -415,13 +419,21 @@ float longShadowGrid(float3 pView, float3 nView) {
     float t = t0 + max(caster.g, 0.0) / u_LightGrid2.y;
     float width = (0.3 + t * 0.04) * u_LightGrid2.x;
     float level = q.y + 0.35 + t0 * u_LightGrid2.z + 10000.0; // what a caster must rise above
+    // A wall face (not a floor): casters within three cells of it are its own top (or the next
+    // block's), not a shadow. Its normal, rebuilt from the depth, wavers from pixel to pixel far away
+    // and the step off the face with it: a low light grazing the face drew it in a dithered pattern
+    // of dark grid cells (my screen 215, the barrier wall 330 m off at sunset), changing with the
+    // camera. Those fade out between three and six cells; the screen-space trace shades what is near.
+    // Floors keep them (a wall's foot in its shadow), with a soft change between (a wall's rounded top).
+    float cell3 = 3.0 / u_LightGrid2.x / 1024.0;
+    float floor01 = smoothstep(0.6, 0.95, abs(nWorld.y));
     float occlusion = 0.0;
     [unroll] for (int k = 0; k < 4; k++) {
         float2 c = tex2Dlod(s2, float4(uv.x, uv.y + (k - 1.5) * 0.5 * width, 0, 0)).rg;
         // r < 5000: nothing seen towards the light (or a blend with nothing). The last fifth of the
         // range fades: every cell counts now, a tall caster's shadow would end in a straight cut.
         float tc = t0 + c.g / u_LightGrid2.y;
-        if (c.r > 5000.0) occlusion += saturate((c.r - level) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w);
+        if (c.r > 5000.0) occlusion += saturate((c.r - level) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w) * lerp(saturate((tc - t0) / cell3 - 1.0), 1.0, floor01);
     }
     return occlusion * 0.25;
 }
