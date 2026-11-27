@@ -323,10 +323,12 @@ bool previewCasters(IDirect3DDevice9* device, const float sunWorld[3], const flo
     else u[0] /= lu, u[2] /= lu;
     const float v[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]};
     auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-    const float halfSize[2] = {200.0f, 2500.0f}; // near map, whole track
+    // As casters.cpp lays them: the near map +-160 m around the camera, its depth window 1500 m towards the light and
+    // 600 m beyond the camera (a camera 900 m up has the ground past it: capture 210); the whole track wider and deeper.
+    const float halfSize[2] = {160.0f, 2500.0f}; // near map, whole track
     casters::MapInfo* maps[2] = {&out.nearMap, &out.farMap};
     for (int k = 0; k < 2; k++) {
-        const float sa = 2.0f * halfSize[k], sb = sa, sd = 3000.0f;
+        const float sa = 2.0f * halfSize[k], sb = sa, sd = k == 0 ? 2100.0f : 3000.0f;
         const float a0 = dot(camera, u) - halfSize[k], b0 = dot(camera, v) - halfSize[k], d0 = dot(camera, f) - 1500.0f;
         const float half = 0.5f / size;
         casters::MapInfo& m = *maps[k];

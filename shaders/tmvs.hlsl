@@ -352,6 +352,10 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
     float d = dot(w, rd) - prm.w;
+    // Past the map's depth window (along the light, beyond its far end) the cleared depth (1.0) lies in
+    // front of the receiver: everything there tested as shadowed, a dark area with the map's square
+    // texel edges that moved with the near map (it follows the camera). Not in this map.
+    if (d > 1.0) return -1.0;
     float2 t = prm.yz;
     float2 cell = uv / t - 0.5 + (jitter - 0.5);
     float2 f = frac(cell);
