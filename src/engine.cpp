@@ -792,6 +792,14 @@ volatile LONG g_flares[3] = {}; // lens flares since the last read: other lights
 using ReadInputFn = int(__cdecl*)(void*, void*, unsigned long);
 ReadInputFn g_readInput = nullptr;
 volatile bool g_swallowEscape = false; // the menu or photo mode took this Esc press
+volatile bool g_blockKeyboard = false;  // blockGameKeyboard: a text field of ours has the keys
+volatile DWORD g_hostTypingAt = 0;      // hostTyping: when Horizon's menu last had a text field focused
+
+// The keyboard's state for the game emptied (a 256-byte DirectInput key array: the keyboard; the mouse
+// and pads have other sizes and stay).
+bool keyboardBlocked() {
+    return g_blockKeyboard || (g_hostTypingAt && GetTickCount() - g_hostTypingAt < 250);
+}
 using InterfaceSetFn = void(__fastcall*)(void*, void*, int);
 using MediaInterfaceFn = void(__fastcall*)(void*, void*, int);
 InterfaceSetFn g_interfaceSet = nullptr;
@@ -1768,6 +1776,7 @@ void __fastcall lensFlareDetour(void* self, void* edx, void* light, const void* 
 
 int __cdecl readInputDetour(void* device, void* state, unsigned long size) {
     const int ok = g_readInput(device, state, size);
+    if (ok && state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
         if (GetAsyncKeyState(VK_ESCAPE) < 0) {
             if (ok && state && size == 256) static_cast<BYTE*>(state)[0x01] = 0; // DIK_ESCAPE
@@ -2829,6 +2838,7 @@ ReadInputResultFn g_legacyReadInput = nullptr;
 
 int __cdecl legacyReadInputDetour(void* port, void* state, unsigned long size) {
     const int result = g_legacyReadInput(port, state, size);
+    if (state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
         if (GetAsyncKeyState(VK_ESCAPE) < 0) {
             if (state && size == 256) static_cast<BYTE*>(state)[0x01] = 0; // DIK_ESCAPE (filled or zeroed, either way)
@@ -5392,6 +5402,22 @@ void swallowEscape() {
 
 bool escapeSwallowed() {
     return g_swallowEscape;
+}
+
+void blockGameKeyboard(bool ours) {
+    if (ours != g_blockKeyboard) {
+        static int s_lines = 0;
+        if (s_lines < 20) {
+            s_lines++;
+            TMVS_LOG("keys: the game's keyboard %s (a text field of the menu %s)", ours ? "held back" : "back", ours ? "has the keys" : "let go");
+        }
+    }
+    g_blockKeyboard = ours;
+}
+
+void hostTyping() {
+    const DWORD now = GetTickCount();
+    g_hostTypingAt = now ? now : 1;
 }
 
 void hideGameSky(bool hide) {

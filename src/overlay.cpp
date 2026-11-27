@@ -285,6 +285,9 @@ void hotkeyMessage(unsigned vk, keys::Action action, LPARAM lparam) {
              keys::info(action).name, posted ? " nobody pressed (done from the message)" : "", age, seen);
 }
 
+// TMVS as Horizon modules: our own full menu asked for (toggleHostedMenu).
+bool g_hostedFullMenu = false;
+
 // Once a frame (draw): the hotkeys polled, the menu, effects and photo ones done here; Capture,
 // Reload and Trace wait for plugin.cpp's take().
 void handleHotkeys() {
@@ -763,6 +766,22 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
 
 IDirect3DDevice9* g_drawDevice = nullptr; // the device draw() last ran on
 
+void toggleHostedMenu(const char* why) {
+    Config& config = Config::get();
+    g_hostedFullMenu = !(g_hostedFullMenu && config.showOverlay);
+    config.showOverlay = g_hostedFullMenu;
+    g_menuWhy = why;
+    static bool s_logged = false;
+    if (!s_logged) {
+        s_logged = true;
+        TMVS_LOG("menu: TMVS's own menu asked for inside Horizon (%s); it takes the mouse and keys while it is open", why);
+    }
+}
+
+bool hostedMenuOpen() {
+    return g_hostedFullMenu && Config::get().showOverlay;
+}
+
 // Before a page is drawn in Horizon's context: our font atlas (the title font the pages push) must be
 // built and on the GPU. Our own frames build it, but only once something of ours was on screen; a
 // page drawn before that pushed a font of an atlas never built (no ContainerAtlas: a crash in
@@ -810,8 +829,16 @@ void draw(IDirect3DDevice9* device) {
         g_horizonHides = hides;
     }
     handleHotkeys(); // also without the overlay (Capture, Reload and Trace)
-    // TMVS 2.0 as Horizon modules: the pages are Horizon's panels; the F8 menu and its windows never show.
-    if (modules::hosted()) Config::get().showOverlay = false;
+    // TMVS 2.0 as Horizon modules: the pages are Horizon's panels; the F8 menu and its windows show only when
+    // asked for (toggleHostedMenu: the "TMVS menu" hotkey, the module page's button). Closed (its button,
+    // Esc): back to the host.
+    if (modules::hosted()) {
+        if (!Config::get().showOverlay) g_hostedFullMenu = false;
+        else if (!g_hostedFullMenu) Config::get().showOverlay = false;
+    }
+    // A text field of ours (or the key capture) has the keyboard: the game reads none of it.
+    engine::blockGameKeyboard(g_initialized && Config::get().showOverlay && !g_horizonHides && ImGui::GetCurrentContext() &&
+                              (ImGui::GetIO().WantTextInput || keys::capturing()));
     if (!g_initialized) return;
     {
         // The menu opening and closing, for the log (my report: it closed by itself).

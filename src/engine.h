@@ -155,6 +155,13 @@ const void* currentShader();
 // the key is released.
 void swallowEscape();
 bool escapeSwallowed();
+// While a TMVS text field (or the menu's key capture) has the keyboard, the game reads no key at all:
+// it reads the keyboard itself (DirectInput, CInputPortDx8::DeviceReadHardwareCurState), so keeping the
+// window messages from it was not enough (Backspace in the search box respawned the car). `ours`: our own
+// menu, set every frame; hostTyping: Horizon's menu has a text field focused while it draws our page
+// (it holds for 250 ms, the page is drawn every frame while it shows).
+void blockGameKeyboard(bool ours);
+void hostTyping();
 
 // A night sky replaces the sun: the game's halo around its sun (a lens flare drawn over the
 // geometry in front of the sun) fades out.

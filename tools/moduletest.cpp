@@ -283,7 +283,9 @@ int scenarioLoad(const std::wstring& root) {
     check(clipLast && clipLast->key == "F4", "Capture hotkey \"clip-last\" registered with the key from clips.ini (F4)");
     const fakehost::Hotkey* hires = fakehost::hotkey(capture, "photo-hires");
     check(hires && hires->key == "Shift+F12", "Capture hotkey \"photo-hires\" is Shift + the capture key");
-    check(!fakehost::hotkey(tmvs, "menu") && !fakehost::hotkey(capture, "menu"), "no F8 menu key (Horizon's menu only)");
+    check(!fakehost::hotkey(tmvs, "menu") && !fakehost::hotkey(capture, "menu"), "no page key without open_page (an ABI 1.2 host)");
+    const fakehost::Hotkey* fullMenu = fakehost::hotkey(tmvs, "full-menu");
+    check(fullMenu && fullMenu->key == "F8", "TMVS hotkey \"full-menu\" (TMVS's own menu) with the 1.5 menu key (F8)");
     check(upscaling->hotkeys.empty() && packs->hotkeys.empty(), "Upscaling and Packs register no hotkeys");
     // ABI 1.9: TMVS's page draws its own round tabs in Stadium; Capture keeps the host's tab strip.
     bool ownTabs = !tmvs->panels.empty(), captureTabs = false;
@@ -480,7 +482,7 @@ int scenarioModulesFirst(const std::wstring& root) {
     check(loadModules(), "the four modules load");
     checkField("attached", "1111");
     const fakehost::Hotkey* menuKey = fakehost::hotkey(fakehost::find("tmvs"), "menu");
-    check(menuKey && menuKey->key == "F8", "ABI 1.3 host: the TMVS hotkey \"menu\" with the 1.5 menu key (F8)");
+    check(menuKey && menuKey->key == "Shift+F8", "ABI 1.3 host: the TMVS hotkey \"menu\" (the page) with Shift + the 1.5 menu key");
     if (menuKey) menuKey->callback(menuKey->user);
     check(fakehost::g_openedPage == "tmvs" && fakehost::g_menuOpen == 1, "it opens Horizon's menu on the TMVS page (open_page)");
     wchar_t name[64];

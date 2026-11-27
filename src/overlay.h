@@ -60,6 +60,11 @@ bool drawPageForHorizon(int page, ImFont* titleFont = nullptr, float uiScale = 0
                         bool (*selectPage)(int) = nullptr);
 // The host's crash guard stopped a page in the middle: the menu's state for that draw is put back.
 void abortPageForHorizon();
+// TMVS as Horizon modules: TMVS's own full menu over the game (its hotkey in the host's table, the button on
+// the module's page), opened or closed. While it is open it takes the mouse and keyboard as the standalone
+// menu does; its close button or Esc gives them back to the host. `why` for the log.
+void toggleHostedMenu(const char* why);
+bool hostedMenuOpen();
 // Set when the user asks for a shader reload from the menu; cleared by the caller.
 bool consumeReloadRequest();
 
