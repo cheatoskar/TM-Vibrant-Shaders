@@ -4139,10 +4139,11 @@ void onDraw(IDirect3DDevice9* device) {
 // rank among the blocks overlapping at its spot (1..7, placed later = higher); that draw gets a
 // small depth bias toward the camera, rank times one step, so the block placed last wins.
 //
-// Where: the game's own opaque draws of the main camera (depth test and depth writes on, no
-// blending). Not the shadow and reflection cameras (not the main camera, the shadows of a block
-// come from its geometry anyway), not the mod's passes (hook::InternalScope: casters.cpp, the
-// light passes, ImGui never reach these callbacks), not blended draws (glass, glows).
+// Where: every depth-tested draw of a ranked block in the main camera, its passes that only test
+// depth (blended or not) included, so they meet their own first pass's biased depth. Not the shadow
+// and reflection cameras (not the main camera, the shadows of a block come from its geometry
+// anyway), not the mod's passes (hook::InternalScope: casters.cpp, the light passes, ImGui never
+// reach these callbacks).
 //
 // The bias is in depth units (0..1) added to the depth the draw writes, so the step is a number
 // of depth buffer steps (ULP) at every distance. Two coplanar faces differ by about 1 to 2 ULP
@@ -4206,11 +4207,14 @@ void overlapBiasBegin(IDirect3DDevice9* device) {
     const int rank = overlapRank(device);
     if (rank <= 0) return;
     if (!overlapBiasSupported(device)) return;
-    DWORD z = FALSE, zwrite = FALSE, blend = FALSE;
+    // Every depth-tested draw of the block, its later passes too: a pass that only tests (depth writes
+    // off, LESSEQUAL or EQUAL against the first pass's depth, often blended: lightmap, detail, glow)
+    // without the bias lands r * 4 ULP behind its own first pass and fails in some pixels and not in
+    // others, so the block's look flickered where it overlaps (capture 240, TMUF Sonar). With the
+    // same bias on all its passes they meet their own depth again; the other block stays behind.
+    DWORD z = FALSE;
     device->GetRenderState(D3DRS_ZENABLE, &z);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
-    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!z || !zwrite || blend) return;
+    if (!z) return;
     device->GetRenderState(D3DRS_DEPTHBIAS, &g_overlapSavedBias);
     device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &g_overlapSavedSlope);
     const int r = rank > 7 ? 7 : rank;
