@@ -45,6 +45,10 @@ struct Settings {
     bool vrEffects = false;        // the VR mod (TrackMania Forever OpenXR) handed over its device: shade each eye (else only the menu); read at the game's start
     bool shadeMenuBars = true;     // replay menu: the rows under its bars show the shaded image (mirrored); off = black (never leftovers of earlier frames)
     bool cleanWater = true;        // the game's water mirrors only what it can see, unblurred (no blotches of the ramps over it); off = as before
+    // Ghost cars (the game draws them see-through): a colour for their glass and how much of them shows.
+    // White and 0 = as the game draws them; a colour with visibility 0 shows them at 0.5.
+    float ghostColor[3] = {1.0f, 1.0f, 1.0f};
+    float ghostVisibility = 0.0f;
     bool overlapFix = true;        // TMUnlimiter maps: of blocks overlapping at the same height the one placed last wins (a depth bias in plugin.cpp), no flickering stripes
     bool waterFarReflections = true; // with CleanWater: the water's reflection is traced to the screen's edge (stands, masts and gates across a pool), not 40-120 m; off = as up to 1.4.0-preview
     bool gameGBuffer = false;      // the game's material shaders also write their normal (gbufpatch.cpp): AO, shadows, reflections and light on the real normal (needs GameHdr; patched from the start)

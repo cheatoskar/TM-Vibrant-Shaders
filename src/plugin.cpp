@@ -1938,7 +1938,36 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     g_gbufLightActive = false;
     g_rs.active = false;
     const Settings& s = Config::get().settings;
-    if ((!s.enabled && !modules::upscaleOnly(s.renderScale, s.enabled)) || !s.gameHdr || g_hdrGame || !rt || !g_pipeline.ready() || !hdrSupported(device)) return;
+    // Effects off with Anti-aliasing On: the camera still draws into the MSAA targets and is resolved
+    // into the game's image, nothing else runs (the game's own MSAA stays off since the start, and
+    // turning it back on would need a device reset). Only where MSAA itself can run.
+    bool msaaOnly = !s.enabled && s.antiAliasing >= 1 && s.renderScale >= 0.99f && !modules::upscaleOnly(s.renderScale, s.enabled) && s.gameHdr &&
+                    !g_hdrGame && rt && !hook::eyeProvider() && hdrSupported(device);
+    if (msaaOnly) {
+        D3DSURFACE_DESC desc{};
+        rt->GetDesc(&desc);
+        D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
+        msaaOnly = msaaWhyNot(device, s, desc.Width, desc.Height, false, &samples) == nullptr;
+        // The resolve's shaders: the pipeline may never have started with the effects off.
+        if (msaaOnly && !g_pipeline.ready() && (g_pipelineFailed || !g_pipeline.init(device, g_dev.shaderDir))) {
+            g_pipelineFailed = true;
+            msaaOnly = false;
+        }
+    }
+    {
+        // Which way the game's image goes with the effects off (each change, a limited number of lines).
+        static int s_last = -1, s_lines = 0;
+        const int now = s.enabled ? -1 : (msaaOnly ? 1 : 0);
+        if (now >= 0 && now != s_last && s_lines < 20) {
+            s_lines++;
+            TMVS_LOG(now ? "anti-aliasing: effects off, MSAA still draws the game's image (nothing else runs)"
+                         : "anti-aliasing: effects off, the game's image as it draws it (no MSAA: Anti-aliasing off or MSAA not possible)");
+        }
+        if (now >= 0) s_last = now;
+    }
+    if ((!s.enabled && !modules::upscaleOnly(s.renderScale, s.enabled) && !msaaOnly) || !s.gameHdr || g_hdrGame || !rt || !g_pipeline.ready() ||
+        !hdrSupported(device))
+        return;
     // VR: the VR mod draws the eyes into its own targets. The float target took the camera's image
     // away from them and the headset showed black (jiink's test with Game HDR on); Render scale goes
     // the same way. Both stay off while the VR mod gives eyes.
@@ -2344,8 +2373,70 @@ void logOverlayFrame() {
 
 void overlapBiasDone(IDirect3DDevice9* device);
 
+// GhostColor / GhostVisibility: the game draws ghost cars see-through, a car material (Vehicles\...,
+// not its glass) blended over what is behind (source alpha). Such a draw in the main camera gets a
+// blend of its own: per colour channel colour x visibility of the ghost, the rest of the background
+// (D3DRS_BLENDFACTOR). The player's car is drawn opaque and never matches. Only render states of the
+// draw, put back after it: nothing of the game's data or the race changes. Not tied to Settings::enabled.
+struct GhostBlend {
+    bool active = false;
+    DWORD src = 0, dst = 0, factor = 0;
+} g_ghostBlend;
+
+void ghostBeforeDraw(IDirect3DDevice9* device) {
+    const Settings& s = Config::get().settings;
+    const bool white = s.ghostColor[0] >= 0.999f && s.ghostColor[1] >= 0.999f && s.ghostColor[2] >= 0.999f;
+    const bool want = !white || s.ghostVisibility > 0.0f;
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    DWORD blend = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (!blend) return;
+    if (engine::currentMaterial() != engine::Material::Car && !engine::legacyCarDraw()) return;
+    DWORD src = 0, dst = 0, op = D3DBLENDOP_ADD;
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_DESTBLEND, &dst);
+    device->GetRenderState(D3DRS_BLENDOP, &op);
+    // Once per map: how the game blends the car draws it draws see-through (my log for the next step).
+    {
+        static int s_map = -1, s_lines = 0;
+        static std::set<std::pair<DWORD, DWORD>> s_seen;
+        if (s_map != engine::mapLoads()) {
+            s_map = engine::mapLoads();
+            s_seen.clear();
+        }
+        if (s_lines < 30 && s_seen.insert({src, dst}).second) {
+            s_lines++;
+            wchar_t file[512] = {};
+            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+            TMVS_LOG("ghost: a see-through car draw under %ls, blend %lu/%lu op %lu (%s)", file, src, dst, op,
+                     src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD ? "can be tinted" : "not tinted: another blend");
+        }
+    }
+    if (!want || src != D3DBLEND_SRCALPHA || dst != D3DBLEND_INVSRCALPHA || op != D3DBLENDOP_ADD) return;
+    const float v = s.ghostVisibility > 0.0f ? std::min(s.ghostVisibility, 1.0f) : 0.5f;
+    auto channel = [&](float c) { return static_cast<DWORD>(std::clamp(c * v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    hook::InternalScope internal;
+    g_ghostBlend.src = src;
+    g_ghostBlend.dst = dst;
+    device->GetRenderState(D3DRS_BLENDFACTOR, &g_ghostBlend.factor);
+    device->SetRenderState(D3DRS_BLENDFACTOR, D3DCOLOR_ARGB(channel(1.0f), channel(s.ghostColor[0]), channel(s.ghostColor[1]), channel(s.ghostColor[2])));
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVBLENDFACTOR);
+    g_ghostBlend.active = true;
+}
+
+void ghostDrawDone(IDirect3DDevice9* device) {
+    if (!g_ghostBlend.active) return;
+    g_ghostBlend.active = false;
+    hook::InternalScope internal;
+    device->SetRenderState(D3DRS_SRCBLEND, g_ghostBlend.src);
+    device->SetRenderState(D3DRS_DESTBLEND, g_ghostBlend.dst);
+    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.factor);
+}
+
 void onDrawDone(IDirect3DDevice9* device) {
     overlapBiasDone(device);
+    ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
     msaaAlphaToCoverageOff(device);
     if (!g_hdrAddedBound) return;
@@ -3771,6 +3862,7 @@ void onDraw(IDirect3DDevice9* device) {
     onDrawAdded(device);
     onDrawScaled(device);
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
+    ghostBeforeDraw(device);
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
         return;

@@ -285,7 +285,7 @@ bool isMachineSetting(const Field& f) {
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
-           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2);
+           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }
 
 // Only show what does something with the current choices (planet settings only for the
@@ -569,6 +569,8 @@ const char* tooltipFor(const char* key) {
         {"Lightning", "How often lightning strikes: a bolt, a flash over the track, thunder."},
         {"ReflectionBlur", "Blurs the dry track's reflection into a soft sheen."},
         {"TrailColor", "The colour of the neon trail."},
+        {"GhostColor", "Tints the ghost cars. White keeps the game's look."},
+        {"GhostVisibility", "How much of the ghost cars you see. 0 keeps the game's look."},
         {"TrailWidth", "Width of the trail, in metres."},
         {"MotionBlur", "Blur from camera movement. 1 is one full frame of movement."},
         {"DepthOfField", "Blurs what is in front of and behind the point in focus."},
