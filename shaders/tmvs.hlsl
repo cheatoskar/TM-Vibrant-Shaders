@@ -361,7 +361,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
 }
 
-float casterShadow(float3 pView, float3 nView, float2 jitter) {
+float casterShadow(float3 pView, float3 nView, float2 jitter, float car) {
     // Off the surface a little along its normal: grazing light must not find the surface itself.
     // And as far towards the light: the normal is rebuilt from the depth and tilts from pixel to
     // pixel on curved panels, and a low sun (A01 at sunset, 5 degrees) lit and shaded the Stadium
@@ -369,7 +369,7 @@ float casterShadow(float3 pView, float3 nView, float2 jitter) {
     // normal. Twice the normal's step where the light grazes the surface.
     float3 nWorld = viewToWorldDir(nView);
     float r = 0.1 + 0.002 * pView.z;
-    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - saturate(dot(nWorld, u_SunWorld.xyz))) + u_SunWorld.xyz * r * 2.0, 1.0);
+    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - saturate(dot(nWorld, u_SunWorld.xyz))) + u_SunWorld.xyz * (r * 2.0 + car * 1.5), 1.0);
     float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter) : -1.0;
     if (s < 0.0 && u_Far.x > 0.5) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter);
     return s;
@@ -538,6 +538,13 @@ float4 volumetricLight(float2 uv, float3 rd, float daylight) {
 float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 nd = tex2Dlod(s0, float4(uv, 0, 0));
     if (nd.w >= SKY_Z) return float4(1, 1, 1, 1);
+    // The car (s5 = the game's materials, g 1; u_Mat.x: known) does not shade itself. Its normals are
+    // rebuilt from the depth and tilt from pixel to pixel on the curved panels; the screen-space trace
+    // (half res) and the caster maps (8 cm a texel near the camera, the car drawn into them too) shaded
+    // its pods, wing and fenders in blocks and stairs 2-4 px wide, at sunset and by day (my screens
+    // 185, 200, 201). The game's image already has the car's own shading. A bridge or the stands
+    // still shade it: the caster test starts 1.5 m towards the light, above the car.
+    float car = u_Mat.x > 0.5 ? saturate(tex2Dlod(s5, float4(uv, 0, 0)).g * 2.0 - 1.0) : 0.0;
     float3 p = viewPosition(uv, nd.w);
     float3 n = nd.xyz;
     float noise = ign(vpos);
@@ -593,7 +600,7 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
             }
         }
         // Grazing sun: rely less on the trace (depth precision) and more on N.L.
-        hit *= saturate(ndl * 6.0);
+        hit *= saturate(ndl * 6.0) * (1.0 - car);
         sunVis = 1.0 - hit * saturate(1.5 - p.z / (300.0 * u_Water.w));
     }
     float longVis = 1.0;
@@ -604,7 +611,7 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 jitter = float2(noise2, frac(noise2 * 13.71 + noise));
         // CasterShadows: the map of the game's meshes where it reaches; beyond it the light grid
         // (LongShadowQuality 1) or the trace.
-        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter) : -1.0;
+        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car) : -1.0;
         float occluded = casters >= 0.0 ? casters
                          : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, n) : longShadow(p, n, frac(noise + 0.5), jitter));
         longVis = 1.0 - occluded * u_Temporal.w;
