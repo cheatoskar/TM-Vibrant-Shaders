@@ -75,6 +75,7 @@
 //                             [keep=1 frames=n]: n frames on from the last job's history (a
 //                             sequence: one capture a frame, e.g. a camera pan; time= per job)
 //   An output ending in .jpg is a preset picture for the menu (384x216, the middle 16:9).
+//   TMVS_PREVIEW_DIR=<dir> (environment): preview.log goes there, not into Documents\TrackMania\TMVS.
 #include "audio.h"
 #include "config.h"
 #include "framecap.h"
@@ -348,6 +349,10 @@ bool previewCasters(IDirect3DDevice9* device, const float sunWorld[3], const flo
 
 int main(int argc, char** argv) {
     tmshaders::log::setFileName(L"preview.log"); // never truncate the game's tmvs.log
+    // TMVS_PREVIEW_DIR: the log (and the textures folder it reads) there instead of Documents\TrackMania\TMVS,
+    // so a test run leaves the game's folder alone.
+    wchar_t dataDir[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"TMVS_PREVIEW_DIR", dataDir, MAX_PATH)) tmshaders::log::setDataDir(dataDir);
     // tmvs_preview --sound out.wav [rain] [volume] [wind]: the weather sound, without a capture.
     if (argc >= 3 && !strcmp(argv[1], "--sound")) {
         const float rain = argc > 3 ? static_cast<float>(atof(argv[3])) : 1.0f;
