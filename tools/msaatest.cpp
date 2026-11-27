@@ -453,8 +453,36 @@ Bench bench(IDirect3DDevice9* device, D3DMULTISAMPLE_TYPE samples, int meshes, b
 
 } // namespace
 
+// Alpha to coverage only for cut-out textures (msaa::alphaCounts): a fence-like mask passes, a pad whose
+// alpha is half everywhere (TMUF's turbo pads, capture 237) does not.
+void alphaChecks() {
+    std::vector<BYTE> argb(16 * 16 * 4, 0);
+    for (int i = 0; i < 16 * 16; i++) argb[i * 4 + 3] = (i % 16) < 8 ? 255 : 0; // half opaque, half cut
+    argb[3] = 128;                                                                // one soft edge texel
+    unsigned visible = 0, soft = 0;
+    check(msaa::alphaCounts(D3DFMT_A8R8G8B8, argb.data(), 64, 16, 16, 64, visible, soft) && visible == 128 && soft == 1,
+          "a cut-out mask: 128 visible texels, one soft");
+    check(static_cast<double>(soft) / visible <= msaa::kMaxSoftShare, "the cut-out gets alpha to coverage");
+    for (int i = 0; i < 16 * 16; i++) argb[i * 4 + 3] = 140; // the turbo pad: alpha well below 1 everywhere
+    check(msaa::alphaCounts(D3DFMT_A8R8G8B8, argb.data(), 64, 16, 16, 64, visible, soft) && visible == 256 && soft == 256,
+          "a pad with alpha 140 everywhere: all of it see-through");
+    check(static_cast<double>(soft) / visible > msaa::kMaxSoftShare, "the pad gets no alpha to coverage");
+    // DXT5: endpoints 255 and 0, every index 0 (255) in one block, every index 1 (0) in the other.
+    const BYTE dxt5[32] = {255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0, 0, 0, 0, 0, 0, 0, 0};
+    check(msaa::alphaCounts(D3DFMT_DXT5, dxt5, 32, 8, 4, 64, visible, soft) && visible == 16 && soft == 0, "DXT5: one opaque block, one cut");
+    check(!msaa::alphaCounts(D3DFMT_R5G6B5, argb.data(), 32, 16, 16, 64, visible, soft), "a format without alpha: not judged");
+}
+
 int main(int argc, char** argv) {
     const bool doBench = argc > 1 && !strcmp(argv[1], "--bench");
+    {
+        // Never the game's folder (any log line of the code under test goes here).
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        log::setDataDir(std::wstring(temp) + L"tmvs_msaatest");
+        CreateDirectoryW((std::wstring(temp) + L"tmvs_msaatest").c_str(), nullptr);
+    }
+    alphaChecks();
     Device d;
     if (!createDevice(d)) {
         printf("msaatest: no Direct3D 9 device\n");

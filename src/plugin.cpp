@@ -1927,12 +1927,51 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
         }
     }
     if (!g_msaa.alphaToCoverage) return;
-    DWORD alphaTest = FALSE, blend = FALSE;
+    DWORD alphaTest = FALSE, blend = FALSE, func = D3DCMP_ALWAYS, ref = 0;
     device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
     if (!alphaTest) return;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     if (blend) return;
     if (!ds || ds != msaa::targets().depth) return;
+    // Only cut-outs (fences, grids, leaves): the texture's alpha must be a mask, else ATOC makes the
+    // whole surface see-through (TMUF's turbo pads, capture 237). Judged once per texture and map.
+    device->GetRenderState(D3DRS_ALPHAFUNC, &func);
+    device->GetRenderState(D3DRS_ALPHAREF, &ref);
+    if (func != D3DCMP_GREATER && func != D3DCMP_GREATEREQUAL) return;
+    {
+        static std::unordered_map<uint64_t, bool> s_cutout;
+        static int s_map = -1, s_lines = 0;
+        if (s_map != engine::mapLoads()) {
+            s_map = engine::mapLoads();
+            s_cutout.clear();
+            s_lines = 0;
+        }
+        IDirect3DBaseTexture9* texture = nullptr;
+        device->GetTexture(0, &texture);
+        if (!texture) return;
+        const uint64_t key = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)) << 8) ^ (ref & 0xff);
+        auto it = s_cutout.find(key);
+        if (it == s_cutout.end()) {
+            double share = -1.0;
+            const bool cutout = msaa::cutoutTexture(texture, ref & 0xff, &share);
+            if (s_cutout.size() < 4096) it = s_cutout.emplace(key, cutout).first;
+            if (s_lines < 40) {
+                s_lines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                if (share < 0.0)
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): texture alpha not readable, no alpha to coverage", file, ref & 0xff);
+                else
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): %.0f%% of its visible texels see-through, %s", file, ref & 0xff, share * 100.0,
+                             cutout ? "alpha to coverage" : "not a cut-out, no alpha to coverage");
+            }
+            texture->Release();
+            if (!cutout) return;
+        } else {
+            texture->Release();
+            if (!it->second) return;
+        }
+    }
     device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
     g_msaa.atocSet = true;
     g_msaa.atocDraws++;

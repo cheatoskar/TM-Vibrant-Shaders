@@ -89,6 +89,100 @@ D3DMULTISAMPLE_TYPE samplesFor(IDirect3DDevice9* device, int wanted, const char*
     return g_caps.samples;
 }
 
+namespace {
+void countAlpha(unsigned a, DWORD ref, unsigned& visible, unsigned& soft) {
+    if (a < ref || (a == ref && ref == 0)) return; // cut by the alpha test (GREATER and GREATEREQUAL alike, near enough)
+    visible++;
+    if (a < kOpaqueAlpha) soft++;
+}
+
+// One DXT5 alpha block (8 bytes) into 16 values.
+void dxt5Alpha(const BYTE* b, unsigned out[16]) {
+    unsigned a[8];
+    a[0] = b[0];
+    a[1] = b[1];
+    if (a[0] > a[1]) {
+        for (int i = 1; i < 7; i++) a[i + 1] = ((7 - i) * a[0] + i * a[1]) / 7;
+    } else {
+        for (int i = 1; i < 5; i++) a[i + 1] = ((5 - i) * a[0] + i * a[1]) / 5;
+        a[6] = 0;
+        a[7] = 255;
+    }
+    unsigned long long bits = 0;
+    for (int i = 0; i < 6; i++) bits |= static_cast<unsigned long long>(b[2 + i]) << (8 * i);
+    for (int i = 0; i < 16; i++) out[i] = a[(bits >> (3 * i)) & 7];
+}
+} // namespace
+
+bool alphaCounts(D3DFORMAT format, const BYTE* data, UINT pitch, UINT width, UINT height, DWORD ref, unsigned& visible, unsigned& soft) {
+    visible = soft = 0;
+    if (!data || width == 0 || height == 0) return false;
+    switch (format) {
+    case D3DFMT_A8R8G8B8:
+        for (UINT y = 0; y < height; y++)
+            for (UINT x = 0; x < width; x++) countAlpha(data[y * pitch + x * 4 + 3], ref, visible, soft);
+        return true;
+    case D3DFMT_A8:
+        for (UINT y = 0; y < height; y++)
+            for (UINT x = 0; x < width; x++) countAlpha(data[y * pitch + x], ref, visible, soft);
+        return true;
+    case D3DFMT_A4R4G4B4:
+        for (UINT y = 0; y < height; y++)
+            for (UINT x = 0; x < width; x++) countAlpha((data[y * pitch + x * 2 + 1] >> 4) * 17u, ref, visible, soft);
+        return true;
+    case D3DFMT_A1R5G5B5:
+    case D3DFMT_DXT1: // one bit of alpha: a cut-out by nature
+        visible = 1;
+        return true;
+    case D3DFMT_DXT2:
+    case D3DFMT_DXT3:
+    case D3DFMT_DXT4:
+    case D3DFMT_DXT5: {
+        const bool explicitAlpha = format == D3DFMT_DXT2 || format == D3DFMT_DXT3;
+        const UINT bw = (width + 3) / 4, bh = (height + 3) / 4;
+        for (UINT by = 0; by < bh; by++) {
+            for (UINT bx = 0; bx < bw; bx++) {
+                const BYTE* b = data + by * pitch + bx * 16;
+                unsigned a[16];
+                if (explicitAlpha) {
+                    for (int i = 0; i < 16; i++) a[i] = ((b[i / 2] >> ((i & 1) * 4)) & 15) * 17u;
+                } else {
+                    dxt5Alpha(b, a);
+                }
+                for (int i = 0; i < 16; i++) countAlpha(a[i], ref, visible, soft);
+            }
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+bool cutoutTexture(IDirect3DBaseTexture9* base, DWORD ref, double* softShare) {
+    if (softShare) *softShare = -1.0;
+    if (!base || base->GetType() != D3DRTYPE_TEXTURE) return false;
+    IDirect3DTexture9* texture = static_cast<IDirect3DTexture9*>(base);
+    const DWORD levels = texture->GetLevelCount();
+    D3DSURFACE_DESC desc{};
+    DWORD level = 0;
+    for (; level < levels; level++) {
+        if (FAILED(texture->GetLevelDesc(level, &desc))) return false;
+        if (desc.Width <= 256 && desc.Height <= 256) break;
+    }
+    if (level >= levels || desc.Pool == D3DPOOL_DEFAULT) return false;
+    D3DLOCKED_RECT lr{};
+    if (FAILED(texture->LockRect(level, &lr, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK))) return false;
+    unsigned visible = 0, soft = 0;
+    const bool read = alphaCounts(desc.Format, static_cast<const BYTE*>(lr.pBits), static_cast<UINT>(lr.Pitch), desc.Width, desc.Height, ref,
+                                  visible, soft);
+    texture->UnlockRect(level);
+    if (!read || visible == 0) return false;
+    const double share = static_cast<double>(soft) / visible;
+    if (softShare) *softShare = share;
+    return share <= kMaxSoftShare;
+}
+
 bool alphaToCoverageSupported(IDirect3DDevice9* device) {
     if (g_caps.device != device) g_caps.alphaToCoverage = -1;
     if (g_caps.alphaToCoverage < 0) {
