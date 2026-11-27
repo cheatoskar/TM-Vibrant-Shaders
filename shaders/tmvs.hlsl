@@ -2845,7 +2845,13 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             }
             around = toLinear(sum.x / sum.y).x; // grey: its luma
         }
-        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat));
+        // Nor on a car (the game's material g 1; glass .5 and the rest as before): its paint is no
+        // asphalt with a baked sun, and its normals, rebuilt from the depth, tilt from pixel to pixel
+        // along every panel and crease. Each tilted pixel kept its brightness between darkened ones:
+        // thin white lines and 2-4 px blocks over the Stadium car's nose, pods and wing (my screen
+        // 185). Only here: PS_Lighting (EngineLights off) is at its slot limit.
+        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat)) *
+                (1.0 - saturate(mat.g * 2.0 - 1.0));
     } else {
         glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
     }
