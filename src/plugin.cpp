@@ -2387,10 +2387,13 @@ void overlapBiasDone(IDirect3DDevice9* device);
 // 2026-11-27, TMUF: the car glass shader SportCarGlassPC3 multiplied (9/1) and added (2/2), the brake
 // discs added). The player's car has draws under the same shaders, and the scene item of a draw doesn't
 // tell the cars apart (my second log), so a draw counts as a ghost's by where it is drawn: its world
-// position (casters::drawWorld, from the game's own constants) within 3 m of an opponent ghost
-// (engine::raceGhostPositions) and more than 4 m from the player's car (engine::carLocation). Anything
-// unsure is left alone: no ghost or car position this frame, the ghost and the car close together (the
-// start), a draw without a world matrix, a shader that isn't a car's (Vehicles\...GrassMark, wheel
+// position (casters::drawWorld, from the game's own constants) within 2.5 m of an opponent ghost
+// (engine::raceGhostPositions), more than 2 m from the player's car (engine::carLocation) and at least
+// 1 m nearer the ghost than the car. Capture 202 (TMUF D13, a ghost beside the car): the ghost writes no
+// depth, all of it (body, wheels) is drawn with the car glass shader, the same shader instance as the
+// player's windscreen (SportCarGlassPC3?4896, its only blended car material), so only the place tells. Anything
+// unsure is left alone: no ghost or car position this frame, a part not clearly nearer a ghost than the
+// car (the start, a ghost right beside the car), a draw without a world matrix, a shader that isn't a car's (Vehicles\...GrassMark, wheel
 // marks, smoke, dust: only files with "Car" in the name), another blend.
 // Additive draws (2/2): the source scaled per colour channel by colour x 2 x visibility (D3DRS_BLENDFACTOR
 // as SRCBLEND, DESTBLEND stays one): 0.5 is the game's brightness, 1 twice it (the draw is made a second
@@ -2495,8 +2498,9 @@ void ghostBeforeDraw(IDirect3DDevice9* device) {
     const char* verdict = nullptr;
     if (!placed) verdict = "no world matrix, left alone";
     else if (!g_ghostFrame.carKnown || g_ghostFrame.count == 0) verdict = "no ghost or car position, left alone";
-    else if (toCar < 4.0f) verdict = "at your car, left alone";
-    else if (toGhost > 3.0f) verdict = "near no ghost, left alone";
+    else if (toCar < 2.0f) verdict = "at your car, left alone";
+    else if (toGhost > 2.5f) verdict = "near no ghost, left alone";
+    else if (toGhost + 1.0f > toCar) verdict = "a ghost close to your car, unsure, left alone";
     else if (!(additive || alpha)) verdict = "a ghost's, another blend, left alone";
     const bool ghost = verdict == nullptr;
     // Once per map: every see-through car shader, its blend and what was made of it (my log).
