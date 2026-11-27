@@ -12,6 +12,9 @@
 #include "plugin.h"
 #include "imgui.h"
 #include "horizon_plugin.h"
+#ifndef HORIZON_HOST_FLAG_PHOTO
+#define HORIZON_HOST_FLAG_PHOTO 0x02u // host ABI minor 10: photo mode, every widget hidden (older hosts ignore it)
+#endif
 #include "horizon_imgui.h" // HZ_ICON_*
 #include <windows.h>
 #include <d3d9.h>
@@ -31,7 +34,7 @@ struct Slot {
     bool attached = false;
     bool enabled = false;
     std::vector<std::string> panels; // keys registered
-    bool flagSet = false;            // our capture flag is on through this module
+    uint32_t flagSet = 0;            // our host flags (capture, photo) that are on through this module
 };
 Slot g_slots[modules::kCount];
 
@@ -44,6 +47,7 @@ ImGuiMemAllocFunc g_hostAlloc = nullptr;
 ImGuiMemFreeFunc g_hostFree = nullptr;
 void* g_hostAllocUser = nullptr;
 bool g_captureWanted = false; // horizon::capture's last answer (the flag follows the pre_present module)
+bool g_photoWanted = false;   // horizon::photoMode's last answer (HORIZON_HOST_FLAG_PHOTO, same module)
 float g_lastUiScale = 0.0f;   // what the last page drawn for the host got (ABI 1.4 ui_metrics; the tests read it)
 float g_lastUiRoom = 0.0f;
 int g_lastTheme = 0;         // ... and its theme (menu::Theme::Kind)
@@ -122,15 +126,24 @@ void syncCaptureFlag() {
     const int owner = presentOwner();
     for (int i = 0; i < modules::kCount; i++) {
         Slot& s = g_slots[i];
-        const bool want = g_captureWanted && i == owner;
+        // photo mode sets both bits: a host before ABI minor 10 then hides what it hid before (capture), a newer one
+        // every widget, panel and toast (photo)
+        const uint32_t want = i != owner ? 0u
+                              : (g_captureWanted || g_photoWanted ? HORIZON_HOST_FLAG_CAPTURE : 0u) | (g_photoWanted ? HORIZON_HOST_FLAG_PHOTO : 0u);
         if (s.flagSet == want || !s.host) continue;
-        s.host->set_host_flag(s.host->plugin, HORIZON_HOST_FLAG_CAPTURE, want ? 1 : 0);
+        for (uint32_t bit : {HORIZON_HOST_FLAG_CAPTURE, HORIZON_HOST_FLAG_PHOTO})
+            if ((s.flagSet & bit) != (want & bit)) s.host->set_host_flag(s.host->plugin, bit, (want & bit) ? 1 : 0);
         s.flagSet = want;
     }
 }
 
 void hostedCapture(bool active) {
     g_captureWanted = active;
+    syncCaptureFlag();
+}
+
+void hostedPhoto(bool on) {
+    g_photoWanted = on;
     syncCaptureFlag();
 }
 
@@ -470,6 +483,7 @@ bool claimAndBoot(const HorizonHostApi* host) {
         keys::setHostOwned(true);
         clips::setHostKeys(true);
         horizon::useHosted(hostedUiState, hostedCapture, 0);
+        horizon::useHostedPhoto(hostedPhoto);
         TMVS_LOG("modules: Horizon Host's plugin API %u.%u: pages as its panels, hotkeys in its table, the F8 menu off", host->abi,
                  host->abi_minor);
     }
@@ -521,7 +535,8 @@ void detach(int module) {
     Slot& slot = g_slots[module];
     if (slot.host && slot.attached) {
         for (const std::string& key : slot.panels) slot.host->unregister_panel(slot.host->plugin, key.c_str());
-        if (slot.flagSet) slot.host->set_host_flag(slot.host->plugin, HORIZON_HOST_FLAG_CAPTURE, 0);
+        for (uint32_t bit : {HORIZON_HOST_FLAG_CAPTURE, HORIZON_HOST_FLAG_PHOTO})
+            if (slot.flagSet & bit) slot.host->set_host_flag(slot.host->plugin, bit, 0);
         slot.host->set_device_callbacks(slot.host->plugin, nullptr);
     }
     const bool was = slot.attached;

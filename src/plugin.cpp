@@ -4669,6 +4669,10 @@ void onPresent(IDirect3DDevice9* device) {
     // windows set to "Hide in photos and videos" leave the screen while a photo or video is made.
     if (modules::hosted()) horizon::capture(presentCapture || photo::active() || g_exporting);
     else horizon::capture(!frameEndRead && presentCapture);
+    // Photo mode and the video export: every Horizon widget, panel and toast leaves the screen (the game's HUD is off
+    // too), hosted or next to the host; the menu still opens. Captures read before Horizon draws, so this is what the
+    // player sees, not what is recorded.
+    horizon::photoMode(photo::active() || g_exporting);
 }
 
 } // namespace

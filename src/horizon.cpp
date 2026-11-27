@@ -9,9 +9,13 @@ namespace {
 typedef uint32_t(__cdecl* GetUiStateFn)(void);
 typedef void(__cdecl* SetCaptureActiveFn)(int active);
 typedef uint32_t(__cdecl* VersionFn)(void);
+typedef void(__cdecl* SetPhotoModeFn)(int on);
 
 GetUiStateFn g_getUiState = nullptr;
 SetCaptureActiveFn g_setCapture = nullptr;
+SetPhotoModeFn g_setPhoto = nullptr; // host 0.3.4+; null on older hosts
+bool g_photo = false;
+void (*g_hostedPhoto)(bool) = nullptr;
 uint32_t g_version = 0;
 bool g_found = false;
 bool g_searched = false;
@@ -44,6 +48,7 @@ void search() {
         }
         g_getUiState = ui;
         g_setCapture = capture;
+        g_setPhoto = reinterpret_cast<SetPhotoModeFn>(GetProcAddress(module, "HorizonHost_SetPhotoMode"));
         g_version = version();
         g_found = true;
         TMVS_LOG("horizon: Horizon Host %u.%u.%u found (%ls): our menu gives way to its menu, captures hide its interface where needed",
@@ -102,8 +107,36 @@ bool capturing() {
     return g_capturing;
 }
 
+void photoMode(bool on) {
+    if (g_hostedPhoto) {
+        if (on != g_photo) {
+            TMVS_LOG("horizon: photo mode %s", on ? "on (its widgets, panels and toasts leave)" : "off");
+            g_hostedPhoto(on);
+        }
+        g_photo = on;
+        return;
+    }
+    if (!g_found || !g_setPhoto) {
+        g_photo = on;
+        return;
+    }
+    if (on) {
+        if (!g_photo) TMVS_LOG("horizon: photo mode on (its widgets, panels and toasts hidden)");
+        g_setPhoto(1);
+    } else if (g_photo) {
+        g_setPhoto(0);
+        TMVS_LOG("horizon: photo mode off");
+    }
+    g_photo = on;
+}
+
+bool photoModeOn() {
+    return g_photo;
+}
+
 void release() {
     capture(false);
+    photoMode(false);
 }
 
 void useHosted(uint32_t (*uiState)(), void (*capture)(bool active), uint32_t version) {
@@ -111,6 +144,10 @@ void useHosted(uint32_t (*uiState)(), void (*capture)(bool active), uint32_t ver
     g_hostedCapture = capture;
     g_version = version;
     g_found = true; // tick() searches no more
+}
+
+void useHostedPhoto(void (*photo)(bool on)) {
+    g_hostedPhoto = photo;
 }
 
 int searches() {
