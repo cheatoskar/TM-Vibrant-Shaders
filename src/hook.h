@@ -20,8 +20,9 @@ struct DeviceCallbacks {
     void (*draw)(IDirect3DDevice9* device) = nullptr;
     // After the game's draw (GameHdr: an additive draw's own target is unbound again).
     void (*drawDone)(IDirect3DDevice9* device) = nullptr;
-    // After the game's draw, before drawDone: true = the same draw is made once more (MSAA: into the
-    // readable depth, msaa.h), then redrawEnd puts the targets back.
+    // After the game's draw, before drawDone: true = the same draw is made once more, then redrawEnd puts
+    // the states back; asked again after it, at most twice a draw (a brighter ghost, the MSAA copy into
+    // the readable depth, msaa.h).
     bool (*redrawBegin)(IDirect3DDevice9* device) = nullptr;
     void (*redrawEnd)(IDirect3DDevice9* device) = nullptr;
     // An indexed draw, after `draw`, with its parameters (CasterShadows keeps static meshes).

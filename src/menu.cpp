@@ -570,7 +570,7 @@ const char* tooltipFor(const char* key) {
         {"ReflectionBlur", "Blurs the dry track's reflection into a soft sheen."},
         {"TrailColor", "The colour of the neon trail."},
         {"GhostColor", "Tints the ghost cars. White keeps the game's look."},
-        {"GhostVisibility", "How much of the ghost cars you see. 0 keeps the game's look."},
+        {"GhostVisibility", "How bright the ghost cars are. 0.5 is the game's brightness, 0 keeps its look."},
         {"TrailWidth", "Width of the trail, in metres."},
         {"MotionBlur", "Blur from camera movement. 1 is one full frame of movement."},
         {"DepthOfField", "Blurs what is in front of and behind the point in focus."},
@@ -2121,8 +2121,23 @@ bool drawStudio(Config& config, Settings& s) {
     static char query[48] = "";
     ImGui::SameLine();
     if (ImGui::GetContentRegionAvail().x < 220.0f * g_scale) ImGui::NewLine();
-    ImGui::SetNextItemWidth(-1.0f);
+    // With text in it, a clear button at its end; the box keeps the keyboard after a click on it.
+    static bool s_refocus = false;
+    const float clearWidth = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(query[0] ? -(clearWidth + ImGui::GetStyle().ItemInnerSpacing.x) : -1.0f);
+    if (s_refocus) {
+        ImGui::SetKeyboardFocusHere();
+        s_refocus = false;
+    }
     ImGui::InputTextWithHint("##search", "Search settings", query, sizeof(query));
+    if (query[0]) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        if (ImGui::Button("x##clearsearch", ImVec2(clearWidth, 0.0f))) {
+            query[0] = 0;
+            s_refocus = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Clear");
+    }
     // For working on the shaders, not for players: only while a debug view is on, and only
     // where the game reports the sun (TrackMania 2 doesn't pass it to the menu).
     if (s.debugView != 0 && g_host->sunKnown) {
@@ -2176,7 +2191,7 @@ bool drawStudio(Config& config, Settings& s) {
     if (!searching && !panels.empty()) {
         bool anyOpen = false;
         for (const PanelDef& d : panels) anyOpen |= panelOpen(d);
-        if (ImGui::SmallButton(anyOpen ? "Collapse all" : "Expand all")) {
+        if (ImGui::Button(anyOpen ? "Collapse all" : "Expand all")) {
             for (const PanelDef& d : panels) g_panelOpen[d.title] = !anyOpen;
         }
         ImGui::Spacing();
