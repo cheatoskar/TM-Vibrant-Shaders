@@ -4309,6 +4309,11 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     amp = sqrt(amp);
     float peak = -1.0 / lerp(8.0, 5.0, saturate(u_Post.y));
     float3 w = amp * peak;
+    // Not below a few steps of 8 bits: the cross weighs the flattest areas most, and at Sharpen 0.8
+    // it multiplied the final pass's dither (1/255) and the game's fine texture grain about five
+    // times (my screen 186: grain over the pylons, road borders and the sides in a photo). Edges and
+    // texture detail above 12/255 are sharpened as before.
+    w *= smoothstep(3.0 / 255.0, 12.0 / 255.0, max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b)));
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
     if (u_Post.y <= 0.001) c = e;
     if (u_Pass1.x > 0.001) {
