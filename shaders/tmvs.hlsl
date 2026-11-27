@@ -875,7 +875,9 @@ float3 stars(float3 rd, float density) {
     float3 sum = 0;
     [loop] for (int layer = 0; layer < 3; layer++) {
         float scale = layer == 0 ? 70.0 : (layer == 1 ? 160.0 : 340.0);
-        float chance = layer == 0 ? 0.035 : (layer == 1 ? 0.08 : 0.1);
+        // Fewer and dimmer than before, the big ones most (a natural night, not a planetarium: my
+        // screens 190, 232, 234 against the game's own night in 189 and 233).
+        float chance = layer == 0 ? 0.02 : (layer == 1 ? 0.05 : 0.065);
         float3 p = rd * scale;
         float3 cell = floor(p);
         float h = hash13(cell + layer * 71.0);
@@ -883,9 +885,9 @@ float3 stars(float3 rd, float density) {
             float3 center = cell + 0.5 + (float3(hash13(cell + 3.1), hash13(cell + 5.7), hash13(cell + 9.3)) - 0.5) * 0.6;
             float d = length(p - center);
             float size = layer == 0 ? 0.07 : (layer == 1 ? 0.16 : 0.15);
-            float b = smoothstep(size, 0.0, d) * (layer == 0 ? 14.0 : (layer == 1 ? 5.5 : 2.6));
-            if (layer == 0) b += exp(-d * 30.0) * 0.6; // glow of the bright ones (feeds the bloom)
-            float twinkle = 0.75 + 0.25 * sin(u_Proj2.z * (2.0 + h * 5.0) + h * 40.0);
+            float b = smoothstep(size, 0.0, d) * (layer == 0 ? 8.0 : (layer == 1 ? 4.0 : 2.2));
+            if (layer == 0) b += exp(-d * 30.0) * 0.35; // glow of the bright ones (feeds the bloom)
+            float twinkle = 0.85 + 0.15 * sin(u_Proj2.z * (2.0 + h * 5.0) + h * 40.0);
             float t = frac(h * 91.7);
             float3 tint = t < 0.3 ? float3(0.7, 0.8, 1.0) : (t < 0.8 ? float3(1, 1, 1) : float3(1.0, 0.8, 0.6));
             sum += tint * b * twinkle;
@@ -975,7 +977,8 @@ static bool g_skyEnv = false;
 
 float3 spaceBackground(float3 rd, uniform bool grainy) {
     // 2.0: a darker, nearly black night (it was a blue-violet glow) and Orion.
-    float3 c = galaxy(rd, grainy) * 1.8 + float3(0.0015, 0.0022, 0.0045);
+    // The night's own glow rises toward the horizon (airglow): a flat black down to it looked painted.
+    float3 c = galaxy(rd, grainy) * 1.8 + float3(0.0015, 0.0022, 0.0045) * (1.0 + 3.0 * exp(-max(rd.y, 0.0) * 5.0));
     if (!g_skyEnv) c += stars(rd, u_Sky2.y) + orion(rd);
     return c;
 }
@@ -2424,7 +2427,6 @@ float4 nightHaze(float3 d, float daylight, float4 skyAvg) {
     // At least a glow along the horizon, whatever the haze setting: with little haze (Horizon) the
     // night sky met the sea in a hard straight line, where the game's own night has a soft band
     // (my screens 204, 233/234). A few degrees high, up to 60 %.
-    fog *= 1.0 + 4.0 * horizonGlow(d.y); // the band brighter than the haze above it
     return float4(fog, max(1.0 - exp(-haze), horizonGlow(d.y)) * u_Sky.y);
 }
 
@@ -3220,7 +3222,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // point (its temp registers).
         if (!gameLight && u_Sky.y > 0.0) {
             float4 haze = nightHaze(rd, daylight, skyAvg);
-            c = lerp(c, haze.rgb, haze.a);
+            // The band along the horizon brighter than the haze above it (on the sky only: mirrored in
+            // the sea at a grazing angle it made a thin bright strip, my screen 234).
+            c = lerp(c, haze.rgb * (1.0 + 1.5 * horizonGlow(rd.y)), haze.a);
         }
         if (u_Clouds.x > 0.0) {
             float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
@@ -3318,7 +3322,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // from high above it showed a starry sky in place of a sea (my screen 196).
         // Near the physical value now (0.15 grazing, 0.07 at 65 degrees): 0.25-0.4 laid the sky over the
         // dark water as one grey mirror sheet, no depth, shallows or waves (my screens 224/230).
-        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * lerp(0.15, 0.02, saturate(NdotV * 1.5))));
+        // What the trace hits (stands, pillars, bridges) still mirrors at 0.4: only the sky's part is low.
+        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a)));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
         // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
         // its own pixels (sharp stars, planets, the black hole), elsewhere the sky environment (s7:
@@ -3355,7 +3360,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             // mirrors stays as bright as the sky above the horizon (the water was black against it).
             skyR /= lerp(1.0, 0.16, u_Sky.y);
         }
-        float3 refl = lerp(skyR, ssr.rgb, ssr.a);
+        // Where the trace has nothing the water falls back halfway to the game's own water (it carries
+        // the game's reflection), not to our sky alone: as a mirrored stand or bridge left the screen
+        // or the trace with the camera's pitch, the water jumped from it to the bright sky (my screens
+        // 193/194, 207/208).
+        float3 refl = lerp(lerp(skyR, toLinear(cGame), 0.5 * water), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles and water, broad on wet asphalt.
         if (u_SunView.w > 0.5) {
@@ -3390,7 +3399,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // The same horizon glow over the far ground and sea at night (as over the sky).
     if (!gameLight && u_Sky.y > 0.0 && u_Sky.x > 0.5) {
         float4 haze = nightHaze(float3(rd.x, 0.0, rd.z), daylight, skyAvg);
-        c = lerp(c, haze.rgb, horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
+        c = lerp(c, haze.rgb, 0.5 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
     }
 
     // Day-for-night for the night skies: darker, cooler, less saturated - but lights keep glowing.
