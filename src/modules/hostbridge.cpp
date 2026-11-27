@@ -3,6 +3,7 @@
 #include "clips/clips.h"
 #include "clips/settings.h"
 #include "config.h"
+#include "engine.h"
 #include "hook.h"
 #include "horizon.h"
 #include "keys.h"
@@ -104,8 +105,12 @@ void HORIZON_CALL devAfterReset(void* user, void* device, int32_t hr) {
     if (moduleOf(user) == deviceOwner()) hook::hostedAfterReset(static_cast<IDirect3DDevice9*>(device), static_cast<HRESULT>(hr));
 }
 
+void closeHostMenuIfAsked(int module);
+
 void HORIZON_CALL devPrePresent(void* user, void* device) {
-    if (moduleOf(user) == presentOwner()) hook::hostedPresent(static_cast<IDirect3DDevice9*>(device));
+    if (moduleOf(user) != presentOwner()) return;
+    closeHostMenuIfAsked(moduleOf(user));
+    hook::hostedPresent(static_cast<IDirect3DDevice9*>(device));
 }
 
 // ABI minor 3: right after the game's Present. Ends the host's own drawing (hook::hostedPostPresent).
@@ -149,7 +154,11 @@ void hostedPhoto(bool on) {
 
 // --- Hotkeys --------------------------------------------------------------------------------
 
-enum HotkeyKind : int { kKey = 0, kKeyShifted = 1, kClip = 2, kOpenPage = 3 };
+enum HotkeyKind : int { kKey = 0, kKeyShifted = 1, kClip = 2, kOpenPage = 3, kFullMenu = 4 };
+
+// The full menu asked for while Horizon's menu shows (the module page's button): Horizon's menu is closed at
+// the next pre_present (open_page on an open menu closes it), so ours is not hidden behind it.
+bool g_closeHostMenu = false;
 
 // Horizon Host 0.2 with plugin ABI 1.3 (docs/plugin-abi.md "ABI 1.3", docs/spec-open-page.md):
 // open_page(plugin, panel_key) opens Horizon's menu on the plugin's page (again: closes it). It is the first
@@ -168,7 +177,19 @@ void HORIZON_CALL onHotkey(void* user) {
     else if (kind == kClip) clips::run(static_cast<clips::Action>(value));
     else if (kind == kOpenPage && value >= 0 && value < modules::kCount && g_slots[value].host) {
         if (OpenPageFn open = openPageOf(g_slots[value].host)) open(g_slots[value].host->plugin, nullptr);
+    } else if (kind == kFullMenu) {
+        overlay::toggleHostedMenu("its hotkey in Horizon's table");
+        if (overlay::hostedMenuOpen()) g_closeHostMenu = true;
     }
+}
+
+// Horizon's menu closed for our full menu (g_closeHostMenu), on the game thread between frames.
+void closeHostMenuIfAsked(int module) {
+    if (!g_closeHostMenu) return;
+    g_closeHostMenu = false;
+    const HorizonHostApi* host = g_slots[module].host;
+    if (!host || !host->menu_open || !host->menu_open()) return;
+    if (OpenPageFn open = openPageOf(host)) open(host->plugin, nullptr);
 }
 
 void* hotkeyUser(int kind, int value) {
@@ -192,8 +213,11 @@ void registerHotkeys(int module) {
         add(action, name, keyOf(a), hotkeyUser(kKey, static_cast<int>(a)));
     };
     if (module == modules::kShaders) {
-        // The 1.5 menu key (F8, or yours) opens TMVS's page in Horizon's menu, where the host can do that.
-        if (openPageOf(host)) add("menu", "Open TMVS page", keyOf(keys::Action::Menu), hotkeyUser(kOpenPage, module));
+        // The 1.5 menu key (F8, or F5 next to CenterSpeed, or yours) opens TMVS's own full menu over the game, as
+        // without Horizon; Shift+ it opens TMVS's page in Horizon's menu, where the host can do that.
+        const std::string menuKey = keyOf(keys::Action::Menu);
+        add("full-menu", "TMVS menu", menuKey, hotkeyUser(kFullMenu, module));
+        if (openPageOf(host)) add("menu", "Open TMVS page", menuKey.empty() ? std::string() : "Shift+" + menuKey, hotkeyUser(kOpenPage, module));
         addKey("effects", "Effects on/off", keys::Action::Effects);
         addKey("photo-split", "Compare split", keys::Action::PhotoSplit);
         addKey("reload", "Reload shaders", keys::Action::Reload);
@@ -402,7 +426,10 @@ void HORIZON_CALL drawPanel(void* user) {
     const PanelPage& p = kPanels[reinterpret_cast<intptr_t>(user)];
     const bool ready = overlay::readyForHorizon();
     const HorizonHostApi* host = g_slots[p.module].host;
-    inHostContext(host, [&p, ready, host] { drawPage(p.module, p.page, ready, host); });
+    inHostContext(host, [&p, ready, host] {
+        drawPage(p.module, p.page, ready, host);
+        if (ImGui::GetIO().WantTextInput) engine::hostTyping(); // the host's io: its text field has the keys
+    });
 }
 
 void registerPanels(int module) {
@@ -568,7 +595,15 @@ void drawMenu(int module) {
             ImGui::TextDisabled("Remove one of the two to use the other.");
             return;
         }
+        if (module == modules::kShaders && ready) {
+            if (ImGui::Button("Open full menu")) {
+                overlay::toggleHostedMenu("the button on the TMVS page");
+                if (overlay::hostedMenuOpen()) g_closeHostMenu = true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("TMVS's own menu over the game. Esc closes it.");
+        }
         drawPage(module, settingsPage(module), ready, host);
+        if (ImGui::GetIO().WantTextInput) engine::hostTyping(); // the host's io: its text field has the keys
     });
 }
 
