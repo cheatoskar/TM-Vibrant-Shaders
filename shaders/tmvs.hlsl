@@ -853,6 +853,11 @@ float3 stars(float3 rd, float density) {
 }
 
 // Milky way: a dusty band of glowing gas along a great circle.
+// 2.0: smooth gas read as smoke, not as a milky way: a band in front of the night sky over the flags,
+// grey with a brown bulge, brighter than the sky around it by a factor of five after the night
+// exposure (my screen 199). A real one is made of faint stars: the band is now grainy (star clouds in
+// two sizes), about a third as bright, cold grey-blue all along (the bulge was warm), and the faint red
+// nebulae are half as strong.
 float3 galaxy(float3 rd) {
     float3 bandNormal = normalize(float3(0.35, 0.55, 0.76));
     float band = dot(rd, bandNormal);
@@ -862,14 +867,15 @@ float3 galaxy(float3 rd) {
     float dust = smoothstep(0.45, 0.75, fbm(rd * 9.0 - 7.0));
     float3 axis = normalize(cross(bandNormal, float3(0, 1, 0)));
     float bulge = pow(saturate(dot(rd, axis) * 0.5 + 0.5), 6.0);
-    // 2.0: the band's gas in the cold grey-white of a real milky way (it was pink and purple), dimmer.
-    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.82, 0.8, 0.78), gas);
-    col = lerp(col, float3(0.95, 0.85, 0.7), bulge);
-    float3 g = col * (core * (0.005 + gas * 0.028) * (1.0 + bulge * 1.0) + wide * 0.001);
-    g *= 1.0 - dust * core * 0.65;
+    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.74, 0.78, 0.86), gas);
+    col = lerp(col, float3(0.84, 0.85, 0.88), bulge);
+    float grain = noise3(rd * 70.0) * 0.6 + noise3(rd * 160.0 + 5.0) * 0.4;
+    grain = 0.2 + 1.6 * grain * grain;
+    float3 g = col * (core * (0.0022 + gas * 0.0105) * (1.0 + bulge * 0.6) * grain + wide * 0.0005);
+    g *= 1.0 - dust * core * 0.75;
     // Faint nebula clouds elsewhere: hardly there, a dim red and a dim blue (were a purple veil).
     float neb = pow(fbm(rd * 2.5 + 11.0), 3.0);
-    g += float3(0.35, 0.12, 0.12) * neb * 0.012 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
+    g += float3(0.35, 0.12, 0.12) * neb * 0.006 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
     return g;
 }
 
