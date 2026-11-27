@@ -29,6 +29,7 @@ To draw before the HUD, and to tell driving from replays, the mod hooks a few fu
 | Race reset, respawn | Clearing the neon trail and the long-shadow height map |
 | Zone water height, water reflection plane | The sea level of the map |
 | Loading a map's decoration | The environment of the map (United Forever) |
+| Drawing a shader / a delayed pass | The material of each game draw, and its scene item: *Hide car*, and which draws are a ghost's ([ghosts.md](ghosts.md)) |
 
 The function addresses come from the game's symbol map. Nations Forever and United Forever ship different builds of `TmForever.exe` with the same code at shifted addresses, so the mod carries one address table per build and checks which one matches before it patches anything. With an unknown executable it runs without the engine hooks.
 

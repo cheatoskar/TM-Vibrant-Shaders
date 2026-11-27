@@ -703,6 +703,7 @@ using DrawPassFn = void(__fastcall*)(void*, void*, void*);
 DrawShaderFn g_drawShader = nullptr;
 DrawPassFn g_drawPass = nullptr;
 const void* g_currentShader = nullptr; // the material being drawn (null between draws)
+uintptr_t g_currentItem = 0;           // its corpus's scene item (CHmsCorpus +0x48), 0 between draws
 // dev.ini LegacyCensus as read (engine::legacyCensus, before install). The dev.ini is shared with
 // Forever's TMVS: the key takes effect only through installLegacy, which copies it into the flag below
 // once a 2006-engine game is recognised; every other game logs it as ignored.
@@ -1662,11 +1663,13 @@ int skipCarDraw(const void* shader, uintptr_t item) {
 
 void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* visual) {
     const void* previous = g_currentShader;
+    const uintptr_t previousItem = g_currentItem;
     g_currentShader = shader;
+    g_currentItem = corpusItem(corpus);
     if (g_shaderCensus) censusShader(shader);
     // The block this draw belongs to gives the device wrapper its depth bias rank (blockorder.h).
     const int previousRank = blockorder::beginDraw(corpus, false);
-    const int car = g_hideCars ? skipCarDraw(shader, corpusItem(corpus)) : 0;
+    const int car = g_hideCars ? skipCarDraw(shader, g_currentItem) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(shader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawShader(self, edx, shader, corpus, tree, visual);
@@ -1674,14 +1677,17 @@ void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corp
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
+    g_currentItem = previousItem;
 }
 
 void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     const void* previous = g_currentShader;
+    const uintptr_t previousItem = g_currentItem;
     g_currentShader = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(delayed) + kDelayedRenderShader);
+    g_currentItem = delayedItem(delayed);
     if (g_shaderCensus) censusShader(g_currentShader);
     const int previousRank = blockorder::beginDraw(delayed, true);
-    const int car = g_hideCars ? skipCarDraw(g_currentShader, delayedItem(delayed)) : 0;
+    const int car = g_hideCars ? skipCarDraw(g_currentShader, g_currentItem) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(g_currentShader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawPass(self, edx, delayed);
@@ -1689,6 +1695,7 @@ void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
+    g_currentItem = previousItem;
 }
 
 bool isSunLight(const void* corpusLight) {
@@ -4841,6 +4848,35 @@ bool raceGhostTimes(std::vector<int>& checkpoints, int& raceTime) {
     return true;
 }
 
+// CGameCtnGhost::StartReplay_Prepare (TMNF 0x005e1620, TMUF 0x005e16b0, the same code over 256 bytes)
+// creates the ghost's car through CGameApp::CreatePlayerMobilInstance, sets its item's dynamic type to 2
+// (CSceneMobil +0x28 -> CHmsItem::SetDynamicType) and wraps it in a new CGameMobil at ghost +0x90, whose
+// +0x14 is that CSceneMobil. Every corpus the car is drawn through carries this item (CHmsCorpus +0x48).
+constexpr size_t kSceneMobilItem = 0x28;
+
+int raceGhostItems(uintptr_t* out, int max) {
+    if (g_legacy || !g_build || !g_race || GetTickCount() - g_racePlayerTick > 300) return 0;
+    int n = 0;
+    __try {
+        const BYTE* race = static_cast<const BYTE*>(g_race);
+        const DWORD count = *reinterpret_cast<const DWORD*>(race + kRaceGhosts);
+        const BYTE* const* ghosts = *reinterpret_cast<const BYTE* const* const*>(race + kRaceGhosts + 4);
+        if (count > 64 || (count && !ghosts)) return 0;
+        for (DWORD i = 0; i < count && n < max; i++) {
+            if (!ghosts[i]) continue;
+            const BYTE* gameMobil = *reinterpret_cast<const BYTE* const*>(ghosts[i] + kGhostMobil);
+            if (!gameMobil) continue;
+            const BYTE* scene = *reinterpret_cast<const BYTE* const*>(gameMobil + kGameMobilScene);
+            if (!scene) continue;
+            const uintptr_t item = *reinterpret_cast<const uintptr_t*>(scene + kSceneMobilItem);
+            if (item) out[n++] = item;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return n;
+}
+
 int raceGhostPositions(float (*out)[3], int max) {
     if (g_legacy || !g_build || !g_build->interpolatedLocation || !g_race || GetTickCount() - g_racePlayerTick > 300) return 0;
     int n = 0;
@@ -5348,6 +5384,10 @@ bool legacyMaterialsActive() {
 
 const void* currentShader() {
     return g_currentShader;
+}
+
+uintptr_t currentItem() {
+    return g_currentItem;
 }
 
 Material currentMaterial() {

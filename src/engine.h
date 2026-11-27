@@ -277,6 +277,12 @@ bool carLocation(float position[3], float up[3] = nullptr);
 // CGameCtnGhost's CGameMobil +0x90, its vehicle's GetInterpolatedLocation, checked as carLocation
 // checks it). The count, at most `max`; 0: none or not readable (and always on the 2006 engine).
 int raceGhostPositions(float (*out)[3], int max);
+// The scene items (CHmsItem) of the race's opponent ghosts: CGameCtnGhost +0x90 -> CGameMobil +0x14 ->
+// CSceneMobil +0x28, one item for the whole car, body and wheels (docs/ghosts.md). A game draw whose
+// currentItem() is one of them is a ghost's. The count, at most `max`; 0 on the 2006 engine or off a race.
+int raceGhostItems(uintptr_t* out, int max);
+// The scene item of the game draw being made (CHmsCorpus +0x48, set by CHmsCorpus::SetItem), 0 between draws.
+uintptr_t currentItem();
 // The car's whole pose, for the spray from its tyres: while a race runs the player's car (as
 // carLocation), in the replay editor, its video export and replays the car the clip's cameras
 // show. False otherwise.
