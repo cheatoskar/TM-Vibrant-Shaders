@@ -289,13 +289,139 @@ bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
     return true;
 }
 
-// --casters d: stand-in CasterShadows maps (the game's meshes aren't in a capture), both of the
+// --casters d | splat: stand-in CasterShadows maps (splat: see splatCasters) (the game's meshes aren't in a capture), both of the
 // game's size (4096^2 INTZ) and filled with one depth d (1 nothing casts, 0.5 everything farther
 // along the light than the middle is shadowed): what sampling the maps costs the passes.
 float g_casterDepth = -1.0f;
 IDirect3DTexture9* g_casterTex[2] = {};
 
+// --casters splat: maps made from the capture itself. Every pixel's surface goes into the map from the light
+// (as large as the pixel is there, a texel at least): what the camera saw casts and receives, as the game's
+// meshes do in game. Its own surfaces are in the map, so the self-shadowing (acne), the jitter and the
+// bias show as in game; what the camera didn't see casts nothing.
+bool g_casterSplat = false;
+const tmshaders::FrameCapture* g_splatCap = nullptr;
+IDirect3DTexture9* g_splatTex[2] = {};
+const tmshaders::FrameCapture* g_splatFor = nullptr;
+
+bool splatCasters(IDirect3DDevice9* device, const float sunWorld[3], const float camera[3], casters::Maps& out) {
+    const tmshaders::FrameCapture* cap = g_splatCap;
+    if (!cap || cap->depth.size() != static_cast<size_t>(cap->width) * cap->height) {
+        static bool told = false;
+        if (!told) printf("casters (splat): the capture's depth isn't at hand (%zu values)\n", cap ? cap->depth.size() : 0), told = true;
+        return false;
+    }
+    const UINT size = 4096;
+    float f[3] = {-sunWorld[0], -sunWorld[1], -sunWorld[2]};
+    const float lf = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (lf < 1e-6f || f[1] / lf > -0.02f) return false;
+    for (float& x : f) x /= lf;
+    float u[3] = {f[2], 0.0f, -f[0]};
+    const float lu = sqrtf(u[0] * u[0] + u[2] * u[2]);
+    if (lu < 1e-6f) u[0] = 1.0f, u[2] = 0.0f;
+    else u[0] /= lu, u[2] /= lu;
+    const float v[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]};
+    auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    // The capture's points in the world (D3D rows: P[14] / (d - P[10]) is the view z); the view is rigid.
+    const float* P = cap->projection;
+    const float* V = cap->view;
+    float inv[4][3];
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) inv[r][c] = V[c * 4 + r];
+    for (int c = 0; c < 3; c++) inv[3][c] = -(V[12] * inv[0][c] + V[13] * inv[1][c] + V[14] * inv[2][c]);
+    const UINT w = cap->width, h = cap->height;
+    std::vector<float> pts;
+    pts.reserve(static_cast<size_t>(w) * h * 4);
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (UINT y = 0; y < h; y++) {
+        for (UINT x = 0; x < w; x++) {
+            const float d = cap->depth[static_cast<size_t>(y) * w + x];
+            if (d >= 0.99999f || d <= 0.0f) continue;
+            const float z = P[14] / (d - P[10]);
+            if (!(z > 0.2f) || z > 5000.0f) continue;
+            const float nx = 2.0f * (x + 0.5f) / w - 1.0f, ny = 1.0f - 2.0f * (y + 0.5f) / h;
+            const float vp[3] = {(nx - P[8]) * z / P[0], (ny - P[9]) * z / P[5], z};
+            float wp[3];
+            for (int c = 0; c < 3; c++) wp[c] = vp[0] * inv[0][c] + vp[1] * inv[1][c] + vp[2] * inv[2][c] + inv[3][c];
+            const float l[3] = {dot(wp, u), dot(wp, v), dot(wp, f)};
+            for (int c = 0; c < 3; c++) lo[c] = (std::min)(lo[c], l[c]), hi[c] = (std::max)(hi[c], l[c]);
+            pts.push_back(l[0]);
+            pts.push_back(l[1]);
+            pts.push_back(l[2]);
+            pts.push_back(z * 2.0f / (P[5] * h)); // the pixel's size (m) at its distance
+        }
+    }
+    if (pts.empty()) return false;
+    // The near map as casters.cpp lays it (+-160 m around the camera, 50 m below, 80 m above), the
+    // whole-track map over what the capture saw (casters.cpp: over every kept mesh).
+    float nlo[2] = {1e30f, 1e30f}, nhi[2] = {-1e30f, -1e30f};
+    for (int corner = 0; corner < 8; corner++) {
+        const float q[3] = {camera[0] + ((corner & 1) ? 160.0f : -160.0f), camera[1] + ((corner & 2) ? 80.0f : -50.0f),
+                            camera[2] + ((corner & 4) ? 160.0f : -160.0f)};
+        const float a = dot(q, u), b = dot(q, v);
+        nlo[0] = (std::min)(nlo[0], a), nhi[0] = (std::max)(nhi[0], a);
+        nlo[1] = (std::min)(nlo[1], b), nhi[1] = (std::max)(nhi[1], b);
+    }
+    const float cd = dot(camera, f);
+    const float region[2][6] = {{nlo[0], nhi[0] - nlo[0], nlo[1], nhi[1] - nlo[1], cd - 1500.0f, 2100.0f},
+                                {lo[0] - 2.0f, hi[0] - lo[0] + 4.0f, lo[1] - 2.0f, hi[1] - lo[1] + 4.0f, lo[2] - 300.0f, hi[2] - lo[2] + 600.0f}};
+    casters::MapInfo* maps[2] = {&out.nearMap, &out.farMap};
+    const bool fresh = g_splatFor != cap;
+    for (int k = 0; k < 2; k++) {
+        const float a0 = region[k][0], sa = region[k][1], b0 = region[k][2], sb = region[k][3], d0 = region[k][4], sd = region[k][5];
+        if (!g_splatTex[k] && FAILED(device->CreateTexture(size, size, 1, D3DUSAGE_DYNAMIC, D3DFMT_R32F, D3DPOOL_DEFAULT, &g_splatTex[k], nullptr))) return false;
+        if (fresh) {
+            D3DLOCKED_RECT lr{};
+            if (FAILED(g_splatTex[k]->LockRect(0, &lr, nullptr, D3DLOCK_DISCARD))) return false;
+            for (UINT y = 0; y < size; y++) {
+                float* row = reinterpret_cast<float*>(static_cast<BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+                for (UINT x = 0; x < size; x++) row[x] = 1.0f;
+            }
+            const float tx = sa / size, ty = sb / size;
+            for (size_t i = 0; i < pts.size(); i += 4) {
+                const float cx = (pts[i] - a0) / tx, cy = size - (pts[i + 1] - b0) / ty;
+                const float dep = (pts[i + 2] - d0) / sd;
+                if (cx < -8.0f || cy < -8.0f || cx > size + 8.0f || cy > size + 8.0f || dep < 0.0f || dep > 1.0f) continue;
+                // Its footprint: the pixel's size there, a texel at least, 9 x 9 at most.
+                const int r = (std::min)(4, static_cast<int>(pts[i + 3] * 0.5f / (std::min)(tx, ty)));
+                const int x0 = static_cast<int>(floorf(cx)), y0 = static_cast<int>(floorf(cy));
+                for (int yy = y0 - r; yy <= y0 + r; yy++) {
+                    if (yy < 0 || yy >= static_cast<int>(size)) continue;
+                    float* row = reinterpret_cast<float*>(static_cast<BYTE*>(lr.pBits) + static_cast<size_t>(yy) * lr.Pitch);
+                    for (int xx = x0 - r; xx <= x0 + r; xx++) {
+                        if (xx >= 0 && xx < static_cast<int>(size) && dep < row[xx]) row[xx] = dep;
+                    }
+                }
+            }
+            g_splatTex[k]->UnlockRect(0);
+        }
+        const float half = 0.5f / size;
+        casters::MapInfo& m = *maps[k];
+        for (int j = 0; j < 3; j++) {
+            m.rows[0][j] = u[j] / sa;
+            m.rows[1][j] = -v[j] / sb;
+            m.rows[2][j] = f[j] / sd;
+        }
+        m.rows[0][3] = -a0 / sa + half;
+        m.rows[1][3] = 1.0f + b0 / sb + half;
+        m.rows[2][3] = -d0 / sd;
+        m.texel[0] = m.texel[1] = 1.0f / size;
+        // As casters.cpp's mapInfo.
+        const float sinEl = (std::max)(-f[1], 0.05f);
+        const float cosEl = sqrtf((std::max)(1.0f - sinEl * sinEl, 0.0f));
+        m.bias = (0.15f + 1.5f * ((sb / size) / sinEl) * cosEl) / sd;
+        m.texture = g_splatTex[k];
+    }
+    if (fresh) {
+        g_splatFor = cap;
+        printf("casters (splat): near map %.2f m a texel, whole-track map %.0f x %.0f m (%.2f m a texel), %zu points\n", region[0][1] / size,
+               region[1][1], region[1][3], region[1][1] / size, pts.size() / 4);
+    }
+    return true;
+}
+
 bool previewCasters(IDirect3DDevice9* device, const float sunWorld[3], const float camera[3], casters::Maps& out) {
+    if (g_casterSplat) return splatCasters(device, sunWorld, camera, out);
     const D3DFORMAT intz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
     const UINT size = 4096;
     for (int k = 0; k < 2; k++) {
@@ -473,7 +599,9 @@ int main(int argc, char** argv) {
         } else if (!strcmp(argv[i], "--bench")) {
             bench = true;
         } else if (!strcmp(argv[i], "--casters") && i + 1 < argc) {
-            g_casterDepth = static_cast<float>(atof(argv[++i]));
+            ++i;
+            if (!strcmp(argv[i], "splat")) g_casterSplat = true, g_casterDepth = 1.0f;
+            else g_casterDepth = static_cast<float>(atof(argv[i]));
         } else if (!strcmp(argv[i], "--precompile")) {
             precompile = true; // as the plugin's boot: the runtime HLSL compiled before the pipeline
         } else if (!strcmp(argv[i], "--moon")) {
@@ -843,6 +971,7 @@ int main(int argc, char** argv) {
         in.moonReplaced = moonReplaced;
         memcpy(in.splashTest, splash, sizeof(splash));
         if (g_casterDepth >= 0.0f) in.casterMap = previewCasters;
+        g_splatCap = &cap;
         // The previous frame's camera, moved by job.move (world space): view translation
         // t' = t - move * R.
         if (waterHeight > -1e29f) {

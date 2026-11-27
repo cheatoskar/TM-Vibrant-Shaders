@@ -37,6 +37,11 @@ EFFECTS = [
     ("Reflections", "Reflections=0 WaterSurfaces=0 Wetness=0"),
     ("Bloom", "Bloom=0"),
     ("Film grain", "FilmGrain=0"),
+    ("Volumetric", "GodRays=0 VolumetricLight=0 VolumetricClouds=0"),
+    ("Haze", "FogDensity=0 HazeDistance=0"),
+    ("Grass", "GrassDetail=0 MowingStripes=0"),
+    ("Highlights", "HighlightBoost=0 CleanHighlights=0 BorderGlow=0"),
+    ("Sky", "SkyEnhance=0 CloudAmount=0"),
 ]
 
 
@@ -114,6 +119,10 @@ def render(args, cap, jobs, before=None):
         cmd += ["--before", before]
     if not args.noblocks:
         cmd += ["--blocks", "8"]
+    if args.shaders:
+        cmd += ["--shaders", args.shaders]  # tmvs.hlsl from there (compiled at the start: minutes)
+    if not args.nocasters:
+        cmd += ["--casters", "splat"]  # caster maps from the capture itself, as the game has its meshes'
     r = subprocess.run(cmd, cwd=args.out, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"previewer failed on {cap}:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
@@ -129,7 +138,9 @@ def main():
     p.add_argument("--limit", type=float, default=1.25)
     p.add_argument("--passes", action="store_true")
     p.add_argument("--noblocks", action="store_true", help="no --blocks 8 (not a Stadium capture)")
-    p.add_argument("cases", nargs="*", default=["200", "201", "211", "215", "217", "218", "219"])
+    p.add_argument("cases", nargs="*", default=["200", "201", "202", "211", "215", "217", "218", "219", "225", "226", "235", "236", "238", "239"])
+    p.add_argument("--shaders", help="compile the shaders from this folder (an older or changed tmvs.hlsl)")
+    p.add_argument("--nocasters", action="store_true", help="no caster maps (previewers before --casters splat)")
     p.add_argument("--noini", action="store_true", help="the preset alone, not settings.ini's values")
     args = p.parse_args()
     args.ini = "" if args.noini else iniSettings(os.path.join(args.captures, "settings.ini"))
