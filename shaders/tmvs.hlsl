@@ -1997,7 +1997,10 @@ float3 waterSurface(float3 rd, float level, float3 fallback) {
 // Open water (TMUF Island/Bay/Coast): flat, blue.
 float waterMask(float3 c, float3 nWorld, float3 world, float z, float emissive) {
     if (u_Weather.w <= 0.0 || u_Water.z == 0.0) return 0.0;
-    float level = smoothstep(0.93, 0.99, nWorld.y) * (1.0 - emissive) * u_Weather.w;
+    // With the game's materials (u_Mat.x) the material says what is water (PS_Lighting): by height
+    // alone the flat beach at sea level was water too, its edge cut by the depth's rows into a comb
+    // (my screen 205).
+    float level = smoothstep(0.93, 0.99, nWorld.y) * (1.0 - emissive) * u_Weather.w * (u_Water.z > 0.5 ? 1.0 - u_Mat.x : 1.0);
     if (u_Water.z > 0.5) {
         // The game tells where its water is (the height its own water shaders use): every
         // flat surface at that height is water - pools, rivers, the sea.
@@ -3150,10 +3153,6 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             skyR = lerp(env.rgb, skyR, env.a);
             // Stars in the water: fine glints in the mirrored direction (the environment has none),
             // a pixel each, they move with the waves.
-            if (!gameLight) {
-                float3 gp = r * 240.0;
-                skyR += step(0.995, hash13(floor(gp))) * smoothstep(0.3, 0.0, length(frac(gp) - 0.5)) * water * saturate(u_Sky2.y) * 10.0;
-            }
             float3 rv = worldToViewDir(r);
             if (rv.z > 0.01) {
                 float2 suv = projectToUV(rv * 100.0) + distort * 2.0;
@@ -3165,7 +3164,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
                     float4 sky = 0;
                     [unroll] for (int k = 0; k < 3; k++) sky += tex2Dlod(s5, float4(suv + float2(0.0, (k - 1.0) * 0.011), 0, 0));
                     sky /= 3.0;
-                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7);
+                    // Not on water: the waves moved the sky's sharp stars from pixel to pixel, a
+                    // noise of flashing points (my screen 204); the water's stars are PS_ClearWater's glints.
+                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7 * (1.0 - water));
                 }
             }
             // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
@@ -5030,6 +5031,29 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float lace = tex2Dlod(s5, float4(frac(surf.xz * 0.45 + float2(t * 0.011, -t * 0.007)), 0, 0)).g;
     float foam = saturate(hit.x * (0.55 + 0.7 * lace) + hit.y * 0.25 * lace * lace);
     colour = lerp(colour, float3(0.9, 0.95, 1.0) * lit * 1.7, foam * 0.8);
+
+    // Stars in the water under our night sky: a few soft glints held on the surface (3 m cells, one
+    // in thirty lit), drifting with the waves and slowly fading in and out (8 to 10 s), none near the
+    // camera and few looking down. At least a pixel wide, so they stay put when the camera moves,
+    // and dimmer as they get smaller far out. Here and not in the lighting (its slots); the
+    // lighting darkens the water for the night (x 0.55 x 0.16), hence the strength. Before: a hash
+    // of the mirrored direction in the lighting, every wave a new star, a noise of flashing points
+    // near the camera (my screens 203-205).
+    [branch] if (u_Sky.x > 0.5 && u_Sky.y > 0.0) {
+        float2 gq = (surf.xz + t * float2(0.06, 0.025)) / 3.0;
+        float2 gc = floor(gq);
+        float gh = hash12(gc);
+        float2 gd = (gq - gc - 0.5 - (float2(gh, hash12(gc + 7.1)) - 0.5) * 0.6) * 3.0;
+        // A pixel across, stretched along the view as far as a pixel reaches there (a short streak,
+        // as a star on a rippled sea).
+        float gr = max(0.08, nd.w / (abs(u_Proj.y) * 0.5 * u_Screen.y));
+        float2 along = normalize(rd.xz + 1e-5);
+        float ga = dot(gd, along) * max(-rd.y, 0.05), gx = dot(gd, float2(-along.y, along.x));
+        float twinkle = 0.5 + 0.5 * sin(t * 0.7 + gh * 60.0);
+        float flat = 1.0 - saturate(-rd.y * 1.5);
+        colour += step(0.97, gh) * exp(-(ga * ga + gx * gx) / (gr * gr)) * (0.08 / gr) * twinkle * twinkle * flat * flat *
+                  smoothstep(40.0, 150.0, length(surf - cam)) * saturate(u_Sky2.y) * u_Sky.y * 18.0;
+    }
 
     float3 water = toSRGB(lerp(toLinear(src.rgb), colour, blend));
     return float4(water, src.a);
