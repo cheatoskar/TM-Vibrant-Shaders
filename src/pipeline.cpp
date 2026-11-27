@@ -3291,13 +3291,17 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const float lampGlareTaken = lampLight ? fminf(fmaxf(s.lampGlare, 0.0f), 1.0f) : 0.0f;
     const float lampCore = floodlights * (1.0f - lampGlareTaken);
     const bool lampNight = skyReplacesSun(s) || (in.sunColorKnown && classifyMood(in.sunColor) == Mood::Night);
-    const float lampSky = s.lampSkyHalos && lampMask && lampNight ? lampCore : 0.0f;
+    // Over our own sky at night always (not only with LampSkyHalos): the lamps' cones and halos are
+    // drawn over the sky without depth, and the night sky painted over them (my screens 231/232).
+    const float lampSky = (s.lampSkyHalos || s.skyMode > 0) && lampMask && lampNight ? 1.0f : 0.0f;
     const float waterConstants[4] = {s.cleanWater && waterKnown ? 1.0f : 0.0f, 1.0f - lampCore, lampSky, floodlights};
     device->SetPixelShaderConstantF(51, waterConstants, 1);
     // c59 (u_Wave): the waves' slope, 1 / size and fine layer. Stadium's pools (water blocks, kind 2)
     // calm: a swell twice as long, a third of the slope, the fine ripples nearly gone; the sea as built.
     const bool pools = in.water[2] > 1.5f;
-    const float waveConstants[4] = {pools ? 0.35f : 1.0f, pools ? 0.5f : 1.0f, pools ? 0.2f : 1.0f, 0.0f};
+    // No fine layer anywhere (its 7 m waves read as micro-ripples that flickered); the sea's swell
+    // 1.4 times as long.
+    const float waveConstants[4] = {pools ? 0.35f : 0.9f, pools ? 0.5f : 0.7f, 0.0f, 0.0f};
     device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
