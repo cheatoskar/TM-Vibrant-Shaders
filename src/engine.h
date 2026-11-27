@@ -147,6 +147,9 @@ void fullViewDistance(bool full);
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
 const void* currentShader();
+// The scene item (CHmsItem) of the draw call being made: one per car, so a car's draws can be told
+// from another car's (ghosts). 0 between draws, without the hooks or not known.
+uintptr_t currentItem();
 // The menu or photo mode used this Esc press: the game doesn't see it (it would pause) until
 // the key is released.
 void swallowEscape();

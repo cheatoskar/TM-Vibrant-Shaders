@@ -36,6 +36,7 @@
 #include "tm_shaders_version.h"
 #include <set>
 #include <tuple>
+#include <unordered_set>
 #include <d3d9.h>
 #include <psapi.h> // K32EnumProcessModules (the log when no game device turns up)
 #include <algorithm>
@@ -1865,8 +1866,15 @@ void msaaEnd(IDirect3DDevice9* device) {
 
 // MSAA, after the game's draw (hook redrawBegin): a draw into the multisampled targets that wrote
 // depth or stencil is made once more into the readable depth.
+bool ghostRedrawBegin(IDirect3DDevice9* device);
+bool ghostRedrawEnd(IDirect3DDevice9* device);
+bool g_msaaCopyDone = false; // this draw's copy into the readable depth was made (reset in onDraw)
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
-    if (!g_msaa.active || !g_scene.inMainCamera) return false;
+    // A brighter ghost first (the same targets), then the copy into the readable depth.
+    if (ghostRedrawBegin(device)) return true;
+    if (g_msaaCopyDone || !g_msaa.active || !g_scene.inMainCamera) return false;
+    g_msaaCopyDone = true;
     hook::InternalScope internal;
     msaaAlphaToCoverageOff(device); // the copy keeps the alpha test as it is
     IDirect3DSurface9* ds = nullptr;
@@ -1882,6 +1890,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
 }
 
 void onRedrawEnd(IDirect3DDevice9* device) {
+    if (ghostRedrawEnd(device)) return;
     hook::InternalScope internal;
     msaa::endDepthCopy(device, g_msaa.copy);
     LARGE_INTEGER now;
@@ -2373,59 +2382,126 @@ void logOverlayFrame() {
 
 void overlapBiasDone(IDirect3DDevice9* device);
 
-// GhostColor / GhostVisibility: the game draws ghost cars see-through, a car material (Vehicles\...,
-// not its glass) blended over what is behind (source alpha). Such a draw in the main camera gets a
-// blend of its own: per colour channel colour x visibility of the ghost, the rest of the background
-// (D3DRS_BLENDFACTOR). The player's car is drawn opaque and never matches. Only render states of the
-// draw, put back after it: nothing of the game's data or the race changes. Not tied to Settings::enabled.
+// GhostColor / GhostVisibility. The game draws ghost cars see-through: every draw of a ghost (body,
+// glass, brake discs) is blended, additively (one-one) in TMUF (my log 2026-11-27: blend 2/2). The
+// player's car is drawn solid, so a car is a ghost when its scene item (engine::currentItem: one per
+// car) had no solid car draw in this or the last frame; the player's own additive parts (brake disc
+// glow) stay as they are, its lights are another material.
+// Additive ghosts: the source scaled per colour channel by colour x 2 x visibility (D3DRS_BLENDFACTOR as
+// SRCBLEND, DESTBLEND stays one): 0.5 is the game's brightness, 1 twice it (the draw is made a second
+// time for the part above 1, hook redrawBegin). Alpha-blended ghosts: colour x visibility over the rest
+// of the background. White and 0 leave the draw alone. Only render states of the draw, put back after
+// it: nothing of the game's data or the race changes. Not tied to Settings::enabled.
 struct GhostBlend {
     bool active = false;
     DWORD src = 0, dst = 0, factor = 0;
+    DWORD first = 0, second = 0; // the blend factor of the draw and of its second time (0: none)
+    bool redrawing = false;
 } g_ghostBlend;
+std::unordered_set<uintptr_t> g_solidCars[2]; // car items drawn solid: [g_solidNow] this frame, the other the last
+int g_solidNow = 0;
+unsigned g_solidFrame = ~0u;
+
+bool blendFactorSupported(IDirect3DDevice9* device) {
+    static int s_state = -1;
+    if (s_state < 0) {
+        D3DCAPS9 caps{};
+        s_state = SUCCEEDED(device->GetDeviceCaps(&caps)) && (caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) ? 1 : 0;
+        if (!s_state) TMVS_LOG("ghost: the graphics card has no blend factor, Ghost colour and Ghost visibility stay off");
+    }
+    return s_state == 1;
+}
+
+DWORD ghostFactor(const float colour[3], float k) {
+    auto c = [&](float v) { return static_cast<DWORD>(std::clamp(v * k, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    return D3DCOLOR_ARGB(c(1.0f), c(colour[0]), c(colour[1]), c(colour[2]));
+}
 
 void ghostBeforeDraw(IDirect3DDevice9* device) {
-    const Settings& s = Config::get().settings;
-    const bool white = s.ghostColor[0] >= 0.999f && s.ghostColor[1] >= 0.999f && s.ghostColor[2] >= 0.999f;
-    const bool want = !white || s.ghostVisibility > 0.0f;
+    g_ghostBlend.second = 0;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const engine::Material material = engine::currentMaterial();
+    if (material != engine::Material::Car && material != engine::Material::Glass) return;
+    const uintptr_t item = engine::currentItem();
+    if (!item) return;
+    if (g_solidFrame != g_frame) {
+        g_solidFrame = g_frame;
+        g_solidNow ^= 1;
+        g_solidCars[g_solidNow].clear();
+    }
     DWORD blend = FALSE;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!blend) return;
-    if (engine::currentMaterial() != engine::Material::Car && !engine::legacyCarDraw()) return;
+    if (!blend) {
+        DWORD zwrite = FALSE;
+        device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+        if (zwrite && g_solidCars[g_solidNow].size() < 64) g_solidCars[g_solidNow].insert(item);
+        return;
+    }
+    const bool ghost = !g_solidCars[0].count(item) && !g_solidCars[1].count(item);
     DWORD src = 0, dst = 0, op = D3DBLENDOP_ADD;
     device->GetRenderState(D3DRS_SRCBLEND, &src);
     device->GetRenderState(D3DRS_DESTBLEND, &dst);
     device->GetRenderState(D3DRS_BLENDOP, &op);
-    // Once per map: how the game blends the car draws it draws see-through (my log for the next step).
+    const bool additive = src == D3DBLEND_ONE && dst == D3DBLEND_ONE && op == D3DBLENDOP_ADD;
+    const bool alpha = src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD;
+    // Once per map: every see-through car material and its blend, ghost or not (my log).
     {
         static int s_map = -1, s_lines = 0;
-        static std::set<std::pair<DWORD, DWORD>> s_seen;
+        static std::set<std::tuple<const void*, DWORD, DWORD, bool>> s_seen;
         if (s_map != engine::mapLoads()) {
             s_map = engine::mapLoads();
             s_seen.clear();
         }
-        if (s_lines < 30 && s_seen.insert({src, dst}).second) {
+        if (s_lines < 60 && s_seen.insert({engine::currentShader(), src, dst, ghost}).second) {
             s_lines++;
             wchar_t file[512] = {};
             if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
-            TMVS_LOG("ghost: a see-through car draw under %ls, blend %lu/%lu op %lu (%s)", file, src, dst, op,
-                     src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD ? "can be tinted" : "not tinted: another blend");
+            TMVS_LOG("ghost: a see-through car draw under %ls, blend %lu/%lu op %lu, %s (%s)", file, src, dst, op,
+                     ghost ? "a ghost (its car has no solid draw)" : "a solid car's part, left as it is",
+                     additive || alpha ? "can be tinted" : "not tinted: another blend");
         }
     }
-    if (!want || src != D3DBLEND_SRCALPHA || dst != D3DBLEND_INVSRCALPHA || op != D3DBLENDOP_ADD) return;
-    const float v = s.ghostVisibility > 0.0f ? std::min(s.ghostVisibility, 1.0f) : 0.5f;
-    auto channel = [&](float c) { return static_cast<DWORD>(std::clamp(c * v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    const Settings& s = Config::get().settings;
+    const bool white = s.ghostColor[0] >= 0.999f && s.ghostColor[1] >= 0.999f && s.ghostColor[2] >= 0.999f;
+    if (!ghost || (white && s.ghostVisibility <= 0.0f) || !(additive || alpha) || !blendFactorSupported(device)) return;
     hook::InternalScope internal;
     g_ghostBlend.src = src;
     g_ghostBlend.dst = dst;
     device->GetRenderState(D3DRS_BLENDFACTOR, &g_ghostBlend.factor);
-    device->SetRenderState(D3DRS_BLENDFACTOR, D3DCOLOR_ARGB(channel(1.0f), channel(s.ghostColor[0]), channel(s.ghostColor[1]), channel(s.ghostColor[2])));
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVBLENDFACTOR);
+    if (additive) {
+        const float k = s.ghostVisibility > 0.0f ? 2.0f * std::min(s.ghostVisibility, 1.0f) : 1.0f;
+        g_ghostBlend.first = ghostFactor(s.ghostColor, std::min(k, 1.0f));
+        if (k > 1.0f) g_ghostBlend.second = ghostFactor(s.ghostColor, k - 1.0f);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+    } else {
+        g_ghostBlend.first = ghostFactor(s.ghostColor, s.ghostVisibility > 0.0f ? std::min(s.ghostVisibility, 1.0f) : 0.5f);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVBLENDFACTOR);
+    }
+    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.first);
     g_ghostBlend.active = true;
 }
 
+// A brighter additive ghost (visibility above 0.5): the same draw once more with the rest of the factor.
+bool ghostRedrawBegin(IDirect3DDevice9* device) {
+    if (!g_ghostBlend.active || !g_ghostBlend.second || g_ghostBlend.redrawing) return false;
+    hook::InternalScope internal;
+    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.second);
+    g_ghostBlend.second = 0;
+    g_ghostBlend.redrawing = true;
+    return true;
+}
+
+bool ghostRedrawEnd(IDirect3DDevice9* device) {
+    if (!g_ghostBlend.redrawing) return false;
+    g_ghostBlend.redrawing = false;
+    hook::InternalScope internal;
+    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.first);
+    return true;
+}
+
 void ghostDrawDone(IDirect3DDevice9* device) {
+    g_ghostBlend.second = 0;
     if (!g_ghostBlend.active) return;
     g_ghostBlend.active = false;
     hook::InternalScope internal;
@@ -3865,6 +3941,7 @@ void onDraw(IDirect3DDevice9* device) {
     onDrawScaled(device);
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
+    g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
         return;
