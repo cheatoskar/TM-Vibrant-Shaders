@@ -135,7 +135,7 @@ struct Host {
     bool photoHideEditor = true;
     // Photo mode can start by itself with the game's free camera (the *Auto photo mode* switch;
     // false: TM Nations ESWC and TrackMania 2, where that camera isn't hooked).
-    bool photoAutoMode = true;
+    bool photoAutoMode = false;
     // Photo mode can hide the game's HUD (the *Hide HUD* switch; false: TM Nations ESWC, no hook on
     // its interface).
     bool photoHideHud = true;

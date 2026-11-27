@@ -2196,7 +2196,7 @@ void Config::load() {
     menuTheme = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"MenuTheme", 2, ini)), 0, 2);
     checkUpdates = GetPrivateProfileIntW(L"General", L"CheckForUpdates", 1, ini) != 0;
     hideForHorizon = GetPrivateProfileIntW(L"General", L"HideForHorizon", 1, ini) != 0;
-    photoAuto = GetPrivateProfileIntW(L"General", L"PhotoAuto", 1, ini) != 0;
+    photoAuto = GetPrivateProfileIntW(L"General", L"PhotoAuto", 0, ini) != 0;
     photoHideHud = GetPrivateProfileIntW(L"General", L"PhotoHideHud", 1, ini) != 0;
     photoHideEditor = GetPrivateProfileIntW(L"General", L"PhotoHideEditor", 0, ini) != 0;
     photoHideCar = GetPrivateProfileIntW(L"General", L"PhotoHideCar", 0, ini) != 0;

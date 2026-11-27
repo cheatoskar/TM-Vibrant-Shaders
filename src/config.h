@@ -136,7 +136,7 @@ public:
     bool hideForHorizon = true; // F8 menu and its windows hidden while Horizon Host's menu is open
     // Photo mode (not in presets): on by itself with the free camera (cam 7), tiles per side
     // of a hi-res photo (2..4, ~0.84x the screen each), depth of field on the clicked point.
-    bool photoAuto = true;
+    bool photoAuto = false;
     bool photoHideHud = true;
     bool photoHideEditor = false; // photo mode hides the replay editor's panels (TMNF)
     bool photoHideCar = false; // photo mode leaves the cars out (TMNF)
