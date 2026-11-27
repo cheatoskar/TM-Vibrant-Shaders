@@ -917,14 +917,22 @@ float3 orion(float3 rd) {
     return sum * saturate(u_Sky2.y);
 }
 
+// The sky environment for the reflections (skyPass) is a 512 map: stars in it were big blurry
+// squares in the sea seen from high above (my screen 196). It carries the smooth sky only; the
+// water gets its own fine glints (the lighting pass) and on screen the sky's sharp pixels.
+static bool g_skyEnv = false;
+
 float3 spaceBackground(float3 rd) {
     // 2.0: a darker, nearly black night (it was a blue-violet glow) and Orion.
-    return galaxy(rd) * 1.8 + stars(rd, u_Sky2.y) + orion(rd) + float3(0.0015, 0.0022, 0.0045);
+    float3 c = galaxy(rd) * 1.8 + float3(0.0015, 0.0022, 0.0045);
+    if (!g_skyEnv) c += stars(rd, u_Sky2.y) + orion(rd);
+    return c;
 }
 
 // Shooting stars: every few seconds one streaks across the upper sky.
 float3 meteors(float3 rd, float amount) {
     float3 sum = 0;
+    if (g_skyEnv) return sum; // a thin streak, smeared in the 512 environment
     float t = u_Proj2.z / 2.7;
     [loop] for (int k = 0; k < 2; k++) {
         float slot = floor(t + k * 0.5) - k * 0.5;
@@ -1656,6 +1664,7 @@ float4 skyPass(float2 uv, uniform int mode) {
         if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
         rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     }
+    g_skyEnv = env;
     float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
     if (env) return float4(min(c, 12.0), 0);
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
@@ -3127,8 +3136,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // everywhere made puddles look like camouflage patches). The game's water mirrors the sky as
         // much as what the trace hits: it took 0.1 where the trace showed the sky, reflections came and
         // went with the camera's angle, and looking down at the water left nothing of the sky in it
-        // (my screens 191-194).
-        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * 0.4));
+        // (my screens 191-194). The water's floor follows the angle (Fresnel): looking straight down
+        // from high above it showed a starry sky in place of a sea (my screen 196).
+        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * lerp(0.4, 0.06, NdotV * NdotV * NdotV * NdotV)));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
         // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
         // its own pixels (sharp stars, planets, the black hole), elsewhere the sky environment (s7:
@@ -3138,6 +3148,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         if (u_Sky.x > 0.5) {
             float4 env = tex2Dlod(s7e, float4(skyEnvUV(r), 0, 0));
             skyR = lerp(env.rgb, skyR, env.a);
+            // Stars in the water: fine glints in the mirrored direction (the environment has none),
+            // a pixel each, they move with the waves.
+            if (!gameLight) {
+                float3 gp = r * 240.0;
+                skyR += step(0.995, hash13(floor(gp))) * smoothstep(0.3, 0.0, length(frac(gp) - 0.5)) * water * saturate(u_Sky2.y) * 10.0;
+            }
             float3 rv = worldToViewDir(r);
             if (rv.z > 0.01) {
                 float2 suv = projectToUV(rv * 100.0) + distort * 2.0;
