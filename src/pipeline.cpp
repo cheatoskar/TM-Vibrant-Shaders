@@ -30,7 +30,7 @@ const char* const kEntryPoints[] = {
     "PS_SmaaEdges", "PS_SmaaWeights", "PS_SmaaBlend",
     "PS_SpillSourceNeon", "PS_NeonGlow", "PS_NeonAdd", "PS_NeonTemporal",
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
-    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal",
+    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -298,6 +298,7 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
     // Optional effects: small or cheap enough to keep around.
     ok &= m_clouds.create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_reflect.create(device, hw, hh, D3DFMT_A16B16G16R16F);
+    ok &= m_reflectSoft.create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_spill[0].create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     ok &= m_spill[1].create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     for (auto& t : m_spillHistory) ok &= t.create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
@@ -440,6 +441,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     for (auto& t : m_cloudHistory) t.destroy();
     m_cloudValid = false;
     m_reflect.destroy();
+    m_reflectSoft.destroy();
     m_clearWater.destroy();
     for (auto& t : m_spill) t.destroy();
     m_spillSource.destroy();
@@ -3289,6 +3291,11 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const float lampSky = s.lampSkyHalos && lampMask && lampNight ? lampCore : 0.0f;
     const float waterConstants[4] = {s.cleanWater && waterKnown ? 1.0f : 0.0f, 1.0f - lampCore, lampSky, floodlights};
     device->SetPixelShaderConstantF(51, waterConstants, 1);
+    // c59 (u_Wave): the waves' slope, 1 / size and fine layer. Stadium's pools (water blocks, kind 2)
+    // calm: a swell twice as long, a third of the slope, the fine ripples nearly gone; the sea as built.
+    const bool pools = in.water[2] > 1.5f;
+    const float waveConstants[4] = {pools ? 0.35f : 1.0f, pools ? 0.5f : 1.0f, pools ? 0.2f : 1.0f, 0.0f};
+    device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
     const bool temporal = in.temporal;
@@ -3706,6 +3713,11 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         // screen's edge instead of 40-120 m (the stands across a pool showed as plain sky).
         passConstants(device, s.waterFarReflections ? 1.0f : 0.0f, 0.0f);
         runPass(device, kReflect, m_reflect);
+        // Smoothed: the trace's steps and its noise showed as dotted, frayed edges on what the
+        // water mirrors, and the half-res pixels as stairs (my screens 207-216).
+        bind(device, 0, m_reflect.texture, false);
+        passConstants(device, 0.0f, 0.0f, 1.0f / m_reflect.width, 1.0f / m_reflect.height);
+        runPass(device, kReflectFilter, m_reflectSoft);
     }
     const bool spill = s.neonLight > 0.0f;
     if (spill) {
@@ -3786,7 +3798,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 5, m_sky.texture, false);
     bind(device, 6, cloudsOut, true);
     bind(device, 7, skyEnv ? m_skyEnv.texture : nullptr, true); // unbound: alpha 1, the plain sky colours
-    bind(device, 8, m_reflect.texture, true);
+    bind(device, 8, m_reflectSoft.texture, true);
     bind(device, 9, m_spillHistory[m_spillIndex].texture, true);
     bind(device, 10, m_rays[1].texture, true);
     bind(device, 11, m_giHistory[m_giIndex].texture, false);
