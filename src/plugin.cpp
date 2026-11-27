@@ -2434,11 +2434,16 @@ void overlapBiasDone(IDirect3DDevice9* device);
 // other draw is left alone, the player's car included. The old rule by position (within 2.5 m of a ghost,
 // away from the car) only runs as a check: when a map has ghosts but no draw carried a ghost's item, the
 // log says how many blended car draws the position would have taken.
-// Additive draws (2/2): the source scaled per colour channel by colour x 2 x visibility (D3DRS_BLENDFACTOR
-// as SRCBLEND, DESTBLEND stays one): 0.5 is the game's brightness, 1 twice it (the draw is made a second
-// time for the part above 1, hook redrawBegin). Alpha-blended ones (5/6): colour x visibility over the
-// rest of the background. Multiplied ones (9/1) stay. White and 0 leave every draw alone. Only render
-// states of the draw, put back after it: nothing of the game's data or the race changes.
+// GhostTint Off (the default): nothing is touched, the game's own ghost. On, with the ghost's real passes:
+// - added (2/2, ONE/ONE): the glass's light scaled per channel by colour x 2 x visibility (D3DRS_BLENDFACTOR
+//   as SRCBLEND, DESTBLEND stays one) x (0.25 + 1.75 visibility): 0.5 about the game's brightness, 1 twice it (made a second
+//   time for the part above 1, hook redrawBegin);
+// - multiplied (9/1, DESTCOLOR/ZERO: the background times the glass's grey, the dark body of the ghost):
+//   replaced by a tint of the background (ZERO / BLENDFACTOR, factor 1 - t (1 - colour), t from 0.25 at
+//   visibility 0 to 0.75 at 1). With the game's darkening kept, a red ghost was a dark body with a little
+//   red light on it, at night next to invisible (my test); now it reads as a car of coloured glass;
+// - alpha-blended (5/6): colour x visibility over the rest of the background.
+// Only render states of the draw, put back after it: nothing of the game's data or the race changes.
 struct GhostBlend {
     bool active = false;
     DWORD src = 0, dst = 0, factor = 0;
@@ -2457,13 +2462,17 @@ struct GhostFrame {
     bool carKnown = false;
 } g_ghostFrame;
 
-// Per map: the draws marked by a ghost's item, and what the position rule would have taken (my log).
+// Per map: the draws marked by a ghost's item, and what the position rule would have taken (my log). Logged
+// once per map five seconds in by ghostFrame (every frame, draws or not), also with no ghost and Off.
 struct GhostMapLog {
     int map = -1;
     DWORD since = 0;
     bool logged = false;
     int ghosts = 0;            // most ghost items seen in one frame
+    unsigned blended = 0;      // blended draws of the main camera
+    unsigned withItem = 0;     // ... with a scene item
     unsigned marked = 0;       // blended draws with a ghost's item
+    unsigned tinted = 0;       // ... drawn in the colour
     unsigned byPosition = 0;   // blended car draws the position rule took, not marked
     unsigned markedAtCar = 0;  // marked draws within 2 m of the player's car (a ghost driving through it)
 } g_ghostMapLog;
@@ -2520,35 +2529,39 @@ bool ghostByPosition(const float world[3]) {
     return g_ghostFrame.carKnown && toCar >= 2.0f && toGhost <= 2.5f && toGhost + 1.0f <= toCar;
 }
 
+// Once a frame (onFrameBegin): the race's ghosts' items, and the map's log line five seconds in.
+void ghostFrame() {
+    GhostMapLog& log = g_ghostMapLog;
+    if (log.map != engine::mapLoads()) log = GhostMapLog{engine::mapLoads(), GetTickCount()};
+    g_ghostFrame.frame = g_frame;
+    g_ghostFrame.count = engine::legacy() ? 0 : engine::raceGhostItems(g_ghostFrame.items, 8);
+    log.ghosts = std::max(log.ghosts, g_ghostFrame.count);
+    if (log.logged) return;
+    g_ghostFrame.placedCount = engine::legacy() ? 0 : engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
+    g_ghostFrame.carKnown = !engine::legacy() && engine::carLocation(g_ghostFrame.car);
+    if (GetTickCount() - log.since <= 5000) return;
+    log.logged = true;
+    const Settings& s = Config::get().settings;
+    TMVS_LOG("ghost: %d ghost(s) in the race, %u see-through draw(s) marked as a ghost's by its scene item (%u of them at your car), "
+             "%u drawn in the colour; %u blended draws of the camera, %u with a scene item; Ghost colour %s",
+             log.ghosts, log.marked, log.markedAtCar, log.tinted, log.blended, log.withItem,
+             s.ghostTint ? "on" : "off (the game's ghost)");
+    if (log.ghosts > 0 && log.marked == 0)
+        TMVS_LOG("ghost: no draw carried a ghost's item (the position rule would have taken %u car draw(s)), nothing is tinted", log.byPosition);
+}
+
 void ghostBeforeDraw(IDirect3DDevice9* device) {
     g_ghostBlend.second = 0;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller() || engine::legacy()) return;
     GhostMapLog& log = g_ghostMapLog;
-    if (log.map != engine::mapLoads()) log = GhostMapLog{engine::mapLoads(), GetTickCount()};
     DWORD blend = FALSE;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     if (!blend) return;
+    if (!log.logged) log.blended++;
     const void* shader = engine::currentShader();
     const uintptr_t item = engine::currentItem();
     if (!shader || !item) return;
-    if (g_ghostFrame.frame != g_frame) {
-        g_ghostFrame.frame = g_frame;
-        g_ghostFrame.count = engine::raceGhostItems(g_ghostFrame.items, 8);
-        log.ghosts = std::max(log.ghosts, g_ghostFrame.count);
-        if (!log.logged) {
-            g_ghostFrame.placedCount = engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
-            g_ghostFrame.carKnown = engine::carLocation(g_ghostFrame.car);
-            // Once per map, five seconds in.
-            if (GetTickCount() - log.since > 5000) {
-                log.logged = true;
-                TMVS_LOG("ghost: %d ghost(s) in the race, %u see-through draw(s) marked as a ghost's by its scene item (%u of them at your car)",
-                         log.ghosts, log.marked, log.markedAtCar);
-                if (log.ghosts > 0 && log.marked == 0)
-                    TMVS_LOG("ghost: no draw carried a ghost's item (the position rule would have taken %u car draw(s)), nothing is tinted",
-                             log.byPosition);
-            }
-        }
-    }
+    if (!log.logged) log.withItem++;
     bool ghost = false;
     for (int i = 0; i < g_ghostFrame.count && !ghost; i++) ghost = g_ghostFrame.items[i] == item;
     if (!log.logged) {
@@ -2569,6 +2582,7 @@ void ghostBeforeDraw(IDirect3DDevice9* device) {
     device->GetRenderState(D3DRS_BLENDOP, &op);
     const bool additive = src == D3DBLEND_ONE && dst == D3DBLEND_ONE && op == D3DBLENDOP_ADD;
     const bool alpha = src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD;
+    const bool multiply = src == D3DBLEND_DESTCOLOR && dst == D3DBLEND_ZERO && op == D3DBLENDOP_ADD;
     // Once per map: every ghost shader and blend, and whether it can be tinted (my log).
     {
         static int s_map = -1, s_lines = 0;
@@ -2582,29 +2596,38 @@ void ghostBeforeDraw(IDirect3DDevice9* device) {
             wchar_t file[512] = {};
             if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
             TMVS_LOG("ghost: a ghost's draw under %ls, blend %lu/%lu op %lu: %s", file, src, dst, op,
-                     additive || alpha ? "tinted when set" : "another blend, left alone");
+                     additive ? "its light, in the colour when on" : multiply ? "its dark body, a tint of the colour when on"
+                     : alpha ? "blended, in the colour when on" : "another blend, left alone");
         }
     }
-    if (!(additive || alpha)) return;
+    if (!(additive || alpha || multiply)) return;
     const Settings& s = Config::get().settings;
-    const bool white = s.ghostColor[0] >= 0.999f && s.ghostColor[1] >= 0.999f && s.ghostColor[2] >= 0.999f;
-    if ((white && s.ghostVisibility <= 0.0f) || !blendFactorSupported(device)) return;
+    if (!s.ghostTint || !blendFactorSupported(device)) return;
+    const float vis = std::clamp(s.ghostVisibility, 0.0f, 1.0f);
     hook::InternalScope internal;
     g_ghostBlend.src = src;
     g_ghostBlend.dst = dst;
     device->GetRenderState(D3DRS_BLENDFACTOR, &g_ghostBlend.factor);
     if (additive) {
-        const float k = s.ghostVisibility > 0.0f ? 2.0f * std::min(s.ghostVisibility, 1.0f) : 1.0f;
+        const float k = 0.25f + 1.75f * vis; // 0.5: about the game's brightness
         g_ghostBlend.first = ghostFactor(s.ghostColor, std::min(k, 1.0f));
         if (k > 1.0f) g_ghostBlend.second = ghostFactor(s.ghostColor, k - 1.0f);
         device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+    } else if (multiply) {
+        // The background behind the ghost times 1 - t (1 - colour): coloured glass instead of the game's grey.
+        const float t = 0.25f + 0.5f * vis;
+        const float tint[3] = {1.0f - t * (1.0f - s.ghostColor[0]), 1.0f - t * (1.0f - s.ghostColor[1]), 1.0f - t * (1.0f - s.ghostColor[2])};
+        g_ghostBlend.first = ghostFactor(tint, 1.0f);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_BLENDFACTOR);
     } else {
-        g_ghostBlend.first = ghostFactor(s.ghostColor, s.ghostVisibility > 0.0f ? std::min(s.ghostVisibility, 1.0f) : 0.5f);
+        g_ghostBlend.first = ghostFactor(s.ghostColor, std::max(vis, 0.1f));
         device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
         device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVBLENDFACTOR);
     }
     device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.first);
     g_ghostBlend.active = true;
+    if (!g_ghostMapLog.logged) g_ghostMapLog.tinted++;
 }
 
 // A brighter additive ghost (visibility above 0.5): the same draw once more with the rest of the factor.
@@ -3919,6 +3942,7 @@ void onFrameBegin() {
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
     }
     updateVideoExport();
+    ghostFrame();
     {
         // View distance: off for the video export (photo mode turns it off in the engine itself).
         static const float kMetres[] = {0.0f, 1500.0f, 1000.0f, 700.0f, 500.0f};

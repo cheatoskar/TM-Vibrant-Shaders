@@ -47,8 +47,9 @@ struct Settings {
     bool cleanWater = true;        // the game's water mirrors only what it can see, unblurred (no blotches of the ramps over it); off = as before
     // Ghost cars (the game draws them see-through): a colour for their glass and how much of them shows.
     // White and 0 = as the game draws them; a colour with visibility 0 shows them at 0.5.
-    float ghostColor[3] = {1.0f, 1.0f, 1.0f};
-    float ghostVisibility = 0.0f;
+    bool ghostTint = false;        // Ghost colour On: the ghosts drawn in ghostColor; Off: exactly the game's ghost, nothing touched
+    float ghostColor[3] = {1.0f, 0.25f, 0.2f};
+    float ghostVisibility = 0.5f;  // with ghostTint: 0 faint .. 1 strong (0.5 about the game's brightness)
     bool overlapFix = true;        // TMUnlimiter maps: of blocks overlapping at the same height the one placed last wins (a depth bias in plugin.cpp), no flickering stripes
     bool waterFarReflections = true; // with CleanWater: the water's reflection is traced to the screen's edge (stands, masts and gates across a pool), not 40-120 m; off = as up to 1.4.0-preview
     bool gameGBuffer = false;      // the game's material shaders also write their normal (gbufpatch.cpp): AO, shadows, reflections and light on the real normal (needs GameHdr; patched from the start)

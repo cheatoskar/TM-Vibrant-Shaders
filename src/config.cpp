@@ -175,7 +175,8 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("CleanWater", "Clean water", "Game integration", Bool, cleanWater, 0.0f, 1.0f),
         TMVS_FIELD("WaterFarReflections", "Far water reflections", "Game integration", Bool, waterFarReflections, 0.0f, 1.0f),
         TMVS_FIELD("OverlapFix", "Overlapping blocks: last placed on top", "Game integration", Bool, overlapFix, 0.0f, 1.0f),
-        TMVS_FIELD("GhostColor", "Ghost colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
+        TMVS_FIELD("GhostTint", "Ghost colour", "Game integration", Bool, ghostTint, 0.0f, 1.0f),
+        TMVS_FIELD("GhostColor", "Colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
         TMVS_FIELD("GhostVisibility", "Ghost visibility", "Game integration", Float, ghostVisibility, 0.0f, 1.0f),
         TMVS_FIELD("ReadableGameDepth", "Effects in replays", "Game integration", Bool, readableGameDepth, 0.0f, 1.0f),
         TMVS_FIELD("ShadeMenuBars", "Replay menu shading", "Game integration", Bool, shadeMenuBars, 0.0f, 1.0f),
@@ -1687,6 +1688,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoHdrWhite = keepVideo.videoHdrWhite;
     s.taaJitter = keepJitter;
     s.antiAliasing = keepAntiAliasing;
+    s.ghostTint = keepVideo.ghostTint;
     memcpy(s.ghostColor, keepVideo.ghostColor, sizeof(s.ghostColor));
     s.ghostVisibility = keepVideo.ghostVisibility;
     s.msaaSamples = keepVideo.msaaSamples;
@@ -2340,6 +2342,18 @@ void Config::load() {
     }
     keys::load(ini);
     readFields(settings, ini, L"Settings", true, true);
+    // Ghost colour before its switch (GhostColor / GhostVisibility only): white or visibility 0 was the game's
+    // ghost, so Off; a colour with a visibility was a tint, so On.
+    if (!GetPrivateProfileStringW(L"Settings", L"GhostTint", L"", target, 32, ini)) {
+        const bool had = GetPrivateProfileStringW(L"Settings", L"GhostColor", L"", target, 32, ini) > 0;
+        const bool white = settings.ghostColor[0] >= 0.999f && settings.ghostColor[1] >= 0.999f && settings.ghostColor[2] >= 0.999f;
+        settings.ghostTint = had && !white && settings.ghostVisibility > 0.0f;
+        if (had && (white || settings.ghostVisibility <= 0.0f)) {
+            const Settings defaults;
+            memcpy(settings.ghostColor, defaults.ghostColor, sizeof(settings.ghostColor));
+            settings.ghostVisibility = defaults.ghostVisibility;
+        }
+    }
     if (preset == kCustomPreset) {
         // Your changes, on top of the preset they started from.
         GetPrivateProfileStringW(L"General", L"BasePreset", L"Vibrant", text, 128, ini);
