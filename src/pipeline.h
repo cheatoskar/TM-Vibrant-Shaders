@@ -352,6 +352,7 @@ public:
         m_havePrevious = false;
         m_rainCameraValid = false;
         m_carPrevValid = false;
+        m_headValid = false;
         m_heightValid = false;
         m_skyValid = false;
         m_shelterValid = false;
@@ -787,6 +788,12 @@ private:
     float m_carVelocity[3] = {};
     float m_carPrev[3] = {};
     bool m_carPrevValid = false;
+    // CarHeadlights' car: the last pose the engine gave (position, forward, right, up), how long
+    // ago (s, on the effects' clock) and its velocity (m/s).
+    float m_headPose[4][3] = {};
+    float m_headVelocity[3] = {};
+    float m_headTime = 0.0f;
+    bool m_headValid = false;
     SprayStats m_sprayStats;
     int m_sprayFrom = -1;                       // the log's last spray source (1 the engine's car)
     int m_sprayLogged = 0;

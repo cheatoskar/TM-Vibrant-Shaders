@@ -3734,11 +3734,57 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
 
     // 4a. CarHeadlights: two spotlights on the car (PS_Headlights), added to the lit image. Without the
     // engine's car there is no lamp to put them on.
-    if (s.carHeadlights > 0.0f && in.carPoseKnown) {
-        const float* p = in.carPosePosition;
-        const float* f = in.carForward;
-        const float* r = in.carRight;
-        const float* u = in.carPoseUp;
+    // The older games lose the car for single frames (TMO, my log of 2026-11-27: "neon trail follows
+    // the car nowhere" and back every 5-80 ms): the lamps went out for those frames, a hard flicker
+    // in Horror, where they are the only light. The last pose holds for up to 0.3 s, moved on by
+    // the car's speed for the first 60 ms (a 2-3 frame gap at 100 km/h: the light stays on the
+    // car), and fades out over its last 0.1 s; a pause or the menu still takes the lamps away.
+    float headLevel = 0.0f;
+    float headAge = 0.0f;
+    if (s.carHeadlights > 0.0f) {
+        headAge = m_headValid ? in.time - m_headTime : 1e9f;
+        if (in.carPoseKnown) {
+            if (step) {
+                float v[3] = {};
+                float v2 = 0.0f;
+                if (headAge > 1e-4f && headAge < 0.3f) {
+                    for (int j = 0; j < 3; j++) {
+                        v[j] = (in.carPosePosition[j] - m_headPose[0][j]) / headAge;
+                        v2 += v[j] * v[j];
+                    }
+                }
+                for (int j = 0; j < 3; j++) m_headVelocity[j] = v2 > 0.0f && v2 < 150.0f * 150.0f ? m_headVelocity[j] + (v[j] - m_headVelocity[j]) * 0.5f : 0.0f;
+                m_headTime = in.time;
+                m_headValid = true;
+            }
+            memcpy(m_headPose[0], in.carPosePosition, sizeof(m_headPose[0]));
+            memcpy(m_headPose[1], in.carForward, sizeof(m_headPose[1]));
+            memcpy(m_headPose[2], in.carRight, sizeof(m_headPose[2]));
+            memcpy(m_headPose[3], in.carPoseUp, sizeof(m_headPose[3]));
+            headLevel = 1.0f;
+            headAge = 0.0f;
+        } else {
+            headLevel = headAge >= 0.0f && headAge < 0.3f ? fminf((0.3f - headAge) * 10.0f, 1.0f) : 0.0f;
+        }
+        static unsigned s_frames = 0, s_held = 0;
+        static bool s_logged = false;
+        if (step && !s_logged && (in.carPoseKnown || headLevel > 0.0f)) {
+            s_frames++;
+            if (!in.carPoseKnown) s_held++;
+            if (s_frames == 3000) {
+                s_logged = true;
+                TMVS_LOG("headlights: the engine's car missing in %u of %u frames with the lamps on (its last pose held over each gap)", s_held, s_frames);
+            }
+        }
+    }
+    if (headLevel > 0.0f) {
+        const float ahead = fminf(headAge, 0.06f);
+        float held[3];
+        for (int j = 0; j < 3; j++) held[j] = m_headPose[0][j] + m_headVelocity[j] * ahead;
+        const float* p = held;
+        const float* f = m_headPose[1];
+        const float* r = m_headPose[2];
+        const float* u = m_headPose[3];
         // The Stadium car's lamps: 1.9 m ahead of the drawn position, 0.62 m to each side, a little
         // above the wheel centres; aimed 4 degrees down at the road (my estimate of the car's model).
         const float pitch = 0.07f;
@@ -3757,7 +3803,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         };
         float constants[4][4];
         memcpy(constants, h, sizeof(constants));
-        constants[0][0] = fminf(s.carHeadlights, 1.0f);
+        constants[0][0] = fminf(s.carHeadlights, 1.0f) * headLevel;
         constants[0][3] = fminf(fmaxf(s.carHeadlightRange, 20.0f), 200.0f);
         device->SetPixelShaderConstantF(64, &constants[0][0], 4);
         bind(device, 0, in.hdr ? in.hdr : in.color, false);
