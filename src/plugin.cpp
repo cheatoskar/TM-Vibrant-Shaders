@@ -2434,22 +2434,49 @@ void overlapBiasDone(IDirect3DDevice9* device);
 // other draw is left alone, the player's car included. The old rule by position (within 2.5 m of a ghost,
 // away from the car) only runs as a check: when a map has ghosts but no draw carried a ghost's item, the
 // log says how many blended car draws the position would have taken.
-// GhostTint Off (the default): nothing is touched, the game's own ghost. On, with the ghost's real passes:
-// - added (2/2, ONE/ONE): the glass's light scaled per channel by colour x 2 x visibility (D3DRS_BLENDFACTOR
-//   as SRCBLEND, DESTBLEND stays one) x (0.25 + 1.75 visibility): 0.5 about the game's brightness, 1 twice it (made a second
-//   time for the part above 1, hook redrawBegin);
-// - multiplied (9/1, DESTCOLOR/ZERO: the background times the glass's grey, the dark body of the ghost):
-//   replaced by a tint of the background (ZERO / BLENDFACTOR, factor 1 - t (1 - colour), t from 0.25 at
-//   visibility 0 to 0.75 at 1). With the game's darkening kept, a red ghost was a dark body with a little
-//   red light on it, at night next to invisible (my test); now it reads as a car of coloured glass;
-// - alpha-blended (5/6): colour x visibility over the rest of the background.
-// Only render states of the draw, put back after it: nothing of the game's data or the race changes.
-struct GhostBlend {
-    bool active = false;
-    DWORD src = 0, dst = 0, factor = 0;
-    DWORD first = 0, second = 0; // the blend factor of the draw and of its second time (0: none)
+// GhostTint Off (the default): nothing is touched, the game's own ghost. On: the game's passes stay as they
+// are, and each of the ghost's light draws (added 2/2, or alpha-blended 5/6: once per piece of the car, not
+// the darkening 9/1 pass) is drawn once more over itself (hook redrawBegin) with a pixel shader of ours that
+// gives the colour, alpha-blended (SRCALPHA / INVSRCALPHA, alpha 0.25 + 0.5 visibility), depth test on, no
+// depth writes: a translucent car of that colour on bright and dark ground alike. The first version scaled
+// the game's passes instead and the ghost vanished in my test (screens 242/243: a dark smudge where it ran).
+// Only render states of that extra draw, put back after it: nothing of the game's data or the race changes.
+// The extra draw over a ghost's light draw: wanted after the game's draw, the states it changed kept.
+struct GhostPass {
+    bool wanted = false;     // the draw being made gets the colour pass
     bool redrawing = false;
-} g_ghostBlend;
+    float colour[4] = {};    // rgb, alpha
+    IDirect3DPixelShader9* ps = nullptr;
+    // the game's states, put back after the colour pass
+    IDirect3DPixelShader9* savedPs = nullptr;
+    float savedC0[4] = {};
+    DWORD src = 0, dst = 0, op = 0, zwrite = 0, separate = 0;
+} g_ghostPass;
+
+// Our colour shader, one for the game's shader model (a vs_3_0 needs ps_3_0, a vs_2_x or fixed function ps_2_0).
+IDirect3DPixelShader9* ghostColourShader(IDirect3DDevice9* device) {
+    static IDirect3DPixelShader9* s_ps[2] = {};
+    static bool s_tried[2] = {};
+    IDirect3DVertexShader9* vs = nullptr;
+    device->GetVertexShader(&vs);
+    int model3 = 0;
+    if (vs) {
+        UINT size = 0;
+        if (SUCCEEDED(vs->GetFunction(nullptr, &size)) && size >= 4) {
+            std::vector<DWORD> code(size / 4);
+            if (SUCCEEDED(vs->GetFunction(code.data(), &size))) model3 = ((code[0] >> 8) & 0xff) >= 3 ? 1 : 0;
+        }
+        vs->Release();
+    }
+    if (!s_tried[model3]) {
+        s_tried[model3] = true;
+        static const char* kSource = "float4 colour : register(c0);\nfloat4 main() : COLOR { return colour; }\n";
+        s_ps[model3] = gfx::compilePixelShader(device, kSource, "main", model3 ? "GhostColour3" : "GhostColour2", nullptr,
+                                               model3 ? "ps_3_0" : "ps_2_0");
+        if (!s_ps[model3]) TMVS_LOG("ghost: the colour shader (%s) could not be made, Ghost colour stays off", model3 ? "ps_3_0" : "ps_2_0");
+    }
+    return s_ps[model3];
+}
 
 struct GhostFrame {
     unsigned frame = ~0u;
@@ -2476,21 +2503,6 @@ struct GhostMapLog {
     unsigned byPosition = 0;   // blended car draws the position rule took, not marked
     unsigned markedAtCar = 0;  // marked draws within 2 m of the player's car (a ghost driving through it)
 } g_ghostMapLog;
-
-bool blendFactorSupported(IDirect3DDevice9* device) {
-    static int s_state = -1;
-    if (s_state < 0) {
-        D3DCAPS9 caps{};
-        s_state = SUCCEEDED(device->GetDeviceCaps(&caps)) && (caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) ? 1 : 0;
-        if (!s_state) TMVS_LOG("ghost: the graphics card has no blend factor, Ghost colour and Ghost visibility stay off");
-    }
-    return s_state == 1;
-}
-
-DWORD ghostFactor(const float colour[3], float k) {
-    auto c = [&](float v) { return static_cast<DWORD>(std::clamp(v * k, 0.0f, 1.0f) * 255.0f + 0.5f); };
-    return D3DCOLOR_ARGB(c(1.0f), c(colour[0]), c(colour[1]), c(colour[2]));
-}
 
 // A car's own shader (the body, glass, brake discs): a Vehicles file with "Car" in its name, not marks,
 // smoke or dust. Kept per shader for the map.
@@ -2536,6 +2548,18 @@ void ghostFrame() {
     g_ghostFrame.frame = g_frame;
     g_ghostFrame.count = engine::legacy() ? 0 : engine::raceGhostItems(g_ghostFrame.items, 8);
     log.ghosts = std::max(log.ghosts, g_ghostFrame.count);
+    {
+        // Also whenever the number of ghosts or the switch changes (his best ghost comes after the first finish).
+        static int s_count = -1, s_tint = -1, s_lines = 0;
+        const int tint = Config::get().settings.ghostTint ? 1 : 0;
+        if (log.logged && (g_ghostFrame.count != s_count || tint != s_tint) && s_lines < 60) {
+            s_lines++;
+            TMVS_LOG("ghost: now %d ghost(s) in the race, Ghost colour %s; %u ghost draw(s) seen this map, %u colour pass(es)",
+                     g_ghostFrame.count, tint ? "on" : "off", log.marked, log.tinted);
+        }
+        s_count = g_ghostFrame.count;
+        s_tint = tint;
+    }
     if (log.logged) return;
     g_ghostFrame.placedCount = engine::legacy() ? 0 : engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
     g_ghostFrame.carKnown = !engine::legacy() && engine::carLocation(g_ghostFrame.car);
@@ -2551,7 +2575,7 @@ void ghostFrame() {
 }
 
 void ghostBeforeDraw(IDirect3DDevice9* device) {
-    g_ghostBlend.second = 0;
+    g_ghostPass.wanted = false;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller() || engine::legacy()) return;
     GhostMapLog& log = g_ghostMapLog;
     DWORD blend = FALSE;
@@ -2564,6 +2588,7 @@ void ghostBeforeDraw(IDirect3DDevice9* device) {
     if (!log.logged) log.withItem++;
     bool ghost = false;
     for (int i = 0; i < g_ghostFrame.count && !ghost; i++) ghost = g_ghostFrame.items[i] == item;
+    if (ghost && log.logged) log.marked++;
     if (!log.logged) {
         float world[4][3] = {};
         const bool placed = (ghost || carShader(shader)) && g_scene.haveView && g_scene.haveProjection &&
@@ -2583,79 +2608,88 @@ void ghostBeforeDraw(IDirect3DDevice9* device) {
     const bool additive = src == D3DBLEND_ONE && dst == D3DBLEND_ONE && op == D3DBLENDOP_ADD;
     const bool alpha = src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD;
     const bool multiply = src == D3DBLEND_DESTCOLOR && dst == D3DBLEND_ZERO && op == D3DBLENDOP_ADD;
-    // Once per map: every ghost shader and blend, and whether it can be tinted (my log).
+    const Settings& s = Config::get().settings;
+    const bool pass = s.ghostTint && (additive || alpha);
+    // Once per map: every ghost shader and blend as the game set it, and what was done with it (my log).
     {
         static int s_map = -1, s_lines = 0;
-        static std::set<std::tuple<const void*, DWORD, DWORD>> s_seen;
+        static std::set<std::tuple<const void*, DWORD, DWORD, bool>> s_seen;
         if (s_map != engine::mapLoads()) {
             s_map = engine::mapLoads();
             s_seen.clear();
         }
-        if (s_lines < 40 && s_seen.insert({shader, src, dst}).second) {
+        if (s_lines < 40 && s_seen.insert({shader, src, dst, s.ghostTint}).second) {
             s_lines++;
             wchar_t file[512] = {};
             if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
-            TMVS_LOG("ghost: a ghost's draw under %ls, blend %lu/%lu op %lu: %s", file, src, dst, op,
-                     additive ? "its light, in the colour when on" : multiply ? "its dark body, a tint of the colour when on"
-                     : alpha ? "blended, in the colour when on" : "another blend, left alone");
+            DWORD zwrite = 0, zfunc = 0, ref = 0, alphaTest = 0, separate = 0;
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+            device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+            device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+            device->GetRenderState(D3DRS_ALPHAREF, &ref);
+            device->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &separate);
+            TMVS_LOG("ghost: a ghost's draw under %ls: blend %lu/%lu op %lu (separate alpha %lu), z write %lu func %lu, alpha test %lu ref %lu: %s",
+                     file, src, dst, op, separate, zwrite, zfunc, alphaTest, ref,
+                     !s.ghostTint ? "left as the game draws it (Ghost colour off)"
+                     : pass ? "left as it is, then drawn once more in the colour"
+                            : "left as it is (not a light pass)");
         }
     }
-    if (!(additive || alpha || multiply)) return;
-    const Settings& s = Config::get().settings;
-    if (!s.ghostTint || !blendFactorSupported(device)) return;
+    if (!pass) return;
     const float vis = std::clamp(s.ghostVisibility, 0.0f, 1.0f);
-    hook::InternalScope internal;
-    g_ghostBlend.src = src;
-    g_ghostBlend.dst = dst;
-    device->GetRenderState(D3DRS_BLENDFACTOR, &g_ghostBlend.factor);
-    if (additive) {
-        const float k = 0.25f + 1.75f * vis; // 0.5: about the game's brightness
-        g_ghostBlend.first = ghostFactor(s.ghostColor, std::min(k, 1.0f));
-        if (k > 1.0f) g_ghostBlend.second = ghostFactor(s.ghostColor, k - 1.0f);
-        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
-    } else if (multiply) {
-        // The background behind the ghost times 1 - t (1 - colour): coloured glass instead of the game's grey.
-        const float t = 0.25f + 0.5f * vis;
-        const float tint[3] = {1.0f - t * (1.0f - s.ghostColor[0]), 1.0f - t * (1.0f - s.ghostColor[1]), 1.0f - t * (1.0f - s.ghostColor[2])};
-        g_ghostBlend.first = ghostFactor(tint, 1.0f);
-        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
-        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_BLENDFACTOR);
-    } else {
-        g_ghostBlend.first = ghostFactor(s.ghostColor, std::max(vis, 0.1f));
-        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
-        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVBLENDFACTOR);
-    }
-    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.first);
-    g_ghostBlend.active = true;
-    if (!g_ghostMapLog.logged) g_ghostMapLog.tinted++;
+    g_ghostPass.colour[0] = s.ghostColor[0];
+    g_ghostPass.colour[1] = s.ghostColor[1];
+    g_ghostPass.colour[2] = s.ghostColor[2];
+    g_ghostPass.colour[3] = 0.25f + 0.5f * vis;
+    g_ghostPass.wanted = true;
 }
 
-// A brighter additive ghost (visibility above 0.5): the same draw once more with the rest of the factor.
+// After the game's light draw of a ghost: the same draw once more, our colour shader, alpha-blended, no depth writes.
 bool ghostRedrawBegin(IDirect3DDevice9* device) {
-    if (!g_ghostBlend.active || !g_ghostBlend.second || g_ghostBlend.redrawing) return false;
+    if (!g_ghostPass.wanted || g_ghostPass.redrawing) return false;
+    g_ghostPass.wanted = false;
     hook::InternalScope internal;
-    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.second);
-    g_ghostBlend.second = 0;
-    g_ghostBlend.redrawing = true;
+    IDirect3DPixelShader9* ps = ghostColourShader(device);
+    if (!ps) return false;
+    GhostPass& p = g_ghostPass;
+    device->GetPixelShader(&p.savedPs);
+    device->GetPixelShaderConstantF(0, p.savedC0, 1);
+    device->GetRenderState(D3DRS_SRCBLEND, &p.src);
+    device->GetRenderState(D3DRS_DESTBLEND, &p.dst);
+    device->GetRenderState(D3DRS_BLENDOP, &p.op);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &p.zwrite);
+    device->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &p.separate);
+    device->SetPixelShader(ps);
+    device->SetPixelShaderConstantF(0, p.colour, 1);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    p.redrawing = true;
+    g_ghostMapLog.tinted++;
     return true;
 }
 
 bool ghostRedrawEnd(IDirect3DDevice9* device) {
-    if (!g_ghostBlend.redrawing) return false;
-    g_ghostBlend.redrawing = false;
+    if (!g_ghostPass.redrawing) return false;
+    GhostPass& p = g_ghostPass;
+    p.redrawing = false;
     hook::InternalScope internal;
-    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.first);
+    device->SetPixelShader(p.savedPs);
+    if (p.savedPs) p.savedPs->Release();
+    p.savedPs = nullptr;
+    device->SetPixelShaderConstantF(0, p.savedC0, 1);
+    device->SetRenderState(D3DRS_SRCBLEND, p.src);
+    device->SetRenderState(D3DRS_DESTBLEND, p.dst);
+    device->SetRenderState(D3DRS_BLENDOP, p.op);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, p.zwrite);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, p.separate);
     return true;
 }
 
-void ghostDrawDone(IDirect3DDevice9* device) {
-    g_ghostBlend.second = 0;
-    if (!g_ghostBlend.active) return;
-    g_ghostBlend.active = false;
-    hook::InternalScope internal;
-    device->SetRenderState(D3DRS_SRCBLEND, g_ghostBlend.src);
-    device->SetRenderState(D3DRS_DESTBLEND, g_ghostBlend.dst);
-    device->SetRenderState(D3DRS_BLENDFACTOR, g_ghostBlend.factor);
+void ghostDrawDone(IDirect3DDevice9*) {
+    g_ghostPass.wanted = false; // a draw the redraw never came for (another caller's)
 }
 
 void onDrawDone(IDirect3DDevice9* device) {
