@@ -25,6 +25,7 @@ namespace {
 
 // IDirect3DDevice9 vtable slots.
 enum Slot : int {
+    kTestCooperativeLevel = 3,
     kReset = 16,
     kPresent = 17,
     kCreateTexture = 23,
@@ -362,10 +363,62 @@ size_t freeLeftoverTargets(const char* when) {
     return live;
 }
 
+// A Reset that does not pass through our hook still needs our D3DPOOL_DEFAULT resources gone (2026-11-28: Windows'
+// compatibility shim apphelp.dll sat in the device's Reset slot, CenterSpeed's and our hooks went onto its entry,
+// and Horizon Host called d3d9's own Reset past all of them: every Reset failed with D3DERR_INVALIDCALL, the window
+// stayed 640x480). So whenever the device says it needs a Reset (TestCooperativeLevel D3DERR_DEVICENOTRESET, or
+// Present D3DERR_DEVICELOST), everything of ours is released ahead, whoever resets it; when it works again
+// (TestCooperativeLevel D3D_OK) without our Reset hook having seen it, postReset runs as after our own.
+bool g_releasedAhead = false;
+bool g_inAhead = false;
+
+void releaseAhead(const char* why) {
+    if (g_releasedAhead || g_inAhead || !g_callbacks.preReset) return;
+    g_inAhead = true;
+    g_internal++;
+    g_callbacks.preReset();
+    g_internal--;
+    const size_t left = freeLeftoverTargets("ahead of a Reset");
+    g_releasedAhead = true;
+    g_inAhead = false;
+    static int s_lines = 0;
+    if (s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("reset: the device needs a Reset (%s): this mod's resources released ahead (%zu render target(s) were still alive), "
+                 "so the Reset works even if it does not pass through this mod",
+                 why, left);
+    }
+}
+
+void recoverAhead(IDirect3DDevice9* device) {
+    if (!g_releasedAhead || g_inAhead) return;
+    g_releasedAhead = false;
+    static int s_lines = 0;
+    if (s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("reset: the device works again, reset past this mod's Reset hook (Horizon Host, a shim or another mod): set up again");
+    }
+    g_device = device;
+    if (g_callbacks.postReset) {
+        g_internal++;
+        g_callbacks.postReset(device);
+        g_internal--;
+    }
+}
+
 // --- Detours ---------------------------------------------------------------
+
+HRESULT APIENTRY testCooperativeLevelDetour(IDirect3DDevice9* device) {
+    const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*)>(device, kTestCooperativeLevel)(device);
+    if (foreignDevice(device) || g_inAhead) return hr;
+    if (hr == D3DERR_DEVICENOTRESET) releaseAhead("TestCooperativeLevel: not reset");
+    else if (hr == D3D_OK) recoverAhead(device);
+    return hr;
+}
 
 HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
     if (foreignDevice(device)) return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+    g_inAhead = true; // our own Reset: the release and set-up below, not the ones ahead
     if (g_callbacks.preReset) g_callbacks.preReset();
     freeLeftoverTargets("before the Reset");
     if (params && g_callbacks.adjustPresentParams) g_callbacks.adjustPresentParams(params);
@@ -389,6 +442,8 @@ HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pa
         }
         hr = again;
     }
+    g_inAhead = false;
+    g_releasedAhead = FAILED(hr); // failed: everything of ours is released (the next one may go around us)
     if (FAILED(hr) && s_failed++ > 0) return hr; // logged at the first of the series
     TMVS_LOG("Reset -> 0x%08lx (%ux%u fmt=%s ms=%d autoDepth=%d %s windowed=%d)", hr, params->BackBufferWidth,
              params->BackBufferHeight, tracer::formatName(params->BackBufferFormat), params->MultiSampleType,
@@ -427,7 +482,8 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     }
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
-    if (g_callbacks.present) {
+    // Released ahead of a Reset: nothing of ours is made again before the device works (it would be alive at the Reset).
+    if (g_callbacks.present && !g_releasedAhead) {
         g_internal++;
         g_callbacks.present(device);
         g_internal--;
@@ -435,8 +491,10 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     if (tracingGame(device)) tracer::event("Present");
     tracer::onPresent(device);
     drawStatsFrame();
-    return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
+    const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
         device, src, dst, window, dirty);
+    if (hr == D3DERR_DEVICELOST) releaseAhead("Present: the device is lost");
+    return hr;
 }
 
 HRESULT APIENTRY createTextureDetour(IDirect3DDevice9* device, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format,
@@ -830,6 +888,7 @@ struct Detour {
 };
 
 const Detour kDetours[] = {
+    {kTestCooperativeLevel, reinterpret_cast<void*>(&testCooperativeLevelDetour)},
     {kReset, reinterpret_cast<void*>(&resetDetour)},
     {kPresent, reinterpret_cast<void*>(&presentDetour)},
     {kCreateTexture, reinterpret_cast<void*>(&createTextureDetour)},
@@ -1408,12 +1467,15 @@ void hostedAdjustPresentParams(D3DPRESENT_PARAMETERS* params) {
 
 void hostedBeforeReset(IDirect3DDevice9* device) {
     if (!g_hosted || foreignDevice(device)) return;
+    g_inAhead = true;
     if (g_callbacks.preReset) g_callbacks.preReset();
     freeLeftoverTargets("before the Reset");
+    g_inAhead = false;
 }
 
 void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr) {
     if (!g_hosted || foreignDevice(device)) return;
+    g_releasedAhead = FAILED(hr); // failed: ours stay released until the device works again
     static unsigned s_failed = 0; // failed Resets in a row
     if (FAILED(hr) && s_failed++ > 0) return; // logged at the first of the series
     const D3DPRESENT_PARAMETERS& p = g_hostedParams;
@@ -1445,7 +1507,7 @@ void hostedPresent(IDirect3DDevice9* device) {
     if (!g_hosted || !device || foreignDevice(device)) return;
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
-    if (g_callbacks.present) {
+    if (g_callbacks.present && !g_releasedAhead) {
         g_internal++;
         g_callbacks.present(device);
         g_internal--;

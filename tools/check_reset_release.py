@@ -60,7 +60,7 @@ def main():
                   "window resize) fails while it lives" % (m, " / ".join(FUNCTIONS)))
         return 1
     print("check_reset_release: %d pipeline resources, all released before a Reset" % len(members))
-    return check_msaa()
+    return check_msaa() or check_paths()
 
 
 def check_msaa():
@@ -88,6 +88,46 @@ def check_msaa():
     if missing:
         return 1
     print("check_reset_release: %d MSAA surfaces, all released before a Reset" % len(members))
+    return 0
+
+
+def check_paths():
+    """Every way to a Reset releases our resources first: our own Reset hook, Horizon Host's before_reset, and a
+    Reset that goes past both (2026-11-28: Windows' compatibility shim in the Reset slot, every Reset failed): the
+    TestCooperativeLevel and Present hooks release ahead when the device needs a Reset. Effects off and MSAA take
+    the same paths (onPreReset releases MSAA's targets above)."""
+    with open(os.path.join(ROOT, "src", "hook.cpp"), encoding="utf-8") as f:
+        hook = f.read()
+    def fn(name):
+        at = re.search(r"^[\w ]+\b%s\([^)]*\)\s*\{" % re.escape(name), hook, re.M)
+        if not at:
+            sys.exit("check_reset_release: %s not found in src/hook.cpp" % name)
+        start = hook.index("{", at.start())
+        depth = 0
+        for i in range(start, len(hook)):
+            depth += {"{": 1, "}": -1}.get(hook[i], 0)
+            if depth == 0:
+                return hook[start:i]
+        return ""
+    problems = []
+    if "g_callbacks.preReset" not in fn("resetDetour"):
+        problems.append("resetDetour does not call preReset")
+    if "g_callbacks.preReset" not in fn("hostedBeforeReset"):
+        problems.append("hostedBeforeReset (Horizon Host's before_reset) does not call preReset")
+    if "g_callbacks.preReset" not in fn("releaseAhead"):
+        problems.append("releaseAhead does not call preReset")
+    tcl = fn("testCooperativeLevelDetour")
+    if "D3DERR_DEVICENOTRESET" not in tcl or "releaseAhead" not in tcl:
+        problems.append("testCooperativeLevelDetour does not release ahead on D3DERR_DEVICENOTRESET")
+    if "{kTestCooperativeLevel," not in hook:
+        problems.append("TestCooperativeLevel is not in kDetours")
+    if "releaseAhead(" not in fn("presentDetour"):
+        problems.append("presentDetour does not release ahead on D3DERR_DEVICELOST")
+    for p in problems:
+        print("check_reset_release: %s (src/hook.cpp): a Reset that goes around one hook fails while our resources live" % p)
+    if problems:
+        return 1
+    print("check_reset_release: every way to a Reset (our hook, Horizon Host's, one past both) releases first")
     return 0
 
 
