@@ -2654,7 +2654,7 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
     float2 halfTexel = u_Screen.zw * 2.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0, match = 0;
+    float wsum = 0, match = 0, nearest = 1e9;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
@@ -2663,6 +2663,7 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
             float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
             float w = max(f.x * f.y, 0.001) * m;
             match = max(match, m);
+            nearest = min(nearest, nd.w);
             sum += tex2Dlod(s2, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
@@ -2673,7 +2674,11 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
     // pipes (my screen 211), a dotted ring around a distant car. Without a texel that matches them
     // they get less and less of this pass's darkening (the game's own shading and shadows stay):
     // softer, never speckled.
-    return lerp(1.0, sum / max(wsum, 1e-6), smoothstep(0.05, 0.3, match));
+    // Only a pixel in front of all four (the pipe before the wall) goes without: one behind them (the
+    // road beside the car, whose texels hold the car) keeps the weighted value - faded, it left a light
+    // rim around the car's contact shadow and ambient occlusion (my screens 242, 243).
+    float inFront = step(z, nearest * 0.97 - 0.05);
+    return lerp(1.0, sum / max(wsum, 1e-6), max(smoothstep(0.05, 0.3, match), 1.0 - inFront));
 }
 
 // Rain on every surface, not only the road: thin streams running down steep wet surfaces
@@ -2731,7 +2736,7 @@ float3 upsampleGI(float2 uv, float z, float3 n) { // from quarter res, depths fr
     float2 halfTexel = u_Screen.zw * 4.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0, match = 0;
+    float wsum = 0, match = 0, nearest = 1e9;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
@@ -2740,12 +2745,13 @@ float3 upsampleGI(float2 uv, float z, float3 n) { // from quarter res, depths fr
             float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
             float w = max(f.x * f.y, 0.001) * m;
             match = max(match, m);
+            nearest = min(nearest, nd.w);
             sum += tex2Dlod(s11, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
     }
     // As upsampleOcclusion: no matching texel (a thin thing), no bounce light rather than the wrong one.
-    return sum / max(wsum, 1e-6) * smoothstep(0.05, 0.3, match);
+    return sum / max(wsum, 1e-6) * max(smoothstep(0.05, 0.3, match), 1.0 - step(z, nearest * 0.97 - 0.05));
 }
 
 // Light sources in the game's LDR image: lamps and neon strips. Returns 0..1.
@@ -3158,8 +3164,9 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     if (u_SunView.w > 0.5) {
         float ndlRaw = dot(nLight, u_SunView.xyz);
         float ndl = saturate(ndlRaw);
-        // The shadow's full strength on everything the sun reaches, half on what faces away from it (the
-        // game has darkened that side already). It took N.L x 4 before: under a low sun (5 degrees at sunset)
+        // The shadow's strength by N.L over a gentle ramp (-0.1 to 0.3), none on what faces away from the
+        // sun (the game has darkened that side already; half of it there shaded the twisted columns' far
+        // sides facet by facet, my screen 244). It took N.L x 4 before: under a low sun (5 degrees at sunset)
         // ground, roofs and stands sit at N.L 0.05 - 0.15, and the normal rebuilt from the depth wavers
         // by as much far away, so every shadow there came out in a checker and streaks of stronger and
         // weaker pixels (my screens 215, 225, 235, 236; with the caster maps, in game and in the previewer's
@@ -3167,7 +3174,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
         // Floors keep the old strength, by the sun's height alone (a low sun gave flat ground a third of
         // the shadow; the same for every pixel of it, so no checker).
         float floorUp = smoothstep(0.75, 0.92, nWorld.y);
-        shadow = lerp(1.0, sunVis, u_Light.z * lerp(1.0 - 0.5 * smoothstep(0.0, -0.6, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
+        shadow = lerp(1.0, sunVis, u_Light.z * lerp(smoothstep(-0.1, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
         // In shadow: lose direct light and take on the sky's colour.
         float shadowed = (1.0 - shadow);
         c *= lerp(1.0, 0.32, shadowed);
@@ -3301,7 +3308,10 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // every sign a sharp mirror image in the asphalt, my screens 219, 222, 238/239). Polished (1..2)
     // stays the showroom floor it asks for.
     float dryOnly = dry * (1.0 - max(max(wet, puddle), water)) * (1.0 - polish);
-    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish) * (1.0 - 0.5 * dryOnly));
+    // Below Reflections 1 (the day presets' 0.6) a dry road keeps a quarter, not a half: the faint gloss
+    // of the road blocks still showed (my test after the sheen change). From 1 on, half as before.
+    float dryCut = dryOnly * (u_Nature.w < 1.0 ? 0.75 : 0.5);
+    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish) * (1.0 - dryCut));
     polish *= dry;
     // The water's mirrored sky takes three quarters of the waves' slope (a quarter before, and a
     // floor of 0.4 to the reflection: seen flat the water became one grey mirror sheet without waves,
@@ -3340,7 +3350,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             }
             ssr = lerp(ssr, soft / 10.0, soften);
         }
-        ssr.a *= 1.0 - 0.75 * dryOnly;
+        ssr.a *= 1.0 - (u_Nature.w < 1.0 ? 0.9 : 0.75) * dryOnly;
         // Standing water reads as a mirror even from above (the eye adapts to it). Puddles strongly
         // where they mirror objects and lights, gently where they only mirror the sky (a pale sky
         // everywhere made puddles look like camouflage patches). The game's water mirrors the sky as
