@@ -4679,7 +4679,13 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     // high frequencies 6.8 against 7.8 on a pylon), the full cross made it 18.4. Faded in between
     // 24/255 and 96/255 of local contrast: outlines, lines and seams sharpen, surfaces stay at the
     // game's grain (8.8).
-    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b)));
+    // And out again on hard outlines (from 64/255 to 128/255): a column's edge against the grass
+    // (or a car against the road) was pushed to the bright end of its cross, the pixel beside it to the
+    // dark end - every silhouette got a dotted outline of single bright and dark pixels the game image
+    // doesn't have (my screen 244: 158 such pixels in a 160 x 107 crop of a column, 19 now, 10 in the game's
+    // image). Sharpening is left for the texture's detail and fine lines.
+    float range = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
+    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range));
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
     if (u_Post.y <= 0.001) c = e;
     if (u_Pass1.x > 0.001) {
