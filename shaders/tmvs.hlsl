@@ -1622,6 +1622,30 @@ float3 easuSample(sampler2D tex, float2 uv, float4 size) {
 // One sky mode. `mode` is a literal in every entry point, so each one only carries its own
 // sky (smaller shaders, faster to compile and to run). The aurora's curtains come from the
 // half-res pass in s1 (u_Pass0 = its size).
+// Under our night skies: streaks of cloud low over the horizon and the last of the dusk along it,
+// as the game's own night sky has them (my screen 245 against 246: our night was a clean black with
+// sharp stars and a grey band, "too clean"). The clouds hide the stars behind them, faintly lit by
+// the band below; the band is warm toward the west (the sun's side), blue elsewhere.
+float3 nightClouds(float3 c, float3 rd) {
+    float y = rd.y;
+    float3 west = normalize(rotateY(float3(-0.8, 0.0, 0.6), u_Sky.z));
+    float side = saturate(dot(normalize(float3(rd.x, 0.0, rd.z) + 1e-5), west) * 0.5 + 0.5);
+    float band = exp(-max(y, 0.0) * 6.0);
+    float3 dusk = lerp(float3(0.016, 0.026, 0.055), float3(0.070, 0.042, 0.026), side * side * side);
+    c += dusk * band * saturate(u_Sky.y * 1.5);
+    if (y > 0.0) {
+        // Long thin streaks along the horizon from any direction: coarse around (the horizontal
+        // direction on a circle, no seam), fine up and down (1 / height, as layers far away).
+        float2 h = normalize(rd.xz + 1e-5);
+        float d = fbm(float3(h.x * 2.2, 0.55 / (y + 0.05) + u_Proj2.z * 0.002, h.y * 2.2) + float3(3.1, 0.0, 7.7));
+        float cover = smoothstep(0.38, 0.62, d) * smoothstep(0.0, 0.03, y) * (1.0 - smoothstep(0.3, 0.7, y));
+        // Dark streaks against the glow, their undersides lit by it.
+        float3 cloud = lerp(float3(0.002, 0.003, 0.006), dusk * 1.4, band * smoothstep(0.6, 0.4, d));
+        c = lerp(c, cloud, cover * 0.95 * saturate(u_Sky.y * 1.5));
+    }
+    return c;
+}
+
 float3 customSky(float3 rd, uniform int mode) {
     float3 c;
     if (mode == 1) {
@@ -1634,6 +1658,7 @@ float3 customSky(float3 rd, uniform int mode) {
         float4 planet = ringedPlanet(rd, moon, normalize(rotateY(float3(-0.62, 0.14, 0.8), u_Sky.z)));
         c = c * (1.0 - planet.a) + planet.rgb * 0.5;
         c += meteors(rd, saturate(u_Sky2.y));
+        c = nightClouds(c, rd);
     } else if (mode == 3) {
         c = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / u_BlackHole.w : 0.0, true);
         float3 pdir = dirFromAngles(u_Planet.z, u_Planet.w);
@@ -2426,6 +2451,10 @@ float4 nightHaze(float3 d, float daylight, float4 skyAvg) {
     float haze = (u_Atmo.x * 0.0009 + u_Snow.x * 0.005) * u_Sky3.w * exp(-u_UpView.w * falloff) / (max(d.y, 1e-4) * falloff);
     float3 fog = lerp(u_SkyColor.rgb * 0.7 * (0.3 + 0.7 * daylight), skyAvg.rgb, skyAvg.a * 0.75);
     fog = lerp(fog, luma(fog) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
+    // Our sky's own colour just above the horizon (the environment, s7): a grey haze over a dark blue
+    // night made a flat stripe with an edge above and below (my screen 246).
+    float4 e = u_Sky.x > 0.5 ? tex2Dlod(s7e, float4(skyEnvUV(normalize(float3(d.x, 0.01, d.z) + 1e-5)), 0, 0)) : 1.0;
+    fog = lerp(e.rgb, fog, e.a);
     // At least a glow along the horizon, whatever the haze setting: with little haze (Horizon) the
     // night sky met the sea in a hard straight line, where the game's own night has a soft band
     // (my screens 204, 233/234). A few degrees high, up to 60 %.
@@ -3252,7 +3281,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             float4 haze = nightHaze(rd, daylight, skyAvg);
             // The band along the horizon brighter than the haze above it (on the sky only: mirrored in
             // the sea at a grazing angle it made a thin bright strip, my screen 234).
-            c = lerp(c, haze.rgb * (1.0 + 1.5 * horizonGlow(rd.y)), haze.a);
+            c = lerp(c, haze.rgb, haze.a);
         }
         if (u_Clouds.x > 0.0) {
             float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
@@ -3316,7 +3345,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // The water's mirrored sky takes three quarters of the waves' slope (a quarter before, and a
     // floor of 0.4 to the reflection: seen flat the water became one grey mirror sheet without waves,
     // depth or shallows, my screens 224/230). The waves are irregular now (no checker to hide).
-    float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * 0.25));
+    float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * lerp(0.25, 0.95, u_Sky.y)));
 
     // --- Reflections ---
     if (reflectivity > 0.0) {
@@ -3392,7 +3421,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
             if (!gameLight && u_Sky.y > 0.0) {
                 float4 haze = nightHaze(r, daylight, skyAvg);
-                skyR = lerp(skyR, haze.rgb, haze.a);
+                // Only the air's own haze over the mirrored sky, not the horizon band (it smoothed the
+                // mirrored clouds away: a flat sea at night, my screen 246).
+                skyR = lerp(skyR, haze.rgb, min(haze.a, saturate(1.0 - horizonGlow(r.y) * 1.3)));
             }
             // The night below darkens the surfaces (x 0.16); the sky is already the night's: what it
             // mirrors stays as bright as the sky above the horizon (the water was black against it).
@@ -3402,7 +3433,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // the game's reflection), not to our sky alone: as a mirrored stand or bridge left the screen
         // or the trace with the camera's pitch, the water jumped from it to the bright sky (my screens
         // 193/194, 207/208).
-        float3 refl = lerp(lerp(skyR, toLinear(cGame), 0.5 * water), ssr.rgb, ssr.a);
+        // (Not at night under our sky: the game's water is a flat grey there, my screen 246.)
+        float3 refl = lerp(lerp(skyR, toLinear(cGame), 0.5 * water * (1.0 - u_Sky.y * step(0.5, u_Sky.x))), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles and water, broad on wet asphalt.
         if (u_SunView.w > 0.5) {
@@ -3432,17 +3464,20 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float3 fogColor = lerp(u_SkyColor.rgb * 0.7 * (0.3 + 0.7 * daylight), skyAvg.rgb, skyAvg.a * 0.75);
     fogColor = lerp(fogColor, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.6));
     if (u_SunView.w > 0.5) fogColor += sunScatter(rd, u_Atmo.z * 0.6) * daylight * volume.a;
-    c = lerp(c, fogColor, saturate(fogAmount));
-    if (u_SunView.w > 0.5) c += volume.rgb;
-    // The same horizon glow over the far ground and sea at night (as over the sky).
+    // At night under our sky the haze is our sky's colour at the horizon (before the night's
+    // darkening below, hence the division): the far sea ran into the sky without a grey stripe.
     if (!gameLight && u_Sky.y > 0.0 && u_Sky.x > 0.5) {
         float4 haze = nightHaze(float3(rd.x, 0.0, rd.z), daylight, skyAvg);
-        c = lerp(c, haze.rgb, 0.5 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
+        fogColor = lerp(fogColor, haze.rgb / lerp(1.0, 0.16, u_Sky.y), u_Sky.y);
+        fogAmount = max(fogAmount, 0.6 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
     }
+    c = lerp(c, fogColor, saturate(fogAmount));
+    if (u_SunView.w > 0.5) c += volume.rgb;
 
     // Day-for-night for the night skies: darker, cooler, less saturated - but lights keep glowing.
     float night = u_Sky.y;
     float3 unlit = c;
+    float3 moonlit = c * float3(0.035, 0.045, 0.07) * night * (0.5 + 0.5 * saturate(nWorld.y)) * (1.0 - saturate(fogAmount));
     // GameLight: where the game's lamps light the surface (its own light, s15), the darkening and
     // the moon's blue step back: the lamp-lit stays as bright and as warm as the game drew it,
     // everything else gets the night as before. Only where the game's light is the night's (a
@@ -3460,6 +3495,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         if (night > 0.0 && u_Light2.y < -0.5) lamp = smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8;
         c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
     }
+    // A little moonlight and sky light: under the night's darkening the islands were black shapes.
+    if (!gameLight) c += moonlit;
     // A black hole in the sky is the brightest light around: warm light on everything that
     // faces it, and the haze glows towards it.
     float4 bh = blackHoleLight();
