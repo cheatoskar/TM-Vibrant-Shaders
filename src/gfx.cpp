@@ -121,8 +121,8 @@ void quadShaders(std::vector<ShaderSource>& out) {
 }
 
 IDirect3DPixelShader9* compilePixelShader(IDirect3DDevice9* device, const std::string& source, const char* entry, const char* name,
-                                          std::string* errors) {
-    ID3DBlob* code = compile(source, entry, "ps_3_0", name, errors);
+                                          std::string* errors, const char* profile) {
+    ID3DBlob* code = compile(source, entry, profile, name, errors);
     if (!code) return nullptr;
     IDirect3DPixelShader9* shader = nullptr;
     device->CreatePixelShader(static_cast<const DWORD*>(code->GetBufferPointer()), &shader);
