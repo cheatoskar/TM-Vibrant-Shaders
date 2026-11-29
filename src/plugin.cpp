@@ -1871,6 +1871,47 @@ bool ghostRedrawBegin(IDirect3DDevice9* device);
 bool ghostRedrawEnd(IDirect3DDevice9* device);
 bool g_msaaCopyDone = false; // this draw's copy into the readable depth was made (reset in onDraw)
 
+// Capture 276 (A03, MSAA 4x): the readable depth lacks the player's car body (the wheels, the cockpit
+// and the exhausts are in it), while its stencil holds the body's material id. The copy draw of the
+// body ran and passed the depth test but its depth was not written. Once per shader and map: the
+// states the copy of each of the player's car draws runs with.
+void logPlayerCarCopy(IDirect3DDevice9* device, const char* what, const msaa::DepthCopy* copy) {
+    static int s_map = -1, s_lines = 0;
+    static std::set<std::pair<const void*, const char*>> s_seen;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_seen.clear();
+        s_lines = 0;
+    }
+    if (s_lines >= 20 || !s_seen.insert({engine::currentShader(), what}).second) return;
+    s_lines++;
+    DWORD z = 0, zwrite = 0, zfunc = 0, stencil = 0, bias = 0, slope = 0;
+    device->GetRenderState(D3DRS_ZENABLE, &z);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+    device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+    device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+    device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+    D3DVIEWPORT9 vp{};
+    device->GetViewport(&vp);
+    unsigned targets = 0;
+    for (DWORD i = 1; i < 4; i++) {
+        IDirect3DSurface9* rt = nullptr;
+        if (SUCCEEDED(device->GetRenderTarget(i, &rt)) && rt) {
+            targets |= 1u << i;
+            rt->Release();
+        }
+    }
+    float b = 0.0f, s = 0.0f;
+    memcpy(&b, &bias, sizeof(b));
+    memcpy(&s, &slope, sizeof(s));
+    wchar_t file[512] = {};
+    if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+    TMVS_LOG("msaa car: your car's draw under %ls %s: z %lu write %lu func %lu, stencil %lu, depth bias %g slope %g, viewport z %.3f..%.3f, "
+             "render targets 1-3 bound 0x%x, the readable depth was bound as a texture on stages 0x%x (unbound for the copy)",
+             file, what, z, zwrite, zfunc, stencil, b, s, vp.MinZ, vp.MaxZ, targets, copy ? copy->unboundMask : 0u);
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     // A brighter ghost first (the same targets), then the copy into the readable depth.
     if (ghostRedrawBegin(device)) return true;
@@ -1883,11 +1924,23 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     IDirect3DSurface9* ds = nullptr;
     device->GetDepthStencilSurface(&ds);
     if (ds) ds->Release();
-    if (!ds || ds != msaa::targets().depth) return false;
+    const uintptr_t player = engine::playerCarItem();
+    const bool playerCar = player && engine::currentItem() == player;
+    if (!ds || ds != msaa::targets().depth) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: another depth buffer is bound", nullptr);
+        return false;
+    }
     g_msaa.draws++;
-    if (!msaa::writesDepthOrStencil(device)) return false;
+    if (!msaa::writesDepthOrStencil(device)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil", nullptr);
+        return false;
+    }
     QueryPerformanceCounter(&g_msaa.copyStart);
-    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy)) return false;
+    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: the copy could not start", nullptr);
+        return false;
+    }
+    if (playerCar) logPlayerCarCopy(device, "copied", &g_msaa.copy);
     g_msaa.copies++;
     return true;
 }

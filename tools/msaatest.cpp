@@ -181,6 +181,7 @@ struct Run {
     IDirect3DSurface9* depthSurface = nullptr;
     unsigned copies = 0, draws = 0;
     bool stateKept = true;
+    bool depthTextureHandled = true; // the readable depth bound as a texture: off for the copy, back after it
     void release() {
         colour.destroy();
         gfx::release(depthSurface);
@@ -245,12 +246,24 @@ void drawScene(IDirect3DDevice9* device, const std::vector<Draw>& draws, IDirect
         if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
         if (multisampled && msaa::writesDepthOrStencil(device)) {
             msaa::DepthCopy copy;
+            // The readable depth left bound as a texture (stage 7, the scene doesn't sample it): the copy
+            // must still write its depth (checked bit for bit below) and give the stage back.
+            device->SetTexture(7, r.depth);
             if (msaa::beginDepthCopy(device, r.depthSurface, copy)) {
+                IDirect3DBaseTexture9* during = nullptr;
+                device->GetTexture(7, &during);
+                r.depthTextureHandled = r.depthTextureHandled && !during && copy.unboundMask == (1u << 7);
+                if (during) during->Release();
                 device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
                 msaa::endDepthCopy(device, copy);
+                IDirect3DBaseTexture9* after = nullptr;
+                device->GetTexture(7, &after);
+                r.depthTextureHandled = r.depthTextureHandled && after == r.depth;
+                if (after) after->Release();
                 r.copies++;
                 r.stateKept = r.stateKept && sameState(device, rt, ds, vp, sc);
             }
+            device->SetTexture(7, nullptr);
         }
     }
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
@@ -571,6 +584,7 @@ int main(int argc, char** argv) {
         check(depthDiff == 0, "readable depth bit for bit as without MSAA");
         check(stencilDiff == 0, "stencil as without MSAA");
         check(cleared == depthA.size(), "the mirrored clear wiped the readable depth");
+        check(multi.depthTextureHandled, "the readable depth bound as a texture: unbound for each copy, bound again after it");
         check(multi.copies == 5, "5 of 6 draws copied (ground, lines, shapes, fence; the glow for its stencil; not the glass)");
         check(multi.stateKept, "render target, depth, viewport, scissor rect and colour writes kept after each copy");
         printf("  %zu colours without MSAA; %zu resolved pixels between them (soft edges); mean red %.4f without, %.4f with\n", palette.size(),

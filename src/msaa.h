@@ -79,6 +79,11 @@ struct DepthCopy {
     D3DVIEWPORT9 viewport{};
     RECT scissor{};
     DWORD colourWrite = 0; // the game's, while the copy turned them off (0: untouched)
+    // Sampler stages that held the readable depth itself (its texture) during the copy: unbound for the
+    // copy and put back after it. A depth texture bound while it is the depth buffer is undefined in
+    // Direct3D 9; drivers may keep the depth read-only then (the stencil still written).
+    IDirect3DBaseTexture9* unbound[16] = {};
+    unsigned unboundMask = 0;
     bool active = false;
 };
 bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy);

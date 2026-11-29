@@ -294,6 +294,26 @@ bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, 
         device->GetRenderState(D3DRS_COLORWRITEENABLE, &copy.colourWrite);
         if (copy.colourWrite) device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
     }
+    // The readable depth must not be bound as a texture while the copy writes it.
+    for (DWORD stage = 0; stage < 16; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        bool same = false;
+        if (base->GetType() == D3DRTYPE_TEXTURE) {
+            IDirect3DSurface9* level = nullptr;
+            if (SUCCEEDED(static_cast<IDirect3DTexture9*>(base)->GetSurfaceLevel(0, &level)) && level) {
+                same = level == readableDepth;
+                level->Release();
+            }
+        }
+        if (same) {
+            copy.unbound[stage] = base; // keeps the reference until endDepthCopy
+            copy.unboundMask |= 1u << stage;
+            device->SetTexture(stage, nullptr);
+        } else {
+            base->Release();
+        }
+    }
     copy.active = true;
     return true;
 }
@@ -301,6 +321,12 @@ bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, 
 void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy) {
     if (!copy.active) return;
     if (copy.colourWrite) device->SetRenderState(D3DRS_COLORWRITEENABLE, copy.colourWrite);
+    for (DWORD stage = 0; stage < 16; stage++) {
+        if (!copy.unbound[stage]) continue;
+        device->SetTexture(stage, copy.unbound[stage]);
+        copy.unbound[stage]->Release();
+        copy.unbound[stage] = nullptr;
+    }
     device->SetRenderTarget(0, copy.target);
     device->SetDepthStencilSurface(g_targets.depth);
     device->SetViewport(&copy.viewport);
