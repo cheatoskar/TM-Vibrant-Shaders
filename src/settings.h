@@ -67,6 +67,10 @@ struct Settings {
     // only; a machine setting, kept by presets; a change applies at the next frame) and alpha to coverage
     // for alpha-tested draws (fences, grids, leaves) with it (not in the menu).
     int msaaSamples = 4;
+    // Texture filtering: anisotropic filtering forced on the game's own textures in the main camera
+    // (0 off, 2, 4, 8, 16; capped at what the card can). Sharper road and kerbs at flat angles, less
+    // shimmer of their texture far away.
+    int anisotropy = 16;
     bool msaaAlphaToCoverage = true;
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.

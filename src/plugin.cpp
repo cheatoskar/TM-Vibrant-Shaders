@@ -2982,7 +2982,100 @@ void ghostDrawDone(IDirect3DDevice9*) {
     g_ghostPass.wanted = false; // a draw the redraw never came for (another caller's)
 }
 
+// TextureFiltering: anisotropic filtering on the game's own textures, the road and kerbs at flat angles
+// (the game filters them trilinear: far away their texture smeared and shimmered, my screens 284-291 of
+// A03's curve). Before each draw of the game in the main camera, every stage 0-7 with a mip-mapped texture
+// that is no render target or depth texture and is filtered linearly with mip maps gets MINFILTER
+// ANISOTROPIC and MAXANISOTROPY of the setting (at most the card's); point-sampled stages, render targets
+// and the mod's own passes (hook::InternalScope: they never reach these callbacks) stay. The game's values
+// go back after the draw (onDrawDone): its own cache of sampler states stays right.
+struct AnisoSaved {
+    unsigned mask = 0;
+    DWORD minFilter[8] = {}, maxAniso[8] = {};
+};
+AnisoSaved g_aniso;
+struct AnisoCounts {
+    unsigned draws = 0, stages = 0, point = 0, targets = 0, already = 0;
+} g_anisoCounts;
+
+DWORD anisoLimit(IDirect3DDevice9* device) {
+    static DWORD s_max = 0xffffffff;
+    if (s_max == 0xffffffff) {
+        D3DCAPS9 caps{};
+        s_max = SUCCEEDED(device->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? caps.MaxAnisotropy : 0;
+        TMVS_LOG("texture filtering: the card filters anisotropic up to %lux", s_max);
+    }
+    return s_max;
+}
+
+void anisoBeforeDraw(IDirect3DDevice9* device) {
+    g_aniso.mask = 0;
+    const int wanted = Config::get().settings.anisotropy;
+    if (wanted < 2 || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const DWORD level = std::min(static_cast<DWORD>(wanted), anisoLimit(device));
+    if (level < 2) return;
+    unsigned changed = 0;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        D3DSURFACE_DESC desc{};
+        bool ok = base->GetLevelCount() > 1;
+        if (ok) {
+            const D3DRESOURCETYPE type = base->GetType();
+            if (type == D3DRTYPE_TEXTURE) ok = SUCCEEDED(static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc));
+            else if (type == D3DRTYPE_CUBETEXTURE) ok = SUCCEEDED(static_cast<IDirect3DCubeTexture9*>(base)->GetLevelDesc(0, &desc));
+            else ok = false;
+        }
+        base->Release();
+        if (!ok) continue;
+        if (desc.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) {
+            g_anisoCounts.targets++;
+            continue;
+        }
+        DWORD minFilter = 0, mipFilter = 0;
+        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
+        if (minFilter == D3DTEXF_ANISOTROPIC) {
+            g_anisoCounts.already++;
+            continue;
+        }
+        if (minFilter != D3DTEXF_LINEAR || mipFilter == D3DTEXF_NONE) {
+            g_anisoCounts.point++;
+            continue;
+        }
+        g_aniso.minFilter[stage] = minFilter;
+        device->GetSamplerState(stage, D3DSAMP_MAXANISOTROPY, &g_aniso.maxAniso[stage]);
+        device->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC);
+        device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, level);
+        g_aniso.mask |= 1u << stage;
+        changed++;
+    }
+    if (!changed) return;
+    g_anisoCounts.draws++;
+    g_anisoCounts.stages += changed;
+    // Once per map, after a few thousand draws: what it changed (my log).
+    static int s_map = -1;
+    if (s_map != engine::mapLoads() && g_anisoCounts.draws >= 5000) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("texture filtering: %lux anisotropic on the game's textures: %u draws, %u texture stages changed; left alone: %u "
+                 "point-sampled or without mip maps, %u render targets, %u already anisotropic",
+                 level, g_anisoCounts.draws, g_anisoCounts.stages, g_anisoCounts.point, g_anisoCounts.targets, g_anisoCounts.already);
+        g_anisoCounts = AnisoCounts();
+    }
+}
+
+void anisoAfterDraw(IDirect3DDevice9* device) {
+    if (!g_aniso.mask) return;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        if (!(g_aniso.mask & (1u << stage))) continue;
+        device->SetSamplerState(stage, D3DSAMP_MINFILTER, g_aniso.minFilter[stage]);
+        device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, g_aniso.maxAniso[stage]);
+    }
+    g_aniso.mask = 0;
+}
+
 void onDrawDone(IDirect3DDevice9* device) {
+    anisoAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
@@ -4435,6 +4528,7 @@ void onDraw(IDirect3DDevice9* device) {
     onDrawScaled(device);
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
+    anisoBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
