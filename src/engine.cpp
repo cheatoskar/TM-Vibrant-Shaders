@@ -4598,6 +4598,18 @@ bool carLocation(float position[3], float up[3]) {
     }
 }
 
+uintptr_t playerCarItem() {
+    if (g_legacy || !g_racePlayer || GetTickCount() - g_racePlayerTick > 300) return 0;
+    __try {
+        const BYTE* gameMobil = *reinterpret_cast<BYTE* const*>(static_cast<const BYTE*>(g_racePlayer) + kPlayerMobil);
+        if (!gameMobil) return 0;
+        const BYTE* mobil = *reinterpret_cast<const BYTE* const*>(gameMobil + kGameMobilScene);
+        return mobil ? *reinterpret_cast<const uintptr_t*>(mobil + 0x28) : 0; // CSceneMobil +0x28: its CHmsItem (docs/ghosts.md)
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 namespace {
 
 // The location a CGameMobil is drawn at (GmIso4: 9 floats, then the position), or null: not in

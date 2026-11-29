@@ -153,6 +153,9 @@ void viewDistanceLimit(float metres);
 const void* currentShader();
 // The draw being made is a car's own material (a Vehicles shader: body, glass, lights; not smoke or wheel marks).
 bool isVehicleDraw();
+// The scene item (CHmsItem) of the player's car in the race that runs now (CGamePlayer +0x28 -> CGameMobil +0x14 ->
+// CSceneMobil +0x28), 0 without one. A draw whose currentItem() is this is the player's car.
+uintptr_t playerCarItem();
 // The menu or photo mode used this Esc press: the game doesn't see it (it would pause) until
 // the key is released.
 void swallowEscape();
