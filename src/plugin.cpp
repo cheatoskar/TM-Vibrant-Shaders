@@ -3074,7 +3074,119 @@ void anisoAfterDraw(IDirect3DDevice9* device) {
     g_aniso.mask = 0;
 }
 
+// [Debug] RoadStage (Config::roadStage, RoadStageDebug=1): the light lines on the far road in A03's left curves
+// and under CP gates (my screens 284-291). For the game's road draws in the main camera (a material with
+// its diffuse map StadiumRoad*), texture stage roadStage % 8 is replaced by a neutral 1x1 texture (0-7
+// white, 8-15 black, 16-23 a flat normal) for the draw, put back after it; the stage that makes the lines
+// go is the texture that carries them. Once per map and road shader the log lists its stages (texture,
+// size, format, mip levels, filters) next to the material's texture files.
+IDirect3DTexture9* g_neutral[3] = {};
+IDirect3DBaseTexture9* g_roadSaved = nullptr;
+int g_roadSavedStage = -1;
+
+IDirect3DTexture9* neutralTexture(IDirect3DDevice9* device, int kind) {
+    if (g_neutral[kind]) return g_neutral[kind];
+    static const DWORD kColours[3] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu}; // white, black, a flat normal (0.5, 0.5, 1)
+    IDirect3DTexture9* staging = nullptr;
+    if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return nullptr;
+    D3DLOCKED_RECT locked{};
+    if (SUCCEEDED(staging->LockRect(0, &locked, nullptr, 0))) {
+        *static_cast<DWORD*>(locked.pBits) = kColours[kind];
+        staging->UnlockRect(0);
+    }
+    if (SUCCEEDED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_neutral[kind], nullptr)))
+        device->UpdateTexture(staging, g_neutral[kind]);
+    staging->Release();
+    return g_neutral[kind];
+}
+
+void releaseNeutralTextures() {
+    for (IDirect3DTexture9*& t : g_neutral) gfx::release(t);
+}
+
+bool roadShader(const void* shader) {
+    static std::unordered_map<const void*, bool> s_road;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_road.clear();
+    }
+    auto it = s_road.find(shader);
+    if (it != s_road.end()) return it->second;
+    // The first texture (the diffuse map) names the road: StadiumRoadD, StadiumRoadBorderD, StadiumRoadDetailsD.
+    // Not any file: StadiumRoadL / StadiumRoadL2 (the shared light texture) is in nearly every Stadium block's list.
+    wchar_t files[2048] = {};
+    bool road = false;
+    if (engine::materialTextures(shader, files, 2048)) {
+        if (wchar_t* end = wcschr(files, L';')) *end = 0;
+        road = wcsstr(files, L"StadiumRoad") != nullptr;
+    }
+    if (s_road.size() < 4096) s_road[shader] = road;
+    return road;
+}
+
+void logRoadStages(IDirect3DDevice9* device, const void* shader) {
+    static std::set<const void*> s_logged;
+    static int s_map = -1, s_lines = 0;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_logged.clear();
+        s_lines = 0;
+    }
+    if (s_lines >= 12 || !s_logged.insert(shader).second) return;
+    s_lines++;
+    wchar_t file[512] = {}, files[2048] = {};
+    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+    if (!engine::materialTextures(shader, files, 2048)) wcscpy_s(files, L"(none read)");
+    TMVS_LOG("road stages: %ls; its textures: %ls", file, files);
+    for (DWORD stage = 0; stage < 8; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        D3DSURFACE_DESC desc{};
+        const D3DRESOURCETYPE type = base->GetType();
+        if (type == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc);
+        else if (type == D3DRTYPE_CUBETEXTURE) static_cast<IDirect3DCubeTexture9*>(base)->GetLevelDesc(0, &desc);
+        DWORD minF = 0, magF = 0, mipF = 0, addrU = 0, coord = 0;
+        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minF);
+        device->GetSamplerState(stage, D3DSAMP_MAGFILTER, &magF);
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipF);
+        device->GetSamplerState(stage, D3DSAMP_ADDRESSU, &addrU);
+        device->GetTextureStageState(stage, D3DTSS_TEXCOORDINDEX, &coord);
+        TMVS_LOG("road stages:   stage %lu: %s %ux%u format %u, %lu mip levels, filters min %lu mag %lu mip %lu, address %lu, texcoord %lu (%p)",
+                 stage, type == D3DRTYPE_CUBETEXTURE ? "cube" : "texture", desc.Width, desc.Height, static_cast<unsigned>(desc.Format),
+                 base->GetLevelCount(), minF, magF, mipF, addrU, coord, static_cast<void*>(base));
+        base->Release();
+    }
+}
+
+void roadStageBeforeDraw(IDirect3DDevice9* device) {
+    g_roadSavedStage = -1;
+    const Config& config = Config::get();
+    if (!config.roadStageDebug || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const void* shader = engine::currentShader();
+    if (!shader || !roadShader(shader)) return;
+    logRoadStages(device, shader);
+    if (config.roadStage < 0) return;
+    const int stage = config.roadStage % 8;
+    IDirect3DTexture9* neutral = neutralTexture(device, std::clamp(config.roadStage / 8, 0, 2));
+    if (!neutral) return;
+    hook::InternalScope internal;
+    device->GetTexture(stage, &g_roadSaved); // AddRef'd until put back
+    device->SetTexture(stage, neutral);
+    g_roadSavedStage = stage;
+}
+
+void roadStageAfterDraw(IDirect3DDevice9* device) {
+    if (g_roadSavedStage < 0) return;
+    hook::InternalScope internal;
+    device->SetTexture(g_roadSavedStage, g_roadSaved);
+    if (g_roadSaved) g_roadSaved->Release();
+    g_roadSaved = nullptr;
+    g_roadSavedStage = -1;
+}
+
 void onDrawDone(IDirect3DDevice9* device) {
+    roadStageAfterDraw(device);
     anisoAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
@@ -4529,6 +4641,7 @@ void onDraw(IDirect3DDevice9* device) {
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
+    roadStageBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
@@ -4975,6 +5088,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    releaseNeutralTextures();
     {
         // Who wanted the reset: a lost device (alt-tab, another window in front, a mode switch)
         // or the game on its own with the device fine. And how long since our last hotkey, so a
