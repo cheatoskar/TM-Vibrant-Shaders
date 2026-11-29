@@ -555,7 +555,12 @@ float4 PS_Volumetric(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
 // bright shafts in between. Returns (extra light, lit fraction for the regular haze).
 float4 volumetricLight(float2 uv, float3 rd, float daylight) {
     if (u_Volume.x <= 0.0) return float4(0, 0, 0, 1);
-    float2 v = tex2Dlod(s10, float4(uv, 0, 0)).rg;
+    // Through a 4 x 4 box of the half-res march (four bilinear taps): its steps are offset per pixel
+    // (noise) and nothing averaged that without TAA: a fine checker over dark walls and underpasses
+    // (my screen 252, ten times the game's speckles).
+    float2 o = u_Screen.zw * 2.0;
+    float2 v = (tex2Dlod(s10, float4(uv + float2(-o.x, -o.y), 0, 0)).rg + tex2Dlod(s10, float4(uv + float2(o.x, -o.y), 0, 0)).rg +
+                tex2Dlod(s10, float4(uv + float2(-o.x, o.y), 0, 0)).rg + tex2Dlod(s10, float4(uv + o, 0, 0)).rg) * 0.25;
     float mu = dot(rd, u_SunWorld.xyz);
     float phase = henyeyGreenstein(mu, 0.6) * 0.6 + 0.05;
     float haze = 1.0 - exp(-v.y * u_Volume.y * (u_Atmo.x * 0.0009 + 0.0015) * 3.0);
@@ -3302,7 +3307,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // LampSkyHalos: a lamp's halo reaches past what the lamp sits on, over the sky; the sky
         // above replaced it and cut the halo at the silhouette (a hard edge along the arch).
         // As on the surfaces below: Floodlights, and Lamp glare takes the bright cores only.
-        [branch] if (engine && u_Water2.z > 0.0) {
+        // Over the game's own sky always (it drew its glows there, the sun's too): taken out here and
+        // not put back, the floodlights' glow ended at the panels' outline in stepped boxes (my screen 254).
+        [branch] if (engine && (u_Water2.z > 0.0 || u_Sky.x < 0.5)) {
             float glareTaken = u_Water2.w > 0.0 ? 1.0 - (1.0 - u_Water2.y) / u_Water2.w : 0.0;
             c += added * (1.0 + u_Rays.w * u_Engine.y) * u_Water2.w * (1.0 - glareTaken * lampCore(added));
         }
@@ -5272,6 +5279,11 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // average), and the game's water does: its shallows around the islands and its texture. They
     // went under one even colour (my screens 229/230).
     float blend = saturate(clarity * 2.0) * onPlane * lerp(0.3, 1.0, reach);
+    // Looking steeply down real water mirrors 2-5 % and shows its floor: the game's water is an opaque
+    // milky sheet with fine ripples there (my screen 251). From 10 to 35 degrees down ours takes over
+    // whatever Water clarity says (near, where the floor is ours: reach).
+    float steep = saturate((-viewToWorldDir(normalize(viewPosition(uv, 1.0))).y - 0.17) / 0.4) * reach;
+    blend = max(blend, onPlane * steep);
     [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
     float3 surf = waterSurface(rd, level, world);
     float t = u_Proj2.z;
@@ -5351,7 +5363,7 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // cyan paint in Stadium's pools (my screens 207-216, 223/224). Our brightness and detail (depth,
     // floor, foam), the game's colour at 80 %.
     float3 game = toLinear(src.rgb);
-    colour = lerp(colour, luma(colour) * game / max(luma(game), 1e-4), 0.8 * (1.0 - foam));
+    colour = lerp(colour, luma(colour) * game / max(luma(game), 1e-4), 0.8 * (1.0 - foam) * (1.0 - 0.45 * steep)); // the game's blue-grey stays (no cyan)
     float3 water = toSRGB(lerp(game, colour, blend));
     return float4(water, src.a);
 }
