@@ -273,7 +273,7 @@ bool writesDepthOrStencil(IDirect3DDevice9* device) {
     return (mask & 0xFF) != 0;
 }
 
-bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy) {
+bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy, bool forceDepthWrite) {
     copy = DepthCopy();
     const Targets& t = g_targets;
     if (!t.colourless || !readableDepth) return false;
@@ -293,6 +293,13 @@ bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, 
     if (!t.colourlessIsNull) {
         device->GetRenderState(D3DRS_COLORWRITEENABLE, &copy.colourWrite);
         if (copy.colourWrite) device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    }
+    if (forceDepthWrite) {
+        device->GetRenderState(D3DRS_ZWRITEENABLE, &copy.zwrite);
+        if (!copy.zwrite) {
+            device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            copy.zwriteForced = true;
+        }
     }
     // The readable depth must not be bound as a texture while the copy writes it.
     for (DWORD stage = 0; stage < 16; stage++) {
@@ -321,6 +328,7 @@ bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, 
 void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy) {
     if (!copy.active) return;
     if (copy.colourWrite) device->SetRenderState(D3DRS_COLORWRITEENABLE, copy.colourWrite);
+    if (copy.zwriteForced) device->SetRenderState(D3DRS_ZWRITEENABLE, copy.zwrite);
     for (DWORD stage = 0; stage < 16; stage++) {
         if (!copy.unbound[stage]) continue;
         device->SetTexture(stage, copy.unbound[stage]);

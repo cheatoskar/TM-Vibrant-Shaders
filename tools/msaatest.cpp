@@ -96,6 +96,9 @@ struct Draw {
     bool blend = false;      // one-one, as the game's glows
     bool stencil = false;    // writes 8 (REPLACE), as the material tagging
     bool alphaTest = false;  // the gradient texture's alpha, ref 0x80
+    // Opaque without depth writes (the player's car body in some frames, captures 276, 279-281): the copy
+    // forces depth writes on, so the readable depth must hold it as if the draw had written depth.
+    bool forceCopy = false;
 };
 
 std::vector<Draw> scene(UINT w, UINT h) {
@@ -133,6 +136,11 @@ std::vector<Draw> scene(UINT w, UINT h) {
     fence.alphaTest = true;
     quad(fence.vertices, W * 0.6f, H * 0.55f, W * 0.95f, H * 0.95f, 0.25f, 0xFF80FF80);
     draws.push_back(fence);
+    Draw body; // opaque, depth tested, its depth writes off: copied with them on
+    body.zwrite = false;
+    body.forceCopy = true;
+    quad(body.vertices, W * 0.3f, H * 0.72f, W * 0.55f, H * 0.95f, 0.28f, 0xFFC0A0A0);
+    draws.push_back(body);
     return draws;
 }
 
@@ -238,18 +246,20 @@ void drawScene(IDirect3DDevice9* device, const std::vector<Draw>& draws, IDirect
     device->SetRenderState(D3DRS_LIGHTING, FALSE);
     for (const Draw& d : draws) {
         setStates(device, d, texture);
+        // Without MSAA the reference is what the effects must read: the body's depth written.
+        if (!multisampled && d.forceCopy) device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
         const bool atoc = multisampled && alphaToCoverage && d.alphaTest;
         if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
         const UINT prims = static_cast<UINT>(d.vertices.size() / 3);
         device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
         r.draws++;
         if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
-        if (multisampled && msaa::writesDepthOrStencil(device)) {
+        if (multisampled && (msaa::writesDepthOrStencil(device) || d.forceCopy)) {
             msaa::DepthCopy copy;
             // The readable depth left bound as a texture (stage 7, the scene doesn't sample it): the copy
             // must still write its depth (checked bit for bit below) and give the stage back.
             device->SetTexture(7, r.depth);
-            if (msaa::beginDepthCopy(device, r.depthSurface, copy)) {
+            if (msaa::beginDepthCopy(device, r.depthSurface, copy, d.forceCopy)) {
                 IDirect3DBaseTexture9* during = nullptr;
                 device->GetTexture(7, &during);
                 r.depthTextureHandled = r.depthTextureHandled && !during && copy.unboundMask == (1u << 7);
@@ -261,7 +271,9 @@ void drawScene(IDirect3DDevice9* device, const std::vector<Draw>& draws, IDirect
                 r.depthTextureHandled = r.depthTextureHandled && after == r.depth;
                 if (after) after->Release();
                 r.copies++;
-                r.stateKept = r.stateKept && sameState(device, rt, ds, vp, sc);
+                DWORD zwrite = 2;
+                device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+                r.stateKept = r.stateKept && sameState(device, rt, ds, vp, sc) && zwrite == static_cast<DWORD>(d.zwrite ? TRUE : FALSE);
             }
             device->SetTexture(7, nullptr);
         }
@@ -585,8 +597,9 @@ int main(int argc, char** argv) {
         check(stencilDiff == 0, "stencil as without MSAA");
         check(cleared == depthA.size(), "the mirrored clear wiped the readable depth");
         check(multi.depthTextureHandled, "the readable depth bound as a texture: unbound for each copy, bound again after it");
-        check(multi.copies == 5, "5 of 6 draws copied (ground, lines, shapes, fence; the glow for its stencil; not the glass)");
-        check(multi.stateKept, "render target, depth, viewport, scissor rect and colour writes kept after each copy");
+        check(multi.copies == 6, "6 of 7 draws copied (ground, lines, shapes, fence; the glow for its stencil; the opaque body without depth "
+                                 "writes, with them on; not the glass)");
+        check(multi.stateKept, "render target, depth, viewport, scissor rect, colour and depth writes kept after each copy");
         printf("  %zu colours without MSAA; %zu resolved pixels between them (soft edges); mean red %.4f without, %.4f with\n", palette.size(),
                soft, sumA / redA.size(), sumB / redB.size());
         check(soft > 2000, "the resolved image has soft edges");

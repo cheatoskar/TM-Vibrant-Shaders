@@ -240,6 +240,9 @@ struct MsaaCamera {
     bool alphaToCoverage = false;       // MSAAAlphaToCoverage for this camera
     bool atocSet = false;               // set for the draw being made
     unsigned draws = 0, copies = 0, atocDraws = 0, resolvedCopies = 0; // this camera
+    // Opaque draws with their depth writes off (this camera): the player's car's, copied with depth
+    // writes on (carForced), and every other one, counted only (opaqueNoWrite).
+    unsigned carForced = 0, opaqueNoWrite = 0;
     double copyCpuMs = 0.0;
     LARGE_INTEGER copyStart{};
     float clearZ = 1.0f;                // the game's last depth clear
@@ -1792,6 +1795,7 @@ void msaaBegin(IDirect3DDevice9* device, const Settings& s, UINT width, UINT hei
     g_msaa.active = false;
     g_msaa.resolved = false;
     g_msaa.draws = g_msaa.copies = g_msaa.atocDraws = g_msaa.resolvedCopies = 0;
+    g_msaa.carForced = g_msaa.opaqueNoWrite = 0;
     g_msaa.copyCpuMs = 0.0;
     D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
     const char* why = msaaWhyNot(device, s, width, height, scaled, &samples);
@@ -1861,6 +1865,8 @@ void msaaEnd(IDirect3DDevice9* device) {
                      "to coverage, %u copies out of the image during the camera; %.0f MB",
                      static_cast<int>(t.samples), t.width, t.height, g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, g_msaa.atocDraws,
                      g_msaa.resolvedCopies, msaa::megabytes());
+            TMVS_LOG("msaa (map): of them %u draws of your car drawn opaque without depth writes, copied with them on; %u other opaque draws without "
+                     "depth writes (not copied)", g_msaa.carForced, g_msaa.opaqueNoWrite);
         }
     }
 }
@@ -1875,21 +1881,30 @@ bool g_msaaCopyDone = false; // this draw's copy into the readable depth was mad
 // and the exhausts are in it), while its stencil holds the body's material id. The copy draw of the
 // body ran and passed the depth test but its depth was not written. Once per shader and map: the
 // states the copy of each of the player's car draws runs with.
-void logPlayerCarCopy(IDirect3DDevice9* device, const char* what, const msaa::DepthCopy* copy) {
+// Logged whenever a shader's states change (its depth writes on in one frame, off in the next: my run
+// 2026-11-29 19:41/19:42, the body copied first, then not), 80 lines a map at most. Called before the
+// copy starts: the game's own states.
+void logPlayerCarCopy(IDirect3DDevice9* device, const char* what) {
     static int s_map = -1, s_lines = 0;
-    static std::set<std::pair<const void*, const char*>> s_seen;
+    static std::map<const void*, std::tuple<const char*, DWORD, DWORD, DWORD, DWORD>> s_last;
     if (s_map != engine::mapLoads()) {
         s_map = engine::mapLoads();
-        s_seen.clear();
+        s_last.clear();
         s_lines = 0;
     }
-    if (s_lines >= 20 || !s_seen.insert({engine::currentShader(), what}).second) return;
-    s_lines++;
-    DWORD z = 0, zwrite = 0, zfunc = 0, stencil = 0, bias = 0, slope = 0;
+    DWORD z = 0, zwrite = 0, zfunc = 0, stencil = 0, bias = 0, slope = 0, blend = 0, cw = 0;
     device->GetRenderState(D3DRS_ZENABLE, &z);
     device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &zfunc);
     device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    const auto state = std::make_tuple(what, zwrite, zfunc, blend, cw);
+    auto it = s_last.find(engine::currentShader());
+    if (it != s_last.end() && it->second == state) return;
+    s_last[engine::currentShader()] = state;
+    if (s_lines >= 80) return;
+    s_lines++;
     device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
     device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
     D3DVIEWPORT9 vp{};
@@ -1907,10 +1922,31 @@ void logPlayerCarCopy(IDirect3DDevice9* device, const char* what, const msaa::De
     memcpy(&s, &slope, sizeof(s));
     wchar_t file[512] = {};
     if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
-    TMVS_LOG("msaa car: your car's draw under %ls %s: z %lu write %lu func %lu, stencil %lu, depth bias %g slope %g, viewport z %.3f..%.3f, "
-             "render targets 1-3 bound 0x%x, the readable depth was bound as a texture on stages 0x%x (unbound for the copy)",
-             file, what, z, zwrite, zfunc, stencil, b, s, vp.MinZ, vp.MaxZ, targets, copy ? copy->unboundMask : 0u);
+    TMVS_LOG("msaa car: your car's draw under %ls %s: z %lu write %lu func %lu, blend %lu, colour writes 0x%lx, stencil %lu, depth bias %g "
+             "slope %g, viewport z %.3f..%.3f, render targets 1-3 bound 0x%x",
+             file, what, z, zwrite, zfunc, blend, cw, stencil, b, s, vp.MinZ, vp.MaxZ, targets);
 }
+
+// An opaque draw that keeps its depth writes off: depth tested, not blended, colour written, the test
+// one that lets nearer surfaces through. The game draws the player's car body like this in some frames
+// (SportCarSkinPC3: z write 0, func 4, blend 0), so the copy into the readable depth skipped it and the
+// effects saw the road and the cockpit through the body (captures 276, 279-281).
+bool opaqueWithoutDepthWrite(IDirect3DDevice9* device) {
+    DWORD z = FALSE, zwrite = TRUE, blend = TRUE, cw = 0, func = D3DCMP_ALWAYS;
+    device->GetRenderState(D3DRS_ZENABLE, &z);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    device->GetRenderState(D3DRS_ZFUNC, &func);
+    return z != D3DZB_FALSE && !zwrite && !blend && (cw & 0x7) &&
+           (func == D3DCMP_LESS || func == D3DCMP_LESSEQUAL || func == D3DCMP_EQUAL);
+}
+
+void tagStencil(IDirect3DDevice9* device, DWORD value, DWORD mask);
+void untagStencil(IDirect3DDevice9* device);
+DWORD materialId(const void* shader, bool depthWrite, bool additive);
+bool stencilTagged();
+bool g_carCopyTagged = false; // the forced copy tagged the stencil itself (put back in onRedrawEnd)
 
 bool onRedrawBegin(IDirect3DDevice9* device) {
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -1925,22 +1961,34 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     device->GetDepthStencilSurface(&ds);
     if (ds) ds->Release();
     const uintptr_t player = engine::playerCarItem();
-    const bool playerCar = player && engine::currentItem() == player;
+    const bool playerCar = player && engine::currentItem() == player && !hook::foreignDrawCaller();
     if (!ds || ds != msaa::targets().depth) {
-        if (playerCar) logPlayerCarCopy(device, "not copied: another depth buffer is bound", nullptr);
+        if (playerCar) logPlayerCarCopy(device, "not copied: another depth buffer is bound");
         return false;
     }
     g_msaa.draws++;
-    if (!msaa::writesDepthOrStencil(device)) {
-        if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil", nullptr);
+    // The player's car drawn opaque without depth writes: copied with them on, so the effects see the body.
+    // Glass and the other blended passes stay out (blended). Every other such draw is only counted.
+    const bool opaqueNoWrite = opaqueWithoutDepthWrite(device);
+    const bool forced = playerCar && opaqueNoWrite;
+    if (opaqueNoWrite && !playerCar) g_msaa.opaqueNoWrite++;
+    if (!forced && !msaa::writesDepthOrStencil(device)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil");
         return false;
     }
+    if (playerCar) logPlayerCarCopy(device, forced ? "copied with depth writes on (the game's off)" : "copied");
     QueryPerformanceCounter(&g_msaa.copyStart);
-    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy)) {
-        if (playerCar) logPlayerCarCopy(device, "not copied: the copy could not start", nullptr);
+    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy, forced)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: the copy could not start");
         return false;
     }
-    if (playerCar) logPlayerCarCopy(device, "copied", &g_msaa.copy);
+    // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
+    g_carCopyTagged = false;
+    if (forced && materialsWanted() && !stencilTagged()) {
+        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        g_carCopyTagged = true;
+    }
+    if (forced) g_msaa.carForced++;
     g_msaa.copies++;
     return true;
 }
@@ -1948,6 +1996,10 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
 void onRedrawEnd(IDirect3DDevice9* device) {
     if (ghostRedrawEnd(device)) return;
     hook::InternalScope internal;
+    if (g_carCopyTagged) {
+        untagStencil(device); // the game's stencil states again, as onDraw left them
+        g_carCopyTagged = false;
+    }
     msaa::endDepthCopy(device, g_msaa.copy);
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
@@ -4282,6 +4334,7 @@ void onCameraBegin(void* camera) {
 // behind them: they marked whole blocks as lamps. If the game uses the stencil itself (shadow
 // volumes) the masks stay off.
 bool g_stencilTagged = false;
+bool stencilTagged() { return g_stencilTagged; }
 bool g_gameStencil = false;
 
 bool materialsWanted() {

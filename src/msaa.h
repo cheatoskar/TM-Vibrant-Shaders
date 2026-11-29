@@ -84,9 +84,13 @@ struct DepthCopy {
     // Direct3D 9; drivers may keep the depth read-only then (the stencil still written).
     IDirect3DBaseTexture9* unbound[16] = {};
     unsigned unboundMask = 0;
+    DWORD zwrite = 0;      // the game's depth writes, while forceDepthWrite turned them on
+    bool zwriteForced = false;
     bool active = false;
 };
-bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy);
+// forceDepthWrite: the copy writes depth even where the game's draw doesn't (an opaque draw with its
+// depth writes off: the player's car body in some frames), put back by endDepthCopy.
+bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy, bool forceDepthWrite = false);
 void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy);
 
 // A depth or stencil Clear of the multisampled depth, repeated on the readable one (the same rects,
