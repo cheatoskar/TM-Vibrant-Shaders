@@ -586,5 +586,19 @@ void save(IniFile& ini) {
     }
 }
 
+DWORD keyEventsFilter(void* data, DWORD objectSize, DWORD count) {
+    // DIDEVICEOBJECTDATA: dwOfs, dwData (0x80: down), dwTimeStamp, dwSequence[, uAppData].
+    if (!data || objectSize < 16) return count;
+    BYTE* p = static_cast<BYTE*>(data);
+    DWORD kept = 0;
+    for (DWORD i = 0; i < count; i++) {
+        const DWORD value = *reinterpret_cast<const DWORD*>(p + i * objectSize + 4);
+        if (value & 0x80) continue; // a key pressed: the menu's
+        if (kept != i) memmove(p + kept * objectSize, p + i * objectSize, objectSize);
+        kept++;
+    }
+    return kept;
+}
+
 } // namespace keys
 } // namespace tmshaders
