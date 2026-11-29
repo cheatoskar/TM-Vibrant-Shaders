@@ -84,10 +84,24 @@ struct DepthCopy {
     // Direct3D 9; drivers may keep the depth read-only then (the stencil still written).
     IDirect3DBaseTexture9* unbound[16] = {};
     unsigned unboundMask = 0;
+    DWORD zwrite = 0;      // the game's depth writes, while forceDepthWrite turned them on
+    bool zwriteForced = false;
     bool active = false;
 };
-bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy);
+// forceDepthWrite: the copy writes depth even where the game's draw doesn't (an opaque draw with its
+// depth writes off: the player's car body in some frames), put back by endDepthCopy.
+bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy, bool forceDepthWrite = false);
 void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy);
+
+// Without MSAA: a draw made once more into the depth bound now with colour writes off and depth writes
+// on (the player's car body drawn opaque without depth writes: the game's own depth, which the effects
+// read, lacked it). The game's image stays as the game drew it.
+struct DepthOnlyPass {
+    DWORD colourWrite = 0, zwrite = 0;
+    bool active = false;
+};
+void beginDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass);
+void endDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass);
 
 // A depth or stencil Clear of the multisampled depth, repeated on the readable one (the same rects,
 // viewport and scissor rect).

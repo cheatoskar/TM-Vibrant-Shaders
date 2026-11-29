@@ -4,6 +4,7 @@
 // (clips::CheckpointTracker). Its files go to <exe folder>\testdata (tools/testenv.cpp).
 #include "clips/clips.h"
 #include "config.h"
+#include "keys.h"
 #include "log.h"
 #include "modules/modules.h"
 #include <windows.h>
@@ -103,6 +104,24 @@ void testCheckpoints() {
     check(t.update(&other, 4, false, 50000, s) && s.index == 4 && s.fromMs == 30000, "two checkpoints in one read: the last one's sector");
 }
 
+// Menu text fields: the keyboard's buffered key events (DirectInput GetDeviceData, what the game makes its
+// respawn / give-up / enter events of) lose their key-down entries, the key-up ones stay in order.
+void testKeyEvents() {
+    struct Data {
+        DWORD ofs, value, time, sequence, app;
+    };
+    Data d[5] = {{0x0e, 0x80, 1, 1, 0},  // Backspace down
+                 {0x1c, 0x00, 2, 2, 0},  // Enter up (held before the field took the keys)
+                 {0xd3, 0x80, 3, 3, 0},  // Delete down
+                 {0x1c, 0x80, 4, 4, 0},  // Enter down
+                 {0x0e, 0x00, 5, 5, 0}}; // Backspace up
+    const DWORD left = keys::keyEventsFilter(d, sizeof(Data), 5);
+    check(left == 2 && d[0].ofs == 0x1c && d[0].value == 0 && d[1].ofs == 0x0e && d[1].value == 0 && d[1].time == 5,
+          "key events: Backspace, Delete and Enter presses dropped, the two releases kept in order");
+    check(keys::keyEventsFilter(nullptr, sizeof(Data), 3) == 3 && keys::keyEventsFilter(d, 8, 2) == 2,
+          "key events: no data or an unknown element size left alone");
+}
+
 } // namespace
 
 int main() {
@@ -110,6 +129,7 @@ int main() {
     testModules();
     testSettings();
     testCheckpoints();
+    testKeyEvents();
     printf("modulelogictest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

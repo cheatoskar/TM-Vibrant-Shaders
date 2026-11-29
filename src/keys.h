@@ -118,5 +118,10 @@ void save(const wchar_t* ini);
 // Into settings.ini being saved (Config::save writes it once).
 void save(IniFile& ini);
 
+// While a text field holds the keys: the key-down events of DirectInput buffered data (GetDeviceData,
+// DIDEVICEOBJECTDATA of objectSize bytes) dropped in place, the key-up ones kept in order; returns how many
+// are left (engine.cpp: the keyboard's, what the game makes respawn / give-up / enter of).
+DWORD keyEventsFilter(void* data, DWORD objectSize, DWORD count);
+
 } // namespace keys
 } // namespace tmshaders

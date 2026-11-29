@@ -3,6 +3,7 @@
 #include "gbx.h"
 #include "hook.h"
 #include "inlinehook.h"
+#include "keys.h"
 #include "log.h"
 #include "filehash.h"
 #include "legacygames.h"
@@ -1805,7 +1806,55 @@ void __fastcall lensFlareDetour(void* self, void* edx, void* light, const void* 
     g_lensFlare(self, edx, light, position, size, testVisible, extra);
 }
 
+// The game's key presses come as DirectInput's buffered data too, not only its state: CInputPortDx8::
+// GatherLatestInputs (TMNF 0x008fbcc0) reads every device with GetDeviceData (IDirectInputDevice8 slot 10,
+// 32 DIDEVICEOBJECTDATA a call) and makes the game's input events of them (respawn, give up, enter). The
+// emptied state array above didn't stop those: Backspace in the menu's search box still respawned the
+// car while the log said "held back" (my run 2026-11-29 19:58:41, three respawns inside the hold).
+// While a text field has the keys, the keyboard's key-down events are dropped there; key-up events stay,
+// so a key held when the field took the keys is let go in the game as well.
+using GetDeviceDataFn = HRESULT(__stdcall*)(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags);
+GetDeviceDataFn g_getDeviceData = nullptr;
+void* volatile g_keyboardDevice = nullptr; // the keyboard's IDirectInputDevice8 (the 256-byte state read's)
+volatile LONG g_droppedKeyDowns = 0;
+
+
+HRESULT __stdcall getDeviceDataDetour(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags) {
+    const HRESULT hr = g_getDeviceData(self, objectSize, data, inOut, flags);
+    if (SUCCEEDED(hr) && self == g_keyboardDevice && keyboardBlocked() && inOut && data && !(flags & 1 /* DIGDD_PEEK */)) {
+        const DWORD before = *inOut;
+        *inOut = keys::keyEventsFilter(data, objectSize, before);
+        if (*inOut != before) InterlockedExchangeAdd(&g_droppedKeyDowns, static_cast<LONG>(before - *inOut));
+    }
+    return hr;
+}
+
+// Once, from the keyboard's first state read: its DirectInput device's GetDeviceData through ours. The
+// slot is shared by every device of dinput8's class (mouse, pads): the detour only touches the keyboard's.
+void hookKeyboardData(void* inputDevice) {
+    static bool s_tried = false;
+    if (s_tried || !inputDevice) return;
+    s_tried = true;
+    __try {
+        void* di = *reinterpret_cast<void**>(static_cast<BYTE*>(inputDevice) + 0x3c);
+        if (!di) return;
+        g_keyboardDevice = di;
+        void** vtable = *reinterpret_cast<void***>(di);
+        void** slot = &vtable[10];
+        if (*slot == reinterpret_cast<void*>(&getDeviceDataDetour)) return;
+        DWORD old = 0;
+        if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return;
+        g_getDeviceData = reinterpret_cast<GetDeviceDataFn>(*slot);
+        *slot = reinterpret_cast<void*>(&getDeviceDataDetour);
+        VirtualProtect(slot, sizeof(void*), old, &old);
+        TMVS_LOG("keys: the keyboard's buffered key events hooked too (menu text fields hold back Backspace, Enter, Delete)");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_keyboardDevice = nullptr;
+    }
+}
+
 int __cdecl readInputDetour(void* device, void* state, unsigned long size) {
+    if (size == 256 && !g_getDeviceData) hookKeyboardData(device);
     const int ok = g_readInput(device, state, size);
     if (ok && state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
