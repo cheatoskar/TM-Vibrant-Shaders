@@ -8,8 +8,11 @@
 #include "log.h"
 #include "modules/modules.h"
 #include <windows.h>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <sstream>
 #include <string>
 
 using namespace tmshaders;
@@ -87,6 +90,65 @@ void testSettings() {
     config.save();
 }
 
+// [General] and [Settings] of an ini as key -> value (as written).
+std::map<std::string, std::string> iniValues(const std::string& text) {
+    std::map<std::string, std::string> out;
+    std::istringstream in(text);
+    std::string line, section;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == ';') continue;
+        if (line[0] == '[') {
+            section = line;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || (section != "[General]" && section != "[Settings]")) continue;
+        out[section + line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return out;
+}
+
+// A real settings.ini (TMVS_TEST_INI=<path>, copied, never written) kept over a restart: loaded, saved,
+// loaded again (the next start), then a map of each mood: every [General]/[Settings] value as it was.
+void testRestart() {
+    wchar_t source[MAX_PATH] = {};
+    if (!GetEnvironmentVariableW(L"TMVS_TEST_INI", source, MAX_PATH)) {
+        printf("settings over a restart: skipped (TMVS_TEST_INI not set)\n");
+        return;
+    }
+    printf("settings over a restart (%ls)\n", source);
+    const std::wstring ini = log::dataDir() + L"\\settings.ini";
+    const std::string original = readText(source);
+    writeText(ini, original);
+    const auto before = iniValues(original);
+    Config& config = Config::get();
+    config.load();
+    config.save();
+    config.load(); // the next start
+    const char* moods[] = {"day", "dusk", "night"};
+    for (int m = 0; m < 3; m++) config.onMoodDetected(static_cast<Mood>(m));
+    config.save();
+    const auto after = iniValues(readText(ini));
+    int changed = 0;
+    for (const auto& kv : before) {
+        auto it = after.find(kv.first);
+        const std::string now = it == after.end() ? "(gone)" : it->second;
+        // Numbers as numbers: 0.8 and 0.8000 are the same value.
+        bool same = now == kv.second;
+        if (!same && it != after.end()) {
+            char* e1 = nullptr;
+            char* e2 = nullptr;
+            const double a = strtod(kv.second.c_str(), &e1), b = strtod(now.c_str(), &e2);
+            same = e1 && !*e1 && e2 && !*e2 && fabs(a - b) < 1e-4;
+        }
+        if (same || kv.first == "[General]LastMood" || kv.first == "[General]SettingsVersion") continue;
+        if (changed++ < 30) printf("  changed: %s  %s -> %s\n", kv.first.c_str(), kv.second.c_str(), now.c_str());
+    }
+    (void)moods;
+    check(changed == 0, "every value of the file kept over a restart and a map of each mood");
+}
+
 void testCheckpoints() {
     printf("checkpoint clips: the sectors\n");
     clips::CheckpointTracker t;
@@ -130,6 +192,7 @@ int main() {
     testSettings();
     testCheckpoints();
     testKeyEvents();
+    testRestart();
     printf("modulelogictest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
