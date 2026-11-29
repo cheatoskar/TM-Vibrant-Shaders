@@ -1938,6 +1938,25 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
     device->GetRenderState(D3DRS_ALPHAFUNC, &func);
     device->GetRenderState(D3DRS_ALPHAREF, &ref);
     if (func != D3DCMP_GREATER && func != D3DCMP_GREATEREQUAL) return;
+    // Never the cars (Vehicles\..., the player's and the ghosts'): a car skin's alpha is a specular / reflection mask,
+    // not a cut-out, and ATOC made the player's own car see-through (screen 270, A01, the road showing through the
+    // body). And only real cut-outs: an alpha test with a low reference (below 32) only drops what is nearly empty.
+    {
+        const engine::Material m = engine::currentMaterial();
+        const bool car = m == engine::Material::Car || m == engine::Material::Glass || engine::isVehicleDraw();
+        if (car || (ref & 0xff) < 32) {
+            static std::set<std::pair<const void*, bool>> s_seen;
+            static int s_lines = 0;
+            if (s_lines < 30 && s_seen.insert({engine::currentShader(), car}).second) {
+                s_lines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                TMVS_LOG("msaa: alpha-tested %ls (ref %lu): %s, no alpha to coverage", file, ref & 0xff,
+                         car ? "a car's material" : "reference too low for a cut-out");
+            }
+            return;
+        }
+    }
     {
         static std::unordered_map<uint64_t, bool> s_cutout;
         static int s_map = -1, s_lines = 0;

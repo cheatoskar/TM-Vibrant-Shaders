@@ -151,6 +151,8 @@ void viewDistanceLimit(float metres);
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
 const void* currentShader();
+// The draw being made is a car's own material (a Vehicles shader: body, glass, lights; not smoke or wheel marks).
+bool isVehicleDraw();
 // The menu or photo mode used this Esc press: the game doesn't see it (it would pause) until
 // the key is released.
 void swallowEscape();

@@ -5525,6 +5525,10 @@ uintptr_t currentItem() {
     return g_currentItem;
 }
 
+bool isVehicleDraw() {
+    return isVehicle(g_currentShader);
+}
+
 Material currentMaterial() {
     return materialOf(g_currentShader);
 }
