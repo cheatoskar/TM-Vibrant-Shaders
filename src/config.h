@@ -164,6 +164,11 @@ public:
     void (*saveExtra)(IniFile& ini) = nullptr;
     // Picking a preset also makes it the one for this kind of map (day / sunset / night).
     bool rememberMoodPick = false;
+    // [Debug] RoadStageDebug=1 / RoadStage=-1..23 (settings.ini, read only, never written): the game's road
+    // draws get texture stage RoadStage % 8 replaced by a neutral 1x1 texture (0-7 white, 8-15 black, 16-23
+    // a flat normal), to find which of the road's textures carries something. The Studio's debug row cycles it.
+    bool roadStageDebug = false;
+    int roadStage = -1;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;
     // The pointed-at preset's values into `s` (its machine settings stay); false = none.

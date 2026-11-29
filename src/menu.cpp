@@ -2153,6 +2153,17 @@ bool drawStudio(Config& config, Settings& s) {
         }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Debug view");
+    if (config.roadStageDebug) {
+        // [Debug] RoadStageDebug=1: which texture stage of the road draws is replaced (-1 none).
+        static const char* kKinds[] = {"white", "black", "flat normal"};
+        char label[48];
+        if (config.roadStage < 0) snprintf(label, sizeof(label), "Road stage: off");
+        else snprintf(label, sizeof(label), "Road stage %d %s", config.roadStage % 8, kKinds[config.roadStage / 8]);
+        ImGui::SameLine();
+        if (ImGui::Button(label)) config.roadStage = config.roadStage >= 23 ? -1 : config.roadStage + 1;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click for the next stage. Right-click goes back.");
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) config.roadStage = config.roadStage <= -1 ? 23 : config.roadStage - 1;
+    }
     // The search box: on the same line when there is room, else on its own.
     static char query[48] = "";
     ImGui::SameLine();
