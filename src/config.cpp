@@ -2330,7 +2330,7 @@ void Config::load() {
     }
     // On's MSAA (Anti-aliasing quality): 2, 4 or 8 samples, below 2 SMAA only; alpha to coverage with it.
     settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
-    settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 16, ini)), 0, 16);
+    settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;

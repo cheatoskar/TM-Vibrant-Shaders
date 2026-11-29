@@ -497,7 +497,7 @@ const char* tooltipFor(const char* key) {
         {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."},
         {"AntiAliasing", "Smooths jagged edges. Uses MSAA where the card can, else SMAA."},
         {"MSAASamples", "Higher is smoother but slower. 4x is the best balance."},
-        {"TextureFiltering", "Sharper road and kerbs far away, less shimmer. 16x costs little."},
+        {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
