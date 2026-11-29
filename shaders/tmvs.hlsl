@@ -1631,12 +1631,17 @@ float3 easuSample(sampler2D tex, float2 uv, float4 size) {
 // as the game's own night sky has them (my screen 245 against 246: our night was a clean black with
 // sharp stars and a grey band, "too clean"). The clouds hide the stars behind them, faintly lit by
 // the band below; the band is warm toward the west (the sun's side), blue elsewhere.
-float3 nightClouds(float3 c, float3 rd) {
-    float y = rd.y;
+// The dusk band's colour along the horizon in direction rd (warm toward the west).
+float3 nightDusk(float3 rd) {
     float3 west = normalize(rotateY(float3(-0.8, 0.0, 0.6), u_Sky.z));
     float side = saturate(dot(normalize(float3(rd.x, 0.0, rd.z) + 1e-5), west) * 0.5 + 0.5);
+    return lerp(float3(0.016, 0.026, 0.055), float3(0.070, 0.042, 0.026), side * side * side);
+}
+
+float3 nightClouds(float3 c, float3 rd) {
+    float y = rd.y;
     float band = exp(-max(y, 0.0) * 6.0);
-    float3 dusk = lerp(float3(0.016, 0.026, 0.055), float3(0.070, 0.042, 0.026), side * side * side);
+    float3 dusk = nightDusk(rd);
     c += dusk * band * saturate(u_Sky.y * 1.5);
     if (y > 0.0) {
         // Long thin streaks along the horizon from any direction: coarse around (the horizontal
@@ -2458,7 +2463,12 @@ float4 nightHaze(float3 d, float daylight, float4 skyAvg) {
     fog = lerp(fog, luma(fog) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
     // Our sky's own colour just above the horizon (the environment, s7): a grey haze over a dark blue
     // night made a flat stripe with an edge above and below (my screen 246).
-    float4 e = u_Sky.x > 0.5 ? tex2Dlod(s7e, float4(skyEnvUV(normalize(float3(d.x, 0.01, d.z) + 1e-5)), 0, 0)) : 1.0;
+    // The starry night (sky mode 2): its colour at the horizon worked out, not read from the map: the
+    // map's clouds alias along the horizon (512 texels around), and that grain ran up the haze as
+    // vertical bars over the sky and the far sea (my screens 258, 259, 266). The other skies read it.
+    float4 e = 1.0;
+    if (abs(u_Sky.x - 2.0) < 0.5) e = float4((nightDusk(d) * saturate(u_Sky.y * 1.5) + 0.006) * u_Sky.w, 0.0);
+    else if (u_Sky.x > 0.5) e = tex2Dlod(s7e, float4(skyEnvUV(normalize(float3(d.x, 0.01, d.z) + 1e-5)), 0, 0));
     fog = lerp(e.rgb, fog, e.a);
     // At least a glow along the horizon, whatever the haze setting: with little haze (Horizon) the
     // night sky met the sea in a hard straight line, where the game's own night has a soft band
@@ -3441,7 +3451,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // or the trace with the camera's pitch, the water jumped from it to the bright sky (my screens
         // 193/194, 207/208).
         // (Not at night under our sky: the game's water is a flat grey there, my screen 246.)
-        float3 refl = lerp(lerp(skyR, toLinear(cGame), 0.5 * water * (1.0 - u_Sky.y * step(0.5, u_Sky.x))), ssr.rgb, ssr.a);
+        // With the game's own sky (sky mode 0) the game's water already mirrors that sky (clouds, dusk
+        // band): all of it, not half with a flat average of the sky: the far sea was a grey sheet with a
+        // dark band where the game's own sea mirrors the dusk (my screens 264 against 265, TMVS off).
+        float gameWater = water * (u_Sky.x > 0.5 ? 0.5 * (1.0 - u_Sky.y) : 1.0);
+        float3 refl = lerp(lerp(skyR, toLinear(cGame), gameWater), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles and water, broad on wet asphalt.
         if (u_SunView.w > 0.5) {
