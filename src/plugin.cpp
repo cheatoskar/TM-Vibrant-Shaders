@@ -1947,10 +1947,46 @@ void untagStencil(IDirect3DDevice9* device);
 DWORD materialId(const void* shader, bool depthWrite, bool additive);
 bool stencilTagged();
 bool g_carCopyTagged = false; // the forced copy tagged the stencil itself (put back in onRedrawEnd)
+msaa::DepthOnlyPass g_carDepthPass; // without MSAA: the player's car body once more into the game's depth
+unsigned g_carDepthPasses = 0;      // ... how many (logged once per map)
+
+// Without MSAA the effects read the game's own depth (INTZ), which lacks the player's car body when the game
+// draws it opaque without depth writes (the same draws as with MSAA). The draw is made once more with colour
+// writes off and depth writes on: the image stays the game's own (forcing depth writes in the game's draw
+// would also hide the body's own back faces, which the game draws over each other), only the depth changes.
+bool carDepthPassBegin(IDirect3DDevice9* device) {
+    if (!g_scene.inMainCamera || g_msaa.active || hook::foreignDrawCaller() || !Config::get().settings.enabled) return false;
+    const uintptr_t player = engine::playerCarItem();
+    if (!player || engine::currentItem() != player || !opaqueWithoutDepthWrite(device)) return false;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (!ds || !depth::textureFor(ds)) return false; // not the readable depth: nothing of ours reads it
+    msaa::beginDepthOnly(device, g_carDepthPass);
+    g_carCopyTagged = false;
+    if (materialsWanted() && !stencilTagged()) {
+        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        g_carCopyTagged = true;
+    }
+    g_carDepthPasses++;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        TMVS_LOG("car: your car's draw under %ls is opaque without depth writes: drawn once more into the depth (no MSAA)", file);
+    }
+    return true;
+}
 
 bool onRedrawBegin(IDirect3DDevice9* device) {
     // A brighter ghost first (the same targets), then the copy into the readable depth.
     if (ghostRedrawBegin(device)) return true;
+    if (!g_msaaCopyDone && !g_msaa.active) {
+        g_msaaCopyDone = true; // once per draw, as the copy
+        hook::InternalScope internal;
+        return carDepthPassBegin(device);
+    }
     if (g_msaaCopyDone || !g_msaa.active || !g_scene.inMainCamera) return false;
     // Effects off (F7): only the anti-aliasing runs, nothing reads the depth, so no second draw.
     if (!Config::get().settings.enabled) return false;
@@ -1999,6 +2035,10 @@ void onRedrawEnd(IDirect3DDevice9* device) {
     if (g_carCopyTagged) {
         untagStencil(device); // the game's stencil states again, as onDraw left them
         g_carCopyTagged = false;
+    }
+    if (g_carDepthPass.active) {
+        msaa::endDepthOnly(device, g_carDepthPass);
+        return;
     }
     msaa::endDepthCopy(device, g_msaa.copy);
     LARGE_INTEGER now;

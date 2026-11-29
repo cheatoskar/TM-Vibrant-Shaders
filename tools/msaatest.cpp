@@ -190,6 +190,7 @@ struct Run {
     unsigned copies = 0, draws = 0;
     bool stateKept = true;
     bool depthTextureHandled = true; // the readable depth bound as a texture: off for the copy, back after it
+    bool depthOnlyKept = true;       // without MSAA: the depth-only pass put colour and depth writes back
     void release() {
         colour.destroy();
         gfx::release(depthSurface);
@@ -246,14 +247,27 @@ void drawScene(IDirect3DDevice9* device, const std::vector<Draw>& draws, IDirect
     device->SetRenderState(D3DRS_LIGHTING, FALSE);
     for (const Draw& d : draws) {
         setStates(device, d, texture);
-        // Without MSAA the reference is what the effects must read: the body's depth written.
-        if (!multisampled && d.forceCopy) device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
         const bool atoc = multisampled && alphaToCoverage && d.alphaTest;
         if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
         const UINT prims = static_cast<UINT>(d.vertices.size() / 3);
         device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
         r.draws++;
         if (atoc) device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
+        // Without MSAA (the game's own depth is the readable one): the body once more, depth only, as the
+        // plugin does (carDepthPassBegin): the image as drawn, the depth with the body.
+        if (!multisampled && d.forceCopy) {
+            DWORD cw0 = 0, zw0 = 0;
+            device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw0);
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zw0);
+            msaa::DepthOnlyPass pass;
+            msaa::beginDepthOnly(device, pass);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, prims, d.vertices.data(), sizeof(Vertex));
+            msaa::endDepthOnly(device, pass);
+            DWORD cw1 = 0, zw1 = 0;
+            device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw1);
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zw1);
+            r.depthOnlyKept = r.depthOnlyKept && cw1 == cw0 && zw1 == zw0 && zw0 == FALSE;
+        }
         if (multisampled && (msaa::writesDepthOrStencil(device) || d.forceCopy)) {
             msaa::DepthCopy copy;
             // The readable depth left bound as a texture (stage 7, the scene doesn't sample it): the copy
@@ -593,6 +607,12 @@ int main(int argc, char** argv) {
         printf("  %zu of %zu pixels with depth, %zu with the stencil mark; %u of %u draws copied\n", written, depthA.size(), marked, multi.copies,
                multi.draws);
         check(written > depthA.size() / 3 && marked > 1000, "the scene wrote depth and stencil");
+        // The opaque body without depth writes (quad at 0.3..0.55 x 0.72..0.95, depth 0.28): in both depths.
+        const size_t bodyAt = static_cast<size_t>(h * 0.83f) * w + static_cast<size_t>(w * 0.42f);
+        printf("  the body's depth: %.4f without MSAA, %.4f with\n", depthA[bodyAt], depthB[bodyAt]);
+        check(fabsf(depthA[bodyAt] - 0.28f) < 1e-3f && single.depthOnlyKept,
+              "without MSAA the depth-only pass put the body into the game's depth, colour and depth writes put back");
+        check(fabsf(depthB[bodyAt] - 0.28f) < 1e-3f, "with MSAA the forced copy put the body into the readable depth");
         check(depthDiff == 0, "readable depth bit for bit as without MSAA");
         check(stencilDiff == 0, "stencil as without MSAA");
         check(cleared == depthA.size(), "the mirrored clear wiped the readable depth");

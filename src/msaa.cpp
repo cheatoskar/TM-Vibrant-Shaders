@@ -343,6 +343,21 @@ void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy) {
     copy.active = false;
 }
 
+void beginDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass) {
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &pass.colourWrite);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &pass.zwrite);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    pass.active = true;
+}
+
+void endDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass) {
+    if (!pass.active) return;
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, pass.colourWrite);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, pass.zwrite);
+    pass.active = false;
+}
+
 bool mirrorClear(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DWORD count, const D3DRECT* rects, DWORD flags, float z,
                  DWORD stencil) {
     flags &= D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL;

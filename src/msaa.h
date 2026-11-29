@@ -93,6 +93,16 @@ struct DepthCopy {
 bool beginDepthCopy(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DepthCopy& copy, bool forceDepthWrite = false);
 void endDepthCopy(IDirect3DDevice9* device, DepthCopy& copy);
 
+// Without MSAA: a draw made once more into the depth bound now with colour writes off and depth writes
+// on (the player's car body drawn opaque without depth writes: the game's own depth, which the effects
+// read, lacked it). The game's image stays as the game drew it.
+struct DepthOnlyPass {
+    DWORD colourWrite = 0, zwrite = 0;
+    bool active = false;
+};
+void beginDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass);
+void endDepthOnly(IDirect3DDevice9* device, DepthOnlyPass& pass);
+
 // A depth or stencil Clear of the multisampled depth, repeated on the readable one (the same rects,
 // viewport and scissor rect).
 bool mirrorClear(IDirect3DDevice9* device, IDirect3DSurface9* readableDepth, DWORD count, const D3DRECT* rects, DWORD flags, float z,
