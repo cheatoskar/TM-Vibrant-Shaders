@@ -439,7 +439,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.vignette, 0.3f, 0.4f, 0.48f);
             break;
         case Preset::GoldenHour:
-            at(s.fogDensity, 0.2f, 0.4f, 0.55f); // the formula left a haze at Low
+            at(s.fogDensity, 0.2f, 0.35f, 0.45f); // the formula left a haze at Low
             break;
         case Preset::Dreamy:
             at(s.fogDensity, 0.15f, 0.35f, 0.55f);
@@ -1761,16 +1761,17 @@ void applyPreset(Settings& s, Preset preset) {
             s.volumetricLight = 1.0f;
             s.skyMode = 1;
             s.cloudAmount = 0.6f;
-            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.74f; s.sunColor[2] = 0.45f;
+            // My test of 2026-11-29: a little less orange and haze, longer and stronger shafts at Extreme.
+            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.78f; s.sunColor[2] = 0.52f;
             s.gameSunColor = 0.3f;
             s.skyColor[0] = 0.5f; s.skyColor[1] = 0.62f; s.skyColor[2] = 1.0f;
             s.sunLight = 0.75f;
             s.ambientTint = 0.65f;
             s.shadowStrength = 0.75f;
-            s.fogDensity = 0.7f;
+            s.fogDensity = 0.55f;
             s.fogSunScatter = 1.4f;
-            s.godRays = 1.5f;
-            s.godRayDecay = 0.91f;
+            s.godRays = 1.9f;
+            s.godRayDecay = 0.93f;
             s.sunGlow = 1.0f;
             s.bloom = 0.09f;
             s.lensFlare = 0.4f;
@@ -1778,7 +1779,7 @@ void applyPreset(Settings& s, Preset preset) {
             s.contrast = 1.1f;
             s.saturation = 1.0f;   // 1.1 and temperature 0.75 until my test of 2026-10-17
             s.vibrance = 0.3f;
-            s.temperature = 1.0f;
+            s.temperature = 0.8f;
             s.shadowTint = 0.4f;
             s.vignette = 0.3f;
             break;
