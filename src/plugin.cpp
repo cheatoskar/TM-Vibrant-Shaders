@@ -2450,7 +2450,8 @@ struct GhostPass {
     // the game's states, put back after the colour pass
     IDirect3DPixelShader9* savedPs = nullptr;
     float savedC0[4] = {};
-    DWORD src = 0, dst = 0, op = 0, zwrite = 0, separate = 0;
+    DWORD src = 0, dst = 0, op = 0, zwrite = 0, separate = 0, blend = 0, colourWrite = 0;
+    bool movedFromAdded = false; // drawn into the scene target, not GameHdr's added light
 } g_ghostPass;
 
 // Our colour shader, one for the game's shader model (a vs_3_0 needs ps_3_0, a vs_2_x or fixed function ps_2_0).
@@ -2666,6 +2667,44 @@ bool ghostRedrawBegin(IDirect3DDevice9* device) {
     device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
     device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &p.blend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &p.colourWrite);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
+    // The ghost's light draws are additive: GameHdr sends them into its added-light target (onDrawAdded), which
+    // only feeds the light, not the picture, so the colour drawn there never showed (my test: 2340 colour passes a
+    // map, no green). The colour goes into the scene's own target instead.
+    p.movedFromAdded = false;
+    if (g_hdrAddedBound) {
+        device->SetRenderTarget(0, sceneTarget());
+        device->SetViewport(&g_addedViewport);
+        device->SetScissorRect(&g_addedScissor);
+        p.movedFromAdded = true;
+    }
+    {
+        // Once: what the colour pass draws into, and with what (my log).
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            IDirect3DSurface9* rt = nullptr;
+            IDirect3DSurface9* ds = nullptr;
+            device->GetRenderTarget(0, &rt);
+            device->GetDepthStencilSurface(&ds);
+            D3DSURFACE_DESC rd{};
+            if (rt) rt->GetDesc(&rd);
+            DWORD zfunc = 0, stencil = 0, fog = 0;
+            device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+            device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+            device->GetRenderState(D3DRS_FOGENABLE, &fog);
+            TMVS_LOG("ghost: colour pass into %p (%ux%u fmt %u ms %u%s), depth %p, z func %lu, stencil %lu, fog %lu, the game's blend on %lu "
+                     "colour writes 0x%lx; ours: blend 5/6, alpha %.2f, shader %p",
+                     static_cast<void*>(rt), rd.Width, rd.Height, static_cast<unsigned>(rd.Format), static_cast<unsigned>(rd.MultiSampleType),
+                     p.movedFromAdded ? ", moved from the added light" : "", static_cast<void*>(ds), zfunc, stencil, fog, p.blend,
+                     p.colourWrite, p.colour[3], static_cast<void*>(ps));
+            if (rt) rt->Release();
+            if (ds) ds->Release();
+        }
+    }
     p.redrawing = true;
     g_ghostMapLog.tinted++;
     return true;
@@ -2685,6 +2724,14 @@ bool ghostRedrawEnd(IDirect3DDevice9* device) {
     device->SetRenderState(D3DRS_BLENDOP, p.op);
     device->SetRenderState(D3DRS_ZWRITEENABLE, p.zwrite);
     device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, p.separate);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, p.blend);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, p.colourWrite);
+    if (p.movedFromAdded) {
+        device->SetRenderTarget(0, addedTarget());
+        device->SetViewport(&g_addedViewport);
+        device->SetScissorRect(&g_addedScissor);
+        p.movedFromAdded = false;
+    }
     return true;
 }
 
@@ -5052,7 +5099,9 @@ void onPresent(IDirect3DDevice9* device) {
     // Photo mode and the video export: every Horizon widget, panel and toast leaves the screen (the game's HUD is off
     // too), hosted or next to the host; the menu still opens. Captures read before Horizon draws, so this is what the
     // player sees, not what is recorded.
-    horizon::photoMode(photo::active() || g_exporting);
+    // TMVS's own full menu inside Horizon (the hosted F8): Horizon draws its widgets after us, so they covered the
+    // menu (its Records widget at the edge). While it is open they leave the screen the way they do for photo mode.
+    horizon::photoMode(photo::active() || g_exporting || (modules::hosted() && overlay::hostedMenuOpen()));
 }
 
 } // namespace
