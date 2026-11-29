@@ -5094,14 +5094,19 @@ void onPresent(IDirect3DDevice9* device) {
     // Hosted by Horizon (TMVS 2.0 modules): every capture reads before Horizon draws, so its interface is
     // never in one. Its capture flag still goes on for photo mode and the video export: its bar and the
     // windows set to "Hide in photos and videos" leave the screen while a photo or video is made.
+    // Our own menu open (standalone next to the host, or the hosted F8): Horizon draws its widgets after us and they
+    // covered the menu (its Records widget). The host is asked to hide them while it is open: the photo flag
+    // (host 0.3.4 / module ABI 1.10) and, for an older host next to us, the capture flag (it then draws nothing).
+    // Not while Horizon's own menu is open: ours gives way to it then, and it must stay visible.
+    const bool menuOpen = (modules::hosted() ? overlay::hostedMenuOpen() : Config::get().showOverlay) && !horizon::menuOpen();
     if (modules::hosted()) horizon::capture(presentCapture || photo::active() || g_exporting);
-    else horizon::capture(!frameEndRead && presentCapture);
+    else horizon::capture((!frameEndRead && presentCapture) || menuOpen);
     // Photo mode and the video export: every Horizon widget, panel and toast leaves the screen (the game's HUD is off
     // too), hosted or next to the host; the menu still opens. Captures read before Horizon draws, so this is what the
     // player sees, not what is recorded.
     // TMVS's own full menu inside Horizon (the hosted F8): Horizon draws its widgets after us, so they covered the
     // menu (its Records widget at the edge). While it is open they leave the screen the way they do for photo mode.
-    horizon::photoMode(photo::active() || g_exporting || (modules::hosted() && overlay::hostedMenuOpen()));
+    horizon::photoMode(photo::active() || g_exporting || menuOpen);
 }
 
 } // namespace
