@@ -3480,8 +3480,12 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
             bind(device, 3, casterMaps.nearMap.texture, false);
             bind(device, 4, casterMaps.farMap.texture, false);
         }
-        // Without TAA its noise stood still (grain): it turns every frame here, PS_AOTemporal averages it.
-        const bool aoNoise = s.aoTemporal && !s.taa;
+        // Without TAA the AO noise stays the same from frame to frame (interleaved gradient noise, the
+        // bilateral blur hides it). It turned every frame here for PS_AOTemporal to average, but that
+        // history is thrown away at every depth edge (the car, kerbs, the stands far away): there the
+        // turning noise crawled while I stood still (capture 276, MSAA 4x, TAA off: 0.28% of the pixels
+        // changed by more than 2 levels from one frame to the next, 0.01% with the noise still).
+        const bool aoNoise = false;
         if (aoNoise) {
             const float turning[4] = {longConstants[0], longConstants[1], static_cast<float>(m_frame % 64), longConstants[3]};
             device->SetPixelShaderConstantF(34, turning, 1);
