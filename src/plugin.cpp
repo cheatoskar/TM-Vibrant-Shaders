@@ -2402,7 +2402,47 @@ bool addsLight(IDirect3DDevice9* device) {
 D3DVIEWPORT9 g_addedViewport{};
 RECT g_addedScissor{};
 
+// The player's car, once per map: every draw of its scene item (shader, blend, depth, alpha test, where it went), my
+// report of a see-through car (screens 270, 273/274: the road showing through the body, no ghost near).
+void logPlayerCarDraw(IDirect3DDevice9* device, bool routedToAdded) {
+    static int s_map = -1, s_lines = 0;
+    static std::set<std::tuple<const void*, DWORD, DWORD, DWORD, bool>> s_seen;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_seen.clear();
+        s_lines = 0;
+    }
+    if (s_lines >= 30) return;
+    DWORD blend = 0, src = 0, dst = 0, zwrite = 0, zfunc = 0, atest = 0, ref = 0, cw = 0, atoc = 0;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_DESTBLEND, &dst);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &atest);
+    device->GetRenderState(D3DRS_ALPHAREF, &ref);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    device->GetRenderState(D3DRS_ADAPTIVETESS_Y, &atoc);
+    const void* shader = engine::currentShader();
+    if (!s_seen.insert({shader, blend ? src : 0, blend ? dst : 0, zwrite, routedToAdded}).second) return;
+    s_lines++;
+    wchar_t file[512] = {};
+    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+    TMVS_LOG("car: your car's draw under %ls: blend %lu (%lu/%lu), z write %lu func %lu, alpha test %lu ref %lu, colour writes 0x%lx, "
+             "alpha to coverage %s, MSAA %s, %s",
+             file, blend, src, dst, zwrite, zfunc, atest, ref, cw, atoc == msaa::kAlphaToCoverage ? "on" : "off", g_msaa.active ? "on" : "off",
+             routedToAdded ? "into the added light" : "into the scene");
+}
+
 void onDrawAdded(IDirect3DDevice9* device) {
+    if (g_scene.inMainCamera && !hook::foreignDrawCaller()) {
+        const uintptr_t player = engine::playerCarItem();
+        if (player && engine::currentItem() == player) {
+            // The player's car stays in the picture: its blended passes are part of its body, not light to add.
+            logPlayerCarDraw(device, false);
+            return;
+        }
+    }
     if (!g_hdrAddedActive || !g_hdrGame || !g_scene.inMainCamera || !addsLight(device)) return;
     hook::InternalScope internal;
     IDirect3DSurface9* rt = nullptr;
@@ -2561,10 +2601,28 @@ bool ghostByPosition(const float world[3]) {
     return g_ghostFrame.carKnown && toCar >= 2.0f && toGhost <= 2.5f && toGhost + 1.0f <= toCar;
 }
 
+// The items blended car draws came with (the ghost check's log, when no ghost draw is found).
+uintptr_t g_ghostCarItems[6] = {};
+int g_ghostCarItemCount = 0;
+
+void noteCarItem(IDirect3DDevice9* device) {
+    if (!g_scene.inMainCamera || g_ghostCarItemCount >= 6 || !engine::isVehicleDraw()) return;
+    DWORD blend = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    const uintptr_t item = engine::currentItem();
+    if (!blend || !item) return;
+    for (int i = 0; i < g_ghostCarItemCount; i++)
+        if (g_ghostCarItems[i] == item) return;
+    g_ghostCarItems[g_ghostCarItemCount++] = item;
+}
+
 // Once a frame (onFrameBegin): the race's ghosts' items, and the map's log line five seconds in.
 void ghostFrame() {
     GhostMapLog& log = g_ghostMapLog;
-    if (log.map != engine::mapLoads()) log = GhostMapLog{engine::mapLoads(), GetTickCount()};
+    if (log.map != engine::mapLoads()) {
+        log = GhostMapLog{engine::mapLoads(), GetTickCount()};
+        g_ghostCarItemCount = 0;
+    }
     g_ghostFrame.frame = g_frame;
     g_ghostFrame.count = engine::legacy() ? 0 : engine::raceGhostItems(g_ghostFrame.items, 8);
     log.ghosts = std::max(log.ghosts, g_ghostFrame.count);
@@ -2579,6 +2637,26 @@ void ghostFrame() {
         }
         s_count = g_ghostFrame.count;
         s_tint = tint;
+        // Ghosts in the race and none of their draws found for 10 s: the items asked for and the items the
+        // blended car draws came with (my A03 report: 1 ghost, 0 draws seen), once per map.
+        static int s_diagMap = -1;
+        static DWORD s_noneSince = 0;
+        if (g_ghostFrame.count > 0 && log.marked == 0 && s_diagMap != engine::mapLoads()) {
+            if (!s_noneSince) s_noneSince = GetTickCount();
+            if (GetTickCount() - s_noneSince > 10000) {
+                s_diagMap = engine::mapLoads();
+                s_noneSince = 0;
+                char seen[200] = "";
+                int used = 0;
+                for (int i = 0; i < g_ghostCarItemCount && used < 180; i++)
+                    used += snprintf(seen + used, sizeof(seen) - used, " %p", reinterpret_cast<void*>(g_ghostCarItems[i]));
+                TMVS_LOG("ghost: %d ghost(s) but no draw of theirs found: their items %p%s; your car %p; blended car draws came with items:%s",
+                         g_ghostFrame.count, reinterpret_cast<void*>(g_ghostFrame.items[0]), g_ghostFrame.count > 1 ? " ..." : "",
+                         reinterpret_cast<void*>(engine::playerCarItem()), used ? seen : " none");
+            }
+        } else {
+            s_noneSince = 0;
+        }
     }
     if (log.logged) return;
     g_ghostFrame.placedCount = engine::legacy() ? 0 : engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
@@ -2596,6 +2674,7 @@ void ghostFrame() {
 
 void ghostBeforeDraw(IDirect3DDevice9* device) {
     g_ghostPass.wanted = false;
+    noteCarItem(device);
     if (!g_scene.inMainCamera || hook::foreignDrawCaller() || engine::legacy()) return;
     GhostMapLog& log = g_ghostMapLog;
     DWORD blend = FALSE;
