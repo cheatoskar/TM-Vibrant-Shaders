@@ -74,6 +74,10 @@ struct Settings {
     // Road shimmer fix: the road's normal map 0 / 0.5 / 1 / 2 mip levels softer (0 off .. 3). The light lines
     // on the road at flat angles (inner side of curves, under CP gates) are its fine detail aliasing.
     int roadNormalSoften = 2;
+    // Road sheen fix: the road's normal map flat (0 off, 1 on). The light bands along the kerbs of curves that
+    // move with the view are the game's own specular on the road, steered by that map (my RoadStage test: the
+    // map white took them off, nothing else did).
+    int roadSheenFix = 1;
     bool msaaAlphaToCoverage = true;
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.

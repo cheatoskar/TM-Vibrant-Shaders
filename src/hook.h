@@ -126,6 +126,8 @@ const void* foreignDrawCaller();
 // While the plugin draws a game draw once more (the MSAA depth copy, inside an internal scope), another
 // mod's hook behind ours that asks for the render target is still answered as during the game's draw.
 void setRedrawForOtherMods(bool on);
+// Our redraws (the MSAA depth copy) straight into d3d9, past other mods' hooks (true), or through them.
+void setBareRedraws(bool on);
 
 struct InternalScope {
     InternalScope() { beginInternal(); }
