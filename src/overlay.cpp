@@ -649,7 +649,9 @@ static bool legacySupports(const Field& f) {
         // grey road was taken for water
         "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "CleanWater", "WaterFarReflections", "WaterSplash",
         // no hook on its camera's far plane (CHmsCamera::ZClipCompute is the 2008 engine's)
-        "ViewDistance"};
+        "ViewDistance",
+        // the block mesh distance scale is only known in TMNF and TMUF
+        "BlockDetail"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
         if (!strcmp(f.key, key)) return false;
