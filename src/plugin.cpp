@@ -1946,6 +1946,9 @@ void tagStencil(IDirect3DDevice9* device, DWORD value, DWORD mask);
 void untagStencil(IDirect3DDevice9* device);
 DWORD materialId(const void* shader, bool depthWrite, bool additive);
 bool stencilTagged();
+char g_carFrameLine[700] = {};
+const char* g_copyResult = "";
+int g_carFrameLines = 0;
 bool g_carCopyTagged = false; // the forced copy tagged the stencil itself (put back in onRedrawEnd)
 msaa::DepthOnlyPass g_carDepthPass; // without MSAA: the player's car body once more into the game's depth
 unsigned g_carDepthPasses = 0;      // ... how many (logged once per map)
@@ -1985,7 +1988,9 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     if (!g_msaaCopyDone && !g_msaa.active) {
         g_msaaCopyDone = true; // once per draw, as the copy
         hook::InternalScope internal;
-        return carDepthPassBegin(device);
+        const bool pass = carDepthPassBegin(device);
+        g_copyResult = pass ? "drawn once more into the depth (no MSAA)" : "no MSAA, left as it is";
+        return pass;
     }
     if (g_msaaCopyDone || !g_msaa.active || !g_scene.inMainCamera) return false;
     // Effects off (F7): only the anti-aliasing runs, nothing reads the depth, so no second draw.
@@ -2000,6 +2005,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     const bool playerCar = player && engine::currentItem() == player && !hook::foreignDrawCaller();
     if (!ds || ds != msaa::targets().depth) {
         if (playerCar) logPlayerCarCopy(device, "not copied: another depth buffer is bound");
+        g_copyResult = "not copied: another depth buffer";
         return false;
     }
     g_msaa.draws++;
@@ -2010,14 +2016,17 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     if (opaqueNoWrite && !playerCar) g_msaa.opaqueNoWrite++;
     if (!forced && !msaa::writesDepthOrStencil(device)) {
         if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil");
+        g_copyResult = opaqueNoWrite ? "not copied: opaque without depth writes, not your car" : "not copied: writes neither depth nor stencil";
         return false;
     }
     if (playerCar) logPlayerCarCopy(device, forced ? "copied with depth writes on (the game's off)" : "copied");
     QueryPerformanceCounter(&g_msaa.copyStart);
     if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy, forced)) {
         if (playerCar) logPlayerCarCopy(device, "not copied: the copy could not start");
+        g_copyResult = "not copied: the copy could not start";
         return false;
     }
+    g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
     g_carCopyTagged = false;
     if (forced && materialsWanted() && !stencilTagged()) {
@@ -3261,6 +3270,11 @@ void roadStageAfterDraw(IDirect3DDevice9* device) {
 }
 
 void onDrawDone(IDirect3DDevice9* device) {
+    if (g_carFrameLine[0]) {
+        g_carFrameLines++;
+        TMVS_LOG("%s: %s", g_carFrameLine, g_copyResult);
+        g_carFrameLine[0] = 0;
+    }
     softenAfterDraw(device);
     roadStageAfterDraw(device);
     anisoAfterDraw(device);
@@ -4590,6 +4604,7 @@ void onCameraBegin(void* camera) {
         if (materialsWanted()) g_device->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0);
         g_overlayDraws = 0;
         g_idFrame = g_captureRequested && materialsWanted();
+        if (g_idFrame) g_carFrameLines = 0;
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
     } else if (rt) {
@@ -4720,14 +4735,20 @@ struct CarCounts {
     unsigned mine = 0, mineNoWrite = 0, other = 0;
 } g_carCounts, g_carCountsLogged;
 DWORD g_carCountsSince = 0;
+// F12's frame: each car draw of the main camera, its states and what the depth copy did with it (one line each,
+// 64 a capture). Capture 295 showed the body shell (side pods, nose, wing) missing from the readable depth while
+// the fenders of the same skin shader were there, and the once-per-state lines never named the shell's draw.
 
 void countCarDraw(IDirect3DDevice9* device) {
-    if (!g_scene.inMainCamera || hook::foreignDrawCaller() || !engine::isVehicleDraw()) return;
+    g_carFrameLine[0] = 0;
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
     DWORD blend = 0, zwrite = 0;
-    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     const uintptr_t player = engine::playerCarItem();
     const bool mine = player && engine::currentItem() == player;
+    // Your car's item under a shader outside Vehicles\ counts too (a skin of its own).
+    if (!engine::isVehicleDraw() && !mine) return;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     if (tracer::tracing()) {
         wchar_t file[512] = {};
         if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
@@ -4736,6 +4757,35 @@ void countCarDraw(IDirect3DDevice9* device) {
         WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
         tracer::event("  car draw (the next one): %s, item %p (yours %p), blend %lu, z write %lu, MSAA %d", narrowName,
                       reinterpret_cast<void*>(engine::currentItem()), reinterpret_cast<void*>(player), blend, zwrite, g_msaa.active ? 1 : 0);
+    }
+    g_carFrameLine[0] = 0;
+    if (g_idFrame && g_carFrameLines < 64) {
+        DWORD z = 0, func = 0, cw = 0, src = 0, dst = 0, alphaTest = 0, ref = 0, stencil = 0, sfunc = 0, smask = 0, cull = 0;
+        device->GetRenderState(D3DRS_ZENABLE, &z);
+        device->GetRenderState(D3DRS_ZFUNC, &func);
+        device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+        device->GetRenderState(D3DRS_SRCBLEND, &src);
+        device->GetRenderState(D3DRS_DESTBLEND, &dst);
+        device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+        device->GetRenderState(D3DRS_ALPHAREF, &ref);
+        device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+        device->GetRenderState(D3DRS_STENCILFUNC, &sfunc);
+        device->GetRenderState(D3DRS_STENCILWRITEMASK, &smask);
+        device->GetRenderState(D3DRS_CULLMODE, &cull);
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        const char* depthName = !ds ? "none" : ds == msaa::targets().depth ? "msaa" : ds == g_msaa.depth ? "readable" : "other";
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        const wchar_t* name = wcsrchr(file, L'\\');
+        char narrowName[160] = {};
+        WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
+        sprintf_s(g_carFrameLine, "capture car draw: %s %s, z %lu write %lu func %lu, blend %lu (%lu/%lu), colour writes 0x%lx, alpha test %lu ref %lu, "
+                  "stencil %lu func %lu mask 0x%lx, cull %lu, depth buffer %s",
+                  narrowName, mine ? "yours" : "not yours", z, zwrite, func, blend, src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff,
+                  cull, depthName);
+        g_copyResult = "not drawn again";
     }
     if (blend) return;
     if (!mine) g_carCounts.other++;
