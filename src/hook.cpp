@@ -240,7 +240,7 @@ bool g_bareTried[kSlotCount] = {};
 bool g_bareRedraws = true;
 
 // `size` bytes of a module's file at an RVA (through its section table). False when the RVA lies in no section.
-bool readFileCode(const wchar_t* path, uintptr_t rva, unsigned char* out, size_t size) {
+bool readFileCode(const wchar_t* path, uintptr_t rva, unsigned char* out, size_t size, uintptr_t* imageBase = nullptr) {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     auto readAt = [file](DWORD offset, void* to, DWORD bytes) {
@@ -254,6 +254,7 @@ bool readFileCode(const wchar_t* path, uintptr_t rva, unsigned char* out, size_t
     IMAGE_NT_HEADERS32 nt{};
     if (readAt(0, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE && readAt(static_cast<DWORD>(dos.e_lfanew), &nt, sizeof(nt)) &&
         nt.Signature == IMAGE_NT_SIGNATURE) {
+        if (imageBase) *imageBase = nt.OptionalHeader.ImageBase;
         const DWORD sections = static_cast<DWORD>(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
         for (WORD i = 0; i < nt.FileHeader.NumberOfSections && !ok; i++) {
             IMAGE_SECTION_HEADER section{};
@@ -414,6 +415,8 @@ __declspec(naked) void bodyStubDIP() {
 }
 
 // The hook at function + 5 (which: 0 DrawPrimitive, 1 DrawIndexedPrimitive). Logged either way.
+const unsigned char kHotpatchPrologue[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
+
 void installBodyHook(void* function, int which) {
     if (g_bodyTried[which]) return;
     g_bodyTried[which] = true;
@@ -425,13 +428,68 @@ void installBodyHook(void* function, int which) {
     bool ok = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) &&
               module && GetModuleFileNameW(module, path, MAX_PATH);
     const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
-    if (ok) ok = readFileCode(path, rva, disk, sizeof(disk));
-    static const unsigned char kHotpatch[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
+    uintptr_t fileBase = 0;
+    if (ok) ok = readFileCode(path, rva, disk, sizeof(disk), &fileBase);
+    const char* name = which ? "DrawIndexedPrimitive" : "DrawPrimitive";
+    // The file's bytes as loaded: an absolute address in them (d3d9's own, e.g. its exception handler pushed in
+    // the prologue) is moved by the load address (ASLR). My test 2026-11-30 21:21: that alone made car19 refuse.
+    unsigned char loaded[24] = {};
+    memcpy(loaded, disk, sizeof(loaded));
+    const uint32_t delta = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(module) - fileBase);
+    int relocated = 0;
+    if (ok && delta) {
+        for (size_t i = 5; i + 4 <= sizeof(loaded); i++) {
+            uint32_t inFile = 0, inMemory = 0;
+            memcpy(&inFile, disk + i, 4);
+            memcpy(&inMemory, entry + i, 4);
+            if (inMemory != inFile && inMemory == inFile + delta) {
+                memcpy(loaded + i, entry + i, 4);
+                relocated++;
+                i += 3;
+            }
+        }
+    }
+    if (ok) {
+        char inMemory[80] = "", inFile[80] = "";
+        for (int i = 0; i < 16; i++) {
+            sprintf_s(inMemory + i * 3, 4, "%02X ", entry[5 + i]);
+            sprintf_s(inFile + i * 3, 4, "%02X ", disk[5 + i]);
+        }
+        TMVS_LOG("hook: %s+5 in memory: %s| in %ls: %s| loaded 0x%p, file base 0x%08X, %d address(es) moved by the load", name, inMemory, path, inFile,
+                 static_cast<void*>(module), static_cast<unsigned>(fileBase), relocated);
+    }
+    // Another hook's jump at function + 5 (E9 rel32 or FF 25 [address]): ours goes in front of it and goes on to
+    // where it went.
+    unsigned char* chainTo = nullptr;
+    size_t chainSize = 0;
+    if (ok && memcmp(disk, kHotpatchPrologue, 5) == 0) {
+        if (entry[5] == 0xE9 && disk[5] != 0xE9) {
+            int32_t rel = 0;
+            memcpy(&rel, entry + 6, 4);
+            chainTo = entry + 10 + rel;
+            chainSize = 5;
+        } else if (entry[5] == 0xFF && entry[6] == 0x25 && !(disk[5] == 0xFF && disk[6] == 0x25)) {
+            unsigned char** slot = nullptr;
+            memcpy(&slot, entry + 7, 4);
+            if (!IsBadReadPtr(slot, 4)) chainTo = *slot;
+            chainSize = 6;
+        }
+        if (chainTo) {
+            char where[160];
+            describeAddress(chainTo, where, sizeof(where));
+            TMVS_LOG("hook: %s+5 is another hook's jump to %s: ours goes in front of it", name, where);
+        }
+    }
     if (!ok) strcpy_s(why, "the file could not be read");
-    else if (memcmp(disk, kHotpatch, 5) != 0) strcpy_s(why, "no hotpatch prologue in the file");
-    else if (memcmp(disk + 5, entry + 5, sizeof(disk) - 5) != 0) strcpy_s(why, "the bytes after the prologue differ from the file (another hook there?)");
-    size_t covered = 0;
-    if (!why[0]) {
+    else if (memcmp(disk, kHotpatchPrologue, 5) != 0) strcpy_s(why, "no hotpatch prologue in the file");
+    else if (!chainTo && memcmp(loaded + 5, entry + 5, sizeof(loaded) - 5) != 0) {
+        int first = 5;
+        while (first < static_cast<int>(sizeof(loaded)) && loaded[first] == entry[first]) first++;
+        sprintf_s(why, "the bytes after the prologue differ from the file from +%d on (%02X in memory, %02X in the file) and are no jump", first, entry[first],
+                  loaded[first]);
+    }
+    size_t covered = chainTo ? chainSize : 0;
+    if (!why[0] && !chainTo) {
         while (covered < 5) {
             const unsigned char* at = entry + 5 + covered;
             const size_t length = inlinehook::instructionLength(at);
@@ -450,10 +508,13 @@ void installBodyHook(void* function, int which) {
         if (!resume) {
             strcpy_s(why, "no memory");
         } else {
-            memcpy(resume, entry + 5, covered);
-            resume[covered] = 0xE9;
-            const int32_t back = static_cast<int32_t>(reinterpret_cast<intptr_t>(entry + 5 + covered) - reinterpret_cast<intptr_t>(resume + covered + 5));
-            memcpy(resume + covered + 1, &back, 4);
+            // Chained: on to the other hook's target. Else d3d9's moved instructions, then back behind them.
+            const unsigned char* from = chainTo ? chainTo : entry + 5 + covered;
+            const size_t moved = chainTo ? 0 : covered;
+            memcpy(resume, entry + 5, moved);
+            resume[moved] = 0xE9;
+            const int32_t back = static_cast<int32_t>(reinterpret_cast<intptr_t>(from) - reinterpret_cast<intptr_t>(resume + moved + 5));
+            memcpy(resume + moved + 1, &back, 4);
             FlushInstructionCache(GetCurrentProcess(), resume, 32);
             g_bodyResume[which] = resume;
             unsigned char patch[16];
@@ -477,8 +538,8 @@ void installBodyHook(void* function, int which) {
         }
     }
     if (why[0]) TMVS_LOG("hook: no second hook in %s (BodyHook): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
-    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %zu bytes moved), BodyHook %d", which ? "DrawIndexedPrimitive" : "DrawPrimitive",
-                  path, static_cast<unsigned long long>(rva + 5), covered, g_bodyMode);
+    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %s), BodyHook %d", name, path, static_cast<unsigned long long>(rva + 5),
+                  chainTo ? "in front of the other hook's jump" : covered == 7 ? "7 bytes moved" : "bytes moved", g_bodyMode);
 }
 
 // What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
