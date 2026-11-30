@@ -205,6 +205,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Shadow length (m) | `ShadowLength` | 1 – 30 | How far those shadow rays travel. |
 | Long shadow range (m) | `LongShadowRange` | 30 – 250 | How far the long shadows reach. |
 | Gap-free long shadows | `LongShadowQuality` | Stepped, Every cell (Every cell) | *Every cell* (1): every cell of the height map towards the light counts (a grid turned to the light and swept towards it), so thin casters like wall tops cast their whole shadow under a low sun or the black hole, without grain. *Stepped* (0): traced in 24 steps as before (thin casters were hit by some rays and missed by others: weak, grainy shadows that ended in straight lines). |
+| Shadow filter | `ShadowFilter` | Old, New (New) | How the sun and long shadows are filtered. *New*: far away and on the grass they stay calm (no salt-and-pepper noise where the ground or a wall lies in a long shadow, no dither that crawls when the camera moves), the grass's blades don't shade each other, and faces the low sun only grazes take little of the shadow. *Old*: as in 1.6, to compare. Machine setting. |
 | AO radius (m) | `AORadius` | 0.3 – 5 | How far around a point occlusion is searched. Large values darken whole areas, small ones only tight corners. |
 | Sun colour | `SunColor` | colour | Colour of the sunlight. |
 | Game sun colour | `GameSunColor` | 0 – 1 | Mixes in the map's own light colour, so sunsets stay orange. 1 = only the game's colour. |
