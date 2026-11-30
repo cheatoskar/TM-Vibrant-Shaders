@@ -1956,6 +1956,9 @@ int g_carFrameLines = 0;
 IDirect3DQuery9* g_carQuery[2] = {};
 bool g_carQueryRunning[2] = {};
 unsigned g_carCopiesThisFrame = 0;
+bool g_carSeenThisFrame = false;
+bool g_carFrameIsCar = false;
+DWORD g_carFrameZWrite = 0;
 int g_carAfterLines = 0;
 
 IDirect3DQuery9* carQuery(IDirect3DDevice9* device, int which) {
@@ -3323,11 +3326,17 @@ void roadStageAfterDraw(IDirect3DDevice9* device) {
 void onDrawDone(IDirect3DDevice9* device) {
     if (g_carFrameLine[0]) {
         carQueryEnd(0);
-        g_carFrameLines++;
         const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
         const bool copied = !strncmp(g_copyResult, "copied", 6);
         const long copiedPixels = copied ? carQueryResult(1) : -1;
-        TMVS_LOG("%s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld", g_carFrameLine, g_copyResult, drawn, copiedPixels);
+        // Not a car: only a depth-writing draw whose copy differs from what it drew (by 200 pixels and a quarter).
+        const long expected = drawn > 0 ? drawn / std::max<long>(1, static_cast<long>(msaa::targets().samples)) : 0;
+        const bool mismatch = copied ? std::labs(copiedPixels - expected) > 200 && std::labs(copiedPixels - expected) * 4 > expected
+                                     : g_carFrameZWrite && drawn > 1600 && strncmp(g_copyResult, "not copied: writes neither", 26) != 0;
+        if (g_carFrameIsCar || mismatch) {
+            g_carFrameLines++;
+            TMVS_LOG("%s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld", g_carFrameLine, g_copyResult, drawn, copiedPixels);
+        }
         g_carFrameLine[0] = 0;
     } else if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && g_scene.inMainCamera) {
         // After a car copy: a draw of the game straight into the readable depth (not through the copy).
@@ -4680,6 +4689,7 @@ void onCameraBegin(void* camera) {
         if (g_idFrame) {
             g_carFrameLines = 0;
             g_carCopiesThisFrame = 0;
+            g_carSeenThisFrame = false;
             g_carAfterLines = 0;
         }
         if (g_idFrame) g_idMaterials.clear();
@@ -4818,15 +4828,43 @@ DWORD g_carCountsSince = 0;
 
 void countCarDraw(IDirect3DDevice9* device) {
     g_carFrameLine[0] = 0;
-    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    if (!g_scene.inMainCamera) {
+        // F12's frame: a draw into the MSAA depth outside what we take for the main camera is never copied.
+        if (g_idFrame && g_msaa.active && g_carFrameLines < 400) {
+            IDirect3DSurface9* ds = nullptr;
+            device->GetDepthStencilSurface(&ds);
+            if (ds) ds->Release();
+            DWORD z = 0, zwrite = 0;
+            device->GetRenderState(D3DRS_ZENABLE, &z);
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+            if (ds && ds == msaa::targets().depth && z && zwrite) {
+                g_carFrameLines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                TMVS_LOG("capture: a draw into the MSAA depth outside the main camera (not copied): %ls", file);
+            }
+        }
+        return;
+    }
+    const bool foreign = hook::foreignDrawCaller() != nullptr;
     DWORD blend = 0, zwrite = 0;
     const uintptr_t player = engine::playerCarItem();
-    const bool mine = player && engine::currentItem() == player;
+    const bool mine = !foreign && player && engine::currentItem() == player;
     // Your car's item under a shader outside Vehicles\ counts too (a skin of its own).
-    if (!engine::isVehicleDraw() && !mine) return;
+    const bool car = !foreign && (engine::isVehicleDraw() || mine);
+    // Capture 302: a Details draw of your car wrote 7x more pixels into the readable depth than it drew into
+    // the game's target (137848 samples, 56798 pixels): something before it put depth into the MSAA buffer
+    // that the readable one never got, and it was no car draw. On F12's frame every draw of the main camera
+    // after the first car draw gets its line too (400 lines a capture).
+    if (car && g_idFrame) g_carSeenThisFrame = true;
+    // Every draw of the main camera is measured; the ones not of a car are logged only when the copy didn't match
+    // the game's draw (onDrawDone).
+    const bool frameLine = g_idFrame && g_carFrameLines < 400;
+    g_carFrameIsCar = car;
+    if (!car && !frameLine) return;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
-    if (tracer::tracing()) {
+    if (car && tracer::tracing()) {
         wchar_t file[512] = {};
         if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
         const wchar_t* name = wcsrchr(file, L'\\');
@@ -4836,7 +4874,7 @@ void countCarDraw(IDirect3DDevice9* device) {
                       reinterpret_cast<void*>(engine::currentItem()), reinterpret_cast<void*>(player), blend, zwrite, g_msaa.active ? 1 : 0);
     }
     g_carFrameLine[0] = 0;
-    if (g_idFrame && g_carFrameLines < 64) {
+    if (frameLine) {
         DWORD z = 0, func = 0, cw = 0, src = 0, dst = 0, alphaTest = 0, ref = 0, stencil = 0, sfunc = 0, smask = 0, cull = 0;
         device->GetRenderState(D3DRS_ZENABLE, &z);
         device->GetRenderState(D3DRS_ZFUNC, &func);
@@ -4858,14 +4896,15 @@ void countCarDraw(IDirect3DDevice9* device) {
         const wchar_t* name = wcsrchr(file, L'\\');
         char narrowName[160] = {};
         WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
-        sprintf_s(g_carFrameLine, "capture car draw: %s %s, z %lu write %lu func %lu, blend %lu (%lu/%lu), colour writes 0x%lx, alpha test %lu ref %lu, "
+        sprintf_s(g_carFrameLine, "capture %s: %s %s, z %lu write %lu func %lu, blend %lu (%lu/%lu), colour writes 0x%lx, alpha test %lu ref %lu, "
                   "stencil %lu func %lu mask 0x%lx, cull %lu, depth buffer %s",
-                  narrowName, mine ? "yours" : "not yours", z, zwrite, func, blend, src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff,
-                  cull, depthName);
+                  car ? "car draw" : "draw, copy differs", narrowName, foreign ? "another mod's" : mine ? "yours" : "not yours", z, zwrite, func, blend,
+                  src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff, cull, depthName);
         g_copyResult = "not drawn again";
+        g_carFrameZWrite = z && zwrite;
         carQueryBegin(device, 0);
     }
-    if (blend) return;
+    if (!car || blend) return;
     if (!mine) g_carCounts.other++;
     else if (zwrite) g_carCounts.mine++;
     else g_carCounts.mineNoWrite++;
