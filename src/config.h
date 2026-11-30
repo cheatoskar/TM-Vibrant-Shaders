@@ -175,6 +175,10 @@ public:
     // [Debug] CopyPastMods=0 (read only): our MSAA depth copies go through other mods' hooks as the game's
     // draws do (as before), instead of straight into d3d9.
     bool copyPastMods = true;
+    // [Debug] BodyHook=0/1/2 (read only): see hook.h setBodyHookMode.
+    int bodyHook = 2;
+    // [Debug] RoadHorizonDamp=0 (read only): RoadSheenFix leaves the road's reflection cube as it is.
+    bool roadHorizonDamp = true;
     int roadStage = -1;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;
