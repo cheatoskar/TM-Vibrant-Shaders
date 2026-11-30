@@ -4942,7 +4942,8 @@ bool materialsWanted() {
 
 // The stencil states the tagging changes, as the game had them (given back when it stops).
 constexpr D3DRENDERSTATETYPE kTagStates[] = {D3DRS_STENCILENABLE, D3DRS_TWOSIDEDSTENCILMODE, D3DRS_STENCILFUNC, D3DRS_STENCILPASS,
-                                             D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL, D3DRS_STENCILWRITEMASK, D3DRS_STENCILREF};
+                                             D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL, D3DRS_STENCILWRITEMASK, D3DRS_STENCILREF,
+                                             D3DRS_STENCILMASK};
 DWORD g_savedStencil[sizeof(kTagStates) / sizeof(kTagStates[0])] = {};
 
 void untagStencil(IDirect3DDevice9* device) {
@@ -4964,6 +4965,17 @@ void tagStencil(IDirect3DDevice9* device, DWORD value, DWORD mask) {
     device->SetRenderState(D3DRS_STENCILWRITEMASK, mask);
     device->SetRenderState(D3DRS_STENCILREF, value);
     g_stencilTagged = true;
+}
+
+// Something see-through drawn over the game's water without depth writes (the glass roofs of the
+// stands, my capture 339): where the class is water it becomes glass, so the water effects leave the
+// game's image there (they drew the pool over the roof, seen from above it). Stencil test equal to the
+// water class (5), bits 1 and 2 inverted: 5 -> 3 (glass); every other class stays.
+void tagOverWater(IDirect3DDevice9* device) {
+    tagStencil(device, static_cast<DWORD>(engine::Material::Water), 0x06);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    device->SetRenderState(D3DRS_STENCILMASK, 0x07);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_INVERT);
 }
 
 // F12's frame: the id of a material (1..254; 255 = the 255th and every one after it).
@@ -5154,6 +5166,7 @@ void onDraw(IDirect3DDevice9* device) {
     // Light the game adds on top of a surface (headlight pools, glows: one-one blending,
     // no depth writes) only sets bit 3 and keeps the class of the surface below.
     if (blend && dest == D3DBLEND_ONE) tagStencil(device, Pipeline::kAddedLightBit, Pipeline::kAddedLightBit);
+    else if (blend && engine::currentMaterial() != engine::Material::Water) tagOverWater(device);
     else untagStencil(device);
 }
 

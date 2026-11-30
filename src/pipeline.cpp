@@ -3307,7 +3307,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // pace (w). Before, 2 m waves read as fine ripples close to the camera.
     // z: WaterClarity runs (as its pass below): the water's Fresnel is the physical one, the game's sky mirrored.
     const bool clearWater = materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown;
-    const float waveConstants[4] = {pools ? 0.18f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? 1.0f : 0.0f, pools ? 0.4f : 1.0f};
+    // Pools (water9, my screens 336/337): the long swell carries the slope (0.3), its shorter layer at
+    // pace squared, so large, slow waves instead of small ones.
+    const float waveConstants[4] = {pools ? 0.3f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? 1.0f : 0.0f, pools ? 0.4f : 1.0f};
     device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.

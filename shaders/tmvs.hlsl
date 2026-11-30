@@ -2248,8 +2248,11 @@ float2 waveSlope(float2 xz, float t, float3 rd, float dist) {
     float px = dist * 2.0 * u_Wave.y / (abs(u_Proj.y) * u_Screen.y);
     float4 fp = float4(normalize(rd.xz + float2(1e-5, 0.0)), px, px / max(abs(rd.y), 0.02));
     xz *= u_Wave.y;
+    // The second, shorter layer's share falls with the pace (pools 0.4: 0.16): in the pools the long
+    // swell only, its waves 10 - 110 m (my screens 336/337: still small waves, no large ones).
+    float pace = u_Wave.w > 0.0 ? u_Wave.w : 1.0;
     float2 g = waveLayer(xz, float2(1.0, 0.0), 56.0, t * float2(0.016, 0.006), fp) * 0.6;
-    g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * 0.45;
+    g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * (0.45 * pace * pace);
     return g * (0.35 * u_Wave.x);
 }
 
@@ -2647,8 +2650,10 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
                 zPrev = rayZ;
                 continue;
             }
+            // Fades over the outer 8 % of the screen (a quarter before: what stood near the screen's
+            // sides barely mirrored in the water, my screen 340).
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 4.0) * saturate((1.0 - t / tMax) * 3.0);
+            float confidence = saturate(edge * 12.0) * saturate((1.0 - t / tMax) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -3513,7 +3518,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // Clear water (WaterClarity shows its floor): the physical Fresnel, looking down the floor shows
         // (2 %, what the trace hits a little more), at a flat angle the mirror takes over (my screens
         // 312/313: the 0.4 floor laid the stands' mirror image over the pool seen from above).
-        float waterF = u_Wave.z > 0.5 ? lerp(0.02, 0.06, ssr.a) : lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a);
+        // In game (my screens 336/337, 340) what the water mirrors faded too soon with the camera's
+        // angle: what the trace hits (stands, pillars, banners) mirrors at 30 % at least, the sky by
+        // Schlick's curve with 4 % at least. (A wider curve for the sky too laid a pale sheet over the
+        // pool in my previewer test of 336/337.)
+        float waterF = u_Wave.z > 0.5 ? max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), lerp(0.04, 0.3, ssr.a))
+                                      : lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a);
         float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * waterF));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
         // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
@@ -3569,7 +3579,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         [branch] if (u_Wave.z > 0.5 && u_Sky.x < 0.5 && water > 0.0) {
             float3 rv = worldToViewDir(r);
             float2 suv = projectToUV(rv * 100.0);
-            float edge = rv.z > 0.01 ? saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 10.0) : 0.0;
+            // Faded in as the mirrored direction comes forward (a hard line where it turned behind the
+            // camera, 337).
+            float edge = saturate(rv.z * 6.0) * saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 16.0);
             edge *= tex2Dlod(s1, float4(suv, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
             skyR = lerp(skyR, toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb), edge);
             gameWater *= 1.0 - edge;
@@ -5439,7 +5451,7 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // Far out (where the edge taps stop) only a third of ours: there it has no depth left (the deep
     // average), and the game's water does: its shallows around the islands and its texture. They
     // went under one even colour (my screens 229/230). With the floor known it knows the depth.
-    float blend = saturate(clarity * 2.0) * onPlane * (floorKnown ? 1.0 : lerp(0.3, 1.0, reach));
+    float blend = saturate(clarity * 2.0) * onPlane * lerp(0.3, 1.0, reach);
     // Looking steeply down real water mirrors 2-5 % and shows its floor: the game's water is an opaque
     // milky sheet with fine ripples there (my screen 251). From 10 to 35 degrees down ours takes over
     // whatever Water clarity says (near, where the floor is ours: reach).
@@ -5454,7 +5466,9 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float3 game = toLinear(src.rgb);
     float3 gameSoft = pools ? gameWaterSoft(uv, game) : game;
     // The light on the water is what the game lit its surface with (shadows of the stands stay).
-    float lit = clamp(luma(gameSoft), 0.02, 1.2);
+    // In the pools the game's water is mostly its mirror of the bright sky: taken as the light, our clear
+    // water came out a milky sheet under the reflections (water9, my captures 336/337); half of it.
+    float lit = clamp(luma(gameSoft), 0.02, 1.2) * (pools ? 0.5 : 1.0);
 
     // Through the surface: refracted by the waves (the same slope the lighting gives them).
     float footprint = nd.w / (abs(u_Proj.y) * 0.5 * u_Screen.y * max(abs(rd.y), 0.05));
@@ -5465,11 +5479,14 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float3 colour;
     float foam = 0.0;
     float hue = 0.8; // the game's hue kept (below)
-    [branch] if (floorKnown) {
+    // The copy holds a floor only where the game drew one before its water. Stadium's pools have none
+    // (my captures 336-340: nothing under the water, the sky not drawn yet either): there the depth
+    // counted as 8 m and the pools turned nearly black. Only a floor below the surface counts.
+    float zFloor = floorKnown ? linearDepth(tex2Dlod(s2, float4(uv, 0, 0)).r) : SKY_Z;
+    float3 floorW = worldPosition(viewPosition(uv, min(zFloor, 1e4)));
+    [branch] if (zFloor < SKY_Z && floorW.y < level - 0.05) {
         // The floor behind the surface: how far the view runs through the water to it, and how deep
         // it lies. Beer-Lambert over both (the light comes down to the floor, then up to the eye).
-        float zFloor = linearDepth(tex2Dlod(s2, float4(uv, 0, 0)).r);
-        float3 floorW = zFloor >= SKY_Z ? surf + rd * 8.0 : worldPosition(viewPosition(uv, zFloor));
         float path = max(length(floorW - cam) - dSurf, 0.0);
         float below = clamp(level - floorW.y, 0.0, 8.0);
         // The floor's image moved by the waves, by what the light's bend makes of the path (a quarter
