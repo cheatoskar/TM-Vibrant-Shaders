@@ -305,6 +305,15 @@ bool g_casterSplat = false;
 // --casterfar a,b: the whole-track map at least a x b m (across, up the light), as the game lays it over
 // every kept mesh (my A03 log: 2938 x 968 m, 0.72 x 0.24 m a texel); the capture alone sees far less.
 float g_casterFar[2] = {0.0f, 0.0f};
+// --casternoise f: a fraction f of the whole-track map's texels hold an occluder 30 m towards the light (a
+// test map mixed of lit and shadowed texels as the game's own maps are in front of grazing walls, my
+// capture 338; not the game's meshes).
+float g_casterNoise = 0.0f;
+// --casters cst: the game's own maps from capture_NNN.cst next to the capture (F12, plugin writeCapture).
+bool g_casterCst = false;
+std::string g_splatPath;
+IDirect3DTexture9* g_cstTex[2] = {};
+std::string g_cstFor;
 const tmshaders::FrameCapture* g_splatCap = nullptr;
 IDirect3DTexture9* g_splatTex[2] = {};
 const tmshaders::FrameCapture* g_splatFor = nullptr;
@@ -405,6 +414,18 @@ bool splatCasters(IDirect3DDevice9* device, const float sunWorld[3], const float
                     }
                 }
             }
+            if (k == 1 && g_casterNoise > 0.0f) {
+                // The test occluders (--casternoise): fixed seed, the same map in every run.
+                uint32_t seed = 12345u;
+                const float lift = 30.0f / sd;
+                for (UINT y = 0; y < size; y++) {
+                    float* row = reinterpret_cast<float*>(static_cast<BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+                    for (UINT x = 0; x < size; x++) {
+                        seed = seed * 1664525u + 1013904223u;
+                        if ((seed >> 8) * (1.0f / 16777216.0f) < g_casterNoise && row[x] < 1.0f) row[x] = (std::max)(row[x] - lift, 0.0f);
+                    }
+                }
+            }
             g_splatTex[k]->UnlockRect(0);
         }
         const float half = 0.5f / size;
@@ -432,7 +453,58 @@ bool splatCasters(IDirect3DDevice9* device, const float sunWorld[3], const float
     return true;
 }
 
+// capture_NNN.cst: "TMS1", 2, per map its size (0: none), rows (12 floats), texel (2), bias, size x size uint16.
+bool cstCasters(IDirect3DDevice9* device, casters::Maps& out) {
+    std::string path = g_splatPath;
+    if (path.size() < 6 || path.compare(path.size() - 6, 6, ".tmcap") != 0) return false;
+    path.replace(path.size() - 6, 6, ".cst");
+    static casters::MapInfo s_info[2];
+    if (g_cstFor != path) {
+        g_cstFor = path;
+        for (auto& t : g_cstTex) {
+            if (t) t->Release();
+            t = nullptr;
+        }
+        s_info[0] = s_info[1] = casters::MapInfo();
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) {
+            printf("casters (cst): %s not found\n", path.c_str());
+            return false;
+        }
+        uint32_t header[2] = {};
+        if (fread(header, sizeof(header), 1, f) != 1 || header[0] != 0x31534D54u) {
+            fclose(f);
+            return false;
+        }
+        for (uint32_t k = 0; k < header[1] && k < 2; k++) {
+            uint32_t size = 0;
+            casters::MapInfo& m = s_info[k];
+            if (fread(&size, 4, 1, f) != 1 || fread(m.rows, 4, 12, f) != 12 || fread(m.texel, 4, 2, f) != 2 || fread(&m.bias, 4, 1, f) != 1) break;
+            if (!size) continue;
+            std::vector<uint16_t> d(static_cast<size_t>(size) * size);
+            if (fread(d.data(), 2, d.size(), f) != d.size()) break;
+            if (FAILED(device->CreateTexture(size, size, 1, D3DUSAGE_DYNAMIC, D3DFMT_R32F, D3DPOOL_DEFAULT, &g_cstTex[k], nullptr))) break;
+            D3DLOCKED_RECT lr{};
+            if (FAILED(g_cstTex[k]->LockRect(0, &lr, nullptr, D3DLOCK_DISCARD))) break;
+            for (UINT y = 0; y < size; y++) {
+                float* row = reinterpret_cast<float*>(static_cast<BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+                for (UINT x = 0; x < size; x++) row[x] = d[static_cast<size_t>(y) * size + x] / 65535.0f;
+            }
+            g_cstTex[k]->UnlockRect(0);
+            m.texture = g_cstTex[k];
+            printf("casters (cst): %s map %u x %u, %.2f x %.2f m a texel, bias %.5f\n", k ? "whole-track" : "near", size, size,
+                   m.texel[0] / sqrtf(m.rows[0][0] * m.rows[0][0] + m.rows[0][1] * m.rows[0][1] + m.rows[0][2] * m.rows[0][2]),
+                   m.texel[1] / sqrtf(m.rows[1][0] * m.rows[1][0] + m.rows[1][1] * m.rows[1][1] + m.rows[1][2] * m.rows[1][2]), m.bias);
+        }
+        fclose(f);
+    }
+    out.nearMap = s_info[0];
+    out.farMap = s_info[1];
+    return out.nearMap.texture || out.farMap.texture;
+}
+
 bool previewCasters(IDirect3DDevice9* device, const float sunWorld[3], const float camera[3], casters::Maps& out) {
+    if (g_casterCst) return cstCasters(device, out);
     if (g_casterSplat) return splatCasters(device, sunWorld, camera, out);
     const D3DFORMAT intz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
     const UINT size = 4096;
@@ -613,7 +685,10 @@ int main(int argc, char** argv) {
         } else if (!strcmp(argv[i], "--casters") && i + 1 < argc) {
             ++i;
             if (!strcmp(argv[i], "splat")) g_casterSplat = true, g_casterDepth = 1.0f;
+            else if (!strcmp(argv[i], "cst")) g_casterCst = true, g_casterDepth = 1.0f;
             else g_casterDepth = static_cast<float>(atof(argv[i]));
+        } else if (!strcmp(argv[i], "--casternoise") && i + 1 < argc) {
+            g_casterNoise = static_cast<float>(atof(argv[++i]));
         } else if (!strcmp(argv[i], "--casterfar") && i + 1 < argc) {
             sscanf(argv[++i], "%f,%f", &g_casterFar[0], &g_casterFar[1]);
         } else if (!strcmp(argv[i], "--precompile")) {
@@ -1006,6 +1081,7 @@ int main(int argc, char** argv) {
         memcpy(in.splashTest, splash, sizeof(splash));
         if (g_casterDepth >= 0.0f) in.casterMap = previewCasters;
         g_splatCap = &cap;
+        g_splatPath = loaded->path;
         // The previous frame's camera, moved by job.move (world space): view translation
         // t' = t - move * R.
         if (waterHeight > -1e29f) {
@@ -1458,6 +1534,9 @@ int main(int argc, char** argv) {
         failures++;
     }
     for (auto& t : g_casterTex) {
+        if (t) t->Release();
+    }
+    for (auto& t : g_cstTex) {
         if (t) t->Release();
     }
     for (LoadedCapture* c : captures) {

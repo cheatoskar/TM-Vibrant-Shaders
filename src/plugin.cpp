@@ -3446,6 +3446,13 @@ struct CaptureJob {
     // game here), then the ids.
     std::vector<uint8_t> materialTable, ids;
     int materials = 0, lights = 0;
+    // The caster maps the shaders read this frame (capture_NNN.cst, the previewer's --casters cst): near and
+    // whole-track, each with its placement (casters::MapInfo) and its depth as 16-bit 0..1 (empty: none).
+    struct CasterMap {
+        float rows[12] = {}, texel[2] = {}, bias = 0.0f;
+        uint32_t size = 0;
+        std::vector<uint16_t> depth;
+    } casterMaps[2];
     double readMs = 0.0; // on the game's thread
 };
 
@@ -3556,6 +3563,23 @@ void writeCaptureFiles(CaptureJob& job) {
         });
         count(job.floorDepth.size() * 4);
     }
+    // The caster maps (capture_NNN.cst): "TMS1", 2, then per map its size (0: none), rows (3 x 4 floats),
+    // texel (2), bias, and size x size 16-bit depths (0..65535 for 0..1), rows top-down.
+    if (!job.casterMaps[0].depth.empty() || !job.casterMaps[1].depth.empty()) {
+        capwriter::writeVia(job.base + L".cst", [&job](const std::wstring& path) {
+            FILE* f = _wfopen(path.c_str(), L"wb");
+            if (!f) return false;
+            const uint32_t header[2] = {0x31534D54u, 2};
+            bool ok = fwrite(header, sizeof(header), 1, f) == 1;
+            for (const CaptureJob::CasterMap& m : job.casterMaps) {
+                const uint32_t size = m.depth.empty() ? 0u : m.size;
+                ok = ok && fwrite(&size, 4, 1, f) == 1 && fwrite(m.rows, 4, 12, f) == 12 && fwrite(m.texel, 4, 2, f) == 2 && fwrite(&m.bias, 4, 1, f) == 1;
+                if (size) ok = ok && fwrite(m.depth.data(), 2, m.depth.size(), f) == m.depth.size();
+            }
+            return fclose(f) == 0 && ok;
+        });
+        count((job.casterMaps[0].depth.size() + job.casterMaps[1].depth.size()) * 2);
+    }
     // Which material drew each pixel (capture_NNN.mat).
     if (!job.ids.empty()) {
         const bool idsWritten = capwriter::writeVia(job.base + L".mat", [&job](const std::wstring& path) {
@@ -3595,6 +3619,26 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
     // Only the copies here (the GPU's targets into memory): converting, counting and writing the
     // 100-200 MB is the writer's.
     try {
+        // The caster maps first (4096 x 4096 each): the depth copy then goes back to the screen's size below.
+        casters::Maps maps;
+        casters::lastMaps(maps);
+        const casters::MapInfo* infos[2] = {&maps.nearMap, &maps.farMap};
+        for (int k = 0; k < 2; k++) {
+            if (!infos[k]->texture) continue;
+            std::vector<float> depth;
+            if (!g_pipeline.readDepth(device, infos[k]->texture, depth)) continue;
+            CaptureJob::CasterMap& m = job->casterMaps[k];
+            m.size = static_cast<uint32_t>(sqrt(static_cast<double>(depth.size())) + 0.5);
+            if (static_cast<size_t>(m.size) * m.size != depth.size()) continue;
+            memcpy(m.rows, infos[k]->rows, sizeof(m.rows));
+            memcpy(m.texel, infos[k]->texel, sizeof(m.texel));
+            m.bias = infos[k]->bias;
+            m.depth.resize(depth.size());
+            for (size_t i = 0; i < depth.size(); i++) {
+                const float d = depth[i] < 0.0f ? 0.0f : (depth[i] > 1.0f ? 1.0f : depth[i]);
+                m.depth[i] = static_cast<uint16_t>(d * 65535.0f + 0.5f);
+            }
+        }
         if (!g_pipeline.readColor(device, g_sceneCopy.surface, cap.color) || !g_pipeline.readDepth(device, inputs.depth, cap.depth)) {
             TMVS_LOG("capture: readback failed");
             return;
