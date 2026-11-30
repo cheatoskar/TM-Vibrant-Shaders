@@ -5689,6 +5689,172 @@ float gameGeomLodScaleZ() {
         return 1.0f;
     }
 }
+
+// Roads further: at 1.5x, 2x and 4x the road blocks keep their smooth mesh to twice that (3x, 4x, 8x), the
+// rest of the map stays at the step. s_ScaleZ is global, so the road trees' distance is halved on its way
+// into SetQualityFromMinZ: both of its calls are pointed at roadQualityDetour (CellAreAllMipLow TMNF
+// 0x00551fe9 / TMUF 0x00551e79, RenderBefore 0x0086b187 / 0x0086b8c7).
+// A road tree: a CPlugTreeVisualMip whose first (smooth) level has a material whose colour map's file names
+// a road ("StadiumRoadD", "StadiumRoadBorderD", "StadiumLoopRoad...", the other environments' "...Road...").
+// The levels: CPlugTreeVisualMip +0xac, a CFastBuffer of CPlugTree* (count, data; GetChildToRenderMip);
+// a CPlugTree's children +0x28 (GetChild), its shader +0x94 (SetShader). One look per tree and map.
+// The packed cells: CHmsZoneVPacker::CellAreAllMipLow draws a whole cell coarse without asking its trees
+// when the cell's distance (times s_ScaleZ) reaches the cell's own threshold (CHmsVPackerCell +0x48), so for
+// a cell with a road tree (its trees: +0x4c, CFastBuffer of 32-byte STreeMipLocated, the mip at +4) that
+// threshold is doubled for the call (its caller CellCullAndRenderObjects TMNF 0x00552147 / TMUF 0x00551fd7
+// pointed at roadCellDetour) and put back after it: the cell asks its trees, the road ones answer smooth.
+constexpr uintptr_t kRoadQualityCalls[][2] = {{0x00551fe9, 0x0086b187}, {0x00551e79, 0x0086b8c7}};
+constexpr uintptr_t kSetQualityFromMinZ[] = {0x00551dd0, 0x00551c60};
+constexpr uintptr_t kRoadCellCall[] = {0x00552147, 0x00551fd7};
+constexpr uintptr_t kCellAreAllMipLow[] = {0x00551eb0, 0x00551d40};
+constexpr size_t kMipLevels = 0xac;
+constexpr size_t kTreeChildren = 0x28;
+constexpr size_t kTreeShader = 0x94;
+constexpr size_t kCellThreshold = 0x48;
+constexpr size_t kCellTrees = 0x4c;
+constexpr float kRoadFactor = 0.5f; // roads: twice the step's distance
+
+using SetQualityFn = unsigned(__fastcall*)(void*, void*, float);
+using CellMipLowFn = int(__fastcall*)(void*, void*, void*);
+SetQualityFn g_setQuality = nullptr;
+CellMipLowFn g_cellMipLow = nullptr;
+bool g_roadHooksTried = false;
+float g_roadFactor = 1.0f; // times the road trees' distance (1: off)
+std::unordered_map<const void*, bool> g_roadTrees;
+struct RoadCell {
+    unsigned trees;
+    bool road;
+};
+std::unordered_map<const void*, RoadCell> g_roadCells;
+LONG g_roadMap = -1;
+unsigned g_roadTreesFound = 0;
+
+// The shaders of a mip's first level and its subtree (at most `max`, 64 trees looked at).
+int mipShaders(const void* mip, const void** out, int max) {
+    int n = 0;
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + kMipLevels);
+        const void* const* level = *reinterpret_cast<const void* const* const*>(m + kMipLevels + 4);
+        if (!levels || levels > 32 || !level) return 0;
+        const void* stack[32] = {level[0]};
+        int top = 1, visited = 0;
+        while (top > 0 && visited < 64) {
+            const BYTE* tree = static_cast<const BYTE*>(stack[--top]);
+            visited++;
+            if (!tree) continue;
+            const void* shader = *reinterpret_cast<const void* const*>(tree + kTreeShader);
+            if (shader && n < max) out[n++] = shader;
+            const uint32_t count = *reinterpret_cast<const uint32_t*>(tree + kTreeChildren);
+            const void* const* children = *reinterpret_cast<const void* const* const*>(tree + kTreeChildren + 4);
+            if (count > 256 || (count && !children)) continue;
+            for (uint32_t i = 0; i < count && top < 32; i++) stack[top++] = children[i];
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+
+void roadForgetOtherMap() {
+    if (g_roadMap == g_mapLoads) return;
+    g_roadTrees.clear();
+    g_roadCells.clear();
+    g_roadMap = g_mapLoads;
+}
+
+bool roadTree(const void* mip) {
+    roadForgetOtherMap();
+    const auto known = g_roadTrees.find(mip);
+    if (known != g_roadTrees.end()) return known->second;
+    const void* shaders[16] = {};
+    const int n = mipShaders(mip, shaders, 16);
+    bool road = false;
+    wchar_t name[96] = {};
+    for (int i = 0; i < n && !road; i++) {
+        name[0] = L'\0';
+        if (!diffuseBitmap(shaders[i], name, 96)) continue;
+        for (wchar_t* c = name; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
+        road = wcsstr(name, L"road") != nullptr;
+    }
+    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, road);
+    if (road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, name);
+    return road;
+}
+
+// A cell's trees (at most `max`) and their count; false: not readable.
+bool cellTrees(const void* cell, const void** out, unsigned max, unsigned& count) {
+    count = 0;
+    __try {
+        const BYTE* c = static_cast<const BYTE*>(cell);
+        count = *reinterpret_cast<const uint32_t*>(c + kCellTrees);
+        const BYTE* list = *reinterpret_cast<const BYTE* const*>(c + kCellTrees + 4);
+        if (count > 4096 || (count && !list)) return false;
+        for (unsigned i = 0; i < count && i < max; i++) out[i] = *reinterpret_cast<const void* const*>(list + i * 32 + 4);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool roadCell(const void* cell) {
+    roadForgetOtherMap();
+    static const void* trees[512];
+    unsigned count = 0;
+    const auto known = g_roadCells.find(cell);
+    if (!cellTrees(cell, trees, 512, count)) return false;
+    if (known != g_roadCells.end() && known->second.trees == count) return known->second.road;
+    bool road = false;
+    for (unsigned i = 0; i < count && i < 512 && !road; i++) road = trees[i] && roadTree(trees[i]);
+    if (g_roadCells.size() < 65536) g_roadCells[cell] = RoadCell{count, road};
+    return road;
+}
+
+unsigned __fastcall roadQualityDetour(void* mip, void* edx, float minZ) {
+    if (g_roadFactor != 1.0f && roadTree(mip)) minZ *= g_roadFactor;
+    return g_setQuality(mip, edx, minZ);
+}
+
+float* cellThreshold(void* cell) {
+    __try {
+        float* threshold = reinterpret_cast<float*>(static_cast<BYTE*>(cell) + kCellThreshold);
+        return *threshold > 0.0f ? threshold : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+int __fastcall roadCellDetour(void* zone, void* edx, void* cell) {
+    float* threshold = g_roadFactor != 1.0f && roadCell(cell) ? cellThreshold(cell) : nullptr;
+    const float saved = threshold ? *threshold : 0.0f;
+    if (threshold) *threshold = saved / g_roadFactor;
+    const int low = g_cellMipLow(zone, edx, cell);
+    if (threshold) *threshold = saved;
+    return low;
+}
+
+// Both calls of SetQualityFromMinZ and the cell's, the first time a road step is chosen; all or none.
+void installRoadHooks() {
+    if (g_roadHooksTried) return;
+    g_roadHooksTried = true;
+    const size_t index = static_cast<size_t>(g_build - kBuilds);
+    BYTE* calls[3] = {reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][0])), reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][1])),
+                      reinterpret_cast<BYTE*>(rebase(kRoadCellCall[index]))};
+    const uintptr_t callees[3] = {rebase(kSetQualityFromMinZ[index]), rebase(kSetQualityFromMinZ[index]), rebase(kCellAreAllMipLow[index])};
+    for (int i = 0; i < 3; i++) {
+        if (!readable(calls[i], 5) || calls[i][0] != 0xE8 ||
+            reinterpret_cast<uintptr_t>(calls[i] + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(calls[i] + 1)) != callees[i]) {
+            TMVS_LOG("engine: block detail: the mesh level calls differ in this executable, roads like the rest");
+            return;
+        }
+    }
+    // the originals first: each call is live the moment it is patched
+    g_setQuality = reinterpret_cast<SetQualityFn>(callees[0]);
+    g_cellMipLow = reinterpret_cast<CellMipLowFn>(callees[2]);
+    patchCall(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CHmsZoneVPacker::CellAreAllMipLow's SetQualityFromMinZ");
+    patchCall(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CPlugTreeVisualMip::RenderBefore's SetQualityFromMinZ");
+    patchCall(kRoadCellCall[index], kCellAreAllMipLow[index], reinterpret_cast<void*>(&roadCellDetour), "CHmsZoneVPacker::CellCullAndRenderObjects' CellAreAllMipLow");
+    TMVS_LOG("engine: block detail: road hooks in (mesh level calls and the packed cells' check)");
+}
 } // namespace
 
 void blockDetail(int level) {
@@ -5707,6 +5873,9 @@ void blockDetail(int level) {
     }
     if (!g_mipScaleZ) return;
     level = std::clamp(level, 0, 4);
+    // Roads twice as far at 1.5x, 2x and 4x (not at Game, nothing left to gain at Max).
+    if (level >= 1 && level <= 3) installRoadHooks();
+    g_roadFactor = level >= 1 && level <= 3 && g_setQuality ? kRoadFactor : 1.0f;
     __try {
         float& scale = *g_mipScaleZ;
         if (level == 0) {
