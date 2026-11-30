@@ -2,6 +2,7 @@
 // settings shared by the standalone and the Horizon modules (a 1.5 settings.ini taken over, the TMVS
 // module's block that never writes Enabled=0, SettingsVersion), and the checkpoint clips' sectors
 // (clips::CheckpointTracker). Its files go to <exe folder>\testdata (tools/testenv.cpp).
+#include "callerscan.h"
 #include "clips/clips.h"
 #include "config.h"
 #include "keys.h"
@@ -184,6 +185,24 @@ void testKeyEvents() {
           "key events: no data or an unknown element size left alone");
 }
 
+void testCallerScan() {
+    // A fake game code section with a call (E8 rel32) before 0x40 and plain bytes elsewhere.
+    static unsigned char code[0x100] = {};
+    code[0x40 - 5] = 0xE8;
+    code[0x80 - 2] = 0xFF;
+    code[0x80 - 1] = 0xD0; // call eax
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(code), end = begin + sizeof(code);
+    auto isReturn = [](uintptr_t v) { return callerscan::callBefore(reinterpret_cast<const unsigned char*>(v)); };
+    // A pass-through hook: some locals, then the game's return address.
+    uintptr_t passThrough[6] = {0x1234, 0, begin + 0x20 /* data in the code, no call before it */, 0x7fff0000, begin + 0x40, 0};
+    check(callerscan::firstReturnInto(passThrough, 6, begin, end, isReturn) == 4, "caller scan: the game's return address found past locals and data");
+    // A mod's own draw: no return address into the game within the words scanned.
+    uintptr_t own[4] = {0x1234, begin + 0x20, 0x7fff0000, 0};
+    check(callerscan::firstReturnInto(own, 4, begin, end, isReturn) == -1, "caller scan: a mod's own draw has no game return address");
+    uintptr_t indirect[2] = {0, begin + 0x80};
+    check(callerscan::firstReturnInto(indirect, 2, begin, end, isReturn) == 1, "caller scan: an indirect call (call eax) counts");
+}
+
 } // namespace
 
 int main() {
@@ -192,6 +211,7 @@ int main() {
     testSettings();
     testCheckpoints();
     testKeyEvents();
+    testCallerScan();
     testRestart();
     printf("modulelogictest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
