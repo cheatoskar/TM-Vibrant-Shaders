@@ -318,6 +318,169 @@ void* bareTrampoline(void* function, char* why, size_t whySize) {
     return trampoline;
 }
 
+// --- Draws that reach d3d9 past our entry hook ([Debug] BodyHook) ---------------------------------------
+// My captures 302-371: the car's shell is in the MSAA image but not in the readable depth, and none of the draws
+// our entry hook sees accounts for it. A mod hooked behind ours (CenterSpeed: MinHook) can draw through its own
+// trampoline, which runs d3d9's first five bytes and jumps to function + 5: past our jump at the entry. A second
+// hook at function + 5 (DrawPrimitive, DrawIndexedPrimitive; only where the file has the hotpatch prologue
+// 8B FF 55 8B EC and the bytes after it are as on disk) sees every call; one that didn't pass our entry detour
+// (no entry scope on this thread) is such a draw. BodyHook=1 counts and logs them, 2 also copies them into the
+// readable depth as our entry detour copies a game draw (default). 0: not installed.
+thread_local int t_entryDepth = 0;
+thread_local bool t_bodyCopy = false;
+struct EntryScope {
+    EntryScope() { ++t_entryDepth; }
+    ~EntryScope() { --t_entryDepth; }
+};
+int g_bodyMode = 2;
+void* g_bodyResume[2] = {};
+bool g_bodyTried[2] = {};
+unsigned char* g_bodySite[2] = {};
+unsigned char g_bodySaved[2][16] = {};
+size_t g_bodySize[2] = {};
+unsigned g_bypassed[2] = {}, g_bypassCopied = 0;
+DWORD g_bypassSince = 0;
+int g_bypassLines = 0;
+const void* g_bypassCaller = nullptr;
+
+template <typename Fn>
+Fn redrawTarget(IDirect3DDevice9* device, Slot slot);
+
+extern "C" void __cdecl bodyNotice(uintptr_t frame, int which) {
+    if (t_entryDepth > 0 || t_bodyCopy) return;
+    IDirect3DDevice9* device = *reinterpret_cast<IDirect3DDevice9**>(frame + 8);
+    g_bypassed[which]++;
+    if (!g_bypassCaller) g_bypassCaller = *reinterpret_cast<const void**>(frame + 4);
+    for (int pass = 0; pass < 2 && g_bodyMode >= 2 && gameCall(device) && g_callbacks.bypassedDraw && g_callbacks.bypassedDraw(device, pass); pass++) {
+        t_bodyCopy = true;
+        {
+            InternalScope internal;
+            const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 8);
+            if (which == 1) {
+                redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
+                    device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<INT>(a[2]), static_cast<UINT>(a[3]), static_cast<UINT>(a[4]),
+                    static_cast<UINT>(a[5]), static_cast<UINT>(a[6]));
+            } else {
+                redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(
+                    device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<UINT>(a[2]), static_cast<UINT>(a[3]));
+            }
+            if (g_callbacks.redrawEnd) g_callbacks.redrawEnd(device);
+        }
+        g_bypassCopied++;
+        t_bodyCopy = false;
+    }
+    const DWORD now = GetTickCount();
+    if (!g_bypassSince) g_bypassSince = now;
+    if (now - g_bypassSince >= 2000) {
+        if (g_bypassLines < 30) {
+            g_bypassLines++;
+            char where[160];
+            describeAddress(g_bypassCaller, where, sizeof(where));
+            TMVS_LOG("hook: %u draws reached d3d9 past our entry hook in 2 s (DrawPrimitive %u, DrawIndexedPrimitive %u; the first from %s), %u copied into the readable depth",
+                     g_bypassed[0] + g_bypassed[1], g_bypassed[0], g_bypassed[1], where, g_bypassCopied);
+        }
+        g_bypassed[0] = g_bypassed[1] = g_bypassCopied = 0;
+        g_bypassCaller = nullptr;
+        g_bypassSince = now;
+    }
+}
+
+__declspec(naked) void bodyStubDP() {
+    __asm {
+        pushad
+        pushfd
+        push 0
+        push ebp
+        call bodyNotice
+        add esp, 8
+        popfd
+        popad
+        jmp dword ptr [g_bodyResume]
+    }
+}
+
+__declspec(naked) void bodyStubDIP() {
+    __asm {
+        pushad
+        pushfd
+        push 1
+        push ebp
+        call bodyNotice
+        add esp, 8
+        popfd
+        popad
+        jmp dword ptr [g_bodyResume + 4]
+    }
+}
+
+// The hook at function + 5 (which: 0 DrawPrimitive, 1 DrawIndexedPrimitive). Logged either way.
+void installBodyHook(void* function, int which) {
+    if (g_bodyTried[which]) return;
+    g_bodyTried[which] = true;
+    char why[200] = "";
+    auto* entry = static_cast<unsigned char*>(function);
+    unsigned char disk[24] = {};
+    wchar_t path[MAX_PATH] = {};
+    HMODULE module = nullptr;
+    bool ok = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) &&
+              module && GetModuleFileNameW(module, path, MAX_PATH);
+    const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
+    if (ok) ok = readFileCode(path, rva, disk, sizeof(disk));
+    static const unsigned char kHotpatch[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
+    if (!ok) strcpy_s(why, "the file could not be read");
+    else if (memcmp(disk, kHotpatch, 5) != 0) strcpy_s(why, "no hotpatch prologue in the file");
+    else if (memcmp(disk + 5, entry + 5, sizeof(disk) - 5) != 0) strcpy_s(why, "the bytes after the prologue differ from the file (another hook there?)");
+    size_t covered = 0;
+    if (!why[0]) {
+        while (covered < 5) {
+            const unsigned char* at = entry + 5 + covered;
+            const size_t length = inlinehook::instructionLength(at);
+            const unsigned char op = at[0];
+            const bool relative = op == 0xE8 || op == 0xE9 || op == 0xEB || (op >= 0x70 && op <= 0x7F) || op == 0xC2 || op == 0xC3 ||
+                                  (op == 0x0F && at[1] >= 0x80 && at[1] <= 0x8F);
+            if (!length || relative || covered + length > 15) {
+                sprintf_s(why, "the instructions after the prologue can't be moved (%02X %02X %02X)", at[0], at[1], at[2]);
+                break;
+            }
+            covered += length;
+        }
+    }
+    if (!why[0]) {
+        auto* resume = static_cast<unsigned char*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!resume) {
+            strcpy_s(why, "no memory");
+        } else {
+            memcpy(resume, entry + 5, covered);
+            resume[covered] = 0xE9;
+            const int32_t back = static_cast<int32_t>(reinterpret_cast<intptr_t>(entry + 5 + covered) - reinterpret_cast<intptr_t>(resume + covered + 5));
+            memcpy(resume + covered + 1, &back, 4);
+            FlushInstructionCache(GetCurrentProcess(), resume, 32);
+            g_bodyResume[which] = resume;
+            unsigned char patch[16];
+            memset(patch, 0x90, sizeof(patch));
+            patch[0] = 0xE9;
+            void* stub = which ? reinterpret_cast<void*>(&bodyStubDIP) : reinterpret_cast<void*>(&bodyStubDP);
+            const int32_t to = static_cast<int32_t>(reinterpret_cast<intptr_t>(stub) - reinterpret_cast<intptr_t>(entry + 5 + 5));
+            memcpy(patch + 1, &to, 4);
+            DWORD old = 0;
+            if (VirtualProtect(entry + 5, covered, PAGE_EXECUTE_READWRITE, &old)) {
+                memcpy(g_bodySaved[which], entry + 5, covered);
+                g_bodySite[which] = entry + 5;
+                g_bodySize[which] = covered;
+                memcpy(entry + 5, patch, covered);
+                VirtualProtect(entry + 5, covered, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), entry + 5, covered);
+            } else {
+                strcpy_s(why, "the code could not be written");
+                g_bodyResume[which] = nullptr;
+            }
+        }
+    }
+    if (why[0]) TMVS_LOG("hook: no second hook in %s (BodyHook): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
+    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %zu bytes moved), BodyHook %d", which ? "DrawIndexedPrimitive" : "DrawPrimitive",
+                  path, static_cast<unsigned long long>(rva + 5), covered, g_bodyMode);
+}
+
 // What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
 template <typename Fn>
 Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
@@ -329,6 +492,8 @@ Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
         if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
         char why[400] = {};
         g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
+        if (g_bodyMode > 0 && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
+            installBodyHook(function, slot == kDrawIndexedPrimitive ? 1 : 0);
         TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
                  g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
     }
@@ -920,6 +1085,7 @@ struct ForeignScope {
 };
 
 HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
+    EntryScope entry;
     if (tracingGame(device)) traceDrawState(device, "DP", count);
     countDraw(device, count);
     ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
@@ -938,6 +1104,7 @@ HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE 
 
 HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices,
                                             UINT start, UINT count) {
+    EntryScope entry;
     if (g_callbacks.skipDraw && gameCall(device) && g_callbacks.skipDraw(device, base, start, count)) return D3D_OK;
     if (tracingGame(device)) traceDrawState(device, "DIP", count);
     countDraw(device, count);
@@ -1704,6 +1871,24 @@ bool hasGameDevice() {
 }
 
 void remove() {
+    // The second hooks (BodyHook) out again while they are still ours (their jump into this module).
+    for (int which = 0; which < 2; which++) {
+        unsigned char* site = g_bodySite[which];
+        if (!site) continue;
+        void* stub = which ? reinterpret_cast<void*>(&bodyStubDIP) : reinterpret_cast<void*>(&bodyStubDP);
+        int32_t to = 0;
+        memcpy(&to, site + 1, 4);
+        DWORD old = 0;
+        if (site[0] == 0xE9 && site + 5 + to == stub && VirtualProtect(site, g_bodySize[which], PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(site, g_bodySaved[which], g_bodySize[which]);
+            VirtualProtect(site, g_bodySize[which], old, &old);
+            FlushInstructionCache(GetCurrentProcess(), site, g_bodySize[which]);
+        } else {
+            TMVS_LOG("hook: another mod's hook sits on our second hook in slot %d: left in place", which ? 82 : 81);
+        }
+        g_bodySite[which] = nullptr;
+        g_bodyTried[which] = false;
+    }
     for (const Detour& d : kDetours) {
         SlotHooks& s = g_slots[d.slot];
         for (int i = 0; i < s.count; i++) {
@@ -1815,6 +2000,7 @@ void diagFrame() {
 const void* foreignDrawCaller() { return g_foreignCaller; }
 void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
 void setBareRedraws(bool on) { g_bareRedraws = on; }
+void setBodyHookMode(int mode) { g_bodyMode = mode; }
 
 void beginInternal() {
     g_internal++;

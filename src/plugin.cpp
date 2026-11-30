@@ -2052,6 +2052,26 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
     return true;
 }
 
+bool onRedrawBegin(IDirect3DDevice9* device);
+
+// A draw that reached d3d9 past our entry hook (hook.cpp, BodyHook 2; pass 0, then 1 as the game's redraw loop):
+// copied into the readable depth as a game draw is (none of onDraw's per-draw changes: nothing would put them
+// back), with the material id of the shader bound (my test 2026-11-30 21:10: CenterSpeed off, the car solid).
+bool onBypassedDraw(IDirect3DDevice9* device, int pass) {
+    if (pass == 0) {
+        g_msaaCopyDone = false;
+        g_carFrameLine[0] = 0;
+    }
+    const bool copiedBefore = g_msaaCopyDone;
+    if (!onRedrawBegin(device)) return false;
+    if (!copiedBefore && g_msaaCopyDone && !g_carCopyTagged && materialsWanted() && !stencilTagged()) {
+        hook::InternalScope internal;
+        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        g_carCopyTagged = true;
+    }
+    return true;
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -2099,6 +2119,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     }
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
+    hook::setBodyHookMode(Config::get().bodyHook);
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
@@ -3706,6 +3727,137 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     return g_fresnel.damped.texture;
 }
 
+// RoadSheenFix, part two: the faint rest of the band (my test 2026-11-30 21:05 with the Fresnel damped) is the
+// cube reflection's bright horizon itself (the cube black took the band off fully). The road draws get a copy of
+// DefaultCubeReflectSoft whose horizon (directions within about 17 degrees of level) is dimmed to 70 %, drawn on
+// the GPU face by face; the sky above and the ground below stay. [Debug] RoadHorizonDamp=0: not done.
+struct CubeCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    IDirect3DCubeTexture9* damped = nullptr;
+    bool failed = false;
+};
+CubeCopy g_cubeCopy;
+IDirect3DBaseTexture9* g_cubeSaved = nullptr;
+int g_cubeStage = -1;
+
+int roadTextureStage(const void* shader, const wchar_t* part) {
+    static std::unordered_map<std::wstring, std::unordered_map<const void*, int>> s_stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stage.clear();
+    }
+    auto& cache = s_stage[part];
+    auto it = cache.find(shader);
+    if (it != cache.end()) return it->second;
+    int result = -1;
+    wchar_t files[2048] = {};
+    if (engine::materialTextures(shader, files, 2048)) {
+        int index = 0;
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(part) != std::wstring::npos) {
+                result = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    if (cache.size() < 4096) cache[shader] = result;
+    return result;
+}
+
+void releaseCubeCopy() {
+    gfx::release(g_cubeCopy.damped);
+    g_cubeCopy = CubeCopy();
+}
+
+IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
+    if (g_cubeCopy.source == source && g_cubeCopy.damped) return g_cubeCopy.damped;
+    if (g_cubeCopy.source == source && g_cubeCopy.failed) return nullptr;
+    releaseCubeCopy();
+    g_cubeCopy.source = source;
+    auto fail = [](const char* why) {
+        g_cubeCopy.failed = true;
+        TMVS_LOG("road: RoadSheenFix can't copy the road's reflection cube (%s): left as the game draws it", why);
+        return static_cast<IDirect3DCubeTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_CUBETEXTURE) return fail("not a cube texture");
+    D3DSURFACE_DESC desc{};
+    static_cast<IDirect3DCubeTexture9*>(source)->GetLevelDesc(0, &desc);
+    static IDirect3DPixelShader9* s_ps = nullptr;
+    static gfx::Quad s_quad;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        static const char* kSource =
+            "samplerCUBE src : register(s0);\n"
+            "float4 p : register(c0); // x: the face (0..5)\n"
+            "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+            "    float2 t = uv * 2.0 - 1.0;\n"
+            "    float3 d = p.x < 0.5 ? float3(1, -t.y, -t.x) : p.x < 1.5 ? float3(-1, -t.y, t.x) : p.x < 2.5 ? float3(t.x, 1, t.y)\n"
+            "             : p.x < 3.5 ? float3(t.x, -1, -t.y) : p.x < 4.5 ? float3(t.x, -t.y, 1) : float3(-t.x, -t.y, -1);\n"
+            "    float4 v = texCUBE(src, d);\n"
+            "    float level = abs(normalize(d).y);\n"
+            "    v.rgb *= lerp(0.7, 1.0, smoothstep(0.05, 0.3, level));\n"
+            "    return v;\n"
+            "}\n";
+        s_ps = gfx::compilePixelShader(device, kSource, "main", "CubeHorizonDamp");
+        if (!s_quad.init(device)) s_ps = nullptr;
+    }
+    if (!s_ps) return fail("its shader could not be made");
+    if (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
+        !g_cubeCopy.damped)
+        return fail("no video memory");
+    IDirect3DStateBlock9* state = nullptr;
+    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
+        releaseCubeCopy();
+        return fail("no state block");
+    }
+    IDirect3DSurface9* savedTarget = nullptr;
+    IDirect3DSurface9* savedDepth = nullptr;
+    device->GetRenderTarget(0, &savedTarget);
+    device->GetDepthStencilSurface(&savedDepth);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device->SetTexture(0, source);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetPixelShader(s_ps);
+    for (int face = 0; face < 6; face++) {
+        IDirect3DSurface9* surface = nullptr;
+        if (FAILED(g_cubeCopy.damped->GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), 0, &surface)) || !surface) continue;
+        device->SetRenderTarget(0, surface);
+        const float params[4] = {static_cast<float>(face), 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(0, params, 1);
+        s_quad.draw(device, desc.Width, desc.Width);
+        surface->Release();
+    }
+    device->SetRenderTarget(0, savedTarget);
+    device->SetDepthStencilSurface(savedDepth);
+    if (savedTarget) savedTarget->Release();
+    if (savedDepth) savedDepth->Release();
+    state->Apply();
+    state->Release();
+    TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
+             static_cast<unsigned>(desc.Format));
+    return g_cubeCopy.damped;
+}
+
 void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
@@ -3729,11 +3881,32 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenSaved = bound;
     device->SetTexture(stage, damped);
     g_sheenStage = stage;
+    // The cube's horizon too.
+    g_cubeStage = -1;
+    const int cubeStage = Config::get().roadHorizonDamp ? roadTextureStage(shader, L"cubereflectsoft") : -1;
+    if (cubeStage < 0) return;
+    IDirect3DBaseTexture9* cubeBound = nullptr;
+    device->GetTexture(cubeStage, &cubeBound);
+    if (!cubeBound) return;
+    IDirect3DCubeTexture9* cube = dampedCube(device, cubeBound);
+    if (!cube) {
+        cubeBound->Release();
+        return;
+    }
+    g_cubeSaved = cubeBound;
+    device->SetTexture(cubeStage, cube);
+    g_cubeStage = cubeStage;
 }
 
 void sheenAfterDraw(IDirect3DDevice9* device) {
     if (g_sheenStage < 0) return;
     hook::InternalScope internal;
+    if (g_cubeStage >= 0) {
+        device->SetTexture(g_cubeStage, g_cubeSaved);
+        if (g_cubeSaved) g_cubeSaved->Release();
+        g_cubeSaved = nullptr;
+        g_cubeStage = -1;
+    }
     device->SetTexture(g_sheenStage, g_sheenSaved);
     if (g_sheenSaved) g_sheenSaved->Release();
     g_sheenSaved = nullptr;
@@ -6085,6 +6258,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 void onPreReset() {
     releaseNeutralTextures();
     releaseFresnelCopy();
+    releaseCubeCopy();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();
@@ -6816,6 +6990,7 @@ void bootOnce() {
     deviceCallbacks.setScissorRect = onSetScissorRect;
     deviceCallbacks.getScissorRect = onGetScissorRect;
     deviceCallbacks.clearRects = onClearRects;
+    deviceCallbacks.bypassedDraw = onBypassedDraw;
     deviceCallbacks.stretchRects = onStretchRects;
     deviceCallbacks.otherModRenderTarget = onOtherModRenderTarget;
     g_deviceCallbacks = deviceCallbacks;
