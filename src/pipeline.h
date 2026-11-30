@@ -67,6 +67,10 @@ public:
         // Water surfaces from the game: block water height, sea level, state 1 = known,
         // -1 = unknown (guess from the colour).
         float water[3] = {0.0f, 0.0f, -1.0f}; // lowest, highest, kind: 1 sea, 2 Stadium water blocks, 0 none reported (measured), -1 no engine (colour guess)
+        // What lay under the game's water: its depth (raw, R32F) and image (the game's target's format),
+        // copied just before its first water draw (WaterClarity sees the real floor). Null: guessed.
+        IDirect3DTexture9* waterFloorDepth = nullptr;
+        IDirect3DTexture9* waterFloorColour = nullptr;
         // The player drives (not a replay / intro): the neon trail records the car.
         bool driving = true;
         // Where the engine draws the player's car (world space, about the height of the wheel
@@ -466,6 +470,7 @@ private:
         kLightSurface, // the lighting's first pass (MRT into m_lit), one per entry point as kLighting*
         kLightSurfaceEngine,
         kLightSurfaceGameLight,
+        kUnderwater,
         kPassCount
     };
     // GPU time measured like a pass's: the CasterShadows maps drawn inside render() (in game).
@@ -727,6 +732,7 @@ private:
     IDirect3DTexture9* m_waterWaves = nullptr;
     DWORD m_wavesAnisotropy = 0; // the sampler's anisotropy for them (0: plain trilinear)
     gfx::Target m_clearWater;
+    bool m_underwaterLogged = false; // "water: under the water" said once a session
     // The custom sky in every direction above the horizon (stereographic, PS_Sky* with c33 x 1): what
     // the reflections mirror off screen.
     gfx::Target m_skyEnv;

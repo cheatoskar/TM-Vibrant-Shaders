@@ -32,6 +32,7 @@ const char* const kEntryPoints[] = {
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
     "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
     "PS_LightSurface", "PS_LightSurfaceEngine", "PS_LightSurfaceGameLight",
+    "PS_Underwater",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -3301,7 +3302,12 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const bool pools = in.water[2] > 1.5f;
     // No fine layer anywhere (its 7 m waves read as micro-ripples that flickered); the sea's swell
     // 1.4 times as long.
-    const float waveConstants[4] = {pools ? 0.35f : 0.9f, pools ? 0.5f : 0.7f, 0.0f, 0.0f};
+    // Pools (my screens 312/313): a few large, slow, soft waves, an almost smooth surface: half the
+    // slope again and twice as long (224 and 84 m tiles, the shortest wave about 4 m), at 0.4 of the
+    // pace (w). Before, 2 m waves read as fine ripples close to the camera.
+    // z: WaterClarity runs (as its pass below): the water's Fresnel is the physical one, the game's sky mirrored.
+    const bool clearWater = materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown;
+    const float waveConstants[4] = {pools ? 0.18f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? 1.0f : 0.0f, pools ? 0.4f : 1.0f};
     device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
@@ -3794,9 +3800,25 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         bind(device, 13, m_materialTexture, false);
         bindWaterWaves(device, 12);
-        passConstants(device, s.waterClarity, 0.0f);
+        // The floor under the water, when the plugin copied it before the game's water (same size).
+        bool floorKnown = false;
+        if (in.waterFloorDepth && in.waterFloorColour) {
+            D3DSURFACE_DESC a{}, b{};
+            in.waterFloorDepth->GetLevelDesc(0, &a);
+            in.waterFloorColour->GetLevelDesc(0, &b);
+            floorKnown = a.Width == m_clearWater.width && a.Height == m_clearWater.height && b.Width == a.Width && b.Height == a.Height;
+        }
+        if (floorKnown) {
+            bind(device, 2, in.waterFloorDepth, false);
+            bind(device, 3, in.waterFloorColour, false);
+        }
+        passConstants(device, s.waterClarity, floorKnown ? 1.0f : 0.0f);
         runPass(device, kClearWater, m_clearWater);
         device->SetTexture(5, nullptr);
+        if (floorKnown) {
+            device->SetTexture(2, nullptr);
+            device->SetTexture(3, nullptr);
+        }
         lightingColour = m_clearWater.texture;
     }
 
@@ -3943,6 +3965,30 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 4b. Neon trail behind the car, into the HDR image so it blooms.
     if (s.neonTrail > 0.0f && ensureTrail(device)) drawTrail(device, in, s, step ? dt : 0.0f);
     else m_trailReset = true;
+
+    // 4c. Under the water (WaterClarity): the camera below the water's level sees the lit image through
+    // the water (PS_Underwater), the surface from below. Into m_clearWater and copied back.
+    {
+        const float* V = in.view;
+        const float camY = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]); // as the caster maps' camera
+        const float level = camY < in.water[0] ? in.water[0] : in.water[1];
+        if (s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown && camY < level - 0.02f && level - camY < 30.0f &&
+            (m_clearWater.valid() || m_clearWater.create(device, m_hdr.width, m_hdr.height, D3DFMT_A16B16G16R16F)) &&
+            m_clearWater.width == m_hdr.width && m_clearWater.height == m_hdr.height) {
+            bind(device, 0, m_hdr.texture, false);
+            bind(device, 1, m_nd.texture, false);
+            bind(device, 4, skyAverage.texture, false);
+            bindWaterWaves(device, 12);
+            passConstants(device, level, 1.0f);
+            runPass(device, kUnderwater, m_clearWater);
+            device->SetTexture(0, nullptr);
+            device->StretchRect(m_clearWater.surface, nullptr, m_hdr.surface, nullptr, D3DTEXF_NONE);
+            if (!m_underwaterLogged) {
+                m_underwaterLogged = true;
+                TMVS_LOG("water: under the water (camera %.2f m, the water's level %.2f m)", camY, level);
+            }
+        }
+    }
 
     // 4c. The video export's own frames: this sample's lit scene goes into the frame's float sum.
     // Every sample but the frame's last ends here; the last grades the average from here on, as

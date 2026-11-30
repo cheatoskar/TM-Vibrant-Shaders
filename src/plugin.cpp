@@ -160,6 +160,11 @@ bool g_casterSunSet = false;
 // A camera that draws into part of the screen (the MediaTracker editor's 3D view between its
 // panels): its depth and the shaded image, the size of that part.
 gfx::Target g_partDepth;
+// WaterClarity: the floor under the game's water, copied just before its first water draw (waterBeforeDraw):
+gfx::Target g_waterFloorDepth;  // R32F, the raw depth as the game's
+gfx::Target g_waterFloorColour; // the game's target's format
+bool g_waterFloorValid = false; // copied in this main camera (cleared at its begin)
+bool g_waterFloorTried = false; // tried in this main camera (one try)
 gfx::Target g_partOut;
 // GameHdr's float scene and its added light cut to that part, so the part is shaded from the
 // game's float image like a full-screen camera (EngineLights). Without them the replay after a
@@ -3323,6 +3328,8 @@ void roadStageAfterDraw(IDirect3DDevice9* device) {
     g_roadSavedStage = -1;
 }
 
+void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet under the water put back (below)
+
 void onDrawDone(IDirect3DDevice9* device) {
     if (g_carFrameLine[0]) {
         carQueryEnd(0);
@@ -3358,6 +3365,7 @@ void onDrawDone(IDirect3DDevice9* device) {
         }
     }
     softenAfterDraw(device);
+    waterAfterDraw(device);
     roadStageAfterDraw(device);
     anisoAfterDraw(device);
     overlapBiasDone(device);
@@ -3410,6 +3418,10 @@ struct CaptureJob {
     std::wstring base; // dataDir\capture_NNN, the extensions are added
     FrameCapture frame;
     Half hdr, added, normals, light;
+    // WaterClarity's floor under the water (capture_NNN.flc16, .flz: the image in the game's float format
+    // and the raw depth, both from just before its water; empty: not copied in that frame).
+    Half floorColour;
+    std::vector<float> floorDepth;
     GBufferDraws draws;
     // The material ids (capture_NNN.mat): the header and the materials (their names read from the
     // game here), then the ids.
@@ -3512,6 +3524,19 @@ void writeCaptureFiles(CaptureJob& job) {
         lightStats(job.light.pixels, job.draws);
         writeHalf(job.light, L".lit16");
     }
+    // WaterClarity's floor under the water (capture_NNN.flc16 and .flz: "TMZ1", width, height, raw depth).
+    if (!job.floorColour.pixels.empty() && job.floorDepth.size() == static_cast<size_t>(job.floorColour.width) * job.floorColour.height) {
+        writeHalf(job.floorColour, L".flc16");
+        capwriter::writeVia(job.base + L".flz", [&job](const std::wstring& path) {
+            FILE* f = _wfopen(path.c_str(), L"wb");
+            if (!f) return false;
+            const uint32_t header[3] = {0x315A4D54u, job.floorColour.width, job.floorColour.height};
+            bool ok = fwrite(header, sizeof(header), 1, f) == 1 && fwrite(job.floorDepth.data(), sizeof(float), job.floorDepth.size(), f) == job.floorDepth.size();
+            ok = fclose(f) == 0 && ok;
+            return ok;
+        });
+        count(job.floorDepth.size() * 4);
+    }
     // Which material drew each pixel (capture_NNN.mat).
     if (!job.ids.empty()) {
         const bool idsWritten = capwriter::writeVia(job.base + L".mat", [&job](const std::wstring& path) {
@@ -3569,6 +3594,14 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
         if (g_gbufLightValid && g_gbufLight.width == inputs.width && g_gbufLight.height == inputs.height)
             readHalf(device, g_gbufLight, job->light, "gbuffer: light not read");
         if (materialIds) readMaterialCapture(device, *job);
+        if (inputs.waterFloorColour && g_waterFloorColour.format == D3DFMT_A16B16G16R16F && g_waterFloorColour.width == inputs.width &&
+            g_waterFloorColour.height == inputs.height) {
+            readHalf(device, g_waterFloorColour, job->floorColour, "water: the floor's image not read");
+            if (!job->floorColour.pixels.empty() && !g_pipeline.readDepth(device, g_waterFloorDepth.texture, job->floorDepth)) {
+                job->floorColour.pixels.clear();
+                job->floorDepth.clear();
+            }
+        }
     } catch (const std::bad_alloc&) {
         // A 32-bit game: the copies of a large capture may not fit next to it.
         TMVS_LOG("capture: not enough memory for the copies, no capture");
@@ -4047,6 +4080,11 @@ void processSceneOne(IDirect3DDevice9* device) {
 
     Pipeline::Inputs inputs;
     inputs.color = g_sceneCopy.texture;
+    // WaterClarity: the floor under the water, when it was copied in this camera (the whole target).
+    if (g_waterFloorValid && !part && !scaledPath) {
+        inputs.waterFloorDepth = g_waterFloorDepth.texture;
+        inputs.waterFloorColour = g_waterFloorColour.texture;
+    }
     if (g_hdrValid && !part && g_hdrScene.width == width && g_hdrScene.height == height) {
         inputs.hdr = g_hdrScene.texture;
         if (g_hdrAddedValid) inputs.added = g_hdrAdded.texture;
@@ -4665,6 +4703,7 @@ void onCameraBegin(void* camera) {
     g_device->GetRenderTarget(0, &rt);
     g_scene.inMainCamera = isMainTarget(g_device, rt);
     g_cameraThisFrame = true;
+    if (g_scene.inMainCamera) g_waterFloorValid = g_waterFloorTried = false;
     if (g_scene.inMainCamera) {
         perflog::mark(g_device, perflog::Mark::GameBegin);
         g_scene.haveView = false;
@@ -4748,6 +4787,119 @@ void onCameraBegin(void* camera) {
         if (ds) ds->Release();
     }
     if (rt) rt->Release();
+}
+
+// WaterClarity in the game's draws: what lies under its water, and its sheet under the water.
+// (1) The game draws its water after the floor and the walls of a pool: just before its first water
+// draw of the main camera the depth and the image hold the floor. Both are copied then (once a frame
+// with water on screen: a copy of the image and one pass for the depth), and PS_ClearWater sees the
+// real floor (how much water lies in front of it, its colour) instead of guessing the depth from the
+// edges.
+// (2) Under the water the game draws one grey sheet over the whole screen at the near plane, with
+// depth writes (my capture 322: depth 0.2 m everywhere, one draw with the fake Identity1D texture):
+// the effects saw a wall right in front of the camera and nothing of the pool. With the camera below
+// the water's level that draw is left out (no colour, no depth); PS_Underwater draws the water.
+bool g_waterSheetOff = false;   // this draw is the sheet, its states put back in waterAfterDraw
+DWORD g_waterSheetSaved[2] = {};
+
+bool waterHooksWanted() {
+    const Settings& s = Config::get().settings;
+    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.gameMaterials;
+}
+
+// The game's sheet under the water: a material whose only texture is the engine's fake Identity1D.
+bool isUnderwaterSheet(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_known.clear();
+    }
+    const auto found = s_known.find(shader);
+    if (found != s_known.end()) return found->second;
+    wchar_t files[2048] = {};
+    const bool sheet = shader && engine::materialClass(shader) == engine::Material::Other && engine::materialTextures(shader, files, 2048) &&
+                       wcsstr(files, L"Identity1D") && !wcschr(files, L';');
+    s_known[shader] = sheet;
+    return sheet;
+}
+
+bool copyWaterFloor(IDirect3DDevice9* device) {
+    IDirect3DSurface9* rt = nullptr;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetRenderTarget(0, &rt);
+    device->GetDepthStencilSurface(&ds);
+    IDirect3DTexture9* readable = depth::textureFor(g_msaa.active ? g_msaa.depth : ds);
+    bool ok = false;
+    D3DSURFACE_DESC rtDesc{}, depthDesc{};
+    if (rt) rt->GetDesc(&rtDesc);
+    if (readable) readable->GetLevelDesc(0, &depthDesc);
+    if (rt && readable && rtDesc.Width == depthDesc.Width && rtDesc.Height == depthDesc.Height &&
+        g_waterFloorColour.create(device, rtDesc.Width, rtDesc.Height, rtDesc.Format)) {
+        hook::InternalScope internal;
+        g_pipeline.beginStateSave(device);
+        IDirect3DSurface9* rt1 = nullptr;
+        device->GetRenderTarget(1, &rt1);
+        ok = SUCCEEDED(device->StretchRect(rt, nullptr, g_waterFloorColour.surface, nullptr, D3DTEXF_NONE));
+        device->SetDepthStencilSurface(nullptr);
+        if (rt1) device->SetRenderTarget(1, nullptr);
+        const RECT all = {0, 0, static_cast<LONG>(depthDesc.Width), static_cast<LONG>(depthDesc.Height)};
+        ok = ok && g_pipeline.copyDepthArea(device, readable, all, g_waterFloorDepth);
+        device->SetRenderTarget(0, rt);
+        if (rt1) {
+            device->SetRenderTarget(1, rt1);
+            rt1->Release();
+        }
+        device->SetDepthStencilSurface(ds);
+        g_pipeline.endStateSave(device);
+    }
+    static bool s_logged = false;
+    if (!s_logged) {
+        s_logged = true;
+        TMVS_LOG("water: the floor under the water %s (%ux%u, format %u%s)", ok ? "copied before the game's water" : "not copied", rtDesc.Width,
+                 rtDesc.Height, static_cast<unsigned>(rtDesc.Format), g_msaa.active ? ", MSAA" : "");
+    }
+    if (rt) rt->Release();
+    if (ds) ds->Release();
+    return ok;
+}
+
+void waterBeforeDraw(IDirect3DDevice9* device) {
+    g_waterSheetOff = false;
+    if (!g_scene.inMainCamera || !g_scene.haveView || hook::foreignDrawCaller() || g_rs.sceneScaled || !waterHooksWanted()) return;
+    float lo = 0.0f, hi = 0.0f;
+    if (!engine::waterHeights(lo, hi) || (lo < -1e29f && hi < -1e29f)) return;
+    DWORD zwrite = FALSE;
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    if (!zwrite) return;
+    if (engine::currentMaterial() == engine::Material::Water) {
+        if (!g_waterFloorTried) {
+            g_waterFloorTried = true;
+            g_waterFloorValid = copyWaterFloor(device);
+        }
+        return;
+    }
+    const float* V = g_scene.view;
+    const float camY = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]);
+    const float level = camY < lo ? lo : hi;
+    if (camY > level - 0.02f || level - camY > 30.0f || !isUnderwaterSheet(engine::currentShader())) return;
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &g_waterSheetSaved[0]);
+    g_waterSheetSaved[1] = zwrite;
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_waterSheetOff = true;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("water: under the water (camera %.2f m, water %.2f m): the game's grey sheet left out", camY, level);
+    }
+}
+
+void waterAfterDraw(IDirect3DDevice9* device) {
+    if (!g_waterSheetOff) return;
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, g_waterSheetSaved[0]);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, g_waterSheetSaved[1]);
+    g_waterSheetOff = false;
 }
 
 // The game's materials: every draw of the main camera writes the class of its material
@@ -4934,6 +5086,7 @@ void onDraw(IDirect3DDevice9* device) {
     anisoBeforeDraw(device);
     roadStageBeforeDraw(device);
     softenBeforeDraw(device);
+    waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
@@ -5402,6 +5555,9 @@ void onPreReset() {
     g_sceneCopy.destroy();
     g_partDepth.destroy();
     g_partOut.destroy();
+    g_waterFloorDepth.destroy();
+    g_waterFloorColour.destroy();
+    g_waterFloorValid = false;
     g_partHdr.destroy();
     g_partAdded.destroy();
     if (g_hdrGame) g_hdrGame->Release();
