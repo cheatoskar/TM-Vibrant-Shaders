@@ -2247,6 +2247,7 @@ void Config::load() {
     }
     rememberMoodPick = GetPrivateProfileIntW(L"General", L"RememberMoodPick", 0, ini) != 0;
     roadStageDebug = GetPrivateProfileIntW(L"Debug", L"RoadStageDebug", 0, ini) != 0;
+    copyGameTarget = GetPrivateProfileIntW(L"Debug", L"CopyGameTarget", 1, ini) != 0;
     roadStage = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Debug", L"RoadStage", -1, ini)), -1, 23);
     manualPick = GetPrivateProfileIntW(L"General", L"ManualPick", 0, ini) != 0;
     menuSections = static_cast<int>(GetPrivateProfileIntW(L"General", L"MenuSections", 0, ini));

@@ -2093,6 +2093,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
         g_copyResult = "not copied: the copy could not start";
         return false;
     }
+    hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
@@ -2123,6 +2124,7 @@ void onRedrawEnd(IDirect3DDevice9* device) {
         msaa::endDepthOnly(device, g_carDepthPass);
         return;
     }
+    hook::setRedrawForOtherMods(false);
     msaa::endDepthCopy(device, g_msaa.copy);
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
@@ -2592,6 +2594,14 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
 // one that draws into it with its own device calls (StretchRect, GetRenderTargetData) touches the
 // game's 8-bit target, which the camera's end overwrites.
 IDirect3DSurface9* onOtherModRenderTarget(IDirect3DSurface9* bound) {
+    // During the MSAA depth copy (render target 0 the colourless stand-in): what it gets during the game's draw.
+    // CenterSpeed handles the car's draws by the target it finds; in the copy it found the colourless one and the
+    // car's shell never reached the readable depth (my captures 295-357 with CenterSpeed on: the shell missing,
+    // the MSAA image solid; with CenterSpeed off the car was fine).
+    if (bound && g_msaa.copy.active && bound == msaa::targets().colourless && Config::get().copyGameTarget) {
+        if (g_hdrGame) return g_hdrGame;
+        return g_msaa.copy.target;
+    }
     if (!g_hdrGame || !bound) return nullptr;
     return bound == g_hdrScene.surface || bound == g_hdrAdded.surface || multisampledTarget(bound) ? g_hdrGame : nullptr;
 }

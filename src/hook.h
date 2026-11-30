@@ -123,6 +123,9 @@ void endInternal();
 // Where the draw being made right now comes from when it is another mod's code (CenterSpeed's digits,
 // any overlay): the return address of the call, else nullptr. Valid inside the draw callbacks.
 const void* foreignDrawCaller();
+// While the plugin draws a game draw once more (the MSAA depth copy, inside an internal scope), another
+// mod's hook behind ours that asks for the render target is still answered as during the game's draw.
+void setRedrawForOtherMods(bool on);
 
 struct InternalScope {
     InternalScope() { beginInternal(); }
