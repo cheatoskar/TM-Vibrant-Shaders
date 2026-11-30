@@ -2142,26 +2142,6 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
     return true;
 }
 
-bool onRedrawBegin(IDirect3DDevice9* device);
-
-// A draw that reached d3d9 past our entry hook (hook.cpp, BodyHook 2; pass 0, then 1 as the game's redraw loop):
-// copied into the readable depth as a game draw is (none of onDraw's per-draw changes: nothing would put them
-// back), with the material id of the shader bound (my test 2026-11-30 21:10: CenterSpeed off, the car solid).
-bool onBypassedDraw(IDirect3DDevice9* device, int pass) {
-    if (pass == 0) {
-        g_msaaCopyDone = false;
-        g_carFrameLine[0] = 0;
-    }
-    const bool copiedBefore = g_msaaCopyDone;
-    if (!onRedrawBegin(device)) return false;
-    if (!copiedBefore && g_msaaCopyDone && !g_carCopyTagged && materialsWanted() && !stencilTagged()) {
-        hook::InternalScope internal;
-        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
-        g_carCopyTagged = true;
-    }
-    return true;
-}
-
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -2209,7 +2189,6 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     }
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
-    hook::setBodyHookMode(Config::get().bodyHook);
     hook::setLateCopy(Config::get().lateCopy);
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
@@ -3371,7 +3350,6 @@ DWORD anisoLimit(IDirect3DDevice9* device) {
 }
 
 int roadNormalStage(const void* shader);
-float roadNormalBias();
 
 void anisoBeforeDraw(IDirect3DDevice9* device) {
     g_aniso.mask = 0;
@@ -3380,10 +3358,7 @@ void anisoBeforeDraw(IDirect3DDevice9* device) {
     const DWORD level = std::min(static_cast<DWORD>(wanted), anisoLimit(device));
     if (level < 2) return;
     unsigned changed = 0;
-    // RoadNormalSoften: the road's normal map keeps the game's own filter (sharper, it aliases more).
-    const int keepStage = roadNormalBias() > 0.0f && engine::currentShader() ? roadNormalStage(engine::currentShader()) : -1;
     for (DWORD stage = 0; stage < 8; stage++) {
-        if (static_cast<int>(stage) == keepStage) continue;
         IDirect3DBaseTexture9* base = nullptr;
         if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
         D3DSURFACE_DESC desc{};
@@ -3442,36 +3417,6 @@ void anisoAfterDraw(IDirect3DDevice9* device) {
     g_aniso.mask = 0;
 }
 
-// [Debug] RoadStage (Config::roadStage, RoadStageDebug=1): the light lines on the far road in A03's left curves
-// and under CP gates (my screens 284-291). For the game's road draws in the main camera (a material with
-// its diffuse map StadiumRoad*), texture stage roadStage % 8 is replaced by a neutral 1x1 texture (0-7
-// white, 8-15 black, 16-23 a flat normal) for the draw, put back after it; the stage that makes the lines
-// go is the texture that carries them. Once per map and road shader the log lists its stages (texture,
-// size, format, mip levels, filters) next to the material's texture files.
-IDirect3DTexture9* g_neutral[3] = {};
-IDirect3DBaseTexture9* g_roadSaved = nullptr;
-int g_roadSavedStage = -1;
-
-IDirect3DTexture9* neutralTexture(IDirect3DDevice9* device, int kind) {
-    if (g_neutral[kind]) return g_neutral[kind];
-    static const DWORD kColours[3] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu}; // white, black, a flat normal (0.5, 0.5, 1)
-    IDirect3DTexture9* staging = nullptr;
-    if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return nullptr;
-    D3DLOCKED_RECT locked{};
-    if (SUCCEEDED(staging->LockRect(0, &locked, nullptr, 0))) {
-        *static_cast<DWORD*>(locked.pBits) = kColours[kind];
-        staging->UnlockRect(0);
-    }
-    if (SUCCEEDED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_neutral[kind], nullptr)))
-        device->UpdateTexture(staging, g_neutral[kind]);
-    staging->Release();
-    return g_neutral[kind];
-}
-
-void releaseNeutralTextures() {
-    for (IDirect3DTexture9*& t : g_neutral) gfx::release(t);
-}
-
 // -2: no road; -1: a road without a normal map; else the stage of its normal map. The material's texture files
 // are in the order of its stages (my log 2026-11-30: stages 0-3 at 1024, 1024, 1024, 2048 = StadiumRoadD, -S,
 // -N, StadiumRoadL), so the normal map's stage is its place in the list (the file ending in "N.Texture").
@@ -3515,15 +3460,6 @@ bool roadShader(const void* shader) {
     return roadNormalStage(shader) >= -1;
 }
 
-// RoadNormalSoften: the light lines on the road at flat angles (inner side of every curve, under CP gates; my
-// RoadStage test: with the normal map's stage black they were strongest, flat or white they were gone) are the
-// road's normal map aliasing far away: its fine detail sparkles the game's own reflection and specular. The
-// normal map's stage of the road draws gets a mip level bias (0.5, 1 or 2 levels softer) for the draw, put back
-// after it; the diffuse map stays as sharp as it is. Independent of TextureFiltering (the game's own trilinear
-// filter aliases too); with TextureFiltering on, that stage keeps the game's filter.
-int g_softenStage = -1;
-DWORD g_softenSavedBias = 0;
-
 // WaterLook Calm (water11): the game's own water draw (SeaTransPC3: its normal map, its planar reflection
 // target, its Fresnel and refraction) stays as it is: no holes, no hard edges, darker looking down, as in
 // the game. Only the fine ripples go: its normal map is sampled softer for the draw, WaterCalm x 4 mip
@@ -3554,7 +3490,7 @@ int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
 void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     g_calmStage = -1;
     const Settings& s = Config::get().settings;
-    if (!s.enabled || s.waterLook != 3 || s.waterCalm <= 0.0f || hook::foreignDrawCaller()) return;
+    if (!s.enabled || s.waterLook == 0 || s.waterCalm <= 0.0f || hook::foreignDrawCaller()) return;
     if (engine::currentMaterial() != engine::Material::Water) return;
     const void* shader = engine::currentShader();
     static std::unordered_map<const void*, int> s_stages;
@@ -3600,43 +3536,6 @@ void waterCalmAfterDraw(IDirect3DDevice9* device) {
     g_calmStage = -1;
 }
 
-float roadNormalBias() {
-    static const float kBias[4] = {0.0f, 0.5f, 1.0f, 2.0f};
-    return kBias[std::clamp(Config::get().settings.roadNormalSoften, 0, 3)];
-}
-
-void softenBeforeDraw(IDirect3DDevice9* device) {
-    g_softenStage = -1;
-    const float bias = roadNormalBias();
-    if (bias <= 0.0f || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
-    const void* shader = engine::currentShader();
-    if (!shader) return;
-    const int stage = roadNormalStage(shader);
-    if (stage < 0) return;
-    DWORD saved = 0;
-    device->GetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, &saved);
-    float current = 0.0f;
-    memcpy(&current, &saved, sizeof(current));
-    const float wanted = current + bias;
-    DWORD value = 0;
-    memcpy(&value, &wanted, sizeof(value));
-    device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, value);
-    g_softenSavedBias = saved;
-    g_softenStage = stage;
-    static int s_map = -1;
-    if (s_map != engine::mapLoads()) {
-        s_map = engine::mapLoads();
-        wchar_t file[512] = {};
-        if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
-        TMVS_LOG("road: the normal map (stage %d) of the road's draws %.1f mip levels softer (first: %ls)", stage, bias, file);
-    }
-}
-
-void softenAfterDraw(IDirect3DDevice9* device) {
-    if (g_softenStage < 0) return;
-    device->SetSamplerState(g_softenStage, D3DSAMP_MIPMAPLODBIAS, g_softenSavedBias);
-    g_softenStage = -1;
-}
 
 // Once a session: the road shader's pixel and vertex shader as the device runs them (disassembly), into
 // road_shader.txt next to tmvs.log, to read how the normal map feeds its specular.
@@ -4004,65 +3903,6 @@ void sheenAfterDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
 }
 
-void logRoadStages(IDirect3DDevice9* device, const void* shader) {
-    static std::set<const void*> s_logged;
-    static int s_map = -1, s_lines = 0;
-    if (s_map != engine::mapLoads()) {
-        s_map = engine::mapLoads();
-        s_logged.clear();
-        s_lines = 0;
-    }
-    if (s_lines >= 12 || !s_logged.insert(shader).second) return;
-    s_lines++;
-    wchar_t file[512] = {}, files[2048] = {};
-    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
-    if (!engine::materialTextures(shader, files, 2048)) wcscpy_s(files, L"(none read)");
-    TMVS_LOG("road stages: %ls; its textures: %ls", file, files);
-    for (DWORD stage = 0; stage < 8; stage++) {
-        IDirect3DBaseTexture9* base = nullptr;
-        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
-        D3DSURFACE_DESC desc{};
-        const D3DRESOURCETYPE type = base->GetType();
-        if (type == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc);
-        else if (type == D3DRTYPE_CUBETEXTURE) static_cast<IDirect3DCubeTexture9*>(base)->GetLevelDesc(0, &desc);
-        DWORD minF = 0, magF = 0, mipF = 0, addrU = 0, coord = 0;
-        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minF);
-        device->GetSamplerState(stage, D3DSAMP_MAGFILTER, &magF);
-        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipF);
-        device->GetSamplerState(stage, D3DSAMP_ADDRESSU, &addrU);
-        device->GetTextureStageState(stage, D3DTSS_TEXCOORDINDEX, &coord);
-        TMVS_LOG("road stages:   stage %lu: %s %ux%u format %u, %lu mip levels, filters min %lu mag %lu mip %lu, address %lu, texcoord %lu (%p)",
-                 stage, type == D3DRTYPE_CUBETEXTURE ? "cube" : "texture", desc.Width, desc.Height, static_cast<unsigned>(desc.Format),
-                 base->GetLevelCount(), minF, magF, mipF, addrU, coord, static_cast<void*>(base));
-        base->Release();
-    }
-}
-
-void roadStageBeforeDraw(IDirect3DDevice9* device) {
-    g_roadSavedStage = -1;
-    const Config& config = Config::get();
-    if (!config.roadStageDebug || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
-    const void* shader = engine::currentShader();
-    if (!shader || !roadShader(shader)) return;
-    logRoadStages(device, shader);
-    if (config.roadStage < 0) return;
-    const int stage = config.roadStage % 8;
-    IDirect3DTexture9* neutral = neutralTexture(device, std::clamp(config.roadStage / 8, 0, 2));
-    if (!neutral) return;
-    hook::InternalScope internal;
-    device->GetTexture(stage, &g_roadSaved); // AddRef'd until put back
-    device->SetTexture(stage, neutral);
-    g_roadSavedStage = stage;
-}
-
-void roadStageAfterDraw(IDirect3DDevice9* device) {
-    if (g_roadSavedStage < 0) return;
-    hook::InternalScope internal;
-    device->SetTexture(g_roadSavedStage, g_roadSaved);
-    if (g_roadSaved) g_roadSaved->Release();
-    g_roadSaved = nullptr;
-    g_roadSavedStage = -1;
-}
 
 void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet under the water put back (below)
 
@@ -4104,11 +3944,9 @@ void onDrawDone(IDirect3DDevice9* device) {
                      vp.Width, vp.Height, file);
         }
     }
-    softenAfterDraw(device);
     waterCalmAfterDraw(device);
     sheenAfterDraw(device);
     waterAfterDraw(device);
-    roadStageAfterDraw(device);
     anisoAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
@@ -5593,8 +5431,7 @@ bool g_waterSheetOff = false;   // this draw is the sheet, its states put back i
 DWORD g_waterSheetSaved[2] = {};
 
 bool waterHooksWanted() {
-    const Settings& s = Config::get().settings;
-    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && (s.waterLook == 1 || s.waterLook == 2) && s.gameMaterials;
+    return false; // only clear water used them (WaterLook Clear and Reflective, gone in 2.0)
 }
 
 // The game's sheet under the water: a material whose only texture is the engine's fake Identity1D.
@@ -5890,8 +5727,6 @@ void onDraw(IDirect3DDevice9* device) {
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
-    roadStageBeforeDraw(device);
-    softenBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterBeforeDraw(device);
@@ -6349,7 +6184,6 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
-    releaseNeutralTextures();
     releaseFresnelCopy();
     releaseCubeCopy();
     if (g_device) coverageAfterDraw(g_device);
@@ -7083,7 +6917,6 @@ void bootOnce() {
     deviceCallbacks.setScissorRect = onSetScissorRect;
     deviceCallbacks.getScissorRect = onGetScissorRect;
     deviceCallbacks.clearRects = onClearRects;
-    deviceCallbacks.bypassedDraw = onBypassedDraw;
     deviceCallbacks.lateDraw = onLateDraw;
     deviceCallbacks.stretchRects = onStretchRects;
     deviceCallbacks.otherModRenderTarget = onOtherModRenderTarget;

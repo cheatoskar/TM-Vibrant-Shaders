@@ -318,9 +318,9 @@ bool isRelevant(const Field& f, const Settings& s) {
     if (is("ReflectionBlur")) return s.reflections > 0.0f;
     if (is("WaterFarReflections")) return s.cleanWater && s.waterSurfaces > 0.0f;
     if (is("WaterClarity")) {
-        // TrackMania 2 has no Water setting (the game's own surface stays): clarity stands alone.
+        // TrackMania 2 only (it has no Water setting); Nations/United's clear water went with WaterLook Clear (2.0).
         const Field* surfaces = findField("WaterSurfaces");
-        return s.waterSurfaces > 0.0f || !surfaces || !supported(*surfaces);
+        return !surfaces || !supported(*surfaces);
     }
     if (is("CarHeadlightRange") || is("CarHeadlightBeam")) return s.carHeadlights > 0.0f;
     if (is("FocusDistance") || is("BokehSize")) return s.depthOfField > 0.0f;
@@ -474,7 +474,6 @@ const char* tooltipFor(const char* key) {
         {"WeatherShelter", "No rain or snow under roofs and bridges."},
         {"WeatherSound", "Volume of rain and thunder."},
         {"WaterSurfaces", "Reflections on pools and the sea."},
-        {"WaterClarity", "Clear water: you see the bottom, deeper water turns blue-green. 0 is the game's murky water."},
         {"WaterSplash", "Spray, ripples and foam where the car enters water, plus a bow wave and drips. 0 is off."},
         {"Reflections", "Reflections on the dry track. Above 1 it turns into a mirror."},
         {"Spray", "Spray from the car's tyres on wet roads and snow."},
@@ -500,7 +499,6 @@ const char* tooltipFor(const char* key) {
         {"AntiAliasing", "Smooths jagged edges. Uses MSAA where the card can, else SMAA."},
         {"MSAASamples", "Higher is smoother but slower. 4x is the best balance."},
         {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
-        {"RoadShimmerFix", "Calms the light lines on the road far away, in curves and under gates."},
         {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"BlockDetail", "Keeps curves round further away. Roads get twice the distance, Max keeps everything round."},
@@ -537,7 +535,8 @@ const char* tooltipFor(const char* key) {
         {"CasterShadows", "Long shadows from the game's own models, lit by the sun or black hole. Needs Long shadows."},
         {"CasterAlphaTest", "Fences, grids and lattice towers cast patterned shadows. Off: they cast none."},
         {"CleanWater", "Sharp reflections in pools. Off: blotchy ramp reflections."},
-        {"WaterLook", "Calm: the game's water without ripples. Game: the game's water. Clear: see-through. Reflective: a mirror."},
+        {"WaterClarity", "Clear water: you see the bottom, deeper water turns blue-green. 0 is the game's murky water."},
+        {"WaterLook", "Calm: the game's water without ripples. Game: the game's water with the mod's waves."},
         {"WaterCalm", "How smooth the water is with Calm."},
         {"WaterFarReflections", "Pools and the sea also mirror distant stands and masts. Off: near objects only."},
         {"OverlapFix", "TMUnlimiter maps: overlapping blocks at the same height no longer flicker. Engine off shows on top, then boosters, then start, finish and checkpoints, then the block placed last. Works with shaders off too."},
@@ -1023,14 +1022,16 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
                     changed = true;
                 }
             } else if (!strcmp(f.key, "WaterLook")) {
-                static const char* kLooks[] = {"Game", "Clear", "Reflective", "Calm"};
-                changed |= pick(label, value, kLooks, IM_ARRAYSIZE(kLooks));
+                // Stored as before: 0 Game, 3 Calm (Clear and Reflective are gone; settings.ini's 1 and 2 read as Calm).
+                static const char* kLooks[] = {"Game", "Calm"};
+                int choice = *value == 0 ? 0 : 1;
+                if (pick(label, &choice, kLooks, IM_ARRAYSIZE(kLooks))) {
+                    *value = choice ? 3 : 0;
+                    changed = true;
+                }
             } else if (!strcmp(f.key, "RoadSheenFix")) {
                 static const char* kOnOff[] = {"Off", "On"};
                 changed |= pick(label, value, kOnOff, IM_ARRAYSIZE(kOnOff));
-            } else if (!strcmp(f.key, "RoadShimmerFix")) {
-                static const char* kLevels[] = {"Off", "Low", "Medium", "High"};
-                changed |= pick(label, value, kLevels, IM_ARRAYSIZE(kLevels));
             } else if (!strcmp(f.key, "TextureFiltering")) {
                 static const char* kFiltering[] = {"Off", "2x", "4x", "8x", "16x"};
                 int choice = *value >= 16 ? 4 : (*value >= 8 ? 3 : (*value >= 4 ? 2 : (*value >= 2 ? 1 : 0)));
@@ -2092,7 +2093,6 @@ bool drawCustomize(Config& config, Settings& s) {
                                    {{"AntiAliasing", "Anti-aliasing"},
                                     {"MSAASamples", "Anti-aliasing quality"},
                                     {"TextureFiltering", "Texture filtering"},
-                                    {"RoadShimmerFix", "Road shimmer fix"},
                                     {"RoadSheenFix", "Road sheen fix"},
                                     {"Sharpen", "Sharpening"},
                                     {"Quality", "Effect quality"},
@@ -2178,17 +2178,6 @@ bool drawStudio(Config& config, Settings& s) {
         }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Debug view");
-    if (config.roadStageDebug) {
-        // [Debug] RoadStageDebug=1: which texture stage of the road draws is replaced (-1 none).
-        static const char* kKinds[] = {"white", "black", "flat normal"};
-        char label[48];
-        if (config.roadStage < 0) snprintf(label, sizeof(label), "Road stage: off");
-        else snprintf(label, sizeof(label), "Road stage %d %s", config.roadStage % 8, kKinds[config.roadStage / 8]);
-        ImGui::SameLine();
-        if (ImGui::Button(label)) config.roadStage = config.roadStage >= 23 ? -1 : config.roadStage + 1;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click for the next stage. Right-click goes back.");
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) config.roadStage = config.roadStage <= -1 ? 23 : config.roadStage - 1;
-    }
     // The search box: on the same line when there is room, else on its own.
     static char query[48] = "";
     ImGui::SameLine();

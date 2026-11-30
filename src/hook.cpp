@@ -319,30 +319,21 @@ void* bareTrampoline(void* function, char* why, size_t whySize) {
     return trampoline;
 }
 
-// --- Draws that reach d3d9 past our entry hook ([Debug] BodyHook) ---------------------------------------
-// My captures 302-371: the car's shell is in the MSAA image but not in the readable depth, and none of the draws
-// our entry hook sees accounts for it. A mod hooked behind ours (CenterSpeed: MinHook) can draw through its own
-// trampoline, which runs d3d9's first five bytes and jumps to function + 5: past our jump at the entry. A second
-// hook at function + 5 (DrawPrimitive, DrawIndexedPrimitive; only where the file has the hotpatch prologue
-// 8B FF 55 8B EC and the bytes after it are as on disk) sees every call; one that didn't pass our entry detour
-// (no entry scope on this thread) is such a draw. BodyHook=1 counts and logs them, 2 also copies them into the
-// readable depth as our entry detour copies a game draw (default). 0: not installed.
+// --- A second hook at d3d9 + 5 (DrawPrimitive, DrawIndexedPrimitive) --------------------------------------
+// Right after d3d9's hotpatch prologue (8B FF 55 8B EC; only where the file has it and the bytes after it are as
+// on disk, its own addresses moved by the load): every call reaches it, after every mod's hook. LateCopy (below)
+// makes the copy into the readable depth there. The entry scope tells the calls through our entry detour.
 thread_local int t_entryDepth = 0;
 thread_local bool t_bodyCopy = false;
 struct EntryScope {
     EntryScope() { ++t_entryDepth; }
     ~EntryScope() { --t_entryDepth; }
 };
-int g_bodyMode = 2;
 void* g_bodyResume[2] = {};
 bool g_bodyTried[2] = {};
 unsigned char* g_bodySite[2] = {};
 unsigned char g_bodySaved[2][16] = {};
 size_t g_bodySize[2] = {};
-unsigned g_bypassed[2] = {}, g_bypassCopied = 0;
-DWORD g_bypassSince = 0;
-int g_bypassLines = 0;
-const void* g_bypassCaller = nullptr;
 
 template <typename Fn>
 Fn redrawTarget(IDirect3DDevice9* device, Slot slot);
@@ -418,7 +409,8 @@ extern "C" void __cdecl bodyNotice(uintptr_t frame, int which) {
     if (t_bodyCopy) return;
     IDirect3DDevice9* device = *reinterpret_cast<IDirect3DDevice9**>(frame + 8);
     if (t_entryDepth > 0) {
-        // LateCopy: the call our entry detour noted, with the state as it reaches d3d9.
+        // LateCopy: the call our entry detour noted, with the state as it reaches d3d9. Calls past our entry
+        // detour (none seen in my tests, CenterSpeed's included) are left alone.
         if (!t_late.armed || t_late.done || t_late.which != which) return;
         const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 12);
         for (int i = 0; i < (which ? 6 : 3); i++) {
@@ -435,33 +427,6 @@ extern "C" void __cdecl bodyNotice(uintptr_t frame, int which) {
         if (g_callbacks.lateDraw) g_callbacks.lateDraw(device, false);
         t_bodyCopy = false;
         g_lateCopies++;
-        return;
-    }
-    g_bypassed[which]++;
-    if (!g_bypassCaller) g_bypassCaller = *reinterpret_cast<const void**>(frame + 4);
-    for (int pass = 0; pass < 2 && g_bodyMode >= 2 && gameCall(device) && g_callbacks.bypassedDraw && g_callbacks.bypassedDraw(device, pass); pass++) {
-        t_bodyCopy = true;
-        {
-            InternalScope internal;
-            redrawAt(device, frame, which);
-            if (g_callbacks.redrawEnd) g_callbacks.redrawEnd(device);
-        }
-        g_bypassCopied++;
-        t_bodyCopy = false;
-    }
-    const DWORD now = GetTickCount();
-    if (!g_bypassSince) g_bypassSince = now;
-    if (now - g_bypassSince >= 2000) {
-        if (g_bypassLines < 30) {
-            g_bypassLines++;
-            char where[160];
-            describeAddress(g_bypassCaller, where, sizeof(where));
-            TMVS_LOG("hook: %u draws reached d3d9 past our entry hook in 2 s (DrawPrimitive %u, DrawIndexedPrimitive %u; the first from %s), %u copied into the readable depth",
-                     g_bypassed[0] + g_bypassed[1], g_bypassed[0], g_bypassed[1], where, g_bypassCopied);
-        }
-        g_bypassed[0] = g_bypassed[1] = g_bypassCopied = 0;
-        g_bypassCaller = nullptr;
-        g_bypassSince = now;
     }
 }
 
@@ -623,9 +588,9 @@ void installBodyHook(void* function, int which) {
             }
         }
     }
-    if (why[0]) TMVS_LOG("hook: no second hook in %s (BodyHook): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
-    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %s), BodyHook %d", name, path, static_cast<unsigned long long>(rva + 5),
-                  chainTo ? "in front of the other hook's jump" : "d3d9's next instructions moved", g_bodyMode);
+    if (why[0]) TMVS_LOG("hook: no second hook in %s (LateCopy): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
+    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %s)", name, path, static_cast<unsigned long long>(rva + 5),
+                  chainTo ? "in front of the other hook's jump" : "d3d9's next instructions moved");
 }
 
 // What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
@@ -639,7 +604,7 @@ Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
         if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
         char why[400] = {};
         g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
-        if ((g_bodyMode > 0 || g_lateMode) && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
+        if (g_lateMode && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
             installBodyHook(function, slot == kDrawIndexedPrimitive ? 1 : 0);
         TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
                  g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
@@ -2023,7 +1988,7 @@ bool hasGameDevice() {
 }
 
 void remove() {
-    // The second hooks (BodyHook) out again while they are still ours (their jump into this module).
+    // The second hooks (LateCopy) out again while they are still ours (their jump into this module).
     for (int which = 0; which < 2; which++) {
         unsigned char* site = g_bodySite[which];
         if (!site) continue;
@@ -2152,7 +2117,6 @@ void diagFrame() {
 const void* foreignDrawCaller() { return g_foreignCaller; }
 void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
 void setBareRedraws(bool on) { g_bareRedraws = on; }
-void setBodyHookMode(int mode) { g_bodyMode = mode; }
 void setLateCopy(bool on) { g_lateMode = on; }
 
 void beginInternal() {
