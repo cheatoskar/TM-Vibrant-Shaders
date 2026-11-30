@@ -233,6 +233,8 @@ struct LoadedCapture {
     IDirect3DTexture9* color = nullptr;
     IDirect3DTexture9* depth = nullptr;
     IDirect3DTexture9* hdr = nullptr; // capture_NNN.hdr16 next to it (GameHdr)
+    IDirect3DTexture9* floorColour = nullptr; // capture_NNN.flc16 / .flz: WaterClarity's floor under the water
+    IDirect3DTexture9* floorDepth = nullptr;
     IDirect3DTexture9* added = nullptr; // capture_NNN.add16: the light the game's additive draws added
     IDirect3DTexture9* materials = nullptr; // the class mask from capture_NNN.mat next to it
     bool neonMaterials = false;             // ... with the neon class: the strips known by their material
@@ -840,6 +842,24 @@ int main(int argc, char** argv) {
         c->added = readHalf(".add16", "added light", useHdr);
         c->normals = readHalf(".nrm16", "normals (GameGBuffer)", useNormals);
         c->light = readHalf(".lit16", "light (GameLight)", useNormals);
+        // WaterClarity's floor under the water (capture_NNN.flc16 and .flz, "TMZ1" + raw depth): both or neither.
+        c->floorColour = readHalf(".flc16", "floor under the water", useHdr);
+        if (c->floorColour) {
+            std::string zPath = path;
+            zPath.replace(zPath.size() - 6, 6, ".flz");
+            if (FILE* f = fopen(zPath.c_str(), "rb")) {
+                uint32_t header[3] = {};
+                std::vector<float> z(static_cast<size_t>(c->cap.width) * c->cap.height);
+                if (fread(header, sizeof(header), 1, f) == 1 && header[0] == 0x315A4D54u && header[1] == c->cap.width && header[2] == c->cap.height &&
+                    fread(z.data(), sizeof(float), z.size(), f) == z.size())
+                    c->floorDepth = upload(device, c->cap.width, c->cap.height, D3DFMT_R32F, z);
+                fclose(f);
+            }
+            if (!c->floorDepth) {
+                c->floorColour->Release();
+                c->floorColour = nullptr;
+            }
+        }
         // The game's materials (capture_NNN.mat, F12 with the material masks on): the class mask
         // the game would have built (r light, g car 1 / glass .5 / grass .25, b water).
         std::string matPath = path;
@@ -926,6 +946,8 @@ int main(int argc, char** argv) {
         in.focusPoint[1] = focus[1];
         in.color = loaded->color;
         in.hdr = loaded->hdr;
+        in.waterFloorDepth = loaded->floorDepth;
+        in.waterFloorColour = loaded->floorColour;
         in.added = loaded->added;
         in.gbuffer = loaded->normals;
         in.gameLight = loaded->light;
@@ -1430,6 +1452,8 @@ int main(int argc, char** argv) {
         if (c->color) c->color->Release();
         if (c->depth) c->depth->Release();
         if (c->hdr) c->hdr->Release();
+        if (c->floorColour) c->floorColour->Release();
+        if (c->floorDepth) c->floorDepth->Release();
         if (c->added) c->added->Release();
         if (c->normals) c->normals->Release();
         if (c->light) c->light->Release();

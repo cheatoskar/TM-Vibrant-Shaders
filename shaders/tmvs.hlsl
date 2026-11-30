@@ -66,7 +66,7 @@ float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their
                                     // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground off the road) gets no wet sheen either; their dirt road (g .30, LegacyWetDirtRoads) keeps it
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
-float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, z the fine layer's share
+float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, w pace (0 = 1); z: 1 = WaterClarity runs (clear water: physical Fresnel, the game's sky mirrored)
                                     // y (EngineLights): the part of the added light taken from the lamp's core, 1 - Floodlights x (1 - LampGlare) (0 = as before, below 0 brighter); z: the part added over the sky (LampSkyHalos: Floodlights x (1 - LampGlare); 0 = dropped, as before); w: Floodlights for the light they spill (1 = as before)
 float4 u_LightGrid : register(c52); // LongShadowQuality 1: horizontal light direction (world x, z), the light grid's corner along it and across it (m)
 float4 u_LightGrid2 : register(c53); // 1 / light grid size (m), horizontal length of the light direction, margin growth per m of ray, range (m; 0 = s2 is the height map)
@@ -2078,6 +2078,12 @@ float waterLevelMatch(float3 world, out float level) {
     return smoothstep(tol, tol * 0.6, abs(world.y - level));
 }
 
+// Far away the water goes back to the game's own (1.5 - 2.5 km): from high above (my capture 326,
+// 7.6 km up) our waves, reflections and clear water came out as blotches and grey patches on a pool a
+// hundred pixels wide (the waves far finer than a pixel, the reflection's trace and the depth coarse),
+// where the game's water was clean.
+float waterNear(float dist) { return saturate((2500.0 - dist) / 1000.0); }
+
 // Where the view ray `rd` (world) meets the water plane at `level`: exact, unlike the depth.
 float3 waterSurface(float3 rd, float level, float3 fallback) {
     float3 cam = cameraWorld();
@@ -2139,16 +2145,18 @@ float2 waveLayer(float2 xz, float2 cs, float tile, float2 drift, float4 fp) {
 }
 
 // fp = the view's direction on the water (xy), the pixel's width across it (z) and length along it (w).
-// u_Wave: x the slope, y 1 / the size, z the fine layer's share. Stadium's pools are small and
+// u_Wave: x the slope, y 1 / the size (a third layer of 7.3 m tiles is gone: its waves read as micro-ripples). Stadium's pools are small and
 // sheltered: a gentle swell twice as long, a third of the slope, the fine layer nearly gone (the
 // sea's waves there looked like many small squiggles, my screens 206-216); the sea keeps 1, 1, 1.
+// u_Wave.w: the waves' pace (0 = 1). Stadium's pools 0.4: four times as long, the drift in metres
+// would have been four times as fast too.
 float2 waveSlope(float2 xz, float t, float3 rd, float dist) {
+    t *= u_Wave.w > 0.0 ? u_Wave.w : 1.0;
     float px = dist * 2.0 * u_Wave.y / (abs(u_Proj.y) * u_Screen.y);
     float4 fp = float4(normalize(rd.xz + float2(1e-5, 0.0)), px, px / max(abs(rd.y), 0.02));
     xz *= u_Wave.y;
     float2 g = waveLayer(xz, float2(1.0, 0.0), 56.0, t * float2(0.016, 0.006), fp) * 0.6;
     g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * 0.45;
-    g += waveLayer(xz, float2(-0.743, -0.669), 7.3, t * float2(0.05, -0.045), fp) * (0.3 * u_Wave.z);
     return g * (0.35 * u_Wave.x);
 }
 
@@ -3120,6 +3128,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // Computed once for here and the night sky's sea below (saves instruction slots).
     float seaFar = u_Water.z > 0.5 && u_Water.z < 1.5 ? step(abs(world.y - u_Water.x), 1.0 + nd.w * 0.003) : 0.0;
     if (nd.w > 400.0) water = max(water, seaFar * u_Weather.w);
+    water *= waterNear(dist);
     // --- Snow on the ground (dry, matte: no wet sheen or puddles under it) ---
     float3 snowColour;
     float snow = snowCover(c, world, nWorld, dist, grass, emissive, water, snowColour);
@@ -3176,8 +3185,9 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // swung the mirrored sky between the bright horizon and the darker sky above and the Fresnel
     // term with it: the regular wave field came out as a checker of bright and dark dashes.
     float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * 0.75));
-    // Refraction: the pool floor seen through moving waves, a little bluer with depth.
-    if (water > 0.0) {
+    // Refraction: the pool floor seen through moving waves, a little bluer with depth. Not with
+    // WaterClarity (u_Wave.z): its pass did both, the floor moved twice and turned bluer twice.
+    if (water > 0.0 && u_Wave.z < 0.5) {
         float2 refr = worldToViewDir(float3(slope.x, 0.0, slope.y)).xy * float2(1, -1) * 0.03;
         float3 below = toLinear(tex2Dlod(s0, float4(uv + refr, 0, 0)).rgb) * (luma(c) / max(luma(albedo), 1e-3));
         c = lerp(c, below * float3(0.82, 0.95, 1.0), water * 0.85);
@@ -3407,7 +3417,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // Near the physical value now (0.15 grazing, 0.07 at 65 degrees): 0.25-0.4 laid the sky over the
         // dark water as one grey mirror sheet, no depth, shallows or waves (my screens 224/230).
         // What the trace hits (stands, pillars, bridges) still mirrors at 0.4: only the sky's part is low.
-        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a)));
+        // Clear water (WaterClarity shows its floor): the physical Fresnel, looking down the floor shows
+        // (2 %, what the trace hits a little more), at a flat angle the mirror takes over (my screens
+        // 312/313: the 0.4 floor laid the stands' mirror image over the pool seen from above).
+        float waterF = u_Wave.z > 0.5 ? lerp(0.02, 0.06, ssr.a) : lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a);
+        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * waterF));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
         // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
         // its own pixels (sharp stars, planets, the black hole), elsewhere the sky environment (s7:
@@ -3455,6 +3469,18 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // band): all of it, not half with a flat average of the sky: the far sea was a grey sheet with a
         // dark band where the game's own sea mirrors the dusk (my screens 264 against 265, TMVS off).
         float gameWater = water * (u_Sky.x > 0.5 ? 0.5 * (1.0 - u_Sky.y) : 1.0);
+        // Clear water under the game's sky: the fallback above is our own clear water (the game's mirror
+        // went with its murk), so where the trace has nothing the water mirrored nothing (my screen 312:
+        // a flat blue-green sheet up to the horizon). The game's sky where the mirrored direction meets
+        // it on the screen.
+        [branch] if (u_Wave.z > 0.5 && u_Sky.x < 0.5 && water > 0.0) {
+            float3 rv = worldToViewDir(r);
+            float2 suv = projectToUV(rv * 100.0);
+            float edge = rv.z > 0.01 ? saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 10.0) : 0.0;
+            edge *= tex2Dlod(s1, float4(suv, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+            skyR = lerp(skyR, toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb), edge);
+            gameWater *= 1.0 - edge;
+        }
         float3 refl = lerp(lerp(skyR, toLinear(cGame), gameWater), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles and water, broad on wet asphalt.
@@ -5266,11 +5292,39 @@ float3 poolFloor(float2 xz, float footprint) {
     return sand * (0.8 + 0.4 * lerp(0.5, noise2(xz * 23.0), f2));
 }
 
+// The game's water around a pixel (pools), without its fine ripples: the game draws its water with
+// a fine normal map, and its brightness and hue carried that pattern into ours (micro waves, my
+// screens 312/313). Two rings of four taps (1.2 and 2.6 % of the screen's height), only on water.
+float3 gameWaterSoft(float2 uv, float3 game) {
+    float3 sum = game * 2.0;
+    float n = 2.0;
+    float rp = max(6.0, 0.012 * u_Screen.y);
+    [unroll] for (int k = 0; k < 8; k++) {
+        float a = k * 1.5707963 + (k >= 4 ? 0.7853982 : 0.0);
+        float2 q = uv + float2(cos(a), sin(a)) * (k >= 4 ? rp * 2.2 : rp) * u_Screen.zw;
+        float w = tex2Dlod(s13, float4(q, 0, 0)).b > 0.5 ? 1.0 : 0.0;
+        sum += toLinear(tex2Dlod(s0, float4(q, 0, 0)).rgb) * w;
+        n += w;
+    }
+    return sum / n;
+}
+
+// Clear pool water, its light: absorbed per metre (red first: clear in the shallows, blue-green
+// deeper) and the water's own blue scattered back. Stadium's pools are 1.7 m deep: at the edge the
+// floor's own colour, in the middle a light blue-green, never cyan paint.
+static const float3 WATER_ABSORB = float3(0.36, 0.075, 0.045);
+static const float3 WATER_SCATTER = float3(0.025, 0.075, 0.11);
+
 float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 src = tex2Dlod(s0, float4(uv, 0, 0));
     [branch] if (tex2Dlod(s13, float4(uv, 0, 0)).b < 0.5 || u_Water.z < 0.5) return src;
     float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
     float clarity = u_Pass0.x;
+    bool pools = u_Water.z > 1.5;
+    // The floor under the water (u_Pass0.y): the depth and image from just before the game drew its
+    // water (plugin: waterBeforeDraw), so the floor's real depth and colour. Without (TrackMania 2,
+    // older captures) the depth is guessed from the edges as before.
+    bool floorKnown = u_Pass0.y > 0.5;
     // Far away (230 - 350 m) the edge taps stop (a tap ring of 5 m is a few pixels there, and the
     // depth beside an edge is too coarse to tell land from water): the depth stays the deep
     // average, and the bottom's detail (waves, sand, caustics) gives way to its average. The
@@ -5291,64 +5345,99 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float onPlane = 1.0 - smoothstep(allow * 0.7, allow, abs(world.y - level));
     // Far out (where the edge taps stop) only a third of ours: there it has no depth left (the deep
     // average), and the game's water does: its shallows around the islands and its texture. They
-    // went under one even colour (my screens 229/230).
-    float blend = saturate(clarity * 2.0) * onPlane * lerp(0.3, 1.0, reach);
+    // went under one even colour (my screens 229/230). With the floor known it knows the depth.
+    float blend = saturate(clarity * 2.0) * onPlane * (floorKnown ? 1.0 : lerp(0.3, 1.0, reach));
     // Looking steeply down real water mirrors 2-5 % and shows its floor: the game's water is an opaque
     // milky sheet with fine ripples there (my screen 251). From 10 to 35 degrees down ours takes over
     // whatever Water clarity says (near, where the floor is ours: reach).
-    float steep = saturate((-viewToWorldDir(normalize(viewPosition(uv, 1.0))).y - 0.17) / 0.4) * reach;
+    float steep = saturate((-rd.y - 0.17) / 0.4) * reach;
     blend = max(blend, onPlane * steep);
-    [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
     float3 surf = waterSurface(rd, level, world);
+    float dSurf = length(surf - cam);
+    blend *= waterNear(dSurf);
+    [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
     float t = u_Proj2.z;
 
-    // The edges: three rings of six taps (0.9, 2.4 and 5.5 m around the point), each tap asks what the
-    // camera sees there: something above the water's level but under 5 m is land, a wall or a pier.
-    float turn = ign(vpos) * 1.0471976;
-    float3 hit = 0;
-    [branch] if (reach > 0.0) [unroll] for (int ring = 0; ring < 3; ring++) {
-        float radius = ring == 0 ? 0.9 : (ring == 1 ? 2.4 : 5.5);
-        float count = 0.0;
-        [loop] for (int k = 0; k < 6; k++) {
-            float a = turn + (k + ring * 0.5) * 1.0471976;
-            float3 qv = worldToViewDir(surf + float3(cos(a), 0.0, sin(a)) * radius - cam);
-            if (qv.z < 0.3) continue;
-            float2 quv = projectToUV(qv);
-            if (any(quv < 0.003) || any(quv > 0.997)) continue;
-            float zq = tex2Dlod(s1, float4(quv, 0, 0)).w;
-            float yq = worldPosition(viewPosition(quv, zq)).y;
-            count += (zq < SKY_Z && yq > level + 0.3 && yq < level + 5.0) ? 1.0 : 0.0;
-        }
-        hit[ring] = saturate(count / 3.0) * reach; // half the ring on land counts as all of it
-    }
-    float depth = 2.6 * (1.0 - 0.92 * hit.x) * (1.0 - 0.7 * hit.y) * (1.0 - 0.4 * hit.z) + 0.05;
+    float3 game = toLinear(src.rgb);
+    float3 gameSoft = pools ? gameWaterSoft(uv, game) : game;
+    // The light on the water is what the game lit its surface with (shadows of the stands stay).
+    float lit = clamp(luma(gameSoft), 0.02, 1.2);
 
     // Through the surface: refracted by the waves (the same slope the lighting gives them).
     float footprint = nd.w / (abs(u_Proj.y) * 0.5 * u_Screen.y * max(abs(rd.y), 0.05));
     // The bottom seen through the waves wobbles by decimetres: at a few centimetres a pixel that
     // is a pattern of wavy bands (the sand moves with every wave), so the refraction fades with
     // the pixel size (gone at 12 cm, 40 m away from a camera 25 m up) and with distance.
-    float2 slope = waveSlope(surf.xz, t, rd, length(surf - cam)) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
-    float3 refracted = refract(rd, normalize(float3(-slope.x * 0.8, 1.0, -slope.y * 0.8)), 0.752);
-    float cosT = max(-refracted.y, 0.25);
-    float2 floorXZ = surf.xz + refracted.xz * (depth / cosT);
-    float3 k = float3(0.30, 0.06, 0.04) * lerp(1.5, 0.4, clarity);
-    float3 through = exp(-k * 2.0 * depth / cosT);
+    float2 slope = waveSlope(surf.xz, t, rd, dSurf) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
+    float3 colour;
+    float foam = 0.0;
+    float hue = 0.8; // the game's hue kept (below)
+    [branch] if (floorKnown) {
+        // The floor behind the surface: how far the view runs through the water to it, and how deep
+        // it lies. Beer-Lambert over both (the light comes down to the floor, then up to the eye).
+        float zFloor = linearDepth(tex2Dlod(s2, float4(uv, 0, 0)).r);
+        float3 floorW = zFloor >= SKY_Z ? surf + rd * 8.0 : worldPosition(viewPosition(uv, zFloor));
+        float path = max(length(floorW - cam) - dSurf, 0.0);
+        float below = clamp(level - floorW.y, 0.0, 8.0);
+        // The floor's image moved by the waves, by what the light's bend makes of the path (a quarter
+        // of the slope per metre), unless that point is no floor under water (a pillar above it).
+        float3 shiftV = worldToViewDir(float3(slope.x, 0.0, slope.y) * (-0.25 * min(path, 4.0)));
+        float zs = worldToViewDir(surf - cam).z;
+        float2 uvF = uv + shiftV.xy * float2(0.5 * u_Proj.x, -0.5 * u_Proj.y) / max(zs, 0.5);
+        if (tex2Dlod(s13, float4(uvF, 0, 0)).b < 0.5 || linearDepth(tex2Dlod(s2, float4(uvF, 0, 0)).r) < zs) uvF = uv;
+        float3 floorCol = toLinear(tex2Dlod(s3, float4(uvF, 0, 0)).rgb);
+        floorCol *= 1.0 + causticLines(floorW.xz, t) * 0.8 * u_SunWorld.w * exp(-0.3 * below) * (1.0 - distant);
+        float3 k = WATER_ABSORB * lerp(1.5, 0.5, clarity);
+        float3 through = exp(-k * (path + below));
+        colour = floorCol * through + WATER_SCATTER * lit * 2.2 * (1.0 - through.g);
+        // Where the water meets the concrete the view runs through no water: the floor's own colour,
+        // no hard line (the shore fades over the first 30 cm of water).
+        colour = lerp(floorCol, colour, saturate(path / 0.3));
+        hue = 0.35;
+    } else {
+        // The edges: three rings of six taps (0.9, 2.4 and 5.5 m around the point), each tap asks what the
+        // camera sees there: something above the water's level but under 5 m is land, a wall or a pier.
+        float turn = ign(vpos) * 1.0471976;
+        float3 hit = 0;
+        [branch] if (reach > 0.0) [unroll] for (int ring = 0; ring < 3; ring++) {
+            float radius = ring == 0 ? 0.9 : (ring == 1 ? 2.4 : 5.5);
+            float count = 0.0;
+            [loop] for (int k = 0; k < 6; k++) {
+                float a = turn + (k + ring * 0.5) * 1.0471976;
+                float3 qv = worldToViewDir(surf + float3(cos(a), 0.0, sin(a)) * radius - cam);
+                if (qv.z < 0.3) continue;
+                float2 quv = projectToUV(qv);
+                if (any(quv < 0.003) || any(quv > 0.997)) continue;
+                float zq = tex2Dlod(s1, float4(quv, 0, 0)).w;
+                float yq = worldPosition(viewPosition(quv, zq)).y;
+                count += (zq < SKY_Z && yq > level + 0.3 && yq < level + 5.0) ? 1.0 : 0.0;
+            }
+            hit[ring] = saturate(count / 3.0) * reach; // half the ring on land counts as all of it
+        }
+        float depth = 2.6 * (1.0 - 0.92 * hit.x) * (1.0 - 0.7 * hit.y) * (1.0 - 0.4 * hit.z) + 0.05;
+        float3 refracted = refract(rd, normalize(float3(-slope.x * 0.8, 1.0, -slope.y * 0.8)), 0.752);
+        float cosT = max(-refracted.y, 0.25);
+        float2 floorXZ = surf.xz + refracted.xz * (depth / cosT);
+        float3 k = (pools ? WATER_ABSORB : float3(0.30, 0.06, 0.04)) * lerp(1.5, 0.4, clarity);
+        float3 through = exp(-k * 2.0 * depth / cosT);
+        // Stadium's pools are concrete, a light grey (sand on the sea's floor).
+        float3 bottom = pools ? float3(0.40, 0.40, 0.38) : float3(0.42, 0.37, 0.28);
+        [branch] if (distant < 1.0) {
+            // Pools: smooth concrete, only its broad shading (the sand's 9 and 4 cm grain drew fine
+            // streaks over the pool seen flat, my screen 312).
+            float3 sand = pools ? lerp(0.85, 1.05, noise2(floorXZ * 0.4)) * float3(0.42, 0.42, 0.40) : poolFloor(floorXZ, footprint);
+            bottom = lerp(sand, bottom, distant);
+            bottom *= 1.0 + causticLines(floorXZ, t) * (pools ? 0.8 : 1.6) * u_SunWorld.w * exp(-0.18 * depth) * (1.0 - distant);
+        }
+        float3 deep = pools ? WATER_SCATTER * 1.6 : float3(0.015, 0.13, 0.16);
+        colour = (bottom * through * 1.5 + deep * (1.0 - through.g) * 2.4) * lit * 1.5;
 
-    // The light on the water is what the game lit its surface with (shadows of the stands stay).
-    float lit = clamp(luma(toLinear(src.rgb)), 0.02, 1.2);
-    float3 bottom = float3(0.42, 0.37, 0.28);
-    [branch] if (distant < 1.0) {
-        bottom = lerp(poolFloor(floorXZ, footprint), bottom, distant);
-        bottom *= 1.0 + causticLines(floorXZ, t) * 1.6 * u_SunWorld.w * exp(-0.18 * depth) * (1.0 - distant);
+        // Foam where the water meets an edge, and a faint lacy band further out. In the pools only a
+        // trace: their walls are smooth concrete and the water stands still.
+        float lace = tex2Dlod(s5, float4(frac(surf.xz * 0.45 + float2(t * 0.011, -t * 0.007)), 0, 0)).g;
+        foam = saturate(hit.x * (0.55 + 0.7 * lace) + hit.y * 0.25 * lace * lace) * (pools ? 0.25 : 1.0);
+        colour = lerp(colour, float3(0.9, 0.95, 1.0) * lit * 1.7, foam * 0.8);
     }
-    float3 deep = float3(0.015, 0.13, 0.16);
-    float3 colour = (bottom * through * 1.5 + deep * (1.0 - through.g) * 2.4) * lit * 1.5;
-
-    // Foam where the water meets an edge, and a faint lacy band further out.
-    float lace = tex2Dlod(s5, float4(frac(surf.xz * 0.45 + float2(t * 0.011, -t * 0.007)), 0, 0)).g;
-    float foam = saturate(hit.x * (0.55 + 0.7 * lace) + hit.y * 0.25 * lace * lace);
-    colour = lerp(colour, float3(0.9, 0.95, 1.0) * lit * 1.7, foam * 0.8);
 
     // Stars in the water under our night sky: a few soft glints held on the surface (3 m cells, one
     // in thirty lit), drifting with the waves and slowly fading in and out (8 to 10 s), none near the
@@ -5370,16 +5459,85 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float twinkle = 0.5 + 0.5 * sin(t * 0.7 + gh * 60.0);
         float flat = 1.0 - saturate(-rd.y * 1.5);
         colour += step(0.97, gh) * exp(-(ga * ga + gx * gx) / (gr * gr)) * (0.08 / gr) * twinkle * twinkle * flat * flat *
-                  smoothstep(40.0, 150.0, length(surf - cam)) * saturate(u_Sky2.y) * u_Sky.y * 18.0;
+                  smoothstep(40.0, 150.0, dSurf) * saturate(u_Sky2.y) * u_Sky.y * 18.0;
     }
 
     // The game's own hue (its water is a grey blue or green): ours, a clear tropical cyan, read as
     // cyan paint in Stadium's pools (my screens 207-216, 223/224). Our brightness and detail (depth,
-    // floor, foam), the game's colour at 80 %.
-    float3 game = toLinear(src.rgb);
-    colour = lerp(colour, luma(colour) * game / max(luma(game), 1e-4), 0.8 * (1.0 - foam) * (1.0 - 0.45 * steep)); // the game's blue-grey stays (no cyan)
-    float3 water = toSRGB(lerp(game, colour, blend));
+    // floor, foam), the game's colour at 80 % (35 % over the real floor: its colour is the floor's).
+    // In the pools the game's water without its ripples (gameSoft), also where ours blends out.
+    colour = lerp(colour, luma(colour) * gameSoft / max(luma(gameSoft), 1e-4), hue * (1.0 - foam) * (1.0 - 0.45 * steep)); // the game's blue-grey stays (no cyan)
+    // Pools a fifth greyer: under the presets' colour grade Stadium's pools still read turquoise.
+    if (pools) colour = lerp(luma(colour), colour, 0.8);
+    float3 water = toSRGB(lerp(gameSoft, colour, blend));
     return float4(water, src.a);
+}
+
+// ---------------------------------------------------------------------------------
+// Under the water (the camera below the water's level, WaterClarity): the lit image seen through
+// the water. Everything below the surface fades with its distance into the water's own blue-green
+// (Beer-Lambert, red first: the floor and walls show for a few tens of metres); looking up, the
+// surface from below: the world above inside Snell's window (48.6 degrees around straight up),
+// beyond it the surface mirrors the water (total internal reflection), its edge moving with the
+// waves. The game draws a grey sheet over the whole screen there (at the near plane, with depth:
+// my screen 322); the plugin leaves that sheet out (waterBeforeDraw), so the depth is the scene's.
+// Where the sheet is still there (older captures: depth 0.2 m everywhere) its grey picture is
+// taken as the brightness of what lies behind it and the window is made from the sky's colour.
+//   s0 = lit HDR image (linear), s1 = full normal/depth, s4 = the sky's average (1x1)
+//   u_Pass0.x = the water's level (world y), y = 1: a sheet may cover the scene (see above)
+// ---------------------------------------------------------------------------------
+// Seen from inside, a pool is blue-green: the floor's light gives the water its green.
+static const float3 UNDERWATER_TINT = float3(0.16, 0.62, 0.66);
+
+float4 PS_Underwater(float2 uv : TEXCOORD0) : COLOR0 {
+    float3 c = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
+    float level = u_Pass0.x;
+    float3 cam = cameraWorld();
+    float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
+    float under = max(level - cam.y, 0.0);
+    float3 skyA = tex2Dlod(s4, float4(0.5, 0.5, 0, 0)).rgb;
+    // The light down here: the sky's and the sun's, through the water above the camera.
+    float3 light = skyA + u_SunColor.rgb * u_SunColor.w * saturate(u_SunWorld.y + 0.2) * u_SunWorld.w * 0.4;
+    float3 fog = UNDERWATER_TINT * 0.3 * light * exp(-WATER_ABSORB * under);
+    fog *= lerp(0.45, 1.3, saturate(rd.y * 0.5 + 0.5)); // brighter looking up, darker down
+    float3 k = WATER_ABSORB * 0.8 + 0.02; // a little murk (visibility 30 - 50 m in a pool)
+    // Where the view leaves the water: the surface from below, waves on it.
+    float tSurf = rd.y > 1e-3 ? under / rd.y : 1e6;
+    float3 surfW = cam + rd * min(tSurf, 1e4);
+    float2 slope = waveSlope(surfW.xz, u_Proj2.z, rd, min(tSurf, 1e4)) * 2.0;
+    float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+    float cosI = saturate(dot(rd, n));
+    float sinT2 = 1.7778 * (1.0 - cosI * cosI); // (4/3)^2
+    float cosT = sqrt(saturate(1.0 - sinT2));
+    // Fresnel from the water's side: 2 % straight up, all of it at the critical angle and beyond (the
+    // window's rim a little soft: the waves bend it by more than a pixel).
+    float F = max(0.02 + 0.98 * pow(1.0 - cosT, 5.0), smoothstep(0.85, 1.0, sinT2));
+    float3 mirrored = fog * 0.9; // the water and the pool seen in the surface
+    bool sheet = u_Pass0.y > 0.5 && nd.w < 0.35;
+    float3 res;
+    [branch] if (!sheet) {
+        float dist = nd.w >= SKY_Z ? 1e6 : length(worldPosition(viewPosition(uv, nd.w)) - cam);
+        float3 seen = c;
+        float path = dist;
+        if (dist > tSurf) {
+            seen = lerp(c, mirrored, F);
+            path = tSurf;
+        }
+        float3 T = exp(-k * path);
+        res = seen * T + fog * (1.0 - T);
+    } else {
+        // The game's sheet: its picture is its own grey fog over the floor and the lamps. Its brightness
+        // stays (the floor's lines, the lamps), the colour becomes the water's.
+        float3 tint = UNDERWATER_TINT / luma(UNDERWATER_TINT);
+        float lum = luma(c);
+        res = lum * lerp(float3(1, 1, 1), tint, 0.75) * 0.9 + max(c - 0.8, 0.0);
+        // Looking up: Snell's window with the sky in it, the mirrored water around it.
+        float3 T = exp(-k * min(tSurf, 1e3));
+        float3 up = lerp(skyA * 1.4, mirrored, F) * T + fog * (1.0 - T);
+        res = lerp(res, up + max(c - 0.8, 0.0), saturate(rd.y * 3.0));
+    }
+    return float4(res, 1.0);
 }
 
 // ---------------------------------------------------------------------------------
