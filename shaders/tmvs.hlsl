@@ -3341,8 +3341,14 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // Neon light spilling onto nearby surfaces (screen-space, blurred light buffer).
     if (u_Light2.x > 0.0) {
         float3 spill = upsampleSpill(uv, nd.w);
-        // Far away the glow would shrink to nothing: it gets stronger with distance.
-        c += spill * u_Light2.x * 4.0 * lerp(1.0, 2.0, saturate(dist / 120.0)) * lerp(0.15, 1.0, saturate(luma(c) * 5.0)) * ao * (1.0 - emissive);
+        // Far away the glow would shrink to nothing: it gets stronger with distance (at night).
+        // By day a neon strip lights sunlit concrete hardly at all: the spill on the road beside the kerbs
+        // was a bluish-white band 40-60 px wide along both kerbs of every curve, doubled far away and
+        // full on the bright road, that slid over the road with the view like a reflection (my captures
+        // 288, 348, 349; NeonLight 0 took it off). By day a quarter of it, no distance boost.
+        float dayCut = saturate(daylight);
+        c += spill * u_Light2.x * 4.0 * lerp(1.0, 2.0, saturate(dist / 120.0) * (1.0 - dayCut)) * lerp(1.0, 0.25, dayCut) *
+             lerp(0.15, 1.0, saturate(luma(c) * 5.0)) * ao * (1.0 - emissive);
     }
 
     // One bounce of light (added in pass B, after the reflections): the surface's own colour (the
