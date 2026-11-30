@@ -243,7 +243,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Haze density / Haze height falloff | `FogDensity`, `FogHeightFalloff` | 0 – 6, 0 – 3 | How thick the haze is, and how fast it thins out with height. |
 | Haze distance | `HazeDistance` | 0.1 – 1 | Where the haze closes in. 1 = as before; lower brings it nearer the camera (less visibility, *Snowstorm* 0.5). |
 | Haze sun scattering | `FogSunScatter` | 0 – 2 | How much the haze glows around the sun. |
-| Light shafts / Light shaft length | `GodRays`, `GodRayDecay` | 0 – 2, 0.9 – 0.995 | Rays around the visible sun. |
+| Light shafts / Light shaft length | `GodRays`, `GodRayDecay` | 0 – 2, 0.9 – 0.995 | Rays around the visible sun. They are light in the air, so they grow with the distance: full on the sky, faint on the road and walls close by. |
 | Volumetric light | `VolumetricLight` | 0 – 2 | Sunlit haze with the shadows of the track's structures in it, also with the sun behind you. |
 
 ### Bloom and lens

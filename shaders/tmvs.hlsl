@@ -4593,10 +4593,15 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         c += lamp.rgb * u_Pass1.x + tint * lamp.a * u_Pass1.y;
     }
 
-    // Light shafts.
+    // Light shafts: light scattered in the air between the camera and what the pixel shows, so they grow
+    // with its distance (full on the sky). Added in full everywhere, a low sun behind the stands laid a grey
+    // veil and bright bands over the near road and the barriers that moved with the view (my capture 375:
+    // the barrier 145 against the game's 102, 111 without the shafts).
     if (u_SunScreen.w > 0.0) {
         float3 rays = tex2D(s2, uv).rgb;
-        c += rays * u_Rays.x * u_SunScreen.z * 0.3;
+        float viewZ = tex2Dlod(s4, float4(uv, 0, 0)).w;
+        float reach = viewZ >= SKY_Z ? 1.0 : 1.0 - exp(-viewZ / 150.0);
+        c += rays * u_Rays.x * u_SunScreen.z * 0.3 * reach;
     }
     // Ghosts are only plausible for point-like sources: limit them to the visible sun.
     if (u_Bloom.z * u_SunScreen.z > 0.0) c += lensFlare(uv) * u_Bloom.z * 0.35 * u_SunScreen.z;
