@@ -1,5 +1,6 @@
 #include "videofile.h"
 #include "modules/modules.h"
+#include "clips/race.h"
 #include "config.h"
 #include "engine.h"
 #include "log.h"
@@ -80,6 +81,17 @@ bool exists(const std::wstring& path) {
 std::wstring mp4Path(const std::wstring& avi) {
     if (avi.size() > 4 && _wcsicmp(avi.c_str() + avi.size() - 4, L".avi") == 0) {
         const std::wstring stem = avi.substr(0, avi.size() - 4);
+        // The game's default "VideoNN.avi": the map's name and the time instead (a name typed in its dialog stays).
+        const size_t slash = stem.find_last_of(L"\\/");
+        const std::wstring base = slash == std::wstring::npos ? stem : stem.substr(slash + 1);
+        size_t letters = base.size();
+        while (letters > 0 && (iswdigit(base[letters - 1]) || base[letters - 1] == L'_' || base[letters - 1] == L' ')) letters--;
+        if (Config::get().mapFileNames && slash != std::wstring::npos && _wcsicmp(base.substr(0, letters).c_str(), L"video") == 0) {
+            const std::wstring mapStem = clips::captureStemNow();
+            if (!mapStem.empty()) return clips::uniqueFilePath(stem.substr(0, slash), mapStem, L".mp4", [](const std::wstring& p) {
+                return exists(p) || exists(p.substr(0, p.size() - 4) + L".avi");
+            });
+        }
         size_t digits = stem.size();
         while (digits > 0 && iswdigit(stem[digits - 1])) digits--;
         if (digits < stem.size() && stem.size() - digits <= 6) {
@@ -100,6 +112,10 @@ std::wstring mp4Path(const std::wstring& avi) {
     CreateDirectoryW(dir.c_str(), nullptr);
     SYSTEMTIME t;
     GetLocalTime(&t);
+    if (Config::get().mapFileNames) {
+        const std::wstring mapStem = clips::captureStemNow();
+        if (!mapStem.empty()) return clips::uniqueFilePath(dir, mapStem, L".mp4", exists);
+    }
     wchar_t name[64];
     swprintf(name, 64, L"\\video_%04u%02u%02u_%02u%02u%02u.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     return dir + name;

@@ -2215,6 +2215,7 @@ void Config::load() {
     if (GetPrivateProfileStringW(L"General", L"PhotoDof", L"", text, 128, ini)) photoDof = static_cast<float>(_wtof(text));
     photoDof = photoDof < 0.0f ? 0.0f : (photoDof > 1.0f ? 1.0f : photoDof);
     splitPhotoLabels = GetPrivateProfileIntW(L"General", L"SplitPhotoLabels", 1, ini) != 0;
+    mapFileNames = GetPrivateProfileIntW(L"General", L"MapFileNames", 1, ini) != 0;
     lutFile = GetPrivateProfileStringW(L"General", L"Lut", L"", text, 128, ini) ? narrow(text) : std::string();
     lutAmount = 1.0f;
     if (GetPrivateProfileStringW(L"General", L"LutAmount", L"", text, 128, ini)) lutAmount = static_cast<float>(_wtof(text));
@@ -2451,6 +2452,7 @@ void Config::save() {
     swprintf(photo, 32, L"%.2f", photoDof);
     ini.set(L"General", L"PhotoDof", photo);
     ini.set(L"General", L"SplitPhotoLabels", splitPhotoLabels ? L"1" : L"0");
+    ini.set(L"General", L"MapFileNames", mapFileNames ? L"1" : L"0");
     ini.set(L"General", L"Lut", widen(lutFile).c_str());
     swprintf(photo, 32, L"%.2f", lutAmount);
     ini.set(L"General", L"LutAmount", photo);

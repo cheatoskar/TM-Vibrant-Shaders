@@ -105,7 +105,14 @@ InBuffer spanInBuffer(double from, double to, double oldest);
 // "0:42.37", "1:02:03.45" (ms).
 std::string formatTime(int ms);
 // A map name for a file: colour codes gone, characters Windows refuses replaced, at most 60.
-std::string fileSafe(const std::string& text);
+std::string fileSafe(const std::string& text, size_t most = 60);
+// A photo's or video's file name without its extension: "A03-Race 2026-11-30 19-12-05" (the map's
+// name, cleaned, at most 80 characters, then the time). "" without a map name (the caller numbers).
+std::string captureStem(const std::string& map, int year, int month, int day, int hour, int minute, int second);
+// captureStem for the open map and the time now, as UTF-16; "" without a map.
+std::wstring captureStemNow();
+// dir/name.ext, else dir/name (2).ext and on, the first one `taken` says no to.
+std::wstring uniqueFilePath(const std::wstring& dir, const std::wstring& name, const std::wstring& ext, const std::function<bool(const std::wstring&)>& taken);
 // TrackMania's formatting codes ($o, $fff, $l[...]) taken out.
 std::string stripCodes(const std::string& text);
 // A clip's path: dir\name.mp4, else dir\name (2).mp4 and on, the first one `taken` says no to.
