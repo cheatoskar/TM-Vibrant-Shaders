@@ -187,14 +187,26 @@ float4 PS_LinearDepth(float2 uv : TEXCOORD0) : COLOR0 {
     // lifted by one row (z / focal px: 0.6 m at 200 m from a high camera, the water no longer
     // matched its height). Each side on its own: a slope across an edge drew outlines. Only a
     // layer clearly in front counts: the depth's own steps, carried over, made speckles.
+    // Not where the other side carries this pixel's own surface on: that is a crease (two faces of a
+    // block or the arch meeting at an angle), where one face's plane carried past the bend lies in
+    // front of the other. Snapped, every pixel one beside the bend came forward a little (0.6% of
+    // the distance at most): a dotted line along the seam that the AO turned into dark dots (my
+    // capture 318: the START arch, 741 dots in a 600 x 120 crop of the AO, 0 now). A layer that
+    // z-fights has the other layer on both sides of a stripe, or no smooth surface beside it.
     float z = c;
     float tolerance = 0.006 * c;
+    float carried[4];
     [unroll] for (int i = 0; i < 4; i++) {
         float2 o = (i < 2 ? float2(i * 2 - 1, 0) : float2(0, i * 2 - 5)) * px;
         float inv = 2.0 / rawZ(uv + o) - 1.0 / rawZ(uv + 2.0 * o);
-        float n = inv > 0.0 ? 1.0 / inv : SKY_Z;
+        carried[i] = inv > 0.0 ? 1.0 / inv : SKY_Z;
+    }
+    [unroll] for (int k = 0; k < 4; k++) {
+        float n = carried[k];
         float ahead = c - n;
-        if (ahead > 0.0003 * c && ahead < tolerance) z = min(z, n);
+        float other = carried[k < 2 ? 1 - k : 5 - k]; // the opposite side
+        bool smoothOther = abs(other - c) <= 0.0003 * c;
+        if (ahead > 0.0003 * c && ahead < tolerance && !smoothOther) z = min(z, n);
     }
     return float4(z, 0, 0, 1);
 }
@@ -349,7 +361,22 @@ float longShadow(float3 pView, float3 nView, float noise, float2 jitter) {
 // light): s3 around the camera (fine), s4 over the whole track (coarse). -1 where the point is
 // outside the map, else 0 (lit) .. 1 (shadowed). Four taps, bilinear weights, moved by
 // `jitter` within a texel: the blur after this pass and TAA turn the texel steps into a soft edge.
-float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter) {
+// Without TAA (u_Temporal.x 0, the MSAA default) nothing averages the jitter over frames: the taps moved
+// by a fixed per-pixel pattern left a dither the blur can't smooth on thin or distant things (the stands'
+// beams, roofs, pillars: their half-res texels have no neighbours at their depth), and it crawled with
+// the slightest camera movement (my captures 316, 317: A03, sun 4.8 degrees up). There a fixed 4 x 4
+// tent instead: the same value for the same world point in every frame, smooth across texels.
+// The receiver goes off its surface by the map's own texel (`nWorld`, `slack` 0..1 where the light
+// grazes it): the whole-track map's texels are 0.72 x 0.24 m (2.9 m along the ground under that sun),
+// far more than the old fixed 0.1 m + 0.2% of the distance, and its surfaces shaded themselves in
+// stripes (acne) that moved with the half-res pixels.
+// `foot`: the half-res pixel's size on the surface (m). Far away one pixel covers several of the whole-track
+// map's texels: four taps around one point picked a different texel with every tenth of a pixel the camera
+// moved (aliasing, worst on distant grass and roofs seen flat). The taps then spread over the pixel (up to
+// 4 texels apart), with the bias grown to match.
+float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter, float3 nWorld, float slack, float foot) {
+    float texelM = max(prm.y / max(length(ru.xyz), 1e-6), prm.z / max(length(rv.xyz), 1e-6));
+    w.xyz += nWorld * (texelM * 1.5 * slack);
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
     // The bias grows with the map's texel (a texel's width along the light): the whole-track map's
@@ -361,6 +388,36 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     // texel edges that moved with the near map (it follows the camera). Not in this map.
     if (d > 1.0) return -1.0;
     float2 t = prm.yz;
+    [branch] if (u_Temporal.x < 0.5) {
+        float2 cellT = uv / t - 0.5;
+        float spread = clamp(foot / max(texelM, 1e-4), 1.0, 4.0);
+        [branch] if (spread > 1.01) {
+            float dd = d - (spread - 1.0) * prm.w;
+            float sumS = 0.0;
+            [unroll] for (int j = 0; j < 4; j++) {
+                [unroll] for (int i = 0; i < 4; i++) {
+                    float2 o = float2(i, j) - 1.5;
+                    float2 q = floor(cellT + o * spread) + 0.5;
+                    float2 a = 2.0 - abs(o);
+                    sumS += (tex2Dlod(map, float4(q * t, 0, 0)).r < dd ? 1.0 : 0.0) * a.x * a.y;
+                }
+            }
+            return sumS / 16.0;
+        }
+        // 4 x 4 texels around the point, tent weights (1.5 texels wide): continuous as it moves.
+        float2 baseT = floor(cellT) - 1.0;
+        float sum = 0.0, wsum = 0.0;
+        [unroll] for (int j = 0; j < 4; j++) {
+            [unroll] for (int i = 0; i < 4; i++) {
+                float2 k = baseT + float2(i, j);
+                float2 a = saturate(1.5 - abs(k - cellT));
+                float wt = a.x * a.y;
+                sum += (tex2Dlod(map, float4((k + 0.5) * t, 0, 0)).r < d ? 1.0 : 0.0) * wt;
+                wsum += wt;
+            }
+        }
+        return sum / max(wsum, 1e-4);
+    }
     float2 cell = uv / t - 0.5 + (jitter - 0.5);
     float2 f = frac(cell);
     float2 c = (floor(cell) + 0.5) * t;
@@ -371,17 +428,34 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
 }
 
-float casterShadow(float3 pView, float3 nView, float2 jitter, float car) {
+float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float grass, float foot) {
     // Off the surface a little along its normal: grazing light must not find the surface itself.
     // And as far towards the light: the normal is rebuilt from the depth and tilts from pixel to
     // pixel on curved panels, and a low sun (A01 at sunset, 5 degrees) lit and shaded the Stadium
     // car's fenders column by column (my screen 185); the step towards the light holds for any
     // normal. Twice the normal's step where the light grazes the surface.
-    float3 nWorld = viewToWorldDir(nView);
+    // The detail grass (grass 1: the blades around the camera, a hand high) takes the ground's normal:
+    // the normals rebuilt from the blades point anywhere and moved the test from pixel to pixel.
+    float3 nWorld = lerp(viewToWorldDir(nView), float3(0, 1, 0), grass);
     float r = 0.1 + 0.002 * pView.z;
-    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - saturate(dot(nWorld, u_SunWorld.xyz))) + u_SunWorld.xyz * (r * 2.0 + car * 1.5), 1.0);
-    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter) : -1.0;
-    if (s < 0.0 && u_Far.x > 0.5) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter);
+    float ndl = saturate(dot(nWorld, u_SunWorld.xyz));
+    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - ndl) + u_SunWorld.xyz * (r * 2.0 + car * 1.5), 1.0);
+    float slack = sqrt(saturate(1.0 - ndl * ndl));
+    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter, nWorld, slack, foot) : -1.0;
+    // The last 5% towards the near map's edge fade into the whole-track map: its bias and texels are
+    // coarser, and a hard switch drew the near map's square around the camera.
+    if (u_Far.x > 0.5) {
+        float fade = 0.0;
+        if (s >= 0.0) {
+            float2 nuv = float2(dot(w, u_CasterU), dot(w, u_CasterV));
+            float2 e = min(nuv, 1.0 - nuv);
+            fade = saturate(min(e.x, e.y) * 20.0);
+        }
+        [branch] if (fade < 1.0) {
+            float f = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+            if (f >= 0.0) s = s >= 0.0 ? lerp(f, s, fade) : f;
+        }
+    }
     return s;
 }
 
@@ -583,9 +657,18 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // its pods, wing and fenders in blocks and stairs 2-4 px wide, at sunset and by day (my screens
     // 185, 200, 201). The game's image already has the car's own shading. A bridge or the stands
     // still shade it: the caster test starts 1.5 m towards the light, above the car.
-    float car = u_Mat.x > 0.5 ? saturate(tex2Dlod(s5, float4(uv, 0, 0)).g * 2.0 - 1.0) : 0.0;
+    float matG = u_Mat.x > 0.5 ? tex2Dlod(s5, float4(uv, 0, 0)).g : 0.0;
+    float car = saturate(matG * 2.0 - 1.0);
+    // Grass (the class's g 64/255; not dirt's 77): Stadium's detail grass is blades a hand high around
+    // the camera (VDep Fence, StadiumGrassFence), the grass beyond is flat. The blades occluded each other
+    // in the AO and the sun trace: a dark octagon around the camera that moved with it, 30% darker than
+    // the grass outside it, where the game shows no edge (my captures 324/325, 311). Grass doesn't occlude
+    // grass here; everything else (kerbs, walls, the car) still darkens it.
+    float grass = u_Mat.x > 0.5 && abs(matG - 0.251) < 0.03 ? 1.0 : 0.0;
     float3 p = viewPosition(uv, nd.w);
     float3 n = nd.xyz;
+    // The detail grass: the ground's normal (its blades' rebuilt normals point anywhere).
+    float3 nS = grass > 0.5 ? worldToViewDir(float3(0, 1, 0)) : n;
     float noise = ign(vpos);
     // Changes every frame too (a fixed per-pixel pattern can't be averaged by TAA: the blur
     // turned it into blotches that slid over the floor with the camera).
@@ -606,9 +689,11 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 suv = uv + float2(cos(a), sin(a)) * (radiusPx * t + 1.0) * u_Screen.zw * 2.0;
         float3 v = viewPosition(suv, tex2Dlod(s0, float4(suv, 0, 0)).w) - p;
         float vv = dot(v, v);
-        float cosine = dot(v, n) * rsqrt(vv + 1e-6);
+        float cosine = dot(v, nS) * rsqrt(vv + 1e-6);
         float minDist = 0.01 * p.z; // below depth precision / z-fighting
-        occlusion += saturate(cosine - 0.12) * saturate(1.0 - vv / (radius * radius)) * saturate(vv / (minDist * minDist) - 1.0);
+        float occ = saturate(cosine - 0.12) * saturate(1.0 - vv / (radius * radius)) * saturate(vv / (minDist * minDist) - 1.0);
+        [branch] if (grass > 0.5 && occ > 0.0) occ *= abs(tex2Dlod(s5, float4(suv, 0, 0)).g - 0.251) < 0.03 ? 0.0 : 1.0;
+        occlusion += occ;
     }
     float ao = saturate(1.0 - occlusion * 2.2 / AO_SAMPLES);
     ao = ao * ao;
@@ -617,11 +702,11 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // --- Screen-space sun shadows (traced against the full-resolution depth) ---
     float sunVis = 1.0;
     float3 l = u_SunView.xyz;
-    float ndl = dot(n, l);
+    float ndl = dot(nS, l);
     if (u_SunView.w > 0.5 && ndl > 0.0 && u_Light.z > 0.0) {
         const float STEPS = u_Quality.y;
         float maxLen = u_Light.w;
-        float3 origin = p + n * (0.02 + p.z * 0.003);
+        float3 origin = p + nS * (0.02 + p.z * 0.003);
         float hit = 0.0;
         [loop] for (int s = 0; s < (int)STEPS; s++) {
             float t = (s + noise) / STEPS;
@@ -632,7 +717,8 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
             if (any(quv < 0.0) || any(quv > 1.0)) break;
             float sceneZ = tex2Dlod(s1, float4(quv, 0, 0)).w;
             float delta = q.z - sceneZ;
-            if (delta > 0.02 + q.z * 0.004 && delta < 0.3 + t * 0.12) {
+            if (delta > 0.02 + q.z * 0.004 && delta < 0.3 + t * 0.12 &&
+                (grass < 0.5 || abs(tex2Dlod(s5, float4(quv, 0, 0)).g - 0.251) >= 0.03)) {
                 float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
                 hit = saturate(edge * 20.0);
                 break;
@@ -650,9 +736,11 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 jitter = float2(noise2, frac(noise2 * 13.71 + noise));
         // CasterShadows: the map of the game's meshes where it reaches; beyond it the light grid
         // (LongShadowQuality 1) or the trace.
-        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car) : -1.0;
+        // The half-res pixel's size on the surface (m): its size at that distance over the cosine of the view.
+        float foot = p.z / max(abs(u_Proj.y) * 0.25 * u_Screen.y, 1.0) / max(abs(dot(nS, normalize(p))), 0.25);
+        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car, grass, foot) : -1.0;
         float occluded = casters >= 0.0 ? casters
-                         : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, n) : longShadow(p, n, frac(noise + 0.5), jitter));
+                         : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, nS) : longShadow(p, nS, frac(noise + 0.5), jitter));
         longVis = 1.0 - occluded * u_Temporal.w;
         sunVis = min(sunVis, longVis);
     }
