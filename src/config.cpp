@@ -113,6 +113,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("ReflectionBlur", "Reflection blur", "Weather and surfaces", Float, reflectionBlur, 0.0f, 1.0f),
         TMVS_FIELD("WaterSurfaces", "Water", "Weather and surfaces", Float, waterSurfaces, 0.0f, 1.0f),
         TMVS_FIELD("WaterClarity", "Water clarity", "Weather and surfaces", Float, waterClarity, 0.0f, 1.0f),
+        TMVS_FIELD("WaterLook", "Water look", "Weather and surfaces", Int, waterLook, 0.0f, 2.0f),
         TMVS_FIELD("WaterSplash", "Water splash", "Weather and surfaces", Float, waterSplash, 0.0f, 1.0f),
         TMVS_FIELD("GrassDetail", "Grass detail", "Weather and surfaces", Float, grassDetail, 0.0f, 1.0f),
         TMVS_FIELD("MowingStripes", "Mowing stripes", "Weather and surfaces", Float, mowingStripes, 0.0f, 1.0f),

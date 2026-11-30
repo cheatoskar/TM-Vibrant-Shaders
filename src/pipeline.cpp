@@ -3306,10 +3306,10 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // slope again and twice as long (224 and 84 m tiles, the shortest wave about 4 m), at 0.4 of the
     // pace (w). Before, 2 m waves read as fine ripples close to the camera.
     // z: WaterClarity runs (as its pass below): the water's Fresnel is the physical one, the game's sky mirrored.
-    const bool clearWater = materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown;
+    const bool clearWater = materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.waterLook > 0 && waterKnown;
     // Pools (water9, my screens 336/337): the long swell carries the slope (0.3), its shorter layer at
     // pace squared, so large, slow waves instead of small ones.
-    const float waveConstants[4] = {pools ? 0.3f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? 1.0f : 0.0f, pools ? 0.4f : 1.0f};
+    const float waveConstants[4] = {pools ? 0.3f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? (s.waterLook >= 2 ? 2.0f : 1.0f) : 0.0f, pools ? 0.4f : 1.0f};
     device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
@@ -3793,7 +3793,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 3d. WaterClarity: the game's image with clear water on the water's pixels (PS_ClearWater), the
     // lighting starts from it. Only with the game's materials (they tell the water) and its height.
     IDirect3DTexture9* lightingColour = in.hdr ? in.hdr : in.color;
-    if (materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown && ensureWaterAtlas(device) &&
+    if (clearWater && ensureWaterAtlas(device) &&
         (m_clearWater.valid() || m_clearWater.create(device, m_hdr.width, m_hdr.height, D3DFMT_A16B16G16R16F))) {
         bind(device, 0, lightingColour, false);
         bind(device, 1, m_nd.texture, false);
@@ -3974,7 +3974,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const float* V = in.view;
         const float camY = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]); // as the caster maps' camera
         const float level = camY < in.water[0] ? in.water[0] : in.water[1];
-        if (s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown && camY < level - 0.02f && level - camY < 30.0f &&
+        if (s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.waterLook > 0 && waterKnown && camY < level - 0.02f && level - camY < 30.0f &&
             (m_clearWater.valid() || m_clearWater.create(device, m_hdr.width, m_hdr.height, D3DFMT_A16B16G16R16F)) &&
             m_clearWater.width == m_hdr.width && m_clearWater.height == m_hdr.height) {
             bind(device, 0, m_hdr.texture, false);

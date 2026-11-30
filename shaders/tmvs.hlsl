@@ -2663,10 +2663,10 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
                 zPrev = rayZ;
                 continue;
             }
-            // Fades over the outer 8 % of the screen (a quarter before: what stood near the screen's
-            // sides barely mirrored in the water, my screen 340).
+            // Fades over the outer 12 % of the screen (a quarter before: what stood near the screen's
+            // sides barely mirrored in the water, my screen 340; 8 % made a visible edge).
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 12.0) * saturate((1.0 - t / tMax) * 3.0);
+            float confidence = saturate(edge * 8.0) * saturate((1.0 - t / tMax) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -3513,6 +3513,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // Rough wet asphalt and the polished dry track blur the reflection (5 taps): no
         // speckles from the half-res ray hits. Puddles and water stay sharp.
         float soften = max(polish, wet * (1.0 - max(puddle, water)));
+        // Reflective water: half of a small disc (3 px) over the half-res trace fills its single-pixel
+        // misses (the near water looked full of holes, my screen 359).
+        if (u_Wave.z > 1.5) soften = max(soften, water * 0.5);
         // Reflection blur (u_Sky3.z): the dry track becomes a glossy sheen instead of a mirror.
         // Dry: always well blurred (at least 0.75 of ReflectionBlur's range), and what the trace hits
         // only as a faint gloss (a quarter): no sharp signs mirrored in a dry road.
@@ -3549,7 +3552,14 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // angle: what the trace hits (stands, pillars, banners) mirrors at 30 % at least, the sky by
         // Schlick's curve with 4 % at least. (A wider curve for the sky too laid a pale sheet over the
         // pool in my previewer test of 336/337.)
-        float waterF = u_Wave.z > 0.5 ? max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), lerp(0.04, 0.3, ssr.a))
+        // Reflective (u_Wave.z 2, WaterLook): Stadium's pools have no floor, so what lies under the
+        // surface shows nothing; looking down a little the mirror fell from 30 % (the trace's hits) to
+        // 4 % (the sky) in one step where the trace stopped, a hard cut to dark water (my test of
+        // water9). Here the water mirrors almost always: 80 % up to 60 degrees below the horizon, then
+        // smoothly less, 12 % looking straight down (from 80 degrees), where the clear water shows.
+        // By the view's angle to the flat water, not the waves' normal (no flicker between the two).
+        float waterF = u_Wave.z > 1.5 ? lerp(0.8, 0.12, smoothstep(0.87, 0.985, -rd.y))
+                     : u_Wave.z > 0.5 ? max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), lerp(0.04, 0.3, ssr.a))
                                       : lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a);
         float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * waterF));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
@@ -3610,8 +3620,30 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             // camera, 337).
             float edge = saturate(rv.z * 6.0) * saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 16.0);
             edge *= tex2Dlod(s1, float4(suv, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
-            skyR = lerp(skyR, toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb), edge);
-            gameWater *= 1.0 - edge;
+            float3 skyS = toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb);
+            [branch] if (u_Wave.z > 1.5) {
+                // Reflective: past the screen's top (and where an object the trace missed stands) the
+                // sky is the one at the screen's top in that column (three taps, only the sky's), so
+                // the mirror goes on into what lies above the screen instead of ending in dark water
+                // (the water's own colour) at the screen's edges and looking down.
+                float2 tuv = float2(clamp(rv.z > 0.01 ? suv.x : uv.x, 0.05, 0.95), 0.01);
+                float3 top = 0;
+                float n = 0.0;
+                [unroll] for (int k = -1; k <= 1; k++) {
+                    float2 q = tuv + float2(k * 0.04, 0.0);
+                    float onSky = tex2Dlod(s1, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+                    top += toLinear(tex2Dlod(s0, float4(q, 0, 0)).rgb) * onSky;
+                    n += onSky;
+                }
+                skyR = lerp(n > 0.0 ? top / n : skyR, skyS, edge);
+                // A third of the water's own colour in what the screen's top stands in for: the sky
+                // there alone read as a pale, icy sheet with hard edges against what the trace mirrors
+                // (my previewer test of 337/359).
+                gameWater = 0.35 * (1.0 - edge);
+            } else {
+                skyR = lerp(skyR, skyS, edge);
+                gameWater *= 1.0 - edge;
+            }
         }
         float3 refl = lerp(lerp(skyR, toLinear(cGame), gameWater), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));

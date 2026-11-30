@@ -4878,7 +4878,7 @@ DWORD g_waterSheetSaved[2] = {};
 
 bool waterHooksWanted() {
     const Settings& s = Config::get().settings;
-    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.gameMaterials;
+    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.waterLook > 0 && s.gameMaterials;
 }
 
 // The game's sheet under the water: a material whose only texture is the engine's fake Identity1D.
