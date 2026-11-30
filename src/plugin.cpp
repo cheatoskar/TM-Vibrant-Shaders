@@ -4761,6 +4761,8 @@ void onFrameBegin() {
         const int step = Config::get().settings.viewDistance;
         engine::viewDistanceLimit(g_exporting || step < 1 || step > 4 ? 0.0f : kMetres[step]);
     }
+    // Block detail: the game's mesh distance scale (each frame: the game sets it again with its display settings).
+    engine::blockDetail(Config::get().settings.blockDetail);
     updateLens();
     updateJitter();
     g_cameraIndex = 0;

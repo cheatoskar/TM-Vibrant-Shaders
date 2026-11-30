@@ -5653,6 +5653,88 @@ void fullViewDistance(bool full) {
     g_fullViewDistance = full;
 }
 
+// BlockDetail. A block's visual is a CPlugTreeVisualMip: mesh levels from smooth to coarse, each up to a
+// far distance (SetLevelFarZ). Which one is drawn: CPlugTreeVisualMip::SetQualityFromMinZ (TMNF 0x00551dd0,
+// TMUF 0x00551c60) takes the block's distance times the global float CPlugTreeVisualMip::s_ScaleZ and picks
+// the level from that (0 or below the first level's start: the smooth level). Both callers go through it:
+// the tree's own RenderBefore (0x0086b110) and the packed static blocks, CHmsZoneVPacker::CellAreAllMipLow
+// (0x00551eb0: a whole cell drawn coarse when every tree in it is at its last level, also from the
+// distance times s_ScaleZ). s_ScaleZ is 1.0; CHmsViewport::ApplySystemConfig (0x0052ddc0) sets it from the
+// display config's GeomLodScaleZ (CSystemConfigDisplay +0x84, 1.0; 4.0 on GeForce 6100 / C51, Tweak_NVidia_C51)
+// and logs "[Hms] CPlugTreeVisualMip::s_ScaleZ = "; the viewport's TargetFps (off by default, CHmsViewport::Run)
+// would adapt it between 0.001 and 1. Its other readers: the viewport's MipScaleZ parameter and the bench's
+// result file. Nothing in the physics: drawing only. Smaller is finer: 0.25 draws the smooth levels to 4x the
+// distance, 0 always the smooth one.
+namespace {
+constexpr uintptr_t kMipScaleZ[] = {0x00d12c14, 0x00d14c84};     // per kBuilds entry: TMNF, TMUF
+constexpr uintptr_t kMipScaleZRead[] = {0x00551de1, 0x00551c71}; // SetQualityFromMinZ: fld dword ptr [s_ScaleZ]
+static_assert(sizeof(kMipScaleZ) / sizeof(kMipScaleZ[0]) == sizeof(kBuilds) / sizeof(kBuilds[0]), "one s_ScaleZ per build");
+constexpr size_t kDisplayGeomLodScaleZ = 0x84;
+float* g_mipScaleZ = nullptr;
+bool g_mipScaleZTried = false;
+int g_blockDetailLevel = 0;      // the level applied (0: the game's value untouched)
+float g_blockDetailWritten = 0.0f;
+unsigned g_blockDetailRewrites = 0;
+
+// The display config's GeomLodScaleZ (what ApplySystemConfig gives s_ScaleZ); 1 when not readable.
+float gameGeomLodScaleZ() {
+    __try {
+        const BYTE* config = *reinterpret_cast<const BYTE* const*>(rebase(g_build->systemConfig));
+        if (!config) return 1.0f;
+        const BYTE* display = *reinterpret_cast<const BYTE* const*>(config + (*reinterpret_cast<const int*>(config + 0x20) ? 0x28 : 0x24));
+        if (!display) return 1.0f;
+        const float value = *reinterpret_cast<const float*>(display + kDisplayGeomLodScaleZ);
+        return std::isfinite(value) && value > 0.0f && value <= 16.0f ? value : 1.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 1.0f;
+    }
+}
+} // namespace
+
+void blockDetail(int level) {
+    if (!g_build || g_legacy) return;
+    if (!g_mipScaleZTried) {
+        g_mipScaleZTried = true;
+        const size_t index = static_cast<size_t>(g_build - kBuilds);
+        const uintptr_t scale = rebase(kMipScaleZ[index]);
+        const BYTE* code = reinterpret_cast<const BYTE*>(rebase(kMipScaleZRead[index]));
+        __try {
+            if (code[0] == 0xd9 && code[1] == 0x05 && *reinterpret_cast<const uintptr_t*>(code + 2) == scale) g_mipScaleZ = reinterpret_cast<float*>(scale);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        if (g_mipScaleZ) TMVS_LOG("engine: block mesh distance scale (CPlugTreeVisualMip::s_ScaleZ) at %p, %.3f, the display config's GeomLodScaleZ %.3f", g_mipScaleZ, *g_mipScaleZ, gameGeomLodScaleZ());
+        else TMVS_LOG("engine: block mesh distance scale not found (SetQualityFromMinZ differs), BlockDetail off");
+    }
+    if (!g_mipScaleZ) return;
+    level = std::clamp(level, 0, 2);
+    __try {
+        float& scale = *g_mipScaleZ;
+        if (level == 0) {
+            if (g_blockDetailLevel != 0) {
+                const float game = gameGeomLodScaleZ();
+                TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, game);
+                scale = game;
+                g_blockDetailLevel = 0;
+            }
+            return;
+        }
+        const float want = level == 1 ? 0.25f * gameGeomLodScaleZ() : 0.0f;
+        if (level != g_blockDetailLevel) {
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", level == 1 ? "Far" : "Max", scale, want);
+            g_blockDetailLevel = level;
+        } else if (scale != g_blockDetailWritten && g_blockDetailRewrites < 8) {
+            // the game set it again (its display settings applied, or its TargetFps)
+            g_blockDetailRewrites++;
+            TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f, back to %.3f", scale, want);
+        }
+        scale = want;
+        g_blockDetailWritten = want;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_mipScaleZ = nullptr;
+        TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
+    }
+}
+
 void skipGameFx(bool skip) {
     if (skip != g_skipGameFx && (g_fxCanActive[0] || g_fxCanActive[1])) TMVS_LOG("engine: game FX post-processing %s", skip ? "skipped" : "back on");
     g_skipGameFx = skip;
