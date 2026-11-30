@@ -169,6 +169,9 @@ public:
     // draws get texture stage RoadStage % 8 replaced by a neutral 1x1 texture (0-7 white, 8-15 black, 16-23
     // a flat normal), to find which of the road's textures carries something. The Studio's debug row cycles it.
     bool roadStageDebug = false;
+    // [Debug] CopyGameTarget=0 (read only): during the MSAA depth copy another mod's hook behind ours (CenterSpeed)
+    // is told the render target it gets during the game's own draw, not the copy's colourless one. Off: as before.
+    bool copyGameTarget = true;
     int roadStage = -1;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;

@@ -104,6 +104,7 @@ volatile long g_hostDraws = 0;
 // A call of the game's own (not the plugin's, not another device's, not the host's interface): the
 // callbacks see it.
 bool gameCall(IDirect3DDevice9* device) { return g_internal == 0 && !g_hostDrawing && !foreignDevice(device); }
+bool g_redrawForOtherMods = false;
 
 // What this device's call continues into: the trampoline of the method its table points to (when
 // one slot has more than one), else the game device's.
@@ -655,7 +656,7 @@ HRESULT APIENTRY getRenderTargetDetour(IDirect3DDevice9* device, DWORD index, ID
     // Another mod asking during the camera finds the target the game bound, not the float one
     // standing in for it (CenterSpeed only recognises the car drawn into the back buffer). The
     // game and this plugin keep getting the real one.
-    if (SUCCEEDED(hr) && index == 0 && out && *out && g_callbacks.otherModRenderTarget && gameCall(device) &&
+    if (SUCCEEDED(hr) && index == 0 && out && *out && g_callbacks.otherModRenderTarget && (gameCall(device) || g_redrawForOtherMods) &&
         otherModCode(_ReturnAddress())) {
         IDirect3DSurface9* shown = g_callbacks.otherModRenderTarget(*out);
         if (shown && shown != *out) {
@@ -1702,6 +1703,7 @@ void diagFrame() {
 }
 
 const void* foreignDrawCaller() { return g_foreignCaller; }
+void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
 
 void beginInternal() {
     g_internal++;
