@@ -225,6 +225,10 @@ float4 prepare(float2 uv, uniform bool gameNormals) {
     float zc = sampleZ(uv);
     if (zc >= SKY_Z) return float4(0, 0, 0, SKY_Z);
 
+    // Far away the depth comes in steps (24 bits: 2 cm at 250 m) that span two or three pixels of a wall
+    // seen head-on, and the normal from the next pixel tilted by them from pixel to pixel. From 80 m on the
+    // neighbours are taken 2 (160 m: 3) pixels away: the same surface, a third of the wobble.
+    px *= clamp(floor(zc / 80.0), 1.0, 3.0);
     float zl = sampleZ(uv - float2(px.x, 0)), zr = sampleZ(uv + float2(px.x, 0));
     float zu = sampleZ(uv - float2(0, px.y)), zd = sampleZ(uv + float2(0, px.y));
     float zl2 = sampleZ(uv - float2(2 * px.x, 0)), zr2 = sampleZ(uv + float2(2 * px.x, 0));
@@ -376,9 +380,18 @@ float longShadow(float3 pView, float3 nView, float noise, float2 jitter) {
 // 4 texels apart), with the bias grown to match.
 float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter, float3 nWorld, float slack, float foot) {
     float texelM = max(prm.y / max(length(ru.xyz), 1e-6), prm.z / max(length(rv.xyz), 1e-6));
+    // How far one texel stretches over the receiving face: its width over the sine between the face and the
+    // map's axis (flat ground under a 5 degree sun: 0.24 m / 0.084 = 2.9 m up the light; a wall the light
+    // grazes at 6 degrees: 0.97 m / 0.1 = 10 m). From 4 m on the map can't tell the face's own texels from
+    // others in front of it, and its shadow fades out (to 0 at 8 m): lit, as the game draws such faces.
+    float3 au = normalize(ru.xyz), av = normalize(rv.xyz);
+    float stretch = max(prm.y / max(length(ru.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(au, nWorld) * dot(au, nWorld))), 0.02),
+                        prm.z / max(length(rv.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(av, nWorld) * dot(av, nWorld))), 0.02));
+    float keep = 1.0 - smoothstep(4.0, 8.0, stretch);
     w.xyz += nWorld * (texelM * 1.5 * slack);
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
+    if (keep <= 0.0) return 0.0;
     // The bias grows with the map's texel (a texel's width along the light): the whole-track map's
     // texels are 1.4 m, and with the fixed bias distant grass and dirt shaded themselves in dark,
     // horizontally streaked stipple (shadow acne; my screens 215, 235, 236: seen from high above).
@@ -402,7 +415,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
                     sumS += (tex2Dlod(map, float4(q * t, 0, 0)).r < dd ? 1.0 : 0.0) * a.x * a.y;
                 }
             }
-            return sumS / 16.0;
+            return sumS / 16.0 * keep;
         }
         // 4 x 4 texels around the point, tent weights (1.5 texels wide): continuous as it moves.
         float2 baseT = floor(cellT) - 1.0;
@@ -416,7 +429,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
                 wsum += wt;
             }
         }
-        return sum / max(wsum, 1e-4);
+        return sum / max(wsum, 1e-4) * keep;
     }
     float2 cell = uv / t - 0.5 + (jitter - 0.5);
     float2 f = frac(cell);
@@ -425,7 +438,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float s10 = tex2Dlod(map, float4(c + float2(t.x, 0), 0, 0)).r < d ? 1.0 : 0.0;
     float s01 = tex2Dlod(map, float4(c + float2(0, t.y), 0, 0)).r < d ? 1.0 : 0.0;
     float s11 = tex2Dlod(map, float4(c + t, 0, 0)).r < d ? 1.0 : 0.0;
-    return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
+    return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y) * keep;
 }
 
 float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float grass, float foot) {
@@ -2805,7 +2818,12 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
             float2 suv = base + float2(i, j) * halfTexel;
             float4 nd = tex2Dlod(s3, float4(suv, 0, 0));
             float2 f = 1.0 - abs(uv - suv) / halfTexel;
-            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
+            // The normals' weight only tells surfaces apart (more than 30 degrees): far away the normals
+            // rebuilt from the depth's 2 cm steps (at 250 m) waver by a few degrees from pixel to pixel, and
+            // pow(dot, 8) then picked a different one of the four half-res texels for every pixel. Where the
+            // half-res shadow was mixed (a wall grazed by a low sun), that drew it as per-pixel noise in
+            // vertical streaks (my capture 338, A03 stands, 254 m).
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (smoothstep(0.5, 0.85, dot(nd.xyz, n)) + 0.002);
             float w = max(f.x * f.y, 0.001) * m;
             match = max(match, m);
             nearest = min(nearest, nd.w);
@@ -3321,7 +3339,10 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
         // Floors keep the old strength, by the sun's height alone (a low sun gave flat ground a third of
         // the shadow; the same for every pixel of it, so no checker).
         float floorUp = smoothstep(0.75, 0.92, nWorld.y);
-        shadow = lerp(1.0, sunVis, u_Light.z * lerp(smoothstep(-0.1, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
+        // Faces the sun only grazes (N.L under 0.15) take little of it: the game has them nearly unlit
+        // already, and there the maps' texels stretch over metres of the face (a wall at 6 degrees to the
+        // light: one texel of the whole-track map covers 10 m of it), so their shadow was noise (capture 338).
+        shadow = lerp(1.0, sunVis, u_Light.z * lerp(smoothstep(0.02, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
         // In shadow: lose direct light and take on the sky's colour.
         float shadowed = (1.0 - shadow);
         c *= lerp(1.0, 0.32, shadowed);
