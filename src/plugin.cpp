@@ -5210,7 +5210,9 @@ void onDraw(IDirect3DDevice9* device) {
     // Light the game adds on top of a surface (headlight pools, glows: one-one blending,
     // no depth writes) only sets bit 3 and keeps the class of the surface below.
     if (blend && dest == D3DBLEND_ONE) tagStencil(device, Pipeline::kAddedLightBit, Pipeline::kAddedLightBit);
-    else if (blend && engine::currentMaterial() != engine::Material::Water) tagOverWater(device);
+    // tagOverWater is off: its stencil test EQUAL also decided whether the game's own see-through
+    // draw was drawn at all, so glass and the sky vanished everywhere but over water (my test of
+    // 2026-11-30). The roof tag needs a separate pass with colour writes off.
     else untagStencil(device);
 }
 
