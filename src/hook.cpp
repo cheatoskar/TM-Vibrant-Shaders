@@ -13,6 +13,8 @@
 #include <d3d9.h>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
+#include <cstddef>
 #include <cwchar>
 #include <intrin.h>
 #include "callerscan.h"
@@ -237,6 +239,34 @@ void* g_bare[kSlotCount] = {};
 bool g_bareTried[kSlotCount] = {};
 bool g_bareRedraws = true;
 
+// `size` bytes of a module's file at an RVA (through its section table). False when the RVA lies in no section.
+bool readFileCode(const wchar_t* path, uintptr_t rva, unsigned char* out, size_t size) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    auto readAt = [file](DWORD offset, void* to, DWORD bytes) {
+        OVERLAPPED at{};
+        at.Offset = offset;
+        DWORD got = 0;
+        return ReadFile(file, to, bytes, &got, &at) && got == bytes;
+    };
+    bool ok = false;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS32 nt{};
+    if (readAt(0, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE && readAt(static_cast<DWORD>(dos.e_lfanew), &nt, sizeof(nt)) &&
+        nt.Signature == IMAGE_NT_SIGNATURE) {
+        const DWORD sections = static_cast<DWORD>(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
+        for (WORD i = 0; i < nt.FileHeader.NumberOfSections && !ok; i++) {
+            IMAGE_SECTION_HEADER section{};
+            if (!readAt(sections + i * sizeof(section), &section, sizeof(section))) break;
+            const DWORD extent = std::max(section.Misc.VirtualSize, section.SizeOfRawData);
+            if (rva >= section.VirtualAddress && rva + size <= section.VirtualAddress + extent)
+                ok = readAt(section.PointerToRawData + static_cast<DWORD>(rva - section.VirtualAddress), out, static_cast<DWORD>(size));
+        }
+    }
+    CloseHandle(file);
+    return ok;
+}
+
 void* bareTrampoline(void* function, char* why, size_t whySize) {
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) ||
@@ -248,19 +278,17 @@ void* bareTrampoline(void* function, char* why, size_t whySize) {
     GetModuleFileNameW(module, path, MAX_PATH);
     const wchar_t* name = wcsrchr(path, L'\\');
     if (_wcsicmp(name ? name + 1 : path, L"d3d9.dll") != 0) {
-        strcpy_s(why, whySize, "not d3d9.dll's code");
+        sprintf_s(why, whySize, "not d3d9.dll's code (%ls)", path);
         return nullptr;
     }
-    HMODULE image = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
-    if (!image) {
-        strcpy_s(why, whySize, "d3d9.dll could not be read from disk");
-        return nullptr;
-    }
-    const auto* base = reinterpret_cast<const unsigned char*>(reinterpret_cast<uintptr_t>(image) & ~static_cast<uintptr_t>(3));
+    // The file itself, by its section table: LoadLibraryEx(... AS_IMAGE_RESOURCE) handed back the loaded module
+    // (my log 2026-11-30 20:25: "E9 AB 54 94 00", the hooks' jump, not d3d9's bytes).
     const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
     unsigned char code[16] = {};
-    memcpy(code, base + rva, sizeof(code));
-    FreeLibrary(image);
+    if (!readFileCode(path, rva, code, sizeof(code))) {
+        sprintf_s(why, whySize, "%ls could not be read from disk", path);
+        return nullptr;
+    }
     size_t covered = 0;
     while (covered < 5) {
         const unsigned char* at = code + covered;
@@ -285,7 +313,8 @@ void* bareTrampoline(void* function, char* why, size_t whySize) {
                                              reinterpret_cast<intptr_t>(trampoline + covered + 5));
     memcpy(trampoline + covered + 1, &rel, 4);
     FlushInstructionCache(GetCurrentProcess(), trampoline, 32);
-    sprintf_s(why, whySize, "%zu bytes (%02X %02X %02X %02X %02X)", covered, code[0], code[1], code[2], code[3], code[4]);
+    sprintf_s(why, whySize, "%ls+0x%llx, %zu bytes (%02X %02X %02X %02X %02X)", path, static_cast<unsigned long long>(rva), covered, code[0], code[1],
+              code[2], code[3], code[4]);
     return trampoline;
 }
 
@@ -298,7 +327,7 @@ Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
         void* function = nullptr;
         for (int i = 0; i < g_slots[slot].count && !function; i++) function = g_slots[slot].hooks[i].function;
         if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
-        char why[160] = {};
+        char why[400] = {};
         g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
         TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
                  g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
