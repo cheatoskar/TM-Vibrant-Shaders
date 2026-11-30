@@ -177,6 +177,8 @@ public:
     bool copyPastMods = true;
     // [Debug] BodyHook=0/1/2 (read only): see hook.h setBodyHookMode.
     int bodyHook = 2;
+    // [Debug] LateCopy=0 (read only): the copy into the readable depth after the draw's call again (see hook.h).
+    bool lateCopy = true;
     // [Debug] RoadHorizonDamp=0 (read only): RoadSheenFix leaves the road's reflection cube as it is.
     bool roadHorizonDamp = true;
     int roadStage = -1;

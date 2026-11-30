@@ -347,24 +347,103 @@ const void* g_bypassCaller = nullptr;
 template <typename Fn>
 Fn redrawTarget(IDirect3DDevice9* device, Slot slot);
 
+// --- The copy into the readable depth made at d3d9 + 5 ([Debug] LateCopy) -------------------------------
+// My session 2026-11-30 21:47 (car20): nothing reached d3d9 past our entry hook, yet the car stayed see-through
+// with CenterSpeed. Its hook runs after ours (behind our entry jump) and can change the device's state before
+// it calls d3d9; our copy, made after the whole chain returned, then draws with the state it left behind, not
+// the one the real draw had. With LateCopy the entry detour only notes the draw (its arguments); the second hook
+// at d3d9 + 5 makes the copy for the call with those arguments, with the state every mod set, just before d3d9's
+// own body runs. When no such call comes (no second hook, or the mod behind ours skipped the draw) the entry
+// detour copies as before.
+struct LatePending {
+    bool armed = false;
+    bool done = false;
+    int which = 0;
+    uintptr_t args[6] = {};
+};
+thread_local LatePending t_late;
+bool g_lateMode = true;
+unsigned g_lateCopies = 0, g_lateFallbacks = 0;
+
+class LateScope {
+public:
+    LateScope(bool want, int which, std::initializer_list<uintptr_t> args) : saved_(t_late) {
+        t_late = LatePending();
+        t_late.armed = want && g_lateMode && g_bodyResume[which] != nullptr;
+        t_late.which = which;
+        size_t i = 0;
+        for (uintptr_t a : args) t_late.args[i++] = a;
+    }
+    ~LateScope() { t_late = saved_; }
+    // True: the copy was made at d3d9 + 5 (none left to make here). Disarmed either way, so our own redraws
+    // below don't trigger it.
+    bool finish() {
+        const bool done = t_late.done;
+        if (t_late.armed && !done) g_lateFallbacks++;
+        t_late.armed = false;
+        static DWORD s_since = 0;
+        static int s_lines = 0;
+        const DWORD now = GetTickCount();
+        if (!s_since) s_since = now;
+        if (now - s_since >= 5000 && (g_lateCopies || g_lateFallbacks)) {
+            if (s_lines < 12) {
+                s_lines++;
+                TMVS_LOG("hook: LateCopy in 5 s: %u draws copied at d3d9 + 5, %u after the call (no matching d3d9 call reached)", g_lateCopies,
+                         g_lateFallbacks);
+            }
+            g_lateCopies = g_lateFallbacks = 0;
+            s_since = now;
+        }
+        return done;
+    }
+
+private:
+    LatePending saved_;
+};
+
+
+void redrawAt(IDirect3DDevice9* device, uintptr_t frame, int which) {
+    const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 8);
+    if (which == 1) {
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
+            device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<INT>(a[2]), static_cast<UINT>(a[3]), static_cast<UINT>(a[4]),
+            static_cast<UINT>(a[5]), static_cast<UINT>(a[6]));
+    } else {
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(
+            device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<UINT>(a[2]), static_cast<UINT>(a[3]));
+    }
+}
+
 extern "C" void __cdecl bodyNotice(uintptr_t frame, int which) {
-    if (t_entryDepth > 0 || t_bodyCopy) return;
+    if (t_bodyCopy) return;
     IDirect3DDevice9* device = *reinterpret_cast<IDirect3DDevice9**>(frame + 8);
+    if (t_entryDepth > 0) {
+        // LateCopy: the call our entry detour noted, with the state as it reaches d3d9.
+        if (!t_late.armed || t_late.done || t_late.which != which) return;
+        const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 12);
+        for (int i = 0; i < (which ? 6 : 3); i++) {
+            if (a[i] != t_late.args[i]) return;
+        }
+        t_late.done = true;
+        t_bodyCopy = true;
+        if (g_callbacks.lateDraw) g_callbacks.lateDraw(device, true);
+        for (int pass = 0; pass < 2 && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+            InternalScope internal;
+            redrawAt(device, frame, which);
+            g_callbacks.redrawEnd(device);
+        }
+        if (g_callbacks.lateDraw) g_callbacks.lateDraw(device, false);
+        t_bodyCopy = false;
+        g_lateCopies++;
+        return;
+    }
     g_bypassed[which]++;
     if (!g_bypassCaller) g_bypassCaller = *reinterpret_cast<const void**>(frame + 4);
     for (int pass = 0; pass < 2 && g_bodyMode >= 2 && gameCall(device) && g_callbacks.bypassedDraw && g_callbacks.bypassedDraw(device, pass); pass++) {
         t_bodyCopy = true;
         {
             InternalScope internal;
-            const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 8);
-            if (which == 1) {
-                redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
-                    device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<INT>(a[2]), static_cast<UINT>(a[3]), static_cast<UINT>(a[4]),
-                    static_cast<UINT>(a[5]), static_cast<UINT>(a[6]));
-            } else {
-                redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(
-                    device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<UINT>(a[2]), static_cast<UINT>(a[3]));
-            }
+            redrawAt(device, frame, which);
             if (g_callbacks.redrawEnd) g_callbacks.redrawEnd(device);
         }
         g_bypassCopied++;
@@ -560,7 +639,7 @@ Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
         if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
         char why[400] = {};
         g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
-        if (g_bodyMode > 0 && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
+        if ((g_bodyMode > 0 || g_lateMode) && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
             installBodyHook(function, slot == kDrawIndexedPrimitive ? 1 : 0);
         TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
                  g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
@@ -1158,8 +1237,10 @@ HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE 
     countDraw(device, count);
     ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
+    LateScope late(gameCall(device) && g_callbacks.redrawBegin, 0, {static_cast<uintptr_t>(type), start, count});
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
-    for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+    const bool copiedLate = late.finish();
+    for (int pass = 0; pass < 2 && !copiedLate && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
         redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
@@ -1179,9 +1260,12 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
     ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     if (gameCall(device) && g_callbacks.drawIndexed) g_callbacks.drawIndexed(device, type, base, minIndex, vertices, start, count);
+    LateScope late(gameCall(device) && g_callbacks.redrawBegin, 1,
+                   {static_cast<uintptr_t>(type), static_cast<uintptr_t>(base), minIndex, vertices, start, count});
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
         device, type, base, minIndex, vertices, start, count);
-    for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+    const bool copiedLate = late.finish();
+    for (int pass = 0; pass < 2 && !copiedLate && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
         redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(device, type, base, minIndex, vertices, start, count);
@@ -2069,6 +2153,7 @@ const void* foreignDrawCaller() { return g_foreignCaller; }
 void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
 void setBareRedraws(bool on) { g_bareRedraws = on; }
 void setBodyHookMode(int mode) { g_bodyMode = mode; }
+void setLateCopy(bool on) { g_lateMode = on; }
 
 void beginInternal() {
     g_internal++;
