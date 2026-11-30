@@ -3181,15 +3181,13 @@ void anisoAfterDraw(IDirect3DDevice9* device) {
 // white, 8-15 black, 16-23 a flat normal) for the draw, put back after it; the stage that makes the lines
 // go is the texture that carries them. Once per map and road shader the log lists its stages (texture,
 // size, format, mip levels, filters) next to the material's texture files.
-IDirect3DTexture9* g_neutral[4] = {};
+IDirect3DTexture9* g_neutral[3] = {};
 IDirect3DBaseTexture9* g_roadSaved = nullptr;
 int g_roadSavedStage = -1;
 
 IDirect3DTexture9* neutralTexture(IDirect3DDevice9* device, int kind) {
     if (g_neutral[kind]) return g_neutral[kind];
-    // white, black, a flat normal (0.5, 0.5, 1), and a flat normal for either way of storing one: (0.5, 0.5, 1) in
-    // RGB and 0.5 in alpha and green (a DXT5 normal map keeps x in alpha, y in green)
-    static const DWORD kColours[4] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu, 0x808080FFu};
+    static const DWORD kColours[3] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu}; // white, black, a flat normal (0.5, 0.5, 1)
     IDirect3DTexture9* staging = nullptr;
     if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return nullptr;
     D3DLOCKED_RECT locked{};
@@ -3420,30 +3418,147 @@ void dumpRoadShader(IDirect3DDevice9* device, const void* shader, int normalStag
     TMVS_LOG("road: its shaders written to %ls (%ls)", path.c_str(), file);
 }
 
-// RoadSheenFix: the road draws' normal map replaced by a flat one for the draw (put back after it).
+// RoadSheenFix: the light bands along the kerbs of curves that move with the view. The road's pixel shader
+// (road_shader.txt, my dump 2026-11-30): spec = cube reflection (s5, DefaultCubeReflectSoft) at R = reflect(eye, n)
+// x FresnelSpec (s6) at (dot(-eye, n), the spec map's alpha) x a horizon cut, times the spec map. At grazing angles
+// the Fresnel column is near its top, and where a banked curve tilts R into the bright sunset horizon of the cube
+// the road takes a band of sky. The normal map flat did nothing for it (my test: the geometric normal is as
+// grazing); the map white tilted R away from the horizon and the band went. So for road draws the FresnelSpec
+// texture is swapped for a copy whose grazing part (the first half of its columns, dot(-eye, n) below 0.5) is
+// held at the value the column at 0.5 has and cut to 60 % towards grazing: reflections at steeper angles and the
+// normal map's relief stay.
+struct FresnelCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    IDirect3DTexture9* damped = nullptr;
+    bool failed = false;
+};
+FresnelCopy g_fresnel;
 IDirect3DBaseTexture9* g_sheenSaved = nullptr;
 int g_sheenStage = -1;
+
+// The stage of the road material's FresnelSpec texture (its place in the texture list), -1 none.
+int roadFresnelStage(const void* shader) {
+    static std::unordered_map<const void*, int> s_stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stage.clear();
+    }
+    auto it = s_stage.find(shader);
+    if (it != s_stage.end()) return it->second;
+    int result = -1;
+    wchar_t files[2048] = {};
+    if (engine::materialTextures(shader, files, 2048)) {
+        int index = 0;
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(L"fresnelspec") != std::wstring::npos) {
+                result = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    if (s_stage.size() < 4096) s_stage[shader] = result;
+    return result;
+}
+
+void releaseFresnelCopy() {
+    gfx::release(g_fresnel.damped);
+    g_fresnel = FresnelCopy();
+}
+
+// The damped copy of the game's FresnelSpec (level 0, read through a lock: a managed texture). Null when it
+// can't be read (logged once).
+IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
+    if (g_fresnel.source == source) return g_fresnel.damped;
+    releaseFresnelCopy();
+    g_fresnel.source = source;
+    auto fail = [](const char* why, unsigned format) {
+        g_fresnel.failed = true;
+        TMVS_LOG("road: RoadSheenFix can't copy the road's FresnelSpec (%s, format %u): left as the game draws it", why, format);
+        return static_cast<IDirect3DTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_TEXTURE) return fail("not a 2D texture", 0);
+    auto* texture = static_cast<IDirect3DTexture9*>(source);
+    D3DSURFACE_DESC desc{};
+    texture->GetLevelDesc(0, &desc);
+    const unsigned format = static_cast<unsigned>(desc.Format);
+    const int bytes = desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8 ? 4 : desc.Format == D3DFMT_A8L8 ? 2 : desc.Format == D3DFMT_L8 ? 1 : 0;
+    if (!bytes) return fail("a format I don't read", format);
+    D3DLOCKED_RECT in{};
+    if (FAILED(texture->LockRect(0, &in, nullptr, D3DLOCK_READONLY))) return fail("not lockable", format);
+    const UINT w = desc.Width, h = desc.Height;
+    std::vector<DWORD> pixels(static_cast<size_t>(w) * h);
+    for (UINT y = 0; y < h; y++) {
+        const BYTE* row = static_cast<const BYTE*>(in.pBits) + static_cast<size_t>(in.Pitch) * y;
+        for (UINT x = 0; x < w; x++) {
+            DWORD v = 0;
+            if (bytes == 4) memcpy(&v, row + x * 4, 4);
+            else if (bytes == 2) v = (static_cast<DWORD>(row[x * 2 + 1]) << 24) | (row[x * 2] * 0x010101u);
+            else v = 0xFF000000u | (row[x] * 0x010101u);
+            pixels[static_cast<size_t>(y) * w + x] = v;
+        }
+    }
+    texture->UnlockRect(0);
+    // Each row: the columns below half held at most at the value of the column at half, and towards the grazing
+    // end down to 60 % of that (channel by channel; alpha too). My RoadStage test: FresnelSpec black left a faint
+    // band, the cube reflection black none, so the grazing part is cut harder than a plain cap.
+    const UINT keep = std::max<UINT>(1, w / 2);
+    for (UINT y = 0; y < h; y++) {
+        const DWORD cap = pixels[static_cast<size_t>(y) * w + std::min(keep, w - 1)];
+        for (UINT x = 0; x < keep && x < w; x++) {
+            DWORD& v = pixels[static_cast<size_t>(y) * w + x];
+            const float ramp = 0.6f + 0.4f * static_cast<float>(x) / static_cast<float>(keep);
+            DWORD out = 0;
+            for (int shift = 0; shift < 32; shift += 8) {
+                const DWORD c = std::min((v >> shift) & 0xFFu, (cap >> shift) & 0xFFu);
+                out |= static_cast<DWORD>(static_cast<float>(c) * ramp + 0.5f) << shift;
+            }
+            v = out;
+        }
+    }
+    IDirect3DTexture9* staging = nullptr;
+    if (FAILED(device->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return fail("no memory", format);
+    D3DLOCKED_RECT out{};
+    if (SUCCEEDED(staging->LockRect(0, &out, nullptr, 0))) {
+        for (UINT y = 0; y < h; y++) memcpy(static_cast<BYTE*>(out.pBits) + static_cast<size_t>(out.Pitch) * y, &pixels[static_cast<size_t>(y) * w], w * 4);
+        staging->UnlockRect(0);
+    }
+    if (SUCCEEDED(device->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_fresnel.damped, nullptr)))
+        device->UpdateTexture(staging, g_fresnel.damped);
+    staging->Release();
+    if (!g_fresnel.damped) return fail("no video memory", format);
+    TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) held below dot 0.5, down to 60 %% at grazing", w, h, format);
+    return g_fresnel.damped;
+}
 
 void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
     const void* shader = engine::currentShader();
     if (!shader) return;
-    const int stage = roadNormalStage(shader);
-    if (stage < 0) return;
-    dumpRoadShader(device, shader, stage);
+    const int normalStage = roadNormalStage(shader);
+    if (normalStage < 0) return;
+    dumpRoadShader(device, shader, normalStage);
     if (!Config::get().settings.roadSheenFix) return;
-    IDirect3DTexture9* flat = neutralTexture(device, 3);
-    if (!flat) return;
+    const int stage = roadFresnelStage(shader);
+    if (stage < 0) return;
     hook::InternalScope internal;
-    device->GetTexture(stage, &g_sheenSaved); // AddRef'd until put back
-    device->SetTexture(stage, flat);
-    g_sheenStage = stage;
-    static int s_map = -1;
-    if (s_map != engine::mapLoads()) {
-        s_map = engine::mapLoads();
-        TMVS_LOG("road: the road's normal map (stage %d) drawn flat (RoadSheenFix)", stage);
+    IDirect3DBaseTexture9* bound = nullptr;
+    device->GetTexture(stage, &bound); // AddRef'd until put back
+    if (!bound) return;
+    IDirect3DTexture9* damped = g_fresnel.failed && g_fresnel.source == bound ? nullptr : dampedFresnel(device, bound);
+    if (!damped) {
+        bound->Release();
+        return;
     }
+    g_sheenSaved = bound;
+    device->SetTexture(stage, damped);
+    g_sheenStage = stage;
 }
 
 void sheenAfterDraw(IDirect3DDevice9* device) {
@@ -5796,6 +5911,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 
 void onPreReset() {
     releaseNeutralTextures();
+    releaseFresnelCopy();
     releaseCarQueries();
     {
         // Who wanted the reset: a lost device (alt-tab, another window in front, a mode switch)
