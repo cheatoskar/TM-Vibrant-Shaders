@@ -15,6 +15,7 @@
 #include <cstring>
 #include <cwchar>
 #include <intrin.h>
+#include "callerscan.h"
 #include <vector>
 
 #pragma comment(lib, "d3d9.lib")
@@ -757,16 +758,60 @@ const void* g_foreignCaller = nullptr;
 
 // Sets g_foreignCaller for the callbacks of one draw and puts the old value back afterwards (another mod's
 // draw hook may draw again from inside our original call).
+// The game's code (TmForever.exe's code section).
+bool gameCodeRange(uintptr_t& begin, uintptr_t& end) {
+    static uintptr_t s_begin = 0, s_end = 0;
+    if (!s_begin) {
+        const auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        s_end = reinterpret_cast<uintptr_t>(base) + nt->OptionalHeader.BaseOfCode + nt->OptionalHeader.SizeOfCode;
+        s_begin = reinterpret_cast<uintptr_t>(base) + nt->OptionalHeader.BaseOfCode;
+    }
+    begin = s_begin;
+    end = s_end;
+    return s_begin != 0;
+}
+
+// Another mod's code called our detour: only its hook in front of ours, passing the game's draw on (a return
+// address into the game's code within 40 words up the stack: a hook's frame is small), or a draw of its own
+// (callerscan.h). Each module once in the log, both ways.
+bool passedThroughFromGame(const void* caller, void* const* returnSlot) {
+    uintptr_t begin = 0, end = 0;
+    if (!gameCodeRange(begin, end)) return false;
+    const auto* words = reinterpret_cast<const uintptr_t*>(returnSlot) + 1;
+    const int at = callerscan::firstReturnInto(words, 40, begin, end,
+                                                [](uintptr_t v) { return callerscan::callBefore(reinterpret_cast<const unsigned char*>(v)); });
+    const bool game = at >= 0;
+    static std::pair<uintptr_t, bool> s_logged[16];
+    static int s_count = 0;
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(caller), &module);
+    bool seen = false;
+    for (int i = 0; i < s_count; i++) seen |= s_logged[i].first == reinterpret_cast<uintptr_t>(module) && s_logged[i].second == game;
+    if (!seen && s_count < 16) {
+        s_logged[s_count++] = {reinterpret_cast<uintptr_t>(module), game};
+        char where[160];
+        describeAddress(caller, where, sizeof(where));
+        TMVS_LOG("hook: a draw through %s: %s", where,
+                 game ? "the game's own, passed through by that mod's hook in front of ours (counted as the game's)"
+                      : "the mod's own draw (no game code just above it)");
+    }
+    return game;
+}
+
 struct ForeignScope {
     const void* saved;
-    explicit ForeignScope(const void* caller) : saved(g_foreignCaller) { g_foreignCaller = otherModCode(caller) ? caller : nullptr; }
+    ForeignScope(const void* caller, void* const* returnSlot) : saved(g_foreignCaller) {
+        g_foreignCaller = otherModCode(caller) && !passedThroughFromGame(caller, returnSlot) ? caller : nullptr;
+    }
     void leave() { g_foreignCaller = saved; }
 };
 
 HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     if (tracingGame(device)) traceDrawState(device, "DP", count);
     countDraw(device, count);
-    ForeignScope foreign(_ReturnAddress());
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
     for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
@@ -785,7 +830,7 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
     if (g_callbacks.skipDraw && gameCall(device) && g_callbacks.skipDraw(device, base, start, count)) return D3D_OK;
     if (tracingGame(device)) traceDrawState(device, "DIP", count);
     countDraw(device, count);
-    ForeignScope foreign(_ReturnAddress());
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     if (gameCall(device) && g_callbacks.drawIndexed) g_callbacks.drawIndexed(device, type, base, minIndex, vertices, start, count);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
@@ -804,7 +849,7 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
 HRESULT APIENTRY drawPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DPUP", count);
     countDraw(device, count);
-    ForeignScope foreign(_ReturnAddress());
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(
         device, type, count, data, stride);
@@ -823,7 +868,7 @@ HRESULT APIENTRY drawIndexedPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMI
                                               UINT count, const void* indices, D3DFORMAT indexFormat, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DIPUP", count);
     countDraw(device, count);
-    ForeignScope foreign(_ReturnAddress());
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT,
                                                    const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count,
