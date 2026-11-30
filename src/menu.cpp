@@ -588,6 +588,7 @@ const char* tooltipFor(const char* key) {
         {"SharePaste", "Applies a share code from the clipboard as an unsaved look; Save as preset keeps it. Saved presets are not changed. Unknown settings are ignored, out-of-range values are clamped."},
         // Photo mode (General, not a look setting).
         {"SplitPhotoLabels", "Adds both sides' names to the bottom of split photos."},
+        {"MapFileNames", "Names photos and videos after the map and the time. Off: photo_001, video_001."},
         // TrackMania 2 (maniaplanet.ini, the host's own panel).
         {"BlackHoleMoon", "Brightness of the black hole's light on night maps, with Game moonlight set to Black hole. 1 is as bright as the moon was. Shadows: the game's moon shadows where the black hole stands near the moon, otherwise only short contact shadows."},
     };
@@ -2787,6 +2788,7 @@ PanelDef photoModePanel(Config& config) {
                           snprintf(aperture, sizeof(aperture), "f/%.1f", (g_host->fNumber ? g_host->fNumber(config.photoDof) : 0.0f));
                           if (ImGui::SliderFloat("Aperture", &config.photoDof, 0.0f, 1.0f, aperture)) config.markDirty();
                           if (ImGui::IsItemHovered()) ImGui::SetTooltip("f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game.");
+                          switchRow("Map names", &config.mapFileNames, tooltipFor("MapFileNames"));
                           if (g_host->splitOn) {
                               bool& split = *g_host->splitOn;
                               if (switchRow("Compare split", &split,

@@ -1,5 +1,6 @@
 #include "photo.h"
 #include "modules/modules.h"
+#include "clips/race.h"
 #include "config.h"
 #include "engine.h"
 #include "image.h"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -117,12 +119,22 @@ void splitLabels(SaveJob& job) {
 void save(std::vector<unsigned char>&& rgb, int width, int height) {
     SaveJob* job = new SaveJob{L"", std::move(rgb), width, height};
     splitLabels(*job);
-    wchar_t name[64];
-    for (int n = 0;; n++) {
-        swprintf(name, 64, L"\\photo_%03d.png", n);
-        if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
+    const std::wstring stem = Config::get().mapFileNames ? clips::captureStemNow() : std::wstring();
+    if (!stem.empty()) {
+        // Two photos in the same second: the first file may not be written yet, so its name is kept back too.
+        static std::set<std::wstring> reserved;
+        job->path = clips::uniqueFilePath(log::dataDir(), stem, L".png", [](const std::wstring& p) {
+            return reserved.count(p) > 0 || GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+        });
+        reserved.insert(job->path);
+    } else {
+        wchar_t name[64];
+        for (int n = 0;; n++) {
+            swprintf(name, 64, L"\\photo_%03d.png", n);
+            if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
+        }
+        job->path = log::dataDir() + name;
     }
-    job->path = log::dataDir() + name;
     setStatus("Saving photo...", 0);
     // PNG of a large photo takes seconds: not on the game's thread.
     HANDLE thread = CreateThread(nullptr, 0, saveThread, job, 0, nullptr);

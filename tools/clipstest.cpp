@@ -155,6 +155,17 @@ void testNames() {
     check(stripCodes("Cost $$5") == "Cost $5", "$$ stays a $");
     check(fileSafe("a/b:c*?") == "a_b_c__", "file name characters");
     check(fileSafe("") == "Clip", "empty name");
+    // Photo and video names: the map's name, cleaned, then the time.
+    check(captureStem("$o$fffA03-Race$z", 2026, 11, 30, 19, 12, 5) == "A03-Race 2026-11-30 19-12-05", "capture name");
+    check(captureStem("My $iMap: \"1\"/2?", 2026, 1, 2, 3, 4, 5) == "My Map_ _1__2_ 2026-01-02 03-04-05", "capture name: invalid characters");
+    check(captureStem("$o$z", 2026, 11, 30, 19, 12, 5).empty() && captureStem("", 2026, 11, 30, 19, 12, 5).empty(), "no map name: numbered names");
+    check(captureStem(std::string(200, 'x'), 2026, 11, 30, 19, 12, 5) == std::string(80, 'x') + " 2026-11-30 19-12-05", "capture name: 80 characters");
+    {
+        std::set<std::wstring> used;
+        auto isTaken = [&](const std::wstring& p) { return used.count(p) > 0; };
+        used.insert(L"C:\\d\\A03 2026-11-30 19-12-05.png");
+        check(uniqueFilePath(L"C:\\d", L"A03 2026-11-30 19-12-05", L".png", isTaken) == L"C:\\d\\A03 2026-11-30 19-12-05 (2).png", "photo name taken: (2)");
+    }
     check(formatTime(42370) == "0:42.37", "0:42.37");
     check(formatTime(3723450) == "1:02:03.45", "1:02:03.45");
     // Two saves in the same second: names handed out are taken until their save reports

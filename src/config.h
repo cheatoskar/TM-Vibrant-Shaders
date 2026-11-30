@@ -142,6 +142,7 @@ public:
     bool photoHideCar = false; // photo mode leaves the cars out (TMNF)
     int photoTiles = 2;
     float photoDof = 0.5f;
+    bool mapFileNames = true; // photos and videos named after the map (else photo_001, video_...)
     bool splitPhotoLabels = true; // the compare split's names burnt into photos (TMNF)
     // Colour look-up table on top of every preset: a .cube file in TMVS\luts ("" = none)
     // and how much of it (0..1).
