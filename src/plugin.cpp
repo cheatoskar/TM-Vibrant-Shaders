@@ -1885,25 +1885,25 @@ bool g_msaaCopyDone = false; // this draw's copy into the readable depth was mad
 // 2026-11-29 19:41/19:42, the body copied first, then not), 80 lines a map at most. Called before the
 // copy starts: the game's own states.
 void logPlayerCarCopy(IDirect3DDevice9* device, const char* what) {
+    // Each (shader, what was done, depth writes, func, colour writes) once a map, 80 lines at most. Blended
+    // draws (the glass) are left out: their copy flips with the stencil tag from draw to draw and ate the whole
+    // budget in 0.1 s (my log 2026-11-30 15:00:46), so later changes of the body were not seen.
     static int s_map = -1, s_lines = 0;
-    static std::map<const void*, std::tuple<const char*, DWORD, DWORD, DWORD, DWORD>> s_last;
+    static std::set<std::tuple<const void*, const char*, DWORD, DWORD, DWORD>> s_seen;
     if (s_map != engine::mapLoads()) {
         s_map = engine::mapLoads();
-        s_last.clear();
+        s_seen.clear();
         s_lines = 0;
     }
     DWORD z = 0, zwrite = 0, zfunc = 0, stencil = 0, bias = 0, slope = 0, blend = 0, cw = 0;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (blend) return;
     device->GetRenderState(D3DRS_ZENABLE, &z);
     device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &zfunc);
     device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
-    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
-    const auto state = std::make_tuple(what, zwrite, zfunc, blend, cw);
-    auto it = s_last.find(engine::currentShader());
-    if (it != s_last.end() && it->second == state) return;
-    s_last[engine::currentShader()] = state;
-    if (s_lines >= 80) return;
+    if (s_lines >= 80 || !s_seen.insert(std::make_tuple(engine::currentShader(), what, zwrite, zfunc, cw)).second) return;
     s_lines++;
     device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
     device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
@@ -3008,6 +3008,9 @@ DWORD anisoLimit(IDirect3DDevice9* device) {
     return s_max;
 }
 
+int roadNormalStage(const void* shader);
+float roadNormalBias();
+
 void anisoBeforeDraw(IDirect3DDevice9* device) {
     g_aniso.mask = 0;
     const int wanted = Config::get().settings.anisotropy;
@@ -3015,7 +3018,10 @@ void anisoBeforeDraw(IDirect3DDevice9* device) {
     const DWORD level = std::min(static_cast<DWORD>(wanted), anisoLimit(device));
     if (level < 2) return;
     unsigned changed = 0;
+    // RoadNormalSoften: the road's normal map keeps the game's own filter (sharper, it aliases more).
+    const int keepStage = roadNormalBias() > 0.0f && engine::currentShader() ? roadNormalStage(engine::currentShader()) : -1;
     for (DWORD stage = 0; stage < 8; stage++) {
+        if (static_cast<int>(stage) == keepStage) continue;
         IDirect3DBaseTexture9* base = nullptr;
         if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
         D3DSURFACE_DESC desc{};
@@ -3104,8 +3110,11 @@ void releaseNeutralTextures() {
     for (IDirect3DTexture9*& t : g_neutral) gfx::release(t);
 }
 
-bool roadShader(const void* shader) {
-    static std::unordered_map<const void*, bool> s_road;
+// -2: no road; -1: a road without a normal map; else the stage of its normal map. The material's texture files
+// are in the order of its stages (my log 2026-11-30: stages 0-3 at 1024, 1024, 1024, 2048 = StadiumRoadD, -S,
+// -N, StadiumRoadL), so the normal map's stage is its place in the list (the file ending in "N.Texture").
+int roadNormalStage(const void* shader) {
+    static std::unordered_map<const void*, int> s_road;
     static int s_map = -1;
     if (s_map != engine::mapLoads()) {
         s_map = engine::mapLoads();
@@ -3116,13 +3125,79 @@ bool roadShader(const void* shader) {
     // The first texture (the diffuse map) names the road: StadiumRoadD, StadiumRoadBorderD, StadiumRoadDetailsD.
     // Not any file: StadiumRoadL / StadiumRoadL2 (the shared light texture) is in nearly every Stadium block's list.
     wchar_t files[2048] = {};
-    bool road = false;
+    int result = -2;
     if (engine::materialTextures(shader, files, 2048)) {
-        if (wchar_t* end = wcschr(files, L';')) *end = 0;
-        road = wcsstr(files, L"StadiumRoad") != nullptr;
+        const wchar_t* end = wcschr(files, L';');
+        const std::wstring first(files, end ? static_cast<size_t>(end - files) : wcslen(files));
+        if (first.find(L"StadiumRoad") != std::wstring::npos) {
+            result = -1;
+            int index = 0;
+            for (const wchar_t* at = files; at && *at && index < 8; index++) {
+                const wchar_t* next = wcschr(at, L';');
+                std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+                for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+                if (name.find(L"n.texture") != std::wstring::npos) {
+                    result = index;
+                    break;
+                }
+                at = next ? next + 1 : nullptr;
+                while (at && *at == L' ') at++;
+            }
+        }
     }
-    if (s_road.size() < 4096) s_road[shader] = road;
-    return road;
+    if (s_road.size() < 4096) s_road[shader] = result;
+    return result;
+}
+
+bool roadShader(const void* shader) {
+    return roadNormalStage(shader) >= -1;
+}
+
+// RoadNormalSoften: the light lines on the road at flat angles (inner side of every curve, under CP gates; my
+// RoadStage test: with the normal map's stage black they were strongest, flat or white they were gone) are the
+// road's normal map aliasing far away: its fine detail sparkles the game's own reflection and specular. The
+// normal map's stage of the road draws gets a mip level bias (0.5, 1 or 2 levels softer) for the draw, put back
+// after it; the diffuse map stays as sharp as it is. Independent of TextureFiltering (the game's own trilinear
+// filter aliases too); with TextureFiltering on, that stage keeps the game's filter.
+int g_softenStage = -1;
+DWORD g_softenSavedBias = 0;
+
+float roadNormalBias() {
+    static const float kBias[4] = {0.0f, 0.5f, 1.0f, 2.0f};
+    return kBias[std::clamp(Config::get().settings.roadNormalSoften, 0, 3)];
+}
+
+void softenBeforeDraw(IDirect3DDevice9* device) {
+    g_softenStage = -1;
+    const float bias = roadNormalBias();
+    if (bias <= 0.0f || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const void* shader = engine::currentShader();
+    if (!shader) return;
+    const int stage = roadNormalStage(shader);
+    if (stage < 0) return;
+    DWORD saved = 0;
+    device->GetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, &saved);
+    float current = 0.0f;
+    memcpy(&current, &saved, sizeof(current));
+    const float wanted = current + bias;
+    DWORD value = 0;
+    memcpy(&value, &wanted, sizeof(value));
+    device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, value);
+    g_softenSavedBias = saved;
+    g_softenStage = stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        wchar_t file[512] = {};
+        if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+        TMVS_LOG("road: the normal map (stage %d) of the road's draws %.1f mip levels softer (first: %ls)", stage, bias, file);
+    }
+}
+
+void softenAfterDraw(IDirect3DDevice9* device) {
+    if (g_softenStage < 0) return;
+    device->SetSamplerState(g_softenStage, D3DSAMP_MIPMAPLODBIAS, g_softenSavedBias);
+    g_softenStage = -1;
 }
 
 void logRoadStages(IDirect3DDevice9* device, const void* shader) {
@@ -3186,6 +3261,7 @@ void roadStageAfterDraw(IDirect3DDevice9* device) {
 }
 
 void onDrawDone(IDirect3DDevice9* device) {
+    softenAfterDraw(device);
     roadStageAfterDraw(device);
     anisoAfterDraw(device);
     overlapBiasDone(device);
@@ -4634,7 +4710,55 @@ DWORD materialId(const void* shader, bool depthWrite, bool additive) {
 
 // Every draw call (all four kinds: a draw without its own tag must not write the tag of the
 // draw before it, the stencil state stays set).
+// The see-through car (captures 276, 279-281, 295): the readable depth lacks the body although its draws are
+// copied with depth writes on ("msaa car: ... copied: z 1 write 1"). Per second, the opaque car draws of the
+// main camera: matched as your car (depth writes on / off) and car draws not matched (another item: a ghost,
+// a car at the start block, or your car under an item we don't know). Logged when the counts change, 40
+// lines at most. With F11 each car draw gets a line in the trace after its draw line (with the Clear and
+// SetDepthStencilSurface calls around it, the order shows what overwrites the body's depth).
+struct CarCounts {
+    unsigned mine = 0, mineNoWrite = 0, other = 0;
+} g_carCounts, g_carCountsLogged;
+DWORD g_carCountsSince = 0;
+
+void countCarDraw(IDirect3DDevice9* device) {
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller() || !engine::isVehicleDraw()) return;
+    DWORD blend = 0, zwrite = 0;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    const uintptr_t player = engine::playerCarItem();
+    const bool mine = player && engine::currentItem() == player;
+    if (tracer::tracing()) {
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        const wchar_t* name = wcsrchr(file, L'\\');
+        char narrowName[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
+        tracer::event("  car draw (the next one): %s, item %p (yours %p), blend %lu, z write %lu, MSAA %d", narrowName,
+                      reinterpret_cast<void*>(engine::currentItem()), reinterpret_cast<void*>(player), blend, zwrite, g_msaa.active ? 1 : 0);
+    }
+    if (blend) return;
+    if (!mine) g_carCounts.other++;
+    else if (zwrite) g_carCounts.mine++;
+    else g_carCounts.mineNoWrite++;
+    const DWORD now = GetTickCount();
+    if (!g_carCountsSince) g_carCountsSince = now;
+    if (now - g_carCountsSince < 1000) return;
+    static int s_lines = 0;
+    const bool changed = (g_carCounts.mineNoWrite > 0) != (g_carCountsLogged.mineNoWrite > 0) ||
+                         (g_carCounts.other > 0) != (g_carCountsLogged.other > 0) || (g_carCounts.mine > 0) != (g_carCountsLogged.mine > 0);
+    if (changed && s_lines < 40) {
+        s_lines++;
+        TMVS_LOG("car draws (last second, opaque, main camera): yours %u with depth writes, %u without; %u of a car not yours",
+                 g_carCounts.mine, g_carCounts.mineNoWrite, g_carCounts.other);
+        g_carCountsLogged = g_carCounts;
+    }
+    g_carCounts = CarCounts();
+    g_carCountsSince = now;
+}
+
 void onDraw(IDirect3DDevice9* device) {
+    countCarDraw(device);
     onDrawGBuffer(device); // first: an additive draw unbinds it before onDrawAdded switches the target
     onDrawAdded(device);
     onDrawScaled(device);
@@ -4642,6 +4766,7 @@ void onDraw(IDirect3DDevice9* device) {
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
     roadStageBeforeDraw(device);
+    softenBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
