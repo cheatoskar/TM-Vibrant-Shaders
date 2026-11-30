@@ -47,6 +47,23 @@ bool alphaCounts(D3DFORMAT format, const BYTE* data, UINT pitch, UINT width, UIN
 // texture that can't be locked: false).
 bool cutoutTexture(IDirect3DBaseTexture9* texture, DWORD ref, double* softShare = nullptr);
 
+// Coverage mips for alpha to coverage (the grates beside Stadium's road, roof grids, light frames).
+// The game's cut-outs are 1-bit alpha (DXT1): every mip level is a mask of its own, thresholded, so
+// far away a grate's holes either vanish (the level came out solid) or come back at another level,
+// and in between they crawl texel by texel. Alpha to coverage can't soften that: it gets 0 or 1. The
+// copy keeps the game's level 0 (decoded, the same texels) and builds every smaller level from it
+// with the holes averaged in: alpha the share of the level-0 texels it covers that are opaque, colour
+// the mean of those opaque texels. Far away the grate is then its real coverage, a steady see-through
+// mesh, as a supersampled image shows it.
+// One level of a texture into A8R8G8B8 texels (B, G, R, A bytes; DXT1-5, A8R8G8B8, A1R5G5B5, A4R4G4B4).
+bool decodeLevel(D3DFORMAT format, const BYTE* data, UINT pitch, UINT width, UINT height, DWORD* out);
+// The level below `src` (w x h texels, A8R8G8B8 as floats: premultiplied r, g, b and a per texel):
+// every 2x2 summed and halved twice; odd sizes take their last row or column once more.
+void coverageDown(const float* src, UINT w, UINT h, float* dst);
+// The copy of a 2D cut-out texture with coverage mips (managed, A8R8G8B8, the same size and levels),
+// null with `why` set when it isn't made (no mips, too big, a format or pool it can't read).
+IDirect3DTexture9* makeCoverageTexture(IDirect3DDevice9* device, IDirect3DBaseTexture9* source, const char** why = nullptr);
+
 // The multisampled stand-ins of one main camera, all of the same size and sample count.
 struct Targets {
     IDirect3DSurface9* scene = nullptr;  // A16B16G16R16F: the camera's image

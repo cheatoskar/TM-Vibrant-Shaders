@@ -13,7 +13,11 @@
 //   - alpha to coverage (if the card has it) softens an alpha-tested quad,
 //   - the targets' memory and, with --bench, the GPU and CPU cost at 2560x1440 for 4x and 8x.
 //
+//   - coverage mips (msaa::makeCoverageTexture): DXT1 decoding, every smaller level keeps the holes' share.
+//
 //   tmvs_msaatest [--bench]      exit code 0: all checks passed
+//   tmvs_msaatest --grates <dir> [hole radius] a grate far away with 8x MSAA and alpha to coverage, 1-bit mips against
+//                                the coverage copy, two frames a sub-pixel apart (shimmer), into <dir>
 #include "gfx.h"
 #include "log.h"
 #include "msaa.h"
@@ -512,8 +516,274 @@ void alphaChecks() {
     check(!msaa::alphaCounts(D3DFMT_R5G6B5, argb.data(), 32, 16, 16, 64, visible, soft), "a format without alpha: not judged");
 }
 
+// Coverage mips (msaa::decodeLevel, coverageDown, makeCoverageTexture): a 1-bit grate keeps its share
+// of holes in every smaller level, where the game's own levels are masks of their own.
+void coverageChecks(IDirect3DDevice9* device) {
+    // DXT1, 3-colour mode (c0 <= c1): index 3 is transparent black. Texels 0-7 index 0 (c0 red), 8-15 index 3.
+    const BYTE dxt1[8] = {0x00, 0xF8, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF};
+    DWORD texels[16] = {};
+    check(msaa::decodeLevel(D3DFMT_DXT1, dxt1, 8, 4, 4, texels) && texels[0] == 0xFFFF0000u && texels[15] == 0u,
+          "DXT1 decoded: an opaque red texel, a transparent black one");
+    // A grate: 16 x 16 texels, a hole of 2 x 2 in every 4 x 4 (a quarter cut), alpha 0 or 1 only.
+    const UINT n = 16;
+    std::vector<float> level(n * n * 4, 0.0f);
+    for (UINT y = 0; y < n; y++)
+        for (UINT x = 0; x < n; x++) {
+            const bool hole = (x % 4) < 2 && (y % 4) < 2;
+            float* p = &level[(y * n + x) * 4];
+            p[0] = p[1] = p[2] = hole ? 0.0f : 0.6f; // premultiplied: 0.6 grey where opaque
+            p[3] = hole ? 0.0f : 1.0f;
+        }
+    bool kept = true;
+    UINT size = n;
+    while (size > 1) {
+        std::vector<float> next((size / 2) * (size / 2) * 4, 0.0f);
+        msaa::coverageDown(level.data(), size, size, next.data());
+        level.swap(next);
+        size /= 2;
+        double alpha = 0.0, colour = 0.0;
+        for (UINT i = 0; i < size * size; i++) {
+            alpha += level[i * 4 + 3];
+            colour += level[i * 4 + 3] > 0.0f ? level[i * 4] / level[i * 4 + 3] : 0.6;
+        }
+        alpha /= size * size;
+        colour /= size * size;
+        if (fabs(alpha - 0.75) > 1e-4 || fabs(colour - 0.6) > 1e-4) kept = false;
+    }
+    check(kept, "coverage mips: every level 3/4 covered, the colour of the opaque texels (0.6)");
+    if (!device) return;
+    IDirect3DTexture9* source = nullptr;
+    if (FAILED(device->CreateTexture(n, n, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &source, nullptr)) || !source) {
+        check(false, "a source texture for the coverage copy");
+        return;
+    }
+    D3DLOCKED_RECT lr{};
+    if (SUCCEEDED(source->LockRect(0, &lr, nullptr, 0))) {
+        for (UINT y = 0; y < n; y++)
+            for (UINT x = 0; x < n; x++)
+                reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits) + y * lr.Pitch)[x] = (x % 4) < 2 && (y % 4) < 2 ? 0u : 0xFF999999u;
+        source->UnlockRect(0);
+    }
+    const char* why = nullptr;
+    IDirect3DTexture9* copy = msaa::makeCoverageTexture(device, source, &why);
+    check(copy && copy->GetLevelCount() == source->GetLevelCount() && !why, "the coverage copy made, with the source's levels");
+    gfx::release(copy);
+    source->Release();
+    IDirect3DTexture9* single = nullptr;
+    if (SUCCEEDED(device->CreateTexture(n, n, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &single, nullptr)) && single) {
+        copy = msaa::makeCoverageTexture(device, single, &why);
+        check(!copy && why, "no coverage copy for a texture without mip levels");
+        gfx::release(copy);
+        single->Release();
+    }
+}
+
+// --grates <dir>: a perforated grate on a ground plane at a grazing angle, drawn on this card with 8x
+// MSAA and its alpha to coverage, as the plugin draws Stadium's grates: once with 1-bit mips (every level
+// a thresholded mask, as the game's DXT1 grates), once with the coverage copy and its bias. Two frames
+// each, the second with the camera moved by a fraction of a pixel; and a reference (4x the size, boxed
+// down). Writes <dir>\grate_<case>_<frame>.bmp and prints the shimmer (mean change between the frames)
+// and the error against the reference in the far half.
+bool writeBmp24(const char* path, const std::vector<DWORD>& px, UINT w, UINT h) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return false;
+    const UINT row = (w * 3 + 3) & ~3u;
+    const DWORD size = 54 + row * h;
+    BYTE header[54] = {'B', 'M'};
+    memcpy(header + 2, &size, 4);
+    const DWORD offset = 54, info = 40, planesBits = 1 | (24 << 16), imageSize = row * h;
+    const LONG width = static_cast<LONG>(w), height = static_cast<LONG>(h);
+    memcpy(header + 10, &offset, 4);
+    memcpy(header + 14, &info, 4);
+    memcpy(header + 18, &width, 4);
+    memcpy(header + 22, &height, 4);
+    memcpy(header + 26, &planesBits, 4);
+    memcpy(header + 34, &imageSize, 4);
+    fwrite(header, 1, 54, f);
+    std::vector<BYTE> line(row, 0);
+    for (UINT y = 0; y < h; y++) {
+        const DWORD* src = &px[(h - 1 - y) * w];
+        for (UINT x = 0; x < w; x++) {
+            line[x * 3] = src[x] & 255;
+            line[x * 3 + 1] = (src[x] >> 8) & 255;
+            line[x * 3 + 2] = (src[x] >> 16) & 255;
+        }
+        fwrite(line.data(), 1, row, f);
+    }
+    fclose(f);
+    return true;
+}
+
+int gratesDemo(IDirect3DDevice9* device, const char* dir, float radius) {
+    const UINT T = 512, period = 8;
+    // radius: the holes' in texels, every 8 (3: 44% holes; 3.4: 57%, the grate less than half there)
+    // The game's way: level 0 a mask, every smaller level boxed and cut at one half again (1-bit alpha);
+    // the colour boxed with the holes' black in it (DXT1's transparent texels are black).
+    IDirect3DTexture9* source = nullptr;
+    if (FAILED(device->CreateTexture(T, T, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &source, nullptr))) return 2;
+    std::vector<float> rgb(T * T), alpha(T * T);
+    for (UINT y = 0; y < T; y++)
+        for (UINT x = 0; x < T; x++) {
+            const float cx = (x % period) + 0.5f - period / 2.0f, cy = (y % period) + 0.5f - period / 2.0f;
+            const bool hole = cx * cx + cy * cy < radius * radius;
+            alpha[y * T + x] = hole ? 0.0f : 1.0f;
+            rgb[y * T + x] = hole ? 0.0f : 0.62f + 0.08f * (((x / 64) + (y / 64)) & 1); // a little plate pattern
+        }
+    UINT size = T;
+    for (DWORD level = 0; level < source->GetLevelCount(); level++) {
+        if (level > 0) {
+            const UINT n = size / 2;
+            std::vector<float> r2(n * n), a2(n * n);
+            for (UINT y = 0; y < n; y++)
+                for (UINT x = 0; x < n; x++) {
+                    float r = 0, a = 0;
+                    for (int k = 0; k < 4; k++) {
+                        r += rgb[(2 * y + k / 2) * size + 2 * x + k % 2];
+                        a += alpha[(2 * y + k / 2) * size + 2 * x + k % 2];
+                    }
+                    r2[y * n + x] = r / 4;
+                    a2[y * n + x] = a / 4 >= 0.5f ? 1.0f : 0.0f;
+                }
+            rgb.swap(r2);
+            alpha.swap(a2);
+            size = n;
+        }
+        D3DLOCKED_RECT lr{};
+        if (FAILED(source->LockRect(level, &lr, nullptr, 0))) return 2;
+        for (UINT y = 0; y < size; y++)
+            for (UINT x = 0; x < size; x++) {
+                const DWORD c = static_cast<DWORD>(rgb[y * size + x] * 255.0f + 0.5f);
+                reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits) + y * lr.Pitch)[x] = (alpha[y * size + x] > 0.5f ? 0xFF000000u : 0u) | c << 16 | c << 8 | c;
+            }
+        source->UnlockRect(level);
+    }
+    IDirect3DTexture9* game = nullptr;
+    if (FAILED(device->CreateTexture(T, T, source->GetLevelCount(), 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &game, nullptr)) ||
+        FAILED(device->UpdateTexture(source, game)))
+        return 2;
+    const char* why = nullptr;
+    IDirect3DTexture9* coverage = msaa::makeCoverageTexture(device, source, &why);
+    if (!coverage) {
+        printf("grates: no coverage copy: %s\n", why ? why : "?");
+        return 2;
+    }
+    const UINT W = 960, H = 540;
+    struct Case {
+        const char* name;
+        IDirect3DTexture9* texture;
+        float bias;
+        UINT scale;
+    } cases[] = {{"today", game, 0.0f, 1}, {"fix", coverage, 0.5f, 1}, {"fix_nobias", coverage, 0.0f, 1}, {"reference", coverage, 0.0f, 4}};
+    constexpr int kCases = 4, kReference = 3;
+    std::vector<DWORD> images[kCases][2];
+    for (int c = 0; c < kCases; c++) {
+        const UINT w = W * cases[c].scale, h = H * cases[c].scale;
+        IDirect3DSurface9 *ms = nullptr, *single = nullptr, *readback = nullptr;
+        if (FAILED(device->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_8_SAMPLES, 0, FALSE, &ms, nullptr)) ||
+            FAILED(device->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &single, nullptr)) ||
+            FAILED(device->CreateOffscreenPlainSurface(w, h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &readback, nullptr)))
+            return 2;
+        for (int frame = 0; frame < 2; frame++) {
+            // Camera 1.2 m above the ground, looking down 8 degrees, 60 degrees wide; the grate repeats every 4 m.
+            const float pitch = 8.0f * 3.14159265f / 180.0f, height = 1.2f, tile = 4.0f;
+            const float focal = (w / 2.0f) / tanf(30.0f * 3.14159265f / 180.0f);
+            const float shiftX = frame ? 0.37f * cases[c].scale : 0.0f, shiftY = frame ? 0.61f * cases[c].scale : 0.0f;
+            auto vertex = [&](float X, float Z) {
+                const float yc = -height * cosf(pitch) + Z * sinf(pitch), zc = height * sinf(pitch) + Z * cosf(pitch);
+                Vertex v = {w / 2.0f + focal * X / zc - 0.5f + shiftX, h / 2.0f - focal * yc / zc - 0.5f + shiftY, 0.5f, 1.0f / zc, 0xFFFFFFFF,
+                            X / tile, Z / tile};
+                return v;
+            };
+            std::vector<Vertex> v;
+            const float z0 = 1.5f, z1 = 400.0f, x0 = -14.0f, x1 = 14.0f;
+            // In strips along the depth, so no vertex is far outside the screen.
+            for (float za = z0; za < z1; za *= 1.5f) {
+                const float zb = std::min(za * 1.5f, z1);
+                const Vertex a = vertex(x0, za), b = vertex(x1, za), d = vertex(x0, zb), e = vertex(x1, zb);
+                v.insert(v.end(), {a, b, d, d, b, e});
+            }
+            device->SetRenderTarget(0, ms);
+            device->SetDepthStencilSurface(nullptr);
+            device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(30, 46, 24), 1.0f, 0); // the grass below
+            device->BeginScene();
+            device->SetRenderState(D3DRS_ZENABLE, FALSE);
+            device->SetRenderState(D3DRS_LIGHTING, FALSE);
+            device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+            device->SetRenderState(D3DRS_ALPHAREF, 128);
+            device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+            device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
+            device->SetPixelShader(nullptr);
+            device->SetVertexShader(nullptr);
+            device->SetFVF(kFvf);
+            device->SetTexture(0, cases[c].texture);
+            device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+            device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC); // as with TextureFiltering 8x
+            device->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, 8);
+            device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+            device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+            DWORD bias = 0;
+            memcpy(&bias, &cases[c].bias, 4);
+            device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, bias);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(v.size() / 3), v.data(), sizeof(Vertex));
+            device->EndScene();
+            device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
+            device->SetTexture(0, nullptr);
+            device->StretchRect(ms, nullptr, single, nullptr, D3DTEXF_NONE);
+            device->GetRenderTargetData(single, readback);
+            D3DLOCKED_RECT lr{};
+            readback->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+            std::vector<DWORD>& out = images[c][frame];
+            out.assign(W * H, 0);
+            const UINT s = std::max(1u, cases[c].scale);
+            for (UINT y = 0; y < H; y++)
+                for (UINT x = 0; x < W; x++) {
+                    DWORD sum[3] = {};
+                    for (UINT j = 0; j < s; j++)
+                        for (UINT i = 0; i < s; i++) {
+                            const DWORD p = reinterpret_cast<const DWORD*>(static_cast<const BYTE*>(lr.pBits) + (y * s + j) * lr.Pitch)[x * s + i];
+                            for (int k = 0; k < 3; k++) sum[k] += (p >> (8 * k)) & 255;
+                        }
+                    out[y * W + x] = 0xFF000000u | (sum[2] / (s * s)) << 16 | (sum[1] / (s * s)) << 8 | (sum[0] / (s * s));
+                }
+            readback->UnlockRect();
+            char path[MAX_PATH];
+            sprintf_s(path, "%s\\grate_%s_%c.bmp", dir, cases[c].name, frame ? 'b' : 'a');
+            writeBmp24(path, out, W, H);
+        }
+        ms->Release();
+        single->Release();
+        readback->Release();
+    }
+    // Far away: the rows from 4 to 80 px below the horizon (about 150 m to 12 m; the holes reach a pixel at 25 m).
+    const UINT horizon = static_cast<UINT>(H / 2.0f - (W / 2.0f) / tanf(30.0f * 3.14159265f / 180.0f) * tanf(8.0f * 3.14159265f / 180.0f));
+    auto band = [&](const std::vector<DWORD>& a, const std::vector<DWORD>& b) {
+        double sum = 0;
+        UINT count = 0;
+        for (UINT y = horizon + 4; y < horizon + 80; y++)
+            for (UINT x = 0; x < W; x++, count++)
+                for (int k = 0; k < 3; k++) sum += abs(static_cast<int>((a[y * W + x] >> (8 * k)) & 255) - static_cast<int>((b[y * W + x] >> (8 * k)) & 255));
+        return sum / (count * 3.0);
+    };
+    for (int c = 0; c < kCases; c++)
+        printf("grates %-10s: change from frame to frame %.2f/255, against the reference %.2f/255 (far away, unfiltered)\n", cases[c].name,
+               band(images[c][0], images[c][1]), band(images[c][0], images[kReference][0]));
+    coverage->Release();
+    game->Release();
+    source->Release();
+    return 0;
+}
+
 int main(int argc, char** argv) {
     const bool doBench = argc > 1 && !strcmp(argv[1], "--bench");
+    const char* gratesDir = argc > 2 && !strcmp(argv[1], "--grates") ? argv[2] : nullptr;
     {
         // Never the game's folder (any log line of the code under test goes here).
         wchar_t temp[MAX_PATH] = {};
@@ -528,6 +798,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     IDirect3DDevice9* device = d.device;
+    if (gratesDir) return gratesDemo(device, gratesDir, argc > 3 ? static_cast<float>(atof(argv[3])) : 3.0f);
     D3DADAPTER_IDENTIFIER9 id{};
     d.d3d->GetAdapterIdentifier(D3DADAPTER_DEFAULT, 0, &id);
     printf("msaatest on %s\n", id.Description);
@@ -539,6 +810,7 @@ int main(int argc, char** argv) {
     printf("  samples for 8x: %d\n", static_cast<int>(eight));
     check(msaa::samplesFor(device, 1, &why) == D3DMULTISAMPLE_NONE && why, "MSAASamples below 2: none, with a reason (the SMAA fallback)");
     printf("  alpha to coverage: %s\n", msaa::alphaToCoverageSupported(device) ? "yes" : "no");
+    coverageChecks(device);
     printf("  memory at 2560x1440: 4x %.0f MB, 8x %.0f MB (image, added light, depth)\n",
            msaa::megabytesFor(2560, 1440, D3DMULTISAMPLE_4_SAMPLES, true), msaa::megabytesFor(2560, 1440, D3DMULTISAMPLE_8_SAMPLES, true));
     if (samples == D3DMULTISAMPLE_NONE) {
