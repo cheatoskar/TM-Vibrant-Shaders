@@ -451,12 +451,19 @@ void installBodyHook(void* function, int which) {
     }
     if (ok) {
         char inMemory[80] = "", inFile[80] = "";
-        for (int i = 0; i < 16; i++) {
-            sprintf_s(inMemory + i * 3, 4, "%02X ", entry[5 + i]);
-            sprintf_s(inFile + i * 3, 4, "%02X ", disk[5 + i]);
+        for (int i = 0; i < 21; i++) {
+            sprintf_s(inMemory + i * 3, 4, "%02X ", entry[i]);
+            sprintf_s(inFile + i * 3, 4, "%02X ", disk[i]);
         }
-        TMVS_LOG("hook: %s+5 in memory: %s| in %ls: %s| loaded 0x%p, file base 0x%08X, %d address(es) moved by the load", name, inMemory, path, inFile,
-                 static_cast<void*>(module), static_cast<unsigned>(fileBase), relocated);
+        char entryJump[160] = "no jump";
+        if (entry[0] == 0xE9) {
+            int32_t rel = 0;
+            memcpy(&rel, entry + 1, 4);
+            strcpy_s(entryJump, "a jump to ");
+            describeAddress(entry + 5 + rel, entryJump + strlen(entryJump), sizeof(entryJump) - strlen(entryJump));
+        }
+        TMVS_LOG("hook: %s +0..+20 in memory: %s(at +0 %s) | in %ls: %s| loaded 0x%p, file base 0x%08X, %d address(es) after +5 moved by the load", name,
+                 inMemory, entryJump, path, inFile, static_cast<void*>(module), static_cast<unsigned>(fileBase), relocated);
     }
     // Another hook's jump at function + 5 (E9 rel32 or FF 25 [address]): ours goes in front of it and goes on to
     // where it went.
@@ -539,7 +546,7 @@ void installBodyHook(void* function, int which) {
     }
     if (why[0]) TMVS_LOG("hook: no second hook in %s (BodyHook): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
     else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %s), BodyHook %d", name, path, static_cast<unsigned long long>(rva + 5),
-                  chainTo ? "in front of the other hook's jump" : covered == 7 ? "7 bytes moved" : "bytes moved", g_bodyMode);
+                  chainTo ? "in front of the other hook's jump" : "d3d9's next instructions moved", g_bodyMode);
 }
 
 // What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
