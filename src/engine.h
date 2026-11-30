@@ -147,7 +147,7 @@ void fullViewDistance(bool full);
 // game's own cut (ZClip) with a fixed distance: the render frustum's far plane, which its zones are
 // culled against, so far blocks are not drawn at all. fullViewDistance wins (photo mode).
 void viewDistanceLimit(float metres);
-// BlockDetail: 0 the game's own block meshes, 1 the smooth (high) mesh levels to 4x the distance, 2 always
+// BlockDetail: 0 the game's own block meshes, 1/2/3 the smooth (high) mesh levels to 1.5x/2x/4x the distance, 4 always
 // the smooth ones. The game's global mesh distance scale (CPlugTreeVisualMip::s_ScaleZ), written each
 // frame while 1 or 2 (the game sets it again when its display settings are applied); back to the game's
 // value at 0. Visual only: the physics never reads it. TMNF and TMUF only.

@@ -5706,7 +5706,7 @@ void blockDetail(int level) {
         else TMVS_LOG("engine: block mesh distance scale not found (SetQualityFromMinZ differs), BlockDetail off");
     }
     if (!g_mipScaleZ) return;
-    level = std::clamp(level, 0, 2);
+    level = std::clamp(level, 0, 4);
     __try {
         float& scale = *g_mipScaleZ;
         if (level == 0) {
@@ -5718,9 +5718,11 @@ void blockDetail(int level) {
             }
             return;
         }
-        const float want = level == 1 ? 0.25f * gameGeomLodScaleZ() : 0.0f;
+        static const float kScale[] = {1.0f, 1.0f / 1.5f, 0.5f, 0.25f, 0.0f}; // distance x1.5, x2, x4, always
+        static const char* kName[] = {"Game", "1.5x", "2x", "4x", "Max"};
+        const float want = kScale[level] * gameGeomLodScaleZ();
         if (level != g_blockDetailLevel) {
-            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", level == 1 ? "Far" : "Max", scale, want);
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[level], scale, want);
             g_blockDetailLevel = level;
         } else if (scale != g_blockDetailWritten && g_blockDetailRewrites < 8) {
             // the game set it again (its display settings applied, or its TargetFps)

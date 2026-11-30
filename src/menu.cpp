@@ -503,7 +503,7 @@ const char* tooltipFor(const char* key) {
         {"RoadShimmerFix", "Calms the light lines on the road far away, in curves and under gates."},
         {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
-        {"BlockDetail", "Far keeps curves round 4x further away. Max always. Costs some FPS on big maps."},
+        {"BlockDetail", "Keeps curves round further away (1.5x, 2x, 4x the distance, Max always). Max costs some FPS on big maps."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
@@ -1042,7 +1042,7 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
                 static const char* kDistances[] = {"Full", "1500 m", "1000 m", "700 m", "500 m"};
                 changed |= pick(label, value, kDistances, IM_ARRAYSIZE(kDistances));
             } else if (!strcmp(f.key, "BlockDetail")) {
-                static const char* kDetails[] = {"Game", "Far", "Max"};
+                static const char* kDetails[] = {"Game", "1.5x", "2x", "4x", "Max"};
                 changed |= pick(label, value, kDetails, IM_ARRAYSIZE(kDetails));
             } else if (!strcmp(f.key, "Quality")) {
                 static const char* kQualities[] = {"Low (fast)", "Medium", "High"};
