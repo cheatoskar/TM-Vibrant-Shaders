@@ -81,7 +81,8 @@ struct Settings {
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.
     int viewDistance = 0;
-    // BlockDetail: 0 the game's block meshes, 1/2/3 the smooth mesh to 1.5x/2x/4x the distance, 4 Max (always the
+    // BlockDetail: 0 the game's block meshes, 1/2/3 the smooth mesh to 1.5x/2x/4x the distance (road blocks
+    // twice that: 3x/4x/8x), 4 Max (always the
     // smooth mesh). engine::blockDetail: the game's own mesh distance scale. A machine setting.
     int blockDetail = 0;
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
