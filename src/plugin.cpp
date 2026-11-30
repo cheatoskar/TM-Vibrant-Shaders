@@ -1949,6 +1949,50 @@ bool stencilTagged();
 char g_carFrameLine[700] = {};
 const char* g_copyResult = "";
 int g_carFrameLines = 0;
+// F12's frame: occlusion queries count the samples the car draw wrote in the game's (MSAA) target and the pixels
+// its copy wrote into the readable depth (capture 300: every car draw copied with depth writes on, the shell still
+// missing from the readable depth). After the first car copy, Clears and draws straight into the readable depth
+// are logged too (something overwriting the copy).
+IDirect3DQuery9* g_carQuery[2] = {};
+bool g_carQueryRunning[2] = {};
+unsigned g_carCopiesThisFrame = 0;
+int g_carAfterLines = 0;
+
+IDirect3DQuery9* carQuery(IDirect3DDevice9* device, int which) {
+    if (!g_carQuery[which]) device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &g_carQuery[which]);
+    return g_carQuery[which];
+}
+
+void carQueryBegin(IDirect3DDevice9* device, int which) {
+    if (IDirect3DQuery9* q = carQuery(device, which)) {
+        q->Issue(D3DISSUE_BEGIN);
+        g_carQueryRunning[which] = true;
+    }
+}
+
+void carQueryEnd(int which) {
+    if (!g_carQueryRunning[which] || !g_carQuery[which]) return;
+    g_carQuery[which]->Issue(D3DISSUE_END);
+    g_carQueryRunning[which] = false;
+}
+
+// Waits for the count (F12's frame only, a few dozen draws). -1: no answer.
+long carQueryResult(int which) {
+    if (!g_carQuery[which]) return -1;
+    DWORD pixels = 0;
+    for (int i = 0; i < 2000000; i++) {
+        const HRESULT hr = g_carQuery[which]->GetData(&pixels, sizeof(pixels), D3DGETDATA_FLUSH);
+        if (hr == S_OK) return static_cast<long>(pixels);
+        if (hr != S_FALSE) return -1;
+    }
+    return -1;
+}
+
+void releaseCarQueries() {
+    for (auto*& q : g_carQuery) gfx::release(q);
+    g_carQueryRunning[0] = g_carQueryRunning[1] = false;
+}
+
 bool g_carCopyTagged = false; // the forced copy tagged the stencil itself (put back in onRedrawEnd)
 msaa::DepthOnlyPass g_carDepthPass; // without MSAA: the player's car body once more into the game's depth
 unsigned g_carDepthPasses = 0;      // ... how many (logged once per map)
@@ -1983,6 +2027,7 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
 }
 
 bool onRedrawBegin(IDirect3DDevice9* device) {
+    carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
     if (ghostRedrawBegin(device)) return true;
     if (!g_msaaCopyDone && !g_msaa.active) {
@@ -2027,6 +2072,11 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
         return false;
     }
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
+    if (g_carFrameLine[0]) {
+        g_carCopiesThisFrame++;
+        hook::InternalScope queryScope;
+        carQueryBegin(device, 1);
+    }
     // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
     g_carCopyTagged = false;
     if (forced && materialsWanted() && !stencilTagged()) {
@@ -2041,6 +2091,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
 void onRedrawEnd(IDirect3DDevice9* device) {
     if (ghostRedrawEnd(device)) return;
     hook::InternalScope internal;
+    carQueryEnd(1);
     if (g_carCopyTagged) {
         untagStencil(device); // the game's stencil states again, as onDraw left them
         g_carCopyTagged = false;
@@ -3271,9 +3322,31 @@ void roadStageAfterDraw(IDirect3DDevice9* device) {
 
 void onDrawDone(IDirect3DDevice9* device) {
     if (g_carFrameLine[0]) {
+        carQueryEnd(0);
         g_carFrameLines++;
-        TMVS_LOG("%s: %s", g_carFrameLine, g_copyResult);
+        const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
+        const bool copied = !strncmp(g_copyResult, "copied", 6);
+        const long copiedPixels = copied ? carQueryResult(1) : -1;
+        TMVS_LOG("%s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld", g_carFrameLine, g_copyResult, drawn, copiedPixels);
         g_carFrameLine[0] = 0;
+    } else if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && g_scene.inMainCamera) {
+        // After a car copy: a draw of the game straight into the readable depth (not through the copy).
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        DWORD z = 0, zwrite = 0, func = 0;
+        device->GetRenderState(D3DRS_ZENABLE, &z);
+        device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+        device->GetRenderState(D3DRS_ZFUNC, &func);
+        if (ds && ds == g_msaa.depth && z && zwrite) {
+            g_carAfterLines++;
+            D3DVIEWPORT9 vp{};
+            device->GetViewport(&vp);
+            wchar_t file[512] = {};
+            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+            TMVS_LOG("capture after the car: a draw writes the readable depth itself: func %lu, viewport %lu,%lu %lux%lu, %ls", func, vp.X, vp.Y,
+                     vp.Width, vp.Height, file);
+        }
     }
     softenAfterDraw(device);
     roadStageAfterDraw(device);
@@ -4604,7 +4677,11 @@ void onCameraBegin(void* camera) {
         if (materialsWanted()) g_device->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0);
         g_overlayDraws = 0;
         g_idFrame = g_captureRequested && materialsWanted();
-        if (g_idFrame) g_carFrameLines = 0;
+        if (g_idFrame) {
+            g_carFrameLines = 0;
+            g_carCopiesThisFrame = 0;
+            g_carAfterLines = 0;
+        }
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
     } else if (rt) {
@@ -4786,6 +4863,7 @@ void countCarDraw(IDirect3DDevice9* device) {
                   narrowName, mine ? "yours" : "not yours", z, zwrite, func, blend, src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff,
                   cull, depthName);
         g_copyResult = "not drawn again";
+        carQueryBegin(device, 0);
     }
     if (blend) return;
     if (!mine) g_carCounts.other++;
@@ -5264,6 +5342,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 
 void onPreReset() {
     releaseNeutralTextures();
+    releaseCarQueries();
     {
         // Who wanted the reset: a lost device (alt-tab, another window in front, a mode switch)
         // or the game on its own with the device fine. And how long since our last hotkey, so a
@@ -5364,6 +5443,17 @@ void onSetTransform(D3DTRANSFORMSTATETYPE type, const D3DMATRIX* m) {
 // Notes which game clears of this frame reached the top or bottom row of their target (the
 // viewport, or the rects inside it). Only for fillBars: those rows are the game's own then.
 void onClear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, D3DCOLOR color) {
+    if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && (flags & D3DCLEAR_ZBUFFER)) {
+        g_carAfterLines++;
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        D3DVIEWPORT9 vp{};
+        device->GetViewport(&vp);
+        TMVS_LOG("capture after the car: Clear flags %lx, %lu rects, viewport %lu,%lu %lux%lu, depth buffer %s, main camera %d", flags, count, vp.X, vp.Y,
+                 vp.Width, vp.Height, !ds ? "none" : ds == msaa::targets().depth ? "msaa" : ds == g_msaa.depth ? "readable" : "other",
+                 g_scene.inMainCamera ? 1 : 0);
+    }
     unbindGBuffer(device); // a Clear would wipe the normals too
     if (!(flags & D3DCLEAR_TARGET)) return;
     IDirect3DSurface9* target = nullptr;
