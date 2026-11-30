@@ -200,6 +200,11 @@ struct Settings {
     float puddles = 0.0f;          // standing water on flat ground
     float waterSurfaces = 1.0f;   // waves, reflections and refraction on the game's water (pools, sea)
     float waterSplash = 0.6f;      // the car's splash, wake and drips where it enters, drives through and leaves the game's water (pools, sea)
+    // The water's look with Water clarity (water10): 0 Game (the game's water with our waves and
+    // reflections, as up to 1.4), 1 Clear (clear water, the physical Fresnel: water9), 2 Reflective
+    // (the water mirrors almost always, the clear water only looking nearly straight down; the sky
+    // continued past the screen's top where nothing else is mirrored).
+    int waterLook = 2;
     float waterClarity = 0.5f;     // the game's water clear: the bottom shows through, depth tints it, foam at the edges (0 = the game's own murk)
     float lightning = 0.0f;        // lightning flashes (how often)
     bool lensDrops = false;        // rain drops on the lens (only while it rains)
