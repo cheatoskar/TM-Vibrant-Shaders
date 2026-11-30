@@ -1,6 +1,10 @@
 #include "msaa.h"
 #include "gfx.h"
 #include "log.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
 
 namespace tmshaders {
 namespace msaa {
@@ -181,6 +185,206 @@ bool cutoutTexture(IDirect3DBaseTexture9* base, DWORD ref, double* softShare) {
     const double share = static_cast<double>(soft) / visible;
     if (softShare) *softShare = share;
     return share <= kMaxSoftShare;
+}
+
+namespace {
+DWORD expand565(unsigned c) {
+    const unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+// One DXT colour block (8 bytes) into 16 texels; `fourColours`: DXT2-5 (never the transparent mode).
+void dxtColour(const BYTE* b, bool fourColours, DWORD out[16]) {
+    const unsigned c0 = b[0] | (b[1] << 8), c1 = b[2] | (b[3] << 8);
+    const DWORD e0 = expand565(c0), e1 = expand565(c1);
+    DWORD c[4];
+    c[0] = e0 | 0xFF000000u;
+    c[1] = e1 | 0xFF000000u;
+    auto mix = [&](int w0, int w1, int d) {
+        DWORD v = 0xFF000000u;
+        for (int s = 0; s < 24; s += 8) v |= ((((e0 >> s) & 255) * w0 + ((e1 >> s) & 255) * w1) / d) << s;
+        return v;
+    };
+    if (fourColours || c0 > c1) {
+        c[2] = mix(2, 1, 3);
+        c[3] = mix(1, 2, 3);
+    } else {
+        c[2] = mix(1, 1, 2);
+        c[3] = 0; // transparent black
+    }
+    const DWORD bits = b[4] | (b[5] << 8) | (b[6] << 16) | (static_cast<DWORD>(b[7]) << 24);
+    for (int i = 0; i < 16; i++) out[i] = c[(bits >> (2 * i)) & 3];
+}
+} // namespace
+
+bool decodeLevel(D3DFORMAT format, const BYTE* data, UINT pitch, UINT width, UINT height, DWORD* out) {
+    if (!data || !out || width == 0 || height == 0) return false;
+    switch (format) {
+    case D3DFMT_A8R8G8B8:
+        for (UINT y = 0; y < height; y++) memcpy(out + y * width, data + y * pitch, width * 4);
+        return true;
+    case D3DFMT_A1R5G5B5:
+    case D3DFMT_A4R4G4B4:
+        for (UINT y = 0; y < height; y++) {
+            for (UINT x = 0; x < width; x++) {
+                const unsigned v = data[y * pitch + x * 2] | (data[y * pitch + x * 2 + 1] << 8);
+                DWORD t = 0;
+                if (format == D3DFMT_A1R5G5B5) {
+                    const unsigned r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31;
+                    t = ((v & 0x8000) ? 0xFF000000u : 0u) | ((r << 3 | r >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2);
+                } else {
+                    t = (((v >> 12) & 15) * 17u << 24) | (((v >> 8) & 15) * 17u << 16) | (((v >> 4) & 15) * 17u << 8) | ((v & 15) * 17u);
+                }
+                out[y * width + x] = t;
+            }
+        }
+        return true;
+    case D3DFMT_DXT1:
+    case D3DFMT_DXT2:
+    case D3DFMT_DXT3:
+    case D3DFMT_DXT4:
+    case D3DFMT_DXT5: {
+        const bool dxt1 = format == D3DFMT_DXT1;
+        const bool explicitAlpha = format == D3DFMT_DXT2 || format == D3DFMT_DXT3;
+        const UINT blockBytes = dxt1 ? 8 : 16;
+        const UINT bw = (width + 3) / 4, bh = (height + 3) / 4;
+        for (UINT by = 0; by < bh; by++) {
+            for (UINT bx = 0; bx < bw; bx++) {
+                const BYTE* b = data + by * pitch + bx * blockBytes;
+                DWORD texels[16];
+                dxtColour(dxt1 ? b : b + 8, !dxt1, texels);
+                if (!dxt1) {
+                    unsigned a[16];
+                    if (explicitAlpha) {
+                        for (int i = 0; i < 16; i++) a[i] = ((b[i / 2] >> ((i & 1) * 4)) & 15) * 17u;
+                    } else {
+                        dxt5Alpha(b, a);
+                    }
+                    for (int i = 0; i < 16; i++) texels[i] = (texels[i] & 0x00FFFFFFu) | (a[i] << 24);
+                }
+                for (int i = 0; i < 16; i++) {
+                    const UINT x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+                    if (x < width && y < height) out[y * width + x] = texels[i];
+                }
+            }
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void coverageDown(const float* src, UINT w, UINT h, float* dst) {
+    const UINT dw = std::max(1u, w / 2), dh = std::max(1u, h / 2);
+    for (UINT y = 0; y < dh; y++) {
+        const UINT y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
+        for (UINT x = 0; x < dw; x++) {
+            const UINT x0 = std::min(2 * x, w - 1), x1 = std::min(2 * x + 1, w - 1);
+            for (int c = 0; c < 4; c++) {
+                dst[(y * dw + x) * 4 + c] = 0.25f * (src[(y0 * w + x0) * 4 + c] + src[(y0 * w + x1) * 4 + c] + src[(y1 * w + x0) * 4 + c] +
+                                                     src[(y1 * w + x1) * 4 + c]);
+            }
+        }
+    }
+}
+
+IDirect3DTexture9* makeCoverageTexture(IDirect3DDevice9* device, IDirect3DBaseTexture9* base, const char** why) {
+    auto fail = [why](const char* reason) -> IDirect3DTexture9* {
+        if (why) *why = reason;
+        return nullptr;
+    };
+    if (!device || !base || base->GetType() != D3DRTYPE_TEXTURE) return fail("not a 2D texture");
+    IDirect3DTexture9* source = static_cast<IDirect3DTexture9*>(base);
+    const DWORD levels = source->GetLevelCount();
+    if (levels < 2) return fail("no mip levels");
+    D3DSURFACE_DESC desc{};
+    if (FAILED(source->GetLevelDesc(0, &desc))) return fail("its size not readable");
+    if (desc.Pool == D3DPOOL_DEFAULT) return fail("in video memory only (not readable)");
+    if (desc.Width > 2048 || desc.Height > 2048) return fail("larger than 2048 texels");
+    const UINT w = desc.Width, h = desc.Height;
+    std::vector<DWORD> texels(static_cast<size_t>(w) * h);
+    D3DLOCKED_RECT lr{};
+    if (FAILED(source->LockRect(0, &lr, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK))) return fail("not lockable");
+    const bool read = decodeLevel(desc.Format, static_cast<const BYTE*>(lr.pBits), static_cast<UINT>(lr.Pitch), w, h, texels.data());
+    source->UnlockRect(0);
+    if (!read) return fail("a format it can't read");
+    // Written into system memory, then into a video-memory texture (released before a device Reset,
+    // made again after it; no managed pool, which a Direct3D 9Ex device doesn't have).
+    IDirect3DTexture9* staging = nullptr;
+    if (FAILED(device->CreateTexture(w, h, levels, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr)) || !staging)
+        return fail("the copy could not be made (system memory)");
+    // Level 0 as the game's; the colour of empty texels (seen through bilinear filtering at the holes'
+    // edges in the smaller levels) is the mean of the opaque ones, not DXT1's black.
+    std::vector<float> cur(static_cast<size_t>(w) * h * 4);
+    double sum[3] = {}, count = 0.0;
+    for (size_t i = 0; i < texels.size(); i++) {
+        const DWORD t = texels[i];
+        const float a = static_cast<float>(t >> 24) / 255.0f;
+        for (int c = 0; c < 3; c++) {
+            const float v = static_cast<float>((t >> (16 - 8 * c)) & 255) / 255.0f;
+            cur[i * 4 + c] = v * a;
+            sum[c] += v * a;
+        }
+        cur[i * 4 + 3] = a;
+        count += a;
+    }
+    DWORD fill = 0;
+    for (int c = 0; c < 3; c++) {
+        const double mean = count > 0.0 ? sum[c] / count : 0.0;
+        fill |= static_cast<DWORD>(std::lround(std::clamp(mean, 0.0, 1.0) * 255.0)) << (16 - 8 * c);
+    }
+    bool ok = true;
+    UINT lw = w, lh = h;
+    std::vector<float> next;
+    for (DWORD level = 0; level < levels && ok; level++) {
+        if (level > 0) {
+            const UINT nw = std::max(1u, lw / 2), nh = std::max(1u, lh / 2);
+            next.assign(static_cast<size_t>(nw) * nh * 4, 0.0f);
+            coverageDown(cur.data(), lw, lh, next.data());
+            cur.swap(next);
+            lw = nw;
+            lh = nh;
+        }
+        D3DLOCKED_RECT out{};
+        if (FAILED(staging->LockRect(level, &out, nullptr, 0))) {
+            ok = false;
+            break;
+        }
+        for (UINT y = 0; y < lh; y++) {
+            DWORD* row = reinterpret_cast<DWORD*>(static_cast<BYTE*>(out.pBits) + y * out.Pitch);
+            for (UINT x = 0; x < lw; x++) {
+                if (level == 0) {
+                    row[x] = texels[y * w + x];
+                    continue;
+                }
+                const float* p = &cur[(static_cast<size_t>(y) * lw + x) * 4];
+                const float a = p[3];
+                const DWORD alpha = static_cast<DWORD>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+                if (a <= 1e-4f) {
+                    row[x] = fill | (alpha << 24);
+                    continue;
+                }
+                DWORD t = alpha << 24;
+                for (int c = 0; c < 3; c++) t |= static_cast<DWORD>(std::lround(std::clamp(p[c] / a, 0.0f, 1.0f) * 255.0f)) << (16 - 8 * c);
+                row[x] = t;
+            }
+        }
+        staging->UnlockRect(level);
+    }
+    IDirect3DTexture9* copy = nullptr;
+    if (ok && (FAILED(device->CreateTexture(w, h, levels, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &copy, nullptr)) || !copy)) {
+        copy = nullptr;
+        ok = false;
+    }
+    if (ok && FAILED(device->UpdateTexture(staging, copy))) ok = false;
+    staging->Release();
+    if (!ok) {
+        gfx::release(copy);
+        return fail("the copy could not be made (video memory)");
+    }
+    if (why) *why = nullptr;
+    return copy;
 }
 
 bool alphaToCoverageSupported(IDirect3DDevice9* device) {
