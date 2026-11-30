@@ -70,6 +70,9 @@ double cpuMs();
 // light; camera: world position. False while neither map is complete (the height map's
 // shadows stay).
 bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camera[3], Maps& out);
+// What the last update() gave the shaders (F12 writes the maps with their placement: capture_NNN.cst).
+// The textures stay the casters' own; empty before the first update.
+void lastMaps(Maps& out);
 
 // A new map, a block removed in the editor, or the setting went off: every remembered mesh is
 // let go (the game's buffers with it).

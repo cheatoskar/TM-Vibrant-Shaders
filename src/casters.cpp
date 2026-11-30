@@ -202,6 +202,7 @@ IDirect3DPixelShader9* g_ps = nullptr;
 bool g_unsupported = false;
 bool g_loggedResources = false;
 LightMap g_far, g_near[2];
+Maps g_lastMaps; // what update() gave the shaders last (lastMaps)
 int g_nearFront = -1; // the near map the shaders use, -1 none yet
 int g_nearBuild = -1; // the near map being drawn, -1 none
 bool g_lightSet = false;
@@ -1304,6 +1305,7 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     out = Maps();
+    g_lastMaps = Maps();
     g_stats.frames++;
     const DWORD now = GetTickCount();
     // Things that moved never come back to the same place: forget them after a while.
@@ -1465,7 +1467,12 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
     QueryPerformanceCounter(&t1);
     g_stats.updateMs += milliseconds(t0, t1);
     g_cpuTotal += milliseconds(t0, t1);
+    g_lastMaps = out;
     return out.nearMap.texture || out.farMap.texture;
+}
+
+void lastMaps(Maps& out) {
+    out = g_lastMaps;
 }
 
 void reset(const char* why, bool log) {
@@ -1545,6 +1552,7 @@ unsigned keptAlphaMeshes() {
 }
 
 void releaseDevice() {
+    g_lastMaps = Maps();
     releaseMap(g_far);
     releaseMap(g_near[0]);
     releaseMap(g_near[1]);
