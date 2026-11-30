@@ -698,6 +698,11 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float ao = saturate(1.0 - occlusion * 2.2 / AO_SAMPLES);
     ao = ao * ao;
     ao = lerp(1.0, ao, saturate(1.5 - p.z / (250.0 * u_Water.w))); // fade far away
+    // Nor does the car occlude itself: with MSAA its shell is missing from the readable depth in places (captures
+    // 295, 302, 307: the copy of the body has the inner structure 0.3 m behind it), and the AO then drew the
+    // suspension and the road's grates through the side pods and the wing. The game's image has the car's own
+    // shading; what the car casts on the road stays (those pixels aren't car).
+    ao = lerp(ao, 1.0, car);
 
     // --- Screen-space sun shadows (traced against the full-resolution depth) ---
     float sunVis = 1.0;
