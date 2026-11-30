@@ -1959,6 +1959,20 @@ unsigned g_carCopiesThisFrame = 0;
 bool g_carSeenThisFrame = false;
 bool g_carFrameIsCar = false;
 DWORD g_carFrameZWrite = 0;
+// The viewport and depth bias of the game's draw and of its copy (raw bits), and the draw's place in the frame.
+char g_carFrameReal[160] = {}, g_carFrameCopy[160] = {};
+unsigned g_frameDrawIndex = 0;
+
+void describeDepthState(IDirect3DDevice9* device, char* out, size_t size) {
+    D3DVIEWPORT9 vp{};
+    device->GetViewport(&vp);
+    DWORD bias = 0, slope = 0, clip = 0;
+    device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+    device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+    device->GetRenderState(D3DRS_CLIPPLANEENABLE, &clip);
+    sprintf_s(out, size, "viewport %lu,%lu %lux%lu z %.4f..%.4f, bias 0x%08lx slope 0x%08lx, clip planes 0x%lx", vp.X, vp.Y, vp.Width, vp.Height, vp.MinZ,
+              vp.MaxZ, bias, slope, clip);
+}
 int g_carAfterLines = 0;
 
 IDirect3DQuery9* carQuery(IDirect3DDevice9* device, int which) {
@@ -2077,6 +2091,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
+        describeDepthState(device, g_carFrameCopy, sizeof(g_carFrameCopy));
         hook::InternalScope queryScope;
         carQueryBegin(device, 1);
     }
@@ -3333,9 +3348,13 @@ void onDrawDone(IDirect3DDevice9* device) {
         const long expected = drawn > 0 ? drawn / std::max<long>(1, static_cast<long>(msaa::targets().samples)) : 0;
         const bool mismatch = copied ? std::labs(copiedPixels - expected) > 200 && std::labs(copiedPixels - expected) * 4 > expected
                                      : g_carFrameZWrite && drawn > 1600 && strncmp(g_copyResult, "not copied: writes neither", 26) != 0;
-        if (g_carFrameIsCar || mismatch) {
+        // And every big depth-writing draw (2000 pixels and more): the shell's occluder in the MSAA depth is one of them.
+        const bool big = g_carFrameZWrite && expected >= 2000;
+        g_frameDrawIndex++;
+        if (g_carFrameIsCar || mismatch || big) {
             g_carFrameLines++;
-            TMVS_LOG("%s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld", g_carFrameLine, g_copyResult, drawn, copiedPixels);
+            TMVS_LOG("#%u %s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld; game: %s; copy: %s", g_frameDrawIndex,
+                     g_carFrameLine, g_copyResult, drawn, copiedPixels, g_carFrameReal, g_carFrameCopy[0] ? g_carFrameCopy : "-");
         }
         g_carFrameLine[0] = 0;
     } else if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && g_scene.inMainCamera) {
@@ -4690,6 +4709,7 @@ void onCameraBegin(void* camera) {
             g_carFrameLines = 0;
             g_carCopiesThisFrame = 0;
             g_carSeenThisFrame = false;
+            g_frameDrawIndex = 0;
             g_carAfterLines = 0;
         }
         if (g_idFrame) g_idMaterials.clear();
@@ -4898,10 +4918,12 @@ void countCarDraw(IDirect3DDevice9* device) {
         WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
         sprintf_s(g_carFrameLine, "capture %s: %s %s, z %lu write %lu func %lu, blend %lu (%lu/%lu), colour writes 0x%lx, alpha test %lu ref %lu, "
                   "stencil %lu func %lu mask 0x%lx, cull %lu, depth buffer %s",
-                  car ? "car draw" : "draw, copy differs", narrowName, foreign ? "another mod's" : mine ? "yours" : "not yours", z, zwrite, func, blend,
+                  car ? "car draw" : "draw (not a car)", narrowName, foreign ? "another mod's" : mine ? "yours" : "not yours", z, zwrite, func, blend,
                   src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff, cull, depthName);
         g_copyResult = "not drawn again";
         g_carFrameZWrite = z && zwrite;
+        describeDepthState(device, g_carFrameReal, sizeof(g_carFrameReal));
+        g_carFrameCopy[0] = 0;
         carQueryBegin(device, 0);
     }
     if (!car || blend) return;
