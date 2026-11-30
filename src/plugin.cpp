@@ -2002,6 +2002,96 @@ void carQueryEnd(int which) {
     g_carQueryRunning[which] = false;
 }
 
+
+// F12's frame, LateCopy: the device's state at our entry detour and where the copy is made (d3d9 + 5), after
+// the hooks behind ours. What differs is what such a hook changed for the real draw.
+struct StateSnap {
+    const void* vs = nullptr;
+    const void* ps = nullptr;
+    const void* vb = nullptr;
+    UINT offset = 0, stride = 0;
+    const void* ib = nullptr;
+    const void* decl = nullptr;
+    DWORD states[8] = {};
+    uint32_t vsConstants = 0, psConstants = 0;
+};
+StateSnap g_carFrameEntry;
+char g_carFrameLate[240] = {};
+
+template <typename T>
+const void* peek(T* object) {
+    if (object) object->Release(); // only compared
+    return object;
+}
+
+uint32_t hashFloats(const float* values, size_t count) {
+    uint32_t h = 2166136261u;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(values);
+    for (size_t i = 0; i < count * sizeof(float); i++) h = (h ^ bytes[i]) * 16777619u;
+    return h;
+}
+
+void snapState(IDirect3DDevice9* device, StateSnap& out) {
+    IDirect3DVertexShader9* vs = nullptr;
+    IDirect3DPixelShader9* ps = nullptr;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    IDirect3DIndexBuffer9* ib = nullptr;
+    IDirect3DVertexDeclaration9* decl = nullptr;
+    device->GetVertexShader(&vs);
+    device->GetPixelShader(&ps);
+    device->GetStreamSource(0, &vb, &out.offset, &out.stride);
+    device->GetIndices(&ib);
+    device->GetVertexDeclaration(&decl);
+    out.vs = peek(vs);
+    out.ps = peek(ps);
+    out.vb = peek(vb);
+    out.ib = peek(ib);
+    out.decl = peek(decl);
+    static const D3DRENDERSTATETYPE kStates[8] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE,
+                                                  D3DRS_ALPHATESTENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE};
+    for (int i = 0; i < 8; i++) device->GetRenderState(kStates[i], &out.states[i]);
+    float constants[256 * 4];
+    device->GetVertexShaderConstantF(0, constants, 256);
+    out.vsConstants = hashFloats(constants, 256 * 4);
+    device->GetPixelShaderConstantF(0, constants, 32);
+    out.psConstants = hashFloats(constants, 32 * 4);
+}
+
+void describeStateChange(const StateSnap& a, const StateSnap& b, char* out, size_t size) {
+    static const char* kNames[8] = {"z", "z write", "z func", "cull", "alpha test", "blend", "colour writes", "stencil"};
+    out[0] = 0;
+    auto add = [&](const char* what) {
+        if (out[0]) strcat_s(out, size, ", ");
+        strcat_s(out, size, what);
+    };
+    if (a.vs != b.vs) add("vertex shader");
+    if (a.vsConstants != b.vsConstants) add("vertex shader constants");
+    if (a.ps != b.ps) add("pixel shader");
+    if (a.psConstants != b.psConstants) add("pixel shader constants");
+    if (a.vb != b.vb || a.offset != b.offset || a.stride != b.stride) add("vertex buffer");
+    if (a.ib != b.ib) add("index buffer");
+    if (a.decl != b.decl) add("vertex declaration");
+    for (int i = 0; i < 8; i++) {
+        if (a.states[i] != b.states[i]) add(kNames[i]);
+    }
+    if (!out[0]) strcpy_s(out, size, "the same state");
+}
+
+// LateCopy (hook.cpp): around the copy made at d3d9 + 5.
+void onLateDraw(IDirect3DDevice9* device, bool before) {
+    if (!g_carFrameLine[0]) return;
+    hook::InternalScope internal;
+    if (before) {
+        StateSnap now;
+        snapState(device, now);
+        char change[200];
+        describeStateChange(g_carFrameEntry, now, change, sizeof(change));
+        sprintf_s(g_carFrameLate, "at d3d9 after the hooks behind ours: %s", change);
+    } else if (!g_carQueryRunning[0]) {
+        carQueryBegin(device, 0); // the real draw (d3d9's body, after this) counted again
+    }
+}
+
 // Waits for the count (F12's frame only, a few dozen draws). -1: no answer.
 long carQueryResult(int which) {
     if (!g_carQuery[which]) return -1;
@@ -2120,6 +2210,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
     hook::setBodyHookMode(Config::get().bodyHook);
+    hook::setLateCopy(Config::get().lateCopy);
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
@@ -3990,8 +4081,8 @@ void onDrawDone(IDirect3DDevice9* device) {
         g_frameDrawIndex++;
         if (g_carFrameIsCar || mismatch || big) {
             g_carFrameLines++;
-            TMVS_LOG("#%u %s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld; game: %s; copy: %s", g_frameDrawIndex,
-                     g_carFrameLine, g_copyResult, drawn, copiedPixels, g_carFrameReal, g_carFrameCopy[0] ? g_carFrameCopy : "-");
+            TMVS_LOG("#%u %s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld; game: %s; copy: %s; %s", g_frameDrawIndex,
+                     g_carFrameLine, g_copyResult, drawn, copiedPixels, g_carFrameReal, g_carFrameCopy[0] ? g_carFrameCopy : "-", g_carFrameLate);
         }
         g_carFrameLine[0] = 0;
     } else if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && g_scene.inMainCamera) {
@@ -5767,6 +5858,8 @@ void countCarDraw(IDirect3DDevice9* device) {
         g_carFrameZWrite = z && zwrite;
         describeDepthState(device, g_carFrameReal, sizeof(g_carFrameReal));
         g_carFrameCopy[0] = 0;
+        snapState(device, g_carFrameEntry);
+        strcpy_s(g_carFrameLate, "copied after the call");
         carQueryBegin(device, 0);
     }
     if (!car || blend) return;
@@ -6991,6 +7084,7 @@ void bootOnce() {
     deviceCallbacks.getScissorRect = onGetScissorRect;
     deviceCallbacks.clearRects = onClearRects;
     deviceCallbacks.bypassedDraw = onBypassedDraw;
+    deviceCallbacks.lateDraw = onLateDraw;
     deviceCallbacks.stretchRects = onStretchRects;
     deviceCallbacks.otherModRenderTarget = onOtherModRenderTarget;
     g_deviceCallbacks = deviceCallbacks;

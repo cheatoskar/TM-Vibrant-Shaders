@@ -2256,6 +2256,7 @@ void Config::load() {
     copyGameTarget = GetPrivateProfileIntW(L"Debug", L"CopyGameTarget", 1, ini) != 0;
     copyPastMods = GetPrivateProfileIntW(L"Debug", L"CopyPastMods", 1, ini) != 0;
     bodyHook = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Debug", L"BodyHook", 2, ini)), 0, 2);
+    lateCopy = GetPrivateProfileIntW(L"Debug", L"LateCopy", 1, ini) != 0;
     roadHorizonDamp = GetPrivateProfileIntW(L"Debug", L"RoadHorizonDamp", 1, ini) != 0;
     roadStage = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Debug", L"RoadStage", -1, ini)), -1, 23);
     manualPick = GetPrivateProfileIntW(L"General", L"ManualPick", 0, ini) != 0;
