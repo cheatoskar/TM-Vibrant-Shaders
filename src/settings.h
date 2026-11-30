@@ -71,9 +71,6 @@ struct Settings {
     // (0 off, 2, 4, 8, 16; capped at what the card can). Sharper road and kerbs at flat angles, less
     // shimmer of their texture far away.
     int anisotropy = 0; // off by default: sharper far road showed more streaks in my test (2026-11-29)
-    // Road shimmer fix: the road's normal map 0 / 0.5 / 1 / 2 mip levels softer (0 off .. 3). The light lines
-    // on the road at flat angles (inner side of curves, under CP gates) are its fine detail aliasing.
-    int roadNormalSoften = 2;
     // Road sheen fix (0 off, 1 on): the light bands along the kerbs of curves that move with the view are the game's
     // own sky reflection on the road at grazing angles; its Fresnel lookup is held there (plugin.cpp, sheenBeforeDraw).
     int roadSheenFix = 1;

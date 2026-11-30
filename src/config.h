@@ -165,23 +165,16 @@ public:
     void (*saveExtra)(IniFile& ini) = nullptr;
     // Picking a preset also makes it the one for this kind of map (day / sunset / night).
     bool rememberMoodPick = false;
-    // [Debug] RoadStageDebug=1 / RoadStage=-1..23 (settings.ini, read only, never written): the game's road
-    // draws get texture stage RoadStage % 8 replaced by a neutral 1x1 texture (0-7 white, 8-15 black, 16-23
-    // a flat normal), to find which of the road's textures carries something. The Studio's debug row cycles it.
-    bool roadStageDebug = false;
     // [Debug] CopyGameTarget=0 (read only): during the MSAA depth copy another mod's hook behind ours (CenterSpeed)
     // is told the render target it gets during the game's own draw, not the copy's colourless one. Off: as before.
     bool copyGameTarget = true;
     // [Debug] CopyPastMods=0 (read only): our MSAA depth copies go through other mods' hooks as the game's
     // draws do (as before), instead of straight into d3d9.
     bool copyPastMods = true;
-    // [Debug] BodyHook=0/1/2 (read only): see hook.h setBodyHookMode.
-    int bodyHook = 2;
     // [Debug] LateCopy=0 (read only): the copy into the readable depth after the draw's call again (see hook.h).
     bool lateCopy = true;
     // [Debug] RoadHorizonDamp=0 (read only): RoadSheenFix leaves the road's reflection cube as it is.
     bool roadHorizonDamp = true;
-    int roadStage = -1;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;
     // The pointed-at preset's values into `s` (its machine settings stay); false = none.

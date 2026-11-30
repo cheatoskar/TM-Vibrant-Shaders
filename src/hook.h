@@ -25,8 +25,6 @@ struct DeviceCallbacks {
     // the readable depth, msaa.h).
     bool (*redrawBegin)(IDirect3DDevice9* device) = nullptr;
     void (*redrawEnd)(IDirect3DDevice9* device) = nullptr;
-    // A draw that reached d3d9 past our entry hook (BodyHook 2), pass 0 and 1 as redrawBegin: true = the redraw follows, then redrawEnd.
-    bool (*bypassedDraw)(IDirect3DDevice9* device, int pass) = nullptr;
     // LateCopy: around the copy made at d3d9 + 5 (before: true before redrawBegin, false after the last redrawEnd).
     void (*lateDraw)(IDirect3DDevice9* device, bool before) = nullptr;
     // An indexed draw, after `draw`, with its parameters (CasterShadows keeps static meshes).
@@ -132,8 +130,6 @@ const void* foreignDrawCaller();
 void setRedrawForOtherMods(bool on);
 // Our redraws (the MSAA depth copy) straight into d3d9, past other mods' hooks (true), or through them.
 void setBareRedraws(bool on);
-// [Debug] BodyHook: 0 off, 1 count draws that reach d3d9 past our entry hook, 2 also copy them into the readable depth.
-void setBodyHookMode(int mode);
 // [Debug] LateCopy: the copy into the readable depth made at d3d9 + 5 (with the state every mod set) instead of after the call.
 void setLateCopy(bool on);
 
