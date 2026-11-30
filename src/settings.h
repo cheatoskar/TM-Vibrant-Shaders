@@ -209,7 +209,10 @@ struct Settings {
     // reflections, as up to 1.4), 1 Clear (clear water, the physical Fresnel: water9), 2 Reflective
     // (the water mirrors almost always, the clear water only looking nearly straight down; the sky
     // continued past the screen's top where nothing else is mirrored).
-    int waterLook = 2;
+    // 3 Calm (water11, the default): the game's own water (its planar mirror, no holes or edges,
+    // darker looking down), only its normal map calmed (WaterCalm); none of our water passes.
+    int waterLook = 3;
+    float waterCalm = 0.7f;        // Calm: how much the game's water normal map is softened (0 = its ripples, 1 = 4 mip levels softer)
     float waterClarity = 0.5f;     // the game's water clear: the bottom shows through, depth tints it, foam at the edges (0 = the game's own murk)
     float lightning = 0.0f;        // lightning flashes (how often)
     bool lensDrops = false;        // rain drops on the lens (only while it rains)

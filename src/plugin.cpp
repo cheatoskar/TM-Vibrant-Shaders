@@ -3259,6 +3259,82 @@ bool roadShader(const void* shader) {
 int g_softenStage = -1;
 DWORD g_softenSavedBias = 0;
 
+// WaterLook Calm (water11): the game's own water draw (SeaTransPC3: its normal map, its planar reflection
+// target, its Fresnel and refraction) stays as it is: no holes, no hard edges, darker looking down, as in
+// the game. Only the fine ripples go: its normal map is sampled softer for the draw, WaterCalm x 4 mip
+// levels (lod bias, and the finest level allowed raised by as many whole levels, for a sampler without
+// mip filtering), put back after it. Which stage holds the normal map: the texture whose file says
+// "normal", else stage 0 (the shader's MapNormal); tmvs.log says once a map what the draw had bound.
+int g_calmStage = -1;
+DWORD g_calmSaved[2] = {};
+
+int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
+    int found = -1, index = 0;
+    if (engine::materialTextures(shader, files, size)) {
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(L"normal") != std::wstring::npos || name.find(L"nrm") != std::wstring::npos) {
+                found = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    return found >= 0 ? found : 0;
+}
+
+void waterCalmBeforeDraw(IDirect3DDevice9* device) {
+    g_calmStage = -1;
+    const Settings& s = Config::get().settings;
+    if (!s.enabled || s.waterLook != 3 || s.waterCalm <= 0.0f || hook::foreignDrawCaller()) return;
+    if (engine::currentMaterial() != engine::Material::Water) return;
+    const void* shader = engine::currentShader();
+    static std::unordered_map<const void*, int> s_stages;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stages.clear();
+    }
+    wchar_t files[2048] = {};
+    auto it = s_stages.find(shader);
+    const bool first = it == s_stages.end();
+    const int stage = first ? waterNormalStage(shader, files, 2048) : it->second;
+    if (first && s_stages.size() < 256) s_stages[shader] = stage;
+    IDirect3DBaseTexture9* base = nullptr;
+    if (FAILED(device->GetTexture(stage, &base)) || !base) return;
+    const DWORD levels = base->GetLevelCount();
+    base->Release();
+    const float calm = std::min(s.waterCalm, 1.0f);
+    device->GetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, &g_calmSaved[0]);
+    device->GetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, &g_calmSaved[1]);
+    float bias = 0.0f;
+    memcpy(&bias, &g_calmSaved[0], sizeof(bias));
+    bias += calm * 4.0f;
+    DWORD value = 0;
+    memcpy(&value, &bias, sizeof(value));
+    device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, value);
+    const DWORD finest = std::min<DWORD>(levels > 0 ? levels - 1 : 0, static_cast<DWORD>(calm * 4.0f));
+    if (finest > g_calmSaved[1]) device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, finest);
+    g_calmStage = stage;
+    if (first) {
+        DWORD minFilter = 0, mipFilter = 0;
+        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
+        TMVS_LOG("water: calm: the water draw's normal map on stage %d (%lu mip levels, min filter %lu, mip filter %lu), %.1f levels softer; its textures: %ls",
+                 stage, levels, minFilter, mipFilter, calm * 4.0f, files[0] ? files : L"(none read)");
+    }
+}
+
+void waterCalmAfterDraw(IDirect3DDevice9* device) {
+    if (g_calmStage < 0) return;
+    device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
+    device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
+    g_calmStage = -1;
+}
+
 float roadNormalBias() {
     static const float kBias[4] = {0.0f, 0.5f, 1.0f, 2.0f};
     return kBias[std::clamp(Config::get().settings.roadNormalSoften, 0, 3)];
@@ -3480,6 +3556,7 @@ void onDrawDone(IDirect3DDevice9* device) {
         }
     }
     softenAfterDraw(device);
+    waterCalmAfterDraw(device);
     sheenAfterDraw(device);
     waterAfterDraw(device);
     roadStageAfterDraw(device);
@@ -4965,7 +5042,7 @@ DWORD g_waterSheetSaved[2] = {};
 
 bool waterHooksWanted() {
     const Settings& s = Config::get().settings;
-    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && s.waterLook > 0 && s.gameMaterials;
+    return s.enabled && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && (s.waterLook == 1 || s.waterLook == 2) && s.gameMaterials;
 }
 
 // The game's sheet under the water: a material whose only texture is the engine's fake Identity1D.
@@ -5262,6 +5339,7 @@ void onDraw(IDirect3DDevice9* device) {
     roadStageBeforeDraw(device);
     softenBeforeDraw(device);
     sheenBeforeDraw(device);
+    waterCalmBeforeDraw(device);
     waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {

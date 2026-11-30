@@ -536,7 +536,8 @@ const char* tooltipFor(const char* key) {
         {"CasterShadows", "Long shadows from the game's own models, lit by the sun or black hole. Needs Long shadows."},
         {"CasterAlphaTest", "Fences, grids and lattice towers cast patterned shadows. Off: they cast none."},
         {"CleanWater", "Sharp reflections in pools. Off: blotchy ramp reflections."},
-        {"WaterLook", "Game: the game's water. Clear: see-through. Reflective: a mirror, clear only looking straight down."},
+        {"WaterLook", "Calm: the game's water without ripples. Game: the game's water. Clear: see-through. Reflective: a mirror."},
+        {"WaterCalm", "How smooth the water is with Calm."},
         {"WaterFarReflections", "Pools and the sea also mirror distant stands and masts. Off: near objects only."},
         {"OverlapFix", "TMUnlimiter maps: overlapping blocks at the same height no longer flicker. Engine off shows on top, then boosters, then start, finish and checkpoints, then the block placed last. Works with shaders off too."},
         {"GameGBuffer", "Real surface normals, so AO, shadows and reflections follow bump maps and the car's shape. Needs Game HDR. (restart the first time)"},
@@ -1021,7 +1022,7 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
                     changed = true;
                 }
             } else if (!strcmp(f.key, "WaterLook")) {
-                static const char* kLooks[] = {"Game", "Clear", "Reflective"};
+                static const char* kLooks[] = {"Game", "Clear", "Reflective", "Calm"};
                 changed |= pick(label, value, kLooks, IM_ARRAYSIZE(kLooks));
             } else if (!strcmp(f.key, "RoadSheenFix")) {
                 static const char* kOnOff[] = {"Off", "On"};
