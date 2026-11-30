@@ -187,14 +187,26 @@ float4 PS_LinearDepth(float2 uv : TEXCOORD0) : COLOR0 {
     // lifted by one row (z / focal px: 0.6 m at 200 m from a high camera, the water no longer
     // matched its height). Each side on its own: a slope across an edge drew outlines. Only a
     // layer clearly in front counts: the depth's own steps, carried over, made speckles.
+    // Not where the other side carries this pixel's own surface on: that is a crease (two faces of a
+    // block or the arch meeting at an angle), where one face's plane carried past the bend lies in
+    // front of the other. Snapped, every pixel one beside the bend came forward a little (0.6% of
+    // the distance at most): a dotted line along the seam that the AO turned into dark dots (my
+    // capture 318: the START arch, 741 dots in a 600 x 120 crop of the AO, 0 now). A layer that
+    // z-fights has the other layer on both sides of a stripe, or no smooth surface beside it.
     float z = c;
     float tolerance = 0.006 * c;
+    float carried[4];
     [unroll] for (int i = 0; i < 4; i++) {
         float2 o = (i < 2 ? float2(i * 2 - 1, 0) : float2(0, i * 2 - 5)) * px;
         float inv = 2.0 / rawZ(uv + o) - 1.0 / rawZ(uv + 2.0 * o);
-        float n = inv > 0.0 ? 1.0 / inv : SKY_Z;
+        carried[i] = inv > 0.0 ? 1.0 / inv : SKY_Z;
+    }
+    [unroll] for (int k = 0; k < 4; k++) {
+        float n = carried[k];
         float ahead = c - n;
-        if (ahead > 0.0003 * c && ahead < tolerance) z = min(z, n);
+        float other = carried[k < 2 ? 1 - k : 5 - k]; // the opposite side
+        bool smoothOther = abs(other - c) <= 0.0003 * c;
+        if (ahead > 0.0003 * c && ahead < tolerance && !smoothOther) z = min(z, n);
     }
     return float4(z, 0, 0, 1);
 }
