@@ -172,6 +172,9 @@ public:
     // [Debug] CopyGameTarget=0 (read only): during the MSAA depth copy another mod's hook behind ours (CenterSpeed)
     // is told the render target it gets during the game's own draw, not the copy's colourless one. Off: as before.
     bool copyGameTarget = true;
+    // [Debug] CopyPastMods=0 (read only): our MSAA depth copies go through other mods' hooks as the game's
+    // draws do (as before), instead of straight into d3d9.
+    bool copyPastMods = true;
     int roadStage = -1;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;

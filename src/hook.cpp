@@ -226,6 +226,87 @@ Fn original(IDirect3DDevice9* device, Slot slot) {
     return reinterpret_cast<Fn>(originalFor(device, slot));
 }
 
+// Our own draws again (the MSAA depth copy, the ghost's colour) straight into d3d9's draw functions, past
+// every other mod's hook: CenterSpeed's hook behind ours handles the car's draws its own way, and in our
+// copy into the readable depth the car's shell went missing with it on (captures 295-364: the grate under the
+// car through the side pods and the wing; with CenterSpeed off the car was solid). The function's first
+// instructions as d3d9.dll has them on disk (they are overwritten by the hooks' jumps in memory), then a jump
+// on into the function. Only short, position-independent instructions (the usual mov edi,edi / push ebp /
+// mov ebp,esp); anything else: none, the copy goes through the hooks as before.
+void* g_bare[kSlotCount] = {};
+bool g_bareTried[kSlotCount] = {};
+bool g_bareRedraws = true;
+
+void* bareTrampoline(void* function, char* why, size_t whySize) {
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) ||
+        !module) {
+        strcpy_s(why, whySize, "not in a module");
+        return nullptr;
+    }
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(module, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    if (_wcsicmp(name ? name + 1 : path, L"d3d9.dll") != 0) {
+        strcpy_s(why, whySize, "not d3d9.dll's code");
+        return nullptr;
+    }
+    HMODULE image = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
+    if (!image) {
+        strcpy_s(why, whySize, "d3d9.dll could not be read from disk");
+        return nullptr;
+    }
+    const auto* base = reinterpret_cast<const unsigned char*>(reinterpret_cast<uintptr_t>(image) & ~static_cast<uintptr_t>(3));
+    const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
+    unsigned char code[16] = {};
+    memcpy(code, base + rva, sizeof(code));
+    FreeLibrary(image);
+    size_t covered = 0;
+    while (covered < 5) {
+        const unsigned char* at = code + covered;
+        const size_t length = inlinehook::instructionLength(at);
+        const unsigned char op = at[0];
+        const bool relative = op == 0xE8 || op == 0xE9 || op == 0xEB || (op >= 0x70 && op <= 0x7F) || op == 0xC2 || op == 0xC3 ||
+                              (op == 0x0F && at[1] >= 0x80 && at[1] <= 0x8F);
+        if (!length || length > 3 || relative) {
+            sprintf_s(why, whySize, "its first instructions on disk can't be moved (%02X %02X %02X %02X %02X)", code[0], code[1], code[2], code[3], code[4]);
+            return nullptr;
+        }
+        covered += length;
+    }
+    auto* trampoline = static_cast<unsigned char*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!trampoline) {
+        strcpy_s(why, whySize, "no memory");
+        return nullptr;
+    }
+    memcpy(trampoline, code, covered);
+    trampoline[covered] = 0xE9;
+    const int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(function) + static_cast<intptr_t>(covered) -
+                                             reinterpret_cast<intptr_t>(trampoline + covered + 5));
+    memcpy(trampoline + covered + 1, &rel, 4);
+    FlushInstructionCache(GetCurrentProcess(), trampoline, 32);
+    sprintf_s(why, whySize, "%zu bytes (%02X %02X %02X %02X %02X)", covered, code[0], code[1], code[2], code[3], code[4]);
+    return trampoline;
+}
+
+// What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
+template <typename Fn>
+Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
+    if (!g_bareTried[slot]) {
+        g_bareTried[slot] = true;
+        void** table = *reinterpret_cast<void***>(device);
+        void* function = nullptr;
+        for (int i = 0; i < g_slots[slot].count && !function; i++) function = g_slots[slot].hooks[i].function;
+        if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
+        char why[160] = {};
+        g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
+        TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
+                 g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
+    }
+    if (g_bareRedraws && g_bare[slot]) return reinterpret_cast<Fn>(g_bare[slot]);
+    return original<Fn>(device, slot);
+}
+
 // Other hooks (the Horizon Client, dgVoodoo, overlays) write into the same method tables from their own threads and
 // put the page's protection back right after. Between our VirtualProtect and the write the page could turn
 // read-only again: a crash at the game's start (my TMUF test 2026-11-27, writePointer from the 50 ms factory
@@ -818,7 +899,7 @@ HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE 
     for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
-        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
         g_callbacks.redrawEnd(device);
     }
     foreign.leave();
@@ -839,7 +920,7 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
     for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
-        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(device, type, base, minIndex, vertices, start, count);
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(device, type, base, minIndex, vertices, start, count);
         g_callbacks.redrawEnd(device);
     }
     foreign.leave();
@@ -857,7 +938,7 @@ HRESULT APIENTRY drawPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMITIVETYP
     for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
-        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(device, type, count, data, stride);
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(device, type, count, data, stride);
         g_callbacks.redrawEnd(device);
     }
     foreign.leave();
@@ -877,7 +958,7 @@ HRESULT APIENTRY drawIndexedPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMI
     for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
         // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
         InternalScope internal;
-        original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count, indices, indexFormat, data, stride);
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count, indices, indexFormat, data, stride);
         g_callbacks.redrawEnd(device);
     }
     foreign.leave();
@@ -1704,6 +1785,7 @@ void diagFrame() {
 
 const void* foreignDrawCaller() { return g_foreignCaller; }
 void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
+void setBareRedraws(bool on) { g_bareRedraws = on; }
 
 void beginInternal() {
     g_internal++;

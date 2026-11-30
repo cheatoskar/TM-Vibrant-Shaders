@@ -2095,6 +2095,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
         return false;
     }
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
+    hook::setBareRedraws(Config::get().copyPastMods);
     g_copyResult = forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
