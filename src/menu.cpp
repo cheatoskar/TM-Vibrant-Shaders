@@ -133,7 +133,7 @@ int costGroupOf(const char* key) {
         {"NeonLight", 9}, {"Floodlights", 10}, {"Lamp*", 10}, {"CarHeadlight*", 11}, {"Fog*", 11}, {"Haze*", 11}, {"Wetness", 11},
         {"Puddles", 11}, {"SnowCover", 11}, {"GrassDetail", 11}, {"Rain", 12}, {"Snow", 12}, {"WaterSplash", 12}, {"Water*", 13},
         {"MotionBlur", 14}, {"DepthOfField", 14}, {"FocusDistance", 14}, {"BokehSize", 14}, {"DofAutofocus", 14}, {"GodRay*", 15},
-        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"TextureFiltering", 18}, {"RoadShimmerFix", 18}, {"Sharpen", 19},
+        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"TextureFiltering", 18}, {"RoadShimmerFix", 18}, {"RoadSheenFix", 18}, {"Sharpen", 19},
     };
     if (!key || !*key) return -1;
     for (const auto& m : kMap) {
@@ -499,6 +499,7 @@ const char* tooltipFor(const char* key) {
         {"MSAASamples", "Higher is smoother but slower. 4x is the best balance."},
         {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
         {"RoadShimmerFix", "Calms the light lines on the road far away, in curves and under gates."},
+        {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
@@ -1020,6 +1021,9 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
             } else if (!strcmp(f.key, "WaterLook")) {
                 static const char* kLooks[] = {"Game", "Clear", "Reflective"};
                 changed |= pick(label, value, kLooks, IM_ARRAYSIZE(kLooks));
+            } else if (!strcmp(f.key, "RoadSheenFix")) {
+                static const char* kOnOff[] = {"Off", "On"};
+                changed |= pick(label, value, kOnOff, IM_ARRAYSIZE(kOnOff));
             } else if (!strcmp(f.key, "RoadShimmerFix")) {
                 static const char* kLevels[] = {"Off", "Low", "Medium", "High"};
                 changed |= pick(label, value, kLevels, IM_ARRAYSIZE(kLevels));
@@ -2079,6 +2083,7 @@ bool drawCustomize(Config& config, Settings& s) {
                                     {"MSAASamples", "Anti-aliasing quality"},
                                     {"TextureFiltering", "Texture filtering"},
                                     {"RoadShimmerFix", "Road shimmer fix"},
+                                    {"RoadSheenFix", "Road sheen fix"},
                                     {"Sharpen", "Sharpening"},
                                     {"Quality", "Effect quality"},
                                     {"AutoQuality", "Auto quality"}}));
@@ -2890,7 +2895,7 @@ bool drawSettings(Config& config, Settings& s) {
         panels.push_back(settingsPanel("Video export", s, {{"VideoExportBest", nullptr}}));
         if (panels.back().rows <= 0.0f) panels.pop_back();
     }
-    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}, {"MSAASamples", nullptr}, {"TextureFiltering", nullptr}, {"RoadShimmerFix", nullptr}}));
+    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}, {"MSAASamples", nullptr}, {"TextureFiltering", nullptr}, {"RoadShimmerFix", nullptr}, {"RoadSheenFix", nullptr}}));
     // How the mod works with the game itself, as in Studio's group of the same name (same order).
     Entries game;
     for (const Field& f : fields()) {

@@ -151,6 +151,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
         TMVS_FIELD("TextureFiltering", "Texture filtering", "Image quality", Int, anisotropy, 0.0f, 16.0f),
         TMVS_FIELD("RoadShimmerFix", "Road shimmer fix", "Image quality", Int, roadNormalSoften, 0.0f, 3.0f),
+        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 1.0f),
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
         TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
@@ -588,7 +589,7 @@ std::string presetFromText(const std::wstring& text, const std::string& fallback
 bool isSystemField(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "DisableGameMSAA") || !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "AutoQuality") ||
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadShimmerFix") || !strcmp(f.key, "ViewDistance") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadShimmerFix") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -1697,6 +1698,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.msaaSamples = keepVideo.msaaSamples;
     s.anisotropy = keepVideo.anisotropy;
     s.roadNormalSoften = keepVideo.roadNormalSoften;
+    s.roadSheenFix = keepVideo.roadSheenFix;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     s.taaOverlayFix = keepTaaOverlayFix;
     s.taaNoFxaa = keepTaaNoFxaa;
@@ -2339,6 +2341,7 @@ void Config::load() {
     settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
     settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
     settings.roadNormalSoften = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadShimmerFix", 2, ini)), 0, 3);
+    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;

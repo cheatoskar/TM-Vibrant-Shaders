@@ -34,6 +34,7 @@
 #include "soundcapture.h"
 #include "videoencoder.h"
 #include "tm_shaders_version.h"
+#include <d3dcompiler.h>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -3179,13 +3180,15 @@ void anisoAfterDraw(IDirect3DDevice9* device) {
 // white, 8-15 black, 16-23 a flat normal) for the draw, put back after it; the stage that makes the lines
 // go is the texture that carries them. Once per map and road shader the log lists its stages (texture,
 // size, format, mip levels, filters) next to the material's texture files.
-IDirect3DTexture9* g_neutral[3] = {};
+IDirect3DTexture9* g_neutral[4] = {};
 IDirect3DBaseTexture9* g_roadSaved = nullptr;
 int g_roadSavedStage = -1;
 
 IDirect3DTexture9* neutralTexture(IDirect3DDevice9* device, int kind) {
     if (g_neutral[kind]) return g_neutral[kind];
-    static const DWORD kColours[3] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu}; // white, black, a flat normal (0.5, 0.5, 1)
+    // white, black, a flat normal (0.5, 0.5, 1), and a flat normal for either way of storing one: (0.5, 0.5, 1) in
+    // RGB and 0.5 in alpha and green (a DXT5 normal map keeps x in alpha, y in green)
+    static const DWORD kColours[4] = {0xFFFFFFFFu, 0xFF000000u, 0xFF8080FFu, 0x808080FFu};
     IDirect3DTexture9* staging = nullptr;
     if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return nullptr;
     D3DLOCKED_RECT locked{};
@@ -3293,6 +3296,88 @@ void softenAfterDraw(IDirect3DDevice9* device) {
     g_softenStage = -1;
 }
 
+// Once a session: the road shader's pixel and vertex shader as the device runs them (disassembly), into
+// road_shader.txt next to tmvs.log, to read how the normal map feeds its specular.
+void dumpRoadShader(IDirect3DDevice9* device, const void* shader, int normalStage) {
+    static bool s_done = false;
+    if (s_done) return;
+    s_done = true;
+    const std::wstring path = log::dataDir() + L"\\road_shader.txt";
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    wchar_t file[512] = {}, files[2048] = {};
+    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+    if (!engine::materialTextures(shader, files, 2048)) wcscpy_s(files, L"(none read)");
+    fprintf(f, "// %ls\n// textures: %ls\n// normal map at stage %d\n", file, files, normalStage);
+    auto dump = [f](const char* what, IUnknown* object, bool pixel) {
+        if (!object) return;
+        UINT size = 0;
+        HRESULT hr = pixel ? static_cast<IDirect3DPixelShader9*>(object)->GetFunction(nullptr, &size)
+                           : static_cast<IDirect3DVertexShader9*>(object)->GetFunction(nullptr, &size);
+        if (FAILED(hr) || !size) return;
+        std::vector<BYTE> code(size);
+        hr = pixel ? static_cast<IDirect3DPixelShader9*>(object)->GetFunction(code.data(), &size)
+                   : static_cast<IDirect3DVertexShader9*>(object)->GetFunction(code.data(), &size);
+        if (FAILED(hr)) return;
+        ID3DBlob* text = nullptr;
+        if (SUCCEEDED(D3DDisassemble(code.data(), size, 0, nullptr, &text)) && text) {
+            fprintf(f, "\n// ==== %s\n", what);
+            fwrite(text->GetBufferPointer(), 1, text->GetBufferSize() ? text->GetBufferSize() - 1 : 0, f);
+            text->Release();
+        }
+    };
+    IDirect3DPixelShader9* ps = nullptr;
+    IDirect3DVertexShader9* vs = nullptr;
+    device->GetPixelShader(&ps);
+    device->GetVertexShader(&vs);
+    dump("pixel shader", ps, true);
+    dump("vertex shader", vs, false);
+    float constants[16 * 4] = {};
+    if (SUCCEEDED(device->GetPixelShaderConstantF(0, constants, 16))) {
+        fprintf(f, "\n// ==== pixel shader constants c0..c15 at the draw\n");
+        for (int i = 0; i < 16; i++) fprintf(f, "// c%d = %g %g %g %g\n", i, constants[i * 4], constants[i * 4 + 1], constants[i * 4 + 2], constants[i * 4 + 3]);
+    }
+    if (ps) ps->Release();
+    if (vs) vs->Release();
+    fclose(f);
+    TMVS_LOG("road: its shaders written to %ls (%ls)", path.c_str(), file);
+}
+
+// RoadSheenFix: the road draws' normal map replaced by a flat one for the draw (put back after it).
+IDirect3DBaseTexture9* g_sheenSaved = nullptr;
+int g_sheenStage = -1;
+
+void sheenBeforeDraw(IDirect3DDevice9* device) {
+    g_sheenStage = -1;
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const void* shader = engine::currentShader();
+    if (!shader) return;
+    const int stage = roadNormalStage(shader);
+    if (stage < 0) return;
+    dumpRoadShader(device, shader, stage);
+    if (!Config::get().settings.roadSheenFix) return;
+    IDirect3DTexture9* flat = neutralTexture(device, 3);
+    if (!flat) return;
+    hook::InternalScope internal;
+    device->GetTexture(stage, &g_sheenSaved); // AddRef'd until put back
+    device->SetTexture(stage, flat);
+    g_sheenStage = stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("road: the road's normal map (stage %d) drawn flat (RoadSheenFix)", stage);
+    }
+}
+
+void sheenAfterDraw(IDirect3DDevice9* device) {
+    if (g_sheenStage < 0) return;
+    hook::InternalScope internal;
+    device->SetTexture(g_sheenStage, g_sheenSaved);
+    if (g_sheenSaved) g_sheenSaved->Release();
+    g_sheenSaved = nullptr;
+    g_sheenStage = -1;
+}
+
 void logRoadStages(IDirect3DDevice9* device, const void* shader) {
     static std::set<const void*> s_logged;
     static int s_map = -1, s_lines = 0;
@@ -3394,6 +3479,7 @@ void onDrawDone(IDirect3DDevice9* device) {
         }
     }
     softenAfterDraw(device);
+    sheenAfterDraw(device);
     waterAfterDraw(device);
     roadStageAfterDraw(device);
     anisoAfterDraw(device);
@@ -5174,6 +5260,7 @@ void onDraw(IDirect3DDevice9* device) {
     anisoBeforeDraw(device);
     roadStageBeforeDraw(device);
     softenBeforeDraw(device);
+    sheenBeforeDraw(device);
     waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
