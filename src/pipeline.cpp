@@ -3344,6 +3344,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     profileBegin(device);
     setFrameConstants(device, in, s);
     const UINT hw = m_ndHalf.width, hh = m_ndHalf.height;
+    // u_ShadowFilter (ShadowFilter; the normals' pass reads it too). Every frame: the game's shaders use c60.
+    const float filterConstants[4] = {s.shadowFilter > 0 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(60, filterConstants, 1);
 
     // 1. Geometry reconstruction.
     bind(device, 0, in.depth, false);

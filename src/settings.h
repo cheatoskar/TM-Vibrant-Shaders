@@ -116,6 +116,7 @@ struct Settings {
     float longShadows = 0.8f;       // world-space height map shadows (long, off-screen casters)
     float longShadowRange = 120.0f; // metres
     int longShadowQuality = 1;      // 0: traced in 24 steps (as before 2026-10-16), 1: every map cell along the ray (light grid)
+    int shadowFilter = 1;           // 0 Old: the sun shadows as in 1.6; 1 New: stable long shadows, grass as ground, strength before the blur
     float neonLight = 0.6f;         // coloured light sources light up their surroundings
     float sunLight = 0.6f;          // directional sun relighting (N.L)
     float ambientTint = 0.55f;      // sky-coloured fill in shadow

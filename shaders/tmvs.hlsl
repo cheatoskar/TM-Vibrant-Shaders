@@ -79,6 +79,7 @@ float4 u_FarU      : register(c54); // the same for the whole-track map in s4
 float4 u_FarV      : register(c55);
 float4 u_FarD      : register(c56);
 float4 u_Far       : register(c57);
+float4 u_ShadowFilter : register(c60); // x: ShadowFilter, 1 = New (stable long shadows, grass as ground, strength before the blur), 0 = Old (as 1.6)
 
 sampler2D s0 : register(s0);
 sampler2D s1 : register(s1);
@@ -228,7 +229,7 @@ float4 prepare(float2 uv, uniform bool gameNormals) {
     // Far away the depth comes in steps (24 bits: 2 cm at 250 m) that span two or three pixels of a wall
     // seen head-on, and the normal from the next pixel tilted by them from pixel to pixel. From 80 m on the
     // neighbours are taken 2 (160 m: 3) pixels away: the same surface, a third of the wobble.
-    px *= clamp(floor(zc / 80.0), 1.0, 3.0);
+    px *= u_ShadowFilter.x > 0.5 ? clamp(floor(zc / 80.0), 1.0, 3.0) : 1.0;
     float zl = sampleZ(uv - float2(px.x, 0)), zr = sampleZ(uv + float2(px.x, 0));
     float zu = sampleZ(uv - float2(0, px.y)), zd = sampleZ(uv + float2(0, px.y));
     float zl2 = sampleZ(uv - float2(2 * px.x, 0)), zr2 = sampleZ(uv + float2(2 * px.x, 0));
@@ -387,8 +388,9 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float3 au = normalize(ru.xyz), av = normalize(rv.xyz);
     float stretch = max(prm.y / max(length(ru.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(au, nWorld) * dot(au, nWorld))), 0.02),
                         prm.z / max(length(rv.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(av, nWorld) * dot(av, nWorld))), 0.02));
-    float keep = 1.0 - smoothstep(4.0, 8.0, stretch);
-    w.xyz += nWorld * (texelM * 1.5 * slack);
+    const bool filterNew = u_ShadowFilter.x > 0.5;
+    float keep = filterNew ? 1.0 - smoothstep(4.0, 8.0, stretch) : 1.0;
+    w.xyz += nWorld * (texelM * 1.5 * slack * (filterNew ? 1.0 : 0.0));
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
     if (keep <= 0.0) return 0.0;
@@ -401,7 +403,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     // texel edges that moved with the near map (it follows the camera). Not in this map.
     if (d > 1.0) return -1.0;
     float2 t = prm.yz;
-    [branch] if (u_Temporal.x < 0.5) {
+    [branch] if (u_Temporal.x < 0.5 && filterNew) {
         float2 cellT = uv / t - 0.5;
         float spread = clamp(foot / max(texelM, 1e-4), 1.0, 4.0);
         [branch] if (spread > 1.01) {
@@ -457,7 +459,9 @@ float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float g
     float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter, nWorld, slack, foot) : -1.0;
     // The last 5% towards the near map's edge fade into the whole-track map: its bias and texels are
     // coarser, and a hard switch drew the near map's square around the camera.
-    if (u_Far.x > 0.5) {
+    if (u_Far.x > 0.5 && u_ShadowFilter.x < 0.5) {
+        if (s < 0.0) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+    } else if (u_Far.x > 0.5) {
         float fade = 0.0;
         if (s >= 0.0) {
             float2 nuv = float2(dot(w, u_CasterU), dot(w, u_CasterV));
@@ -677,7 +681,7 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // in the AO and the sun trace: a dark octagon around the camera that moved with it, 30% darker than
     // the grass outside it, where the game shows no edge (my captures 324/325, 311). Grass doesn't occlude
     // grass here; everything else (kerbs, walls, the car) still darkens it.
-    float grass = u_Mat.x > 0.5 && abs(matG - 0.251) < 0.03 ? 1.0 : 0.0;
+    float grass = u_Mat.x > 0.5 && u_ShadowFilter.x > 0.5 && abs(matG - 0.251) < 0.03 ? 1.0 : 0.0;
     float3 p = viewPosition(uv, nd.w);
     float3 n = nd.xyz;
     // The detail grass: the ground's normal (its blades' rebuilt normals point anywhere).
@@ -761,6 +765,19 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
                          : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, nS) : longShadow(p, nS, frac(noise + 0.5), jitter));
         longVis = 1.0 - occluded * u_Temporal.w;
         sunVis = min(sunVis, longVis);
+    }
+    // ShadowFilter New: how much of the sun's shadow a surface takes (by N.L, floors by the sun's height)
+    // is weighed in here, before the blur, not per full-res pixel in the lighting. There it came from the
+    // pixel's own normal, and far away (and on the detail grass) those normals waver from pixel to pixel:
+    // ground and walls lying evenly in the stands' long shadow came out as salt-and-pepper noise
+    // (captures 356, 358 with the game's own maps: in the previewer 416 speckles per mille on the grass,
+    // 15 with LongShadows 0). The blur below averages what is left.
+    [branch] if (u_ShadowFilter.x > 0.5 && u_SunView.w > 0.5) {
+        float3 nW = viewToWorldDir(nS);
+        float floorUp = smoothstep(0.75, 0.92, nW.y);
+        float strength = lerp(smoothstep(0.02, 0.3, dot(nS, u_SunView.xyz)), saturate(u_SunWorld.y * 4.0), floorUp);
+        sunVis = 1.0 - (1.0 - sunVis) * strength;
+        longVis = 1.0 - (1.0 - longVis) * strength;
     }
     return float4(ao, sunVis, longVis, 1);
 }
@@ -2828,7 +2845,8 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
             // pow(dot, 8) then picked a different one of the four half-res texels for every pixel. Where the
             // half-res shadow was mixed (a wall grazed by a low sun), that drew it as per-pixel noise in
             // vertical streaks (my capture 338, A03 stands, 254 m).
-            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (smoothstep(0.5, 0.85, dot(nd.xyz, n)) + 0.002);
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) *
+                      ((u_ShadowFilter.x > 0.5 ? smoothstep(0.5, 0.85, dot(nd.xyz, n)) : pow(saturate(dot(nd.xyz, n)), 8.0)) + 0.002);
             float w = max(f.x * f.y, 0.001) * m;
             match = max(match, m);
             nearest = min(nearest, nd.w);
@@ -3135,6 +3153,12 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // surface) keeps the game's brightness but is no light source of its own: it was boosted
     // to flat white. Lamps keep their guess.
     float4 mat = u_Mat.x > 0.5 ? tex2Dlod(s13, float4(uv, 0, 0)) : float4(0, 0, 0, 0);
+    // ShadowFilter New: grass (g 64/255) is lit with the ground's normal. The detail grass's blades and the
+    // depth's steps far away gave every pixel its own N.L, a salt-and-pepper sun term (capture 356).
+    if (u_ShadowFilter.x > 0.5 && abs(mat.g - 0.251) < 0.03) {
+        nWorld = float3(0, 1, 0);
+        nLight = worldToViewDir(nWorld);
+    }
     // Clean highlights: a car is no lamp. At night its bright body (white, facing up) passed for
     // one and glowed x HighlightBoost: a washed-out, pink-white car. Its lights have the game's
     // own glow sprites.
@@ -3347,7 +3371,8 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
         // Faces the sun only grazes (N.L under 0.15) take little of it: the game has them nearly unlit
         // already, and there the maps' texels stretch over metres of the face (a wall at 6 degrees to the
         // light: one texel of the whole-track map covers 10 m of it), so their shadow was noise (capture 338).
-        shadow = lerp(1.0, sunVis, u_Light.z * lerp(smoothstep(0.02, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp));
+        // ShadowFilter New: the strength is in sunVis already (PS_OcclusionShadow, before its blur).
+        shadow = lerp(1.0, sunVis, u_Light.z * (u_ShadowFilter.x > 0.5 ? 1.0 : lerp(smoothstep(-0.1, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp)));
         // In shadow: lose direct light and take on the sky's colour.
         float shadowed = (1.0 - shadow);
         c *= lerp(1.0, 0.32, shadowed);

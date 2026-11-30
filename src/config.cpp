@@ -33,6 +33,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("ShadowLength", "Shadow length (m)", "Lighting", Float, shadowLength, 1.0f, 30.0f),
         TMVS_FIELD("LongShadowRange", "Long shadow range (m)", "Lighting", Float, longShadowRange, 30.0f, 250.0f),
         TMVS_FIELD("LongShadowQuality", "Gap-free long shadows", "Lighting", Int, longShadowQuality, 0.0f, 1.0f),
+        TMVS_FIELD("ShadowFilter", "Shadow filter", "Lighting", Int, shadowFilter, 0.0f, 1.0f),
         TMVS_FIELD("AORadius", "AO radius (m)", "Lighting", Float, aoRadius, 0.3f, 5.0f),
         TMVS_FIELD("SunColor", "Sun colour", "Lighting", Color, sunColor, 0.0f, 1.0f),
         TMVS_FIELD("GameSunColor", "Game sun colour", "Lighting", Float, gameSunColor, 0.0f, 1.0f),
@@ -590,7 +591,7 @@ bool isSystemField(const Field& f) {
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
            !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadShimmerFix") || !strcmp(f.key, "ViewDistance") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
-           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
+           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
            !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }

@@ -309,6 +309,7 @@ bool isRelevant(const Field& f, const Settings& s) {
     if (is("PlanetView")) return sky == 5 && s.planetSize > 0.0f;
     if (is("CloudCoverage") || is("CloudHeight")) return s.volumetricClouds > 0.0f;
     if (is("LongShadowRange") || is("LongShadowQuality")) return s.longShadows > 0.0f;
+    if (is("ShadowFilter")) return s.longShadows > 0.0f || s.shadowStrength > 0.0f;
     if (is("ShadowLength")) return s.shadowStrength > 0.0f;
     if (is("GodRayDecay")) return s.godRays > 0.0f;
     if (is("Puddles")) return s.wetness > 0.0f;
@@ -443,6 +444,7 @@ const char* tooltipFor(const char* key) {
         {"LongShadows", "Shadows from far-away objects, such as hills and buildings."},
         {"LongShadowRange", "How far the long shadows reach, in metres."},
         {"LongShadowQuality", "Stepped is fast. Every cell is slower but leaves no gaps behind thin walls."},
+        {"ShadowFilter", "New keeps far shadows and grass calm. Old is the 1.6 look, to compare."},
         {"NeonLight", "Neon blocks light the road and walls around them."},
         {"GlobalIllumination", "Sunlit surfaces light their surroundings."},
         {"GameSunColor", "How much of the sun's colour comes from the map instead of the preset."},
@@ -1079,6 +1081,9 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
             } else if (!strcmp(f.key, "LongShadowQuality")) {
                 static const char* kLongQualities[] = {"Stepped", "Every cell"};
                 changed |= pick(label, value, kLongQualities, IM_ARRAYSIZE(kLongQualities));
+            } else if (!strcmp(f.key, "ShadowFilter")) {
+                static const char* kShadowFilters[] = {"Old", "New"};
+                changed |= pick(label, value, kShadowFilters, IM_ARRAYSIZE(kShadowFilters));
             } else if (!strcmp(f.key, "PlanetView")) {
                 const bool picked = pick(label, value, kPlanetViews, IM_ARRAYSIZE(kPlanetViews));
                 if (picked && *value == 2 && s.skyMode == 5) applyOnTheRings(s);
