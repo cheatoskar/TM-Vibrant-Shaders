@@ -289,11 +289,14 @@ void msaaAlphaToCoverageOff(IDirect3DDevice9* device) {
     g_msaa.atocSet = false;
 }
 
+void coverageAfterDraw(IDirect3DDevice9* device); // coverage mips (below): the game's texture back
+
 // A camera left open at the Present (its end never came): the readable depth bound again.
 void msaaAbandon(IDirect3DDevice9* device) {
     if (!g_msaa.active || !device) return;
     hook::InternalScope internal;
     msaaAlphaToCoverageOff(device);
+    coverageAfterDraw(device);
     IDirect3DSurface9* ds = nullptr;
     device->GetDepthStencilSurface(&ds);
     if (ds) ds->Release();
@@ -2133,8 +2136,154 @@ void onRedrawEnd(IDirect3DDevice9* device) {
     g_msaa.copyCpuMs += static_cast<double>(now.QuadPart - g_msaa.copyStart.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart);
 }
 
+// Coverage mips (msaa::makeCoverageTexture): a cut-out with hard alpha (no texel in between, as 1-bit
+// DXT1; msaaBeforeDraw judges it) drawn with alpha to coverage gets, for the
+// draw, a copy of its stage-0 texture whose smaller mip levels keep the holes' share, read half a mip
+// level softer. The grates beside Stadium's road, its roof grids and light frames: 1-bit alpha in
+// every level, so far away their holes crawled and popped (my screen 367 and its capture's depth).
+// The depth copy of the draw (onRedrawBegin) runs with the same texture and states, so the readable
+// depth takes the same alpha (cut at the game's own reference). The shadow casters record the game's
+// texture (coverageHide), their shadows stay as they were. Made once per texture, at most one a frame
+// (the game's texture until then), in video memory: released before a Reset and at a map change.
+constexpr float kCoverageBias = 0.5f;      // mip levels softer: the grid at a texel a pixel is where it crawls
+constexpr double kCoverageBudgetMB = 96.0; // all copies together
+struct CoverageCopies {
+    // The game's texture (AddRef'd while kept, so its address isn't reused) and its copy (null: none).
+    std::unordered_map<IDirect3DBaseTexture9*, IDirect3DTexture9*> made;
+    int map = -1;
+    double megabytes = 0.0;
+    unsigned builtFrame = ~0u;
+    int lines = 0;
+    // The draw being made.
+    IDirect3DBaseTexture9* saved = nullptr; // the game's texture on stage 0 (AddRef'd until put back)
+    IDirect3DTexture9* bound = nullptr;     // its copy, bound instead
+    DWORD savedBias = 0, bias = 0;
+    unsigned draws = 0;                     // since the last log line
+} g_coverage;
+
+void coverageRelease() {
+    for (auto& entry : g_coverage.made) {
+        IDirect3DBaseTexture9* source = entry.first;
+        if (source) source->Release();
+        gfx::release(entry.second);
+    }
+    g_coverage.made.clear();
+    g_coverage.megabytes = 0.0;
+}
+
+const char* formatName(D3DFORMAT format) {
+    switch (format) {
+    case D3DFMT_DXT1: return "DXT1";
+    case D3DFMT_DXT2: return "DXT2";
+    case D3DFMT_DXT3: return "DXT3";
+    case D3DFMT_DXT4: return "DXT4";
+    case D3DFMT_DXT5: return "DXT5";
+    case D3DFMT_A8R8G8B8: return "A8R8G8B8";
+    case D3DFMT_A1R5G5B5: return "A1R5G5B5";
+    case D3DFMT_A4R4G4B4: return "A4R4G4B4";
+    default: return "other";
+    }
+}
+
+// The draw about to be made gets alpha to coverage: its texture's copy on stage 0.
+void coverageAfterDraw(IDirect3DDevice9* device);
+
+void coverageBind(IDirect3DDevice9* device) {
+    coverageAfterDraw(device); // never two at once
+    IDirect3DBaseTexture9* texture = nullptr;
+    device->GetTexture(0, &texture);
+    if (!texture) return;
+    if (g_coverage.map != engine::mapLoads()) {
+        coverageRelease();
+        g_coverage.map = engine::mapLoads();
+        g_coverage.lines = 0;
+    }
+    auto it = g_coverage.made.find(texture);
+    if (it == g_coverage.made.end()) {
+        // One a frame (a 1024 x 1024 texture takes a few ms), and within the budget.
+        if (g_coverage.builtFrame == g_frame || g_coverage.megabytes >= kCoverageBudgetMB || g_coverage.made.size() >= 512) {
+            texture->Release();
+            return;
+        }
+        g_coverage.builtFrame = g_frame;
+        LARGE_INTEGER start, end;
+        QueryPerformanceCounter(&start);
+        const char* why = nullptr;
+        IDirect3DTexture9* copy = nullptr;
+        {
+            hook::InternalScope internal;
+            copy = msaa::makeCoverageTexture(device, texture, &why);
+        }
+        QueryPerformanceCounter(&end);
+        D3DSURFACE_DESC desc{};
+        const DWORD levels = texture->GetLevelCount();
+        if (texture->GetType() == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(texture)->GetLevelDesc(0, &desc);
+        double mb = 0.0;
+        if (copy) {
+            for (UINT w = desc.Width, h = desc.Height, l = 0; l < levels; l++, w = std::max(1u, w / 2), h = std::max(1u, h / 2))
+                mb += static_cast<double>(w) * h * 4.0 / (1024.0 * 1024.0);
+            g_coverage.megabytes += mb;
+        }
+        texture->AddRef(); // kept with its copy until the map changes
+        it = g_coverage.made.emplace(texture, copy).first;
+        if (g_coverage.lines < 40) {
+            g_coverage.lines++;
+            wchar_t file[512] = {};
+            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+            const double ms = static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart);
+            if (copy)
+                TMVS_LOG("msaa: coverage mips for %ls (%ux%u %s, %lu levels): made in %.1f ms, %.1f MB (%.0f MB in all)", file, desc.Width,
+                         desc.Height, formatName(desc.Format), levels, ms, mb, g_coverage.megabytes);
+            else
+                TMVS_LOG("msaa: coverage mips for %ls (%ux%u %s): not made, %s; the game's mips", file, desc.Width, desc.Height,
+                         formatName(desc.Format), why ? why : "?");
+        }
+    }
+    IDirect3DTexture9* copy = it->second;
+    if (!copy) {
+        texture->Release();
+        return;
+    }
+    hook::InternalScope internal;
+    g_coverage.saved = texture; // its reference is held until coverageAfterDraw
+    g_coverage.bound = copy;
+    device->GetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, &g_coverage.savedBias);
+    float bias = 0.0f;
+    memcpy(&bias, &g_coverage.savedBias, sizeof(bias));
+    bias += kCoverageBias;
+    memcpy(&g_coverage.bias, &bias, sizeof(bias));
+    device->SetTexture(0, copy);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.bias);
+    g_coverage.draws++;
+}
+
+// The game's texture and bias back while another part of the mod records the draw (the shadow casters).
+bool coverageHide(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return false;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.saved);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.savedBias);
+    return true;
+}
+
+void coverageShow(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.bound);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.bias);
+}
+
+void coverageAfterDraw(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.saved);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.savedBias);
+    gfx::release(g_coverage.saved);
+    g_coverage.bound = nullptr;
+}
+
 // MSAA, before each draw of the camera: an alpha-tested draw that isn't blended (fences, grids,
-// leaves) gets alpha to coverage, its cut-out edges soft as the geometry's.
+// leaves) gets alpha to coverage, its cut-out edges soft as the geometry's, and coverage mips.
 void msaaBeforeDraw(IDirect3DDevice9* device) {
     msaaAlphaToCoverageOff(device);
     if (!g_msaa.active || !g_scene.inMainCamera) return;
@@ -2189,8 +2338,10 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
             return;
         }
     }
+    int kind = 0;
     {
-        static std::unordered_map<uint64_t, bool> s_cutout;
+        // 0 not a cut-out, 1 a cut-out, 2 a cut-out with hard alpha (no texel in between: 1-bit, the grates)
+        static std::unordered_map<uint64_t, int> s_cutout;
         static int s_map = -1, s_lines = 0;
         if (s_map != engine::mapLoads()) {
             s_map = engine::mapLoads();
@@ -2205,7 +2356,8 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
         if (it == s_cutout.end()) {
             double share = -1.0;
             const bool cutout = msaa::cutoutTexture(texture, ref & 0xff, &share);
-            if (s_cutout.size() < 4096) it = s_cutout.emplace(key, cutout).first;
+            kind = !cutout ? 0 : share <= 0.0 ? 2 : 1;
+            if (s_cutout.size() < 4096) s_cutout.emplace(key, kind);
             if (s_lines < 40) {
                 s_lines++;
                 wchar_t file[512] = {};
@@ -2220,12 +2372,15 @@ void msaaBeforeDraw(IDirect3DDevice9* device) {
             if (!cutout) return;
         } else {
             texture->Release();
-            if (!it->second) return;
+            kind = it->second;
+            if (!kind) return;
         }
     }
     device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
     g_msaa.atocSet = true;
     g_msaa.atocDraws++;
+    // Coverage mips only for hard alpha: its own mip levels are masks (leaves and the like with soft edges keep the game's).
+    if (kind == 2) coverageBind(device);
 }
 
 // At the main camera's start: the float target stands in for the game's.
@@ -3694,6 +3849,7 @@ void onDrawDone(IDirect3DDevice9* device) {
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
+    coverageAfterDraw(device);
     msaaAlphaToCoverageOff(device);
     if (!g_hdrAddedBound) return;
     hook::InternalScope internal;
@@ -5724,7 +5880,9 @@ void onDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UI
     // The 2006 engine's car by its material (LegacyMaterials: its stencil class stays Other, the Car class
     // comes from the table); the 4 m around the car (castersTick) stays for cars the table doesn't know.
     if (engine::legacy() && engine::legacyCarDraw()) return;
+    const bool coverage = coverageHide(device); // the casters keep the game's texture: shadows as before
     casters::recordDraw(device, type, base, minIndex, vertices, start, count, g_scene.view, g_scene.projection, alphaTest != FALSE);
+    if (coverage) coverageShow(device);
 }
 
 // Once a frame: the kept meshes belong to the map that is open (the game's buffers are held
@@ -5927,6 +6085,8 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 void onPreReset() {
     releaseNeutralTextures();
     releaseFresnelCopy();
+    if (g_device) coverageAfterDraw(g_device);
+    coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();
     {
         // Who wanted the reset: a lost device (alt-tab, another window in front, a mode switch)
