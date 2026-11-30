@@ -647,7 +647,7 @@ static bool legacySupports(const Field& f) {
         "GameNight", "EngineMoon", "GameSkyClouds", "DisableGameFX", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
         // no water in its Stadium (no water blocks, only the grass zone); without the game's materials
         // grey road was taken for water
-        "WaterSurfaces", "WaterClarity", "WaterLook", "CleanWater", "WaterFarReflections", "WaterSplash",
+        "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "CleanWater", "WaterFarReflections", "WaterSplash",
         // no hook on its camera's far plane (CHmsCamera::ZClipCompute is the 2008 engine's)
         "ViewDistance"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's

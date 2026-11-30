@@ -3297,6 +3297,8 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // reflection blur (ReflectionBlur, a disc of 8 taps) and polish: what it mirrored came out
     // soft and grainy.
     dry *= saturate(1.0 - 0.85 * dirt - water * u_Water2.x) * (1.0 - grassMat);
+    // WaterLook Calm (u_Wave.z 3): the game's water keeps its own mirror, none of the dry track's on it.
+    if (u_Wave.z > 2.5) dry *= 1.0 - mat.b;
     reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish));
     polish *= dry;
     float2 slope = 0;
