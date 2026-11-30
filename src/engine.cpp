@@ -1634,6 +1634,21 @@ const void* findDiffuse(const void* shader, wchar_t* file, size_t size) {
 
 Material legacyMaterialOf(const void* shader); // the 2006 engine (below, with its census)
 
+// Stadium's detail grass: blades a hand high around the camera, drawn alpha-tested with the shared
+// "VDep Fence" shader and StadiumGrassFenceD (my capture 311: 18% of the image, 110 draws). As grass:
+// the effects treat it as the ground it stands on (no ambient occlusion and sun shadows of blade on
+// blade: a dark octagon around the camera, captures 324/325) and it isn't kept for the caster maps.
+// Other fences drawn with that shader (not grass textures) stay Other.
+bool detailGrassMaterial(const wchar_t* path, const void* shader) {
+    const wchar_t* file = wcsrchr(path, L'\\');
+    file = file ? file + 1 : path;
+    if (_wcsnicmp(file, L"VDep", 4)) return false;
+    wchar_t textures[1024] = {};
+    if (!textureFiles(shader, textures, 1024)) return false;
+    for (wchar_t* c = textures; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
+    return wcsstr(textures, L"grassfence") != nullptr;
+}
+
 Material materialOf(const void* shader) {
     if (g_legacy) return legacyMaterialOf(shader);
     static StampedCache<Material> cache;
@@ -1644,6 +1659,7 @@ Material materialOf(const void* shader) {
     const bool named = nodFilePath(shader, path, 512);
     Material m = named ? classify(path) : Material::Other;
     if (m == Material::Other && neonMaterial(shader)) m = Material::Neon;
+    if (m == Material::Other && named && detailGrassMaterial(path, shader)) m = Material::Grass;
     return cache.put(shader, stamp, m);
 }
 

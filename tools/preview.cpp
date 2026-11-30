@@ -300,6 +300,9 @@ IDirect3DTexture9* g_casterTex[2] = {};
 // meshes do in game. Its own surfaces are in the map, so the self-shadowing (acne), the jitter and the
 // bias show as in game; what the camera didn't see casts nothing.
 bool g_casterSplat = false;
+// --casterfar a,b: the whole-track map at least a x b m (across, up the light), as the game lays it over
+// every kept mesh (my A03 log: 2938 x 968 m, 0.72 x 0.24 m a texel); the capture alone sees far less.
+float g_casterFar[2] = {0.0f, 0.0f};
 const tmshaders::FrameCapture* g_splatCap = nullptr;
 IDirect3DTexture9* g_splatTex[2] = {};
 const tmshaders::FrameCapture* g_splatFor = nullptr;
@@ -366,9 +369,16 @@ bool splatCasters(IDirect3DDevice9* device, const float sunWorld[3], const float
     const float region[2][6] = {{nlo[0], nhi[0] - nlo[0], nlo[1], nhi[1] - nlo[1], cd - 1500.0f, 2100.0f},
                                 {lo[0] - 2.0f, hi[0] - lo[0] + 4.0f, lo[1] - 2.0f, hi[1] - lo[1] + 4.0f, lo[2] - 300.0f, hi[2] - lo[2] + 600.0f}};
     casters::MapInfo* maps[2] = {&out.nearMap, &out.farMap};
+    float farRegion[6];
+    memcpy(farRegion, region[1], sizeof(farRegion));
+    for (int k = 0; k < 2; k++) {
+        const float want = g_casterFar[k];
+        if (want > farRegion[k * 2 + 1]) farRegion[k * 2] -= (want - farRegion[k * 2 + 1]) * 0.5f, farRegion[k * 2 + 1] = want;
+    }
     const bool fresh = g_splatFor != cap;
     for (int k = 0; k < 2; k++) {
-        const float a0 = region[k][0], sa = region[k][1], b0 = region[k][2], sb = region[k][3], d0 = region[k][4], sd = region[k][5];
+        const float* rg = k == 0 ? region[0] : farRegion;
+        const float a0 = rg[0], sa = rg[1], b0 = rg[2], sb = rg[3], d0 = rg[4], sd = rg[5];
         if (!g_splatTex[k] && FAILED(device->CreateTexture(size, size, 1, D3DUSAGE_DYNAMIC, D3DFMT_R32F, D3DPOOL_DEFAULT, &g_splatTex[k], nullptr))) return false;
         if (fresh) {
             D3DLOCKED_RECT lr{};
@@ -415,7 +425,7 @@ bool splatCasters(IDirect3DDevice9* device, const float sunWorld[3], const float
     if (fresh) {
         g_splatFor = cap;
         printf("casters (splat): near map %.2f m a texel, whole-track map %.0f x %.0f m (%.2f m a texel), %zu points\n", region[0][1] / size,
-               region[1][1], region[1][3], region[1][1] / size, pts.size() / 4);
+               farRegion[1], farRegion[3], farRegion[1] / size, pts.size() / 4);
     }
     return true;
 }
@@ -602,6 +612,8 @@ int main(int argc, char** argv) {
             ++i;
             if (!strcmp(argv[i], "splat")) g_casterSplat = true, g_casterDepth = 1.0f;
             else g_casterDepth = static_cast<float>(atof(argv[i]));
+        } else if (!strcmp(argv[i], "--casterfar") && i + 1 < argc) {
+            sscanf(argv[++i], "%f,%f", &g_casterFar[0], &g_casterFar[1]);
         } else if (!strcmp(argv[i], "--precompile")) {
             precompile = true; // as the plugin's boot: the runtime HLSL compiled before the pipeline
         } else if (!strcmp(argv[i], "--moon")) {
