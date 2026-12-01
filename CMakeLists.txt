@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tm_vibrant_shaders VERSION 1.6.1 LANGUAGES CXX RC)
+project(tm_vibrant_shaders VERSION 2.0.0 LANGUAGES CXX RC)
 
-# 1.6.1-dev until the release tag sets it (CI: -DTM_SHADERS_VERSION=<tag>).
+# 2.0.0-dev until the release tag sets it (CI: -DTM_SHADERS_VERSION=<tag>).
 if(NOT DEFINED TM_SHADERS_VERSION)
   set(TM_SHADERS_VERSION "${PROJECT_VERSION}-dev")
 endif()
-# The Horizon Host modules count on their own (2.0 = the first module release); they carry the same
+# The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development); they carry the same
 # core as the standalone of TM_SHADERS_VERSION. A tag's suffix (-rc.1, -dev) goes to both.
-set(TMVS_MODULES_BASE_VERSION "2.0.1")
+set(TMVS_MODULES_BASE_VERSION "2.1.0")
 if(NOT DEFINED TMVS_MODULES_VERSION)
   set(TMVS_MODULES_VERSION "${TMVS_MODULES_BASE_VERSION}")
   string(FIND "${TM_SHADERS_VERSION}" "-" TMVS_SUFFIX_AT)
@@ -79,7 +79,9 @@ set(TMVS_ENTRIES
   PS_SmaaEdges PS_SmaaWeights PS_SmaaBlend
   PS_SpillSourceNeon PS_NeonGlow PS_NeonAdd PS_NeonTemporal
   PS_Accumulate PS_AccumResolve PS_ExportLuma PS_ExportChroma
-  PS_ClearWater PS_WaterSplash PS_Headlights)
+  PS_ClearWater PS_WaterSplash PS_Headlights PS_AOTemporal PS_ReflectFilter
+  PS_LightSurface PS_LightSurfaceEngine PS_LightSurfaceGameLight
+  PS_Underwater)
 
 file(GLOB TMVS_SDK_BINS LIST_DIRECTORIES true "C:/Program Files (x86)/Windows Kits/10/bin/10.*")
 list(SORT TMVS_SDK_BINS ORDER DESCENDING)
@@ -151,6 +153,7 @@ add_library(tmvs_core STATIC
   src/nvenc.cpp
   src/loopback.cpp
   src/gbufpatch.cpp
+  src/msaa.cpp
   src/horizon.cpp
   src/modules/modules.cpp
   ${TMVS_SHADER_HEADERS}
@@ -176,6 +179,7 @@ add_library(tmvs_runtime OBJECT
   src/blockorder.cpp
   src/perflog.cpp
   src/engine.cpp
+  src/legacymaterials.cpp
   src/hook.cpp
   src/depth.cpp
   src/tracer.cpp
@@ -209,7 +213,8 @@ add_library(tm_vibrant_shaders SHARED
   src/exports.def
   "${CMAKE_CURRENT_BINARY_DIR}/plugin_version.rc"
   sounds/sounds.rc
-  thumbnails/thumbnails.rc)
+  thumbnails/thumbnails.rc
+  third_party/fonts/fonts.rc)
 target_link_libraries(tm_vibrant_shaders PRIVATE tmvs_runtime tmvs_core winmm shell32 winhttp)
 
 # The 2006-engine dev.ini key (LegacyCensus) never acts on another game: the dev.ini is
@@ -228,6 +233,20 @@ if(Python3_Interpreter_FOUND)
     VERBATIM)
   add_custom_target(check_legacy_dev_keys ALL DEPENDS "${TMVS_DEVKEYS_STAMP}")
   add_dependencies(tm_vibrant_shaders check_legacy_dev_keys)
+  # Every D3DPOOL_DEFAULT member of the pipeline and every MSAA target is released before a device Reset (one left alive
+  # made every switch to fullscreen hang).
+  set(TMVS_RESET_STAMP "${CMAKE_CURRENT_BINARY_DIR}/check_reset_release.stamp")
+  add_custom_command(
+    OUTPUT "${TMVS_RESET_STAMP}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TMVS_RESET_STAMP}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
+    COMMENT "check_reset_release"
+    VERBATIM)
+  add_custom_target(check_reset_release ALL DEPENDS "${TMVS_RESET_STAMP}")
+  add_dependencies(tm_vibrant_shaders check_reset_release)
 else()
   message(WARNING "Python 3 not found: tools/check_legacy_dev_keys.py does not run with the build")
 endif()
@@ -294,6 +313,12 @@ add_executable(tmvs_clipstest tools/clipstest.cpp)
 target_link_libraries(tmvs_clipstest PRIVATE tmvs_clips tmvs_core winmm)
 target_compile_options(tmvs_clipstest PRIVATE ${TMVS_OPTIONS})
 
+# Clips bench: the frame rate a GPU-bound D3D9 "game" frame keeps with and without the clips
+# (development tool, tools/clipsbench.cpp).
+add_executable(tmvs_clipsbench tools/clipsbench.cpp)
+target_link_libraries(tmvs_clipsbench PRIVATE tmvs_clips tmvs_core winmm)
+target_compile_options(tmvs_clipsbench PRIVATE ${TMVS_OPTIONS})
+
 # The standalone's ModLoader folder: cmake --build build --config Release --target clips_zip
 #   dist/TM-Clips.zip: TM Clips/description.yaml, TM Clips/<version>/description.yaml + TMClips.dll, README.txt
 set(TMCLIPS_STAGE "${CMAKE_CURRENT_BINARY_DIR}/package-clips")
@@ -345,7 +370,8 @@ add_library(tmvs_core_module SHARED
   src/modules/coreexports.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/core_version.rc"
   sounds/sounds.rc
-  thumbnails/thumbnails.rc)
+  thumbnails/thumbnails.rc
+  third_party/fonts/fonts.rc)
 target_link_libraries(tmvs_core_module PRIVATE tmvs_runtime tmvs_clips tmvs_core winmm shell32 winhttp)
 target_include_directories(tmvs_core_module PRIVATE third_party/horizon)
 target_compile_options(tmvs_core_module PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc /permissive- /utf-8>)
@@ -483,7 +509,7 @@ add_dependencies(tmvs_horizontest tmvs_fakehorizonhost tmvs_fakehorizonhost_old)
 
 # Menu preview: the F8 menu rendered outside the game into PNGs, every page at a screen size (the menu's
 # scale follows the height), on a hidden window's device (development tool).
-add_executable(tmvs_menupreview tools/menupreview.cpp src/menu.cpp src/update.cpp
+add_executable(tmvs_menupreview tools/menupreview.cpp src/menu.cpp src/update.cpp third_party/fonts/fonts.rc
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -512,6 +538,12 @@ add_executable(tmvs_maincameratest tools/maincameratest.cpp)
 target_include_directories(tmvs_maincameratest PRIVATE src)
 target_compile_options(tmvs_maincameratest PRIVATE ${TMVS_OPTIONS})
 
+# LegacyMaterials test: the 2006-engine games' materials told by their textures (the table from their
+# Material.Gbx files, src/legacymaterials_table.inc) and the per-shader cache (development tool).
+add_executable(tmvs_legacymaterialstest tools/legacymaterialstest.cpp src/legacymaterials.cpp)
+target_include_directories(tmvs_legacymaterialstest PRIVATE src)
+target_compile_options(tmvs_legacymaterialstest PRIVATE ${TMVS_OPTIONS})
+
 # Auto photo mode test: never on a server, yes in the replay editor, a solo race and a replay (src/photoauto.h;
 # development tool).
 add_executable(tmvs_photoautotest tools/photoautotest.cpp)
@@ -522,6 +554,12 @@ target_compile_options(tmvs_photoautotest PRIVATE ${TMVS_OPTIONS})
 add_executable(tmvs_sharetest tools/sharetest.cpp)
 target_link_libraries(tmvs_sharetest PRIVATE tmvs_core)
 target_compile_options(tmvs_sharetest PRIVATE ${TMVS_OPTIONS})
+
+# Intensity test (TMVS 2.0): Extreme is each preset as tuned, High the same without the space skies,
+# Medium and Low only toward neutral (development tool).
+add_executable(tmvs_intensitytest tools/intensitytest.cpp)
+target_link_libraries(tmvs_intensitytest PRIVATE tmvs_core)
+target_compile_options(tmvs_intensitytest PRIVATE ${TMVS_OPTIONS})
 
 # Resource pack test: DDS decoder, zip reader, choice per mood; reads your packs' pictures (development tool).
 add_executable(tmvs_packtest tools/packtest.cpp)
@@ -578,6 +616,12 @@ add_executable(tmvs_capwritertest tools/capwritertest.cpp src/capture.cpp)
 target_link_libraries(tmvs_capwritertest PRIVATE tmvs_core)
 target_compile_options(tmvs_capwritertest PRIVATE ${TMVS_OPTIONS})
 
+# MSAA test (src/msaa.h) on the real graphics card: the readable depth and stencil bit for bit as without
+# MSAA, soft edges in the resolve, the state kept around each depth copy; --bench: the cost at 2560x1440.
+add_executable(tmvs_msaatest tools/msaatest.cpp)
+target_link_libraries(tmvs_msaatest PRIVATE tmvs_core)
+target_compile_options(tmvs_msaatest PRIVATE ${TMVS_OPTIONS})
+
 # --- TMVS 2.0 tests ------------------------------------------------------------------------------
 # Module test: the four plugins and tmvs-core.dll loaded by a fake Horizon Host on a D3D9 device in a
 # hidden window, one child process per scenario (load/unload, panels, hotkeys, settings, Reset, Capture
@@ -603,8 +647,8 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # The test tools write their log and data next to them (tools/testenv.cpp), never into the player's
 # Documents\TrackMania\TMVS. Not the two that read the player's own files on purpose (packtest: the
 # resource packs, replaytest: the replays).
-set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_clipstest
-  tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest
+set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
+  tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
   tmvs_readbacktest tmvs_perfcputest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)

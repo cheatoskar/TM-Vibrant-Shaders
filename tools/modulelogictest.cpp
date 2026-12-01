@@ -2,13 +2,18 @@
 // settings shared by the standalone and the Horizon modules (a 1.5 settings.ini taken over, the TMVS
 // module's block that never writes Enabled=0, SettingsVersion), and the checkpoint clips' sectors
 // (clips::CheckpointTracker). Its files go to <exe folder>\testdata (tools/testenv.cpp).
+#include "callerscan.h"
 #include "clips/clips.h"
 #include "config.h"
+#include "keys.h"
 #include "log.h"
 #include "modules/modules.h"
 #include <windows.h>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <sstream>
 #include <string>
 
 using namespace tmshaders;
@@ -86,6 +91,65 @@ void testSettings() {
     config.save();
 }
 
+// [General] and [Settings] of an ini as key -> value (as written).
+std::map<std::string, std::string> iniValues(const std::string& text) {
+    std::map<std::string, std::string> out;
+    std::istringstream in(text);
+    std::string line, section;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == ';') continue;
+        if (line[0] == '[') {
+            section = line;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || (section != "[General]" && section != "[Settings]")) continue;
+        out[section + line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return out;
+}
+
+// A real settings.ini (TMVS_TEST_INI=<path>, copied, never written) kept over a restart: loaded, saved,
+// loaded again (the next start), then a map of each mood: every [General]/[Settings] value as it was.
+void testRestart() {
+    wchar_t source[MAX_PATH] = {};
+    if (!GetEnvironmentVariableW(L"TMVS_TEST_INI", source, MAX_PATH)) {
+        printf("settings over a restart: skipped (TMVS_TEST_INI not set)\n");
+        return;
+    }
+    printf("settings over a restart (%ls)\n", source);
+    const std::wstring ini = log::dataDir() + L"\\settings.ini";
+    const std::string original = readText(source);
+    writeText(ini, original);
+    const auto before = iniValues(original);
+    Config& config = Config::get();
+    config.load();
+    config.save();
+    config.load(); // the next start
+    const char* moods[] = {"day", "dusk", "night"};
+    for (int m = 0; m < 3; m++) config.onMoodDetected(static_cast<Mood>(m));
+    config.save();
+    const auto after = iniValues(readText(ini));
+    int changed = 0;
+    for (const auto& kv : before) {
+        auto it = after.find(kv.first);
+        const std::string now = it == after.end() ? "(gone)" : it->second;
+        // Numbers as numbers: 0.8 and 0.8000 are the same value.
+        bool same = now == kv.second;
+        if (!same && it != after.end()) {
+            char* e1 = nullptr;
+            char* e2 = nullptr;
+            const double a = strtod(kv.second.c_str(), &e1), b = strtod(now.c_str(), &e2);
+            same = e1 && !*e1 && e2 && !*e2 && fabs(a - b) < 1e-4;
+        }
+        if (same || kv.first == "[General]LastMood" || kv.first == "[General]SettingsVersion") continue;
+        if (changed++ < 30) printf("  changed: %s  %s -> %s\n", kv.first.c_str(), kv.second.c_str(), now.c_str());
+    }
+    (void)moods;
+    check(changed == 0, "every value of the file kept over a restart and a map of each mood");
+}
+
 void testCheckpoints() {
     printf("checkpoint clips: the sectors\n");
     clips::CheckpointTracker t;
@@ -103,6 +167,42 @@ void testCheckpoints() {
     check(t.update(&other, 4, false, 50000, s) && s.index == 4 && s.fromMs == 30000, "two checkpoints in one read: the last one's sector");
 }
 
+// Menu text fields: the keyboard's buffered key events (DirectInput GetDeviceData, what the game makes its
+// respawn / give-up / enter events of) lose their key-down entries, the key-up ones stay in order.
+void testKeyEvents() {
+    struct Data {
+        DWORD ofs, value, time, sequence, app;
+    };
+    Data d[5] = {{0x0e, 0x80, 1, 1, 0},  // Backspace down
+                 {0x1c, 0x00, 2, 2, 0},  // Enter up (held before the field took the keys)
+                 {0xd3, 0x80, 3, 3, 0},  // Delete down
+                 {0x1c, 0x80, 4, 4, 0},  // Enter down
+                 {0x0e, 0x00, 5, 5, 0}}; // Backspace up
+    const DWORD left = keys::keyEventsFilter(d, sizeof(Data), 5);
+    check(left == 2 && d[0].ofs == 0x1c && d[0].value == 0 && d[1].ofs == 0x0e && d[1].value == 0 && d[1].time == 5,
+          "key events: Backspace, Delete and Enter presses dropped, the two releases kept in order");
+    check(keys::keyEventsFilter(nullptr, sizeof(Data), 3) == 3 && keys::keyEventsFilter(d, 8, 2) == 2,
+          "key events: no data or an unknown element size left alone");
+}
+
+void testCallerScan() {
+    // A fake game code section with a call (E8 rel32) before 0x40 and plain bytes elsewhere.
+    static unsigned char code[0x100] = {};
+    code[0x40 - 5] = 0xE8;
+    code[0x80 - 2] = 0xFF;
+    code[0x80 - 1] = 0xD0; // call eax
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(code), end = begin + sizeof(code);
+    auto isReturn = [](uintptr_t v) { return callerscan::callBefore(reinterpret_cast<const unsigned char*>(v)); };
+    // A pass-through hook: some locals, then the game's return address.
+    uintptr_t passThrough[6] = {0x1234, 0, begin + 0x20 /* data in the code, no call before it */, 0x7fff0000, begin + 0x40, 0};
+    check(callerscan::firstReturnInto(passThrough, 6, begin, end, isReturn) == 4, "caller scan: the game's return address found past locals and data");
+    // A mod's own draw: no return address into the game within the words scanned.
+    uintptr_t own[4] = {0x1234, begin + 0x20, 0x7fff0000, 0};
+    check(callerscan::firstReturnInto(own, 4, begin, end, isReturn) == -1, "caller scan: a mod's own draw has no game return address");
+    uintptr_t indirect[2] = {0, begin + 0x80};
+    check(callerscan::firstReturnInto(indirect, 2, begin, end, isReturn) == 1, "caller scan: an indirect call (call eax) counts");
+}
+
 } // namespace
 
 int main() {
@@ -110,6 +210,9 @@ int main() {
     testModules();
     testSettings();
     testCheckpoints();
+    testKeyEvents();
+    testCallerScan();
+    testRestart();
     printf("modulelogictest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

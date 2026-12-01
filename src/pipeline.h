@@ -68,6 +68,10 @@ public:
         // Water surfaces from the game: block water height, sea level, state 1 = known,
         // -1 = unknown (guess from the colour).
         float water[3] = {0.0f, 0.0f, -1.0f}; // lowest, highest, kind: 1 sea, 2 Stadium water blocks, 0 none reported (measured), -1 no engine (colour guess)
+        // What lay under the game's water: its depth (raw, R32F) and image (the game's target's format),
+        // copied just before its first water draw (WaterClarity sees the real floor). Null: guessed.
+        IDirect3DTexture9* waterFloorDepth = nullptr;
+        IDirect3DTexture9* waterFloorColour = nullptr;
         // The player drives (not a replay / intro): the neon trail records the car.
         bool driving = true;
         // Where the engine draws the player's car (world space, about the height of the wheel
@@ -139,6 +143,7 @@ public:
         float lut = 0.0f;
         // The stencil of the depth texture holds the game's material classes (the plugin
         // tagged the game's draws): lamps, cars, glass, grass are known, not guessed.
+        unsigned overlayDraws = 0; // draws of other mods' code in this frame's camera (stencil kOverlayBit)
         bool materials = false;
         // F12's frame: the stencil holds each material's own id (1..255) instead of its class,
         // materialClasses[id] is that class (engine::Material). The mask is built from it and
@@ -152,6 +157,12 @@ public:
         // car, glass or grass), and their glow takes those pixels only. False: found by their
         // colour, pixel by pixel. The previewer: a capture_NNN.mat with that class.
         bool neonMaterials = false;
+        // The 2006 engine's ground materials (LegacyMaterials, with `materials`): the grass class (all their
+        // ground) also gets no wet sheen (u_Neon.y), not only no dry reflection and no puddles. False: as on Forever.
+        bool legacyMaterials = false;
+        // The 2006 engine (ESWC, Sunrise, Original): what the game drew white keeps its colour through
+        // the grade (snow stays white; the final pass reads the game's image for it).
+        bool legacy = false;
         // CasterShadows: draws the game's static meshes into depth maps seen from this light
         // (towards it, world space; camera: world position), inside the pipeline's state save;
         // false while no map is complete. Null: no such maps (the previewer replays no draw calls).
@@ -169,6 +180,8 @@ public:
     static constexpr int kMaterialView = 8;
     static constexpr int kMaterialClasses = 7;
     static constexpr unsigned long kAddedLightBit = 0x08;
+    // Where another mod's code drew (CenterSpeed's digits): TAA takes the current frame there.
+    static constexpr unsigned long kOverlayBit = 0x10;
     // The neon strips' class (engine::Material::Neon) and, with Inputs::neonMaterials, the mask's
     // g everywhere else that had none (28/255 = 0.11): the strip test's "no car, glass or grass"
     // (g < 0.1) is then "a neon material" at no cost in the lighting pass (at its slot limit),
@@ -245,6 +258,10 @@ public:
     void releaseForReset();
     bool reloadShaders(IDirect3DDevice9* device);
     const std::string& lastError() const { return m_lastError; }
+    // The F8 menu's glass (Stadium theme): what the back buffer holds now, made small and soft by halving it four
+    // times (StretchRect, linear), 1/16 of its size; drawn stretched over the screen behind the menu. Outside
+    // BeginScene/EndScene. Null: it can't (a multisampled back buffer): the menu takes its tint alone.
+    IDirect3DTexture9* menuBackdrop(IDirect3DDevice9* device);
 
     // Device state is saved/restored around the pipeline (render targets excluded).
     void beginStateSave(IDirect3DDevice9* device);
@@ -340,6 +357,7 @@ public:
         m_havePrevious = false;
         m_rainCameraValid = false;
         m_carPrevValid = false;
+        m_headValid = false;
         m_heightValid = false;
         m_skyValid = false;
         m_shelterValid = false;
@@ -448,6 +466,12 @@ private:
         kClearWater,
         kWaterSplash,
         kHeadlights,
+        kAOTemporal,
+        kReflectFilter,
+        kLightSurface, // the lighting's first pass (MRT into m_lit), one per entry point as kLighting*
+        kLightSurfaceEngine,
+        kLightSurfaceGameLight,
+        kUnderwater,
         kPassCount
     };
     // GPU time measured like a pass's: the CasterShadows maps drawn inside render() (in game).
@@ -475,13 +499,18 @@ private:
     bool ensureLut(IDirect3DDevice9* device);
     bool ensureSmaa(IDirect3DDevice9* device, UINT width, UINT height);
     bool buildMaterialMask(IDirect3DDevice9* device, const Inputs& in);
+    bool buildOverlayMask(IDirect3DDevice9* device, const Inputs& in);
     bool ensureRain(IDirect3DDevice9* device);
     bool ensureWaterAtlas(IDirect3DDevice9* device);
+    // The waves' slope texture (waterfx::buildWaves) bound to `stage`, wrapped and filtered over its
+    // mips. False: none (the shaders then get no waves from it).
+    bool bindWaterWaves(IDirect3DDevice9* device, int stage);
     // WaterSplash: the car's tyres against the water's height (entering, in it, leaving), once per
     // frame on the effects' clock; drawWater draws what that left (inside drawRain's pass).
     void updateWater(const Inputs& inputs, const Settings& settings, float dt);
     void drawWater(IDirect3DDevice9* device, const Inputs& inputs, const Settings& settings);
     bool waterLevelOf(const Inputs& inputs, float y, float& level) const;
+    bool waterAroundCar(const Inputs& inputs) const;
     bool ensureTrail(IDirect3DDevice9* device);
     static std::string trailSource();
     void drawTrail(IDirect3DDevice9* device, const Inputs& in, const Settings& s, float dt);
@@ -535,6 +564,10 @@ private:
     gfx::Target m_ndHalf;       // half
     gfx::Target m_occlusion;    // half: AO, sun visibility
     gfx::Target m_occlusionTmp; // half
+    gfx::Target m_aoHistory[2]; // half: AO and shadows over frames (rgb, view z in a), made when used
+    int m_aoIndex = 0;
+    bool m_aoValid = false;
+    IDirect3DTexture9* m_occlusionOut = nullptr; // this frame's AO/shadow for the lighting: m_occlusion or the history
     gfx::Target m_sky;          // full: custom sky (HDR)
     gfx::Target m_gi[2];        // quarter: one-bounce global illumination, ping-pong for the blur
     gfx::Target m_giHistory[2]; // quarter: GI accumulated over frames (rgb, view z in a)
@@ -556,7 +589,7 @@ private:
     gfx::Target m_lampUp[kLampLevels - 1];
     gfx::Target m_luminance;    // 1x1
     gfx::Target m_adapted[2];   // 1x1 ping-pong
-    gfx::Target m_waterLevel[2];          // 1x1: the water material on screen (sum of heights, count, lowest, highest)
+    gfx::Target m_waterLevel[2];          // 2x1: the water material on screen (sum of heights, count, lowest, highest); water around the car
     AsyncReadback m_waterRead;            // the one drawn and not read yet, on its way to system memory
     int m_waterIndex = 0;
     unsigned m_waterDrawn = 0;            // the frame it was drawn in
@@ -564,16 +597,24 @@ private:
     bool m_seaKnown = false;
     bool m_waterMaterialSeen = false;     // this map's water was seen as the game's water material
     bool m_materialsOn = false;           // the material mask exists this frame
-    void measureSeaLevel(IDirect3DDevice9* device);
+    void measureSeaLevel(IDirect3DDevice9* device, const Inputs& inputs);
     bool buildMaterialIds(IDirect3DDevice9* device, const Inputs& in);
+    gfx::Target m_overlay;      // full: white where another mod's code drew (this frame; only built when it did)
+    gfx::Target m_menuBlur[4];  // 1/2 .. 1/16: the F8 menu's blurred backdrop (menuBackdrop, only while it asks)
+    bool m_overlayOn = false;
     gfx::Target m_materials;    // full: the game's material classes (r light, g car, b glass, a grass)
     gfx::Target m_materialIds;  // full: F12's material ids (r = id / 255)
     IDirect3DTexture9* m_materialTexture = nullptr; // this frame's mask: m_materials or Inputs::materialMask
     gfx::Target m_ldr;          // full LDR
     gfx::Target m_ldr2;         // full LDR
     gfx::Target m_depthCopy;    // capture helper (R32F)
-    gfx::Target m_clouds;       // half: volumetric clouds (in-scatter, transmittance)
+    gfx::Target m_clouds;       // half: volumetric clouds (in-scatter, transmittance), a view without history
+    gfx::Target m_cloudHistory[2]; // half: the clouds over frames (PS_Clouds), what the lighting uses
+    int m_cloudIndex = 0;
+    bool m_cloudValid = false;
     gfx::Target m_reflect;      // half: screen-space reflections
+    gfx::Target m_reflectSoft;  // half: the same smoothed (PS_ReflectFilter), what the lighting reads
+    gfx::Target m_lit[4];       // full: the lighting's first pass (PS_LightSurface*) for its second (PS_Lighting*)
     gfx::Target m_spill[2];     // quarter: neon light spill
     gfx::Target m_spillSource;  // full: the spill's sources pixel by pixel (Quality 2), made when first used
     gfx::Target m_neon;         // full: the neon strips' glow by their cover (Quality 2, EngineLights; its root, 8 bits), made when first used
@@ -687,7 +728,13 @@ private:
     bool m_rainSupported = true;
     // Water: the pictures (waterfx.h) and the image the lighting starts from with WaterClarity.
     IDirect3DTexture9* m_waterAtlas = nullptr;
+    IDirect3DTexture9* m_waterWaves = nullptr;
+    DWORD m_wavesAnisotropy = 0; // the sampler's anisotropy for them (0: plain trilinear)
     gfx::Target m_clearWater;
+    bool m_underwaterLogged = false; // "water: under the water" said once a session
+    // The custom sky in every direction above the horizon (stereographic, PS_Sky* with c33 x 1): what
+    // the reflections mirror off screen.
+    gfx::Target m_skyEnv;
     // WaterSplash: the car and the water. An entry is where the tyres went under, its velocity and
     // strength (0..1) and when (the effects' clock); the newest four are kept and drawn while young.
     struct WaterEntry {
@@ -709,6 +756,14 @@ private:
     float m_waterExitTime = -1e9f;   // when the car came out, for the drips, and how much it carried
     float m_waterDrip = 0.0f;
     float m_waterLogTime = -1e9f;    // the log says one splash a second
+    // Water around the car (PS_WaterLevel's right pixel, with the sea level's readback): when it last
+    // saw water on the rings around the tyres, and when it last saw them all dry. A splash needs
+    // water seen there, unless nothing around the car could be seen lately (as before then).
+    float m_carWaterTime = -1e9f, m_carDryTime = -1e9f;
+    float m_carProbeTime = 0.0f;     // the effects' clock of the probe being read back
+    float m_carProbe[2] = {};        // its points on water, points seen
+    float m_waterRefuseLogTime = -1e9f;
+    int m_carAroundLogged = -1;      // what the log said last (1 water, 0 dry)
     // Neon trail: the car's positions in a ring buffer texture (xyz, time stamp; < 0 = a new
     // line starts here, 0 = no car found), drawn as a glowing ribbon.
     static constexpr UINT kTrailWidth = 128, kTrailHeight = 128;
@@ -761,6 +816,12 @@ private:
     float m_carVelocity[3] = {};
     float m_carPrev[3] = {};
     bool m_carPrevValid = false;
+    // CarHeadlights' car: the last pose the engine gave (position, forward, right, up), how long
+    // ago (s, on the effects' clock) and its velocity (m/s).
+    float m_headPose[4][3] = {};
+    float m_headVelocity[3] = {};
+    float m_headTime = 0.0f;
+    bool m_headValid = false;
     SprayStats m_sprayStats;
     int m_sprayFrom = -1;                       // the log's last spray source (1 the engine's car)
     int m_sprayLogged = 0;
@@ -773,11 +834,17 @@ private:
         gfx::Target spillHistory[2];
         int spillIndex = 0;
         bool spillValid = false;
+        gfx::Target cloudHistory[2];
+        int cloudIndex = 0;
+        bool cloudValid = false;
         gfx::Target neonHistory[2];
         int neonIndex = 0;
         bool neonValid = false;
         gfx::Target taa[2];
         int taaIndex = 0;
+        gfx::Target aoHistory[2];
+        int aoIndex = 0;
+        bool aoValid = false;
         bool taaValid = false;
         bool temporalValid = false;
         float prevView[16] = {};

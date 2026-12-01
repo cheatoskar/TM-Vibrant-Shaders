@@ -29,6 +29,13 @@ constexpr UINT kCheckBudget = 40000;    // meshes looked at per frame (the near 
 // kept a fraction of a second later than it would have been, long before its shadow is near.
 constexpr unsigned kChecksPerFrame = 700;
 constexpr unsigned kMaxStride = 16;
+// Settled: no mesh kept for kSettledAfterMs (the map around the car is recorded). Then far fewer
+// draws are checked (each still every 64th frame at most, about a second); the next mesh kept goes
+// back to the full rate. The perf line's caster recording drops to about a quarter (my log: 0.52 ms
+// a frame on a big map before).
+constexpr unsigned kSettledChecksPerFrame = 160;
+constexpr unsigned kSettledMaxStride = 64;
+constexpr DWORD kSettledAfterMs = 3000;
 constexpr DWORD kStaticAfterMs = 500;   // seen again this much later at the same place: static
 constexpr float kNearHalf = 160.0f;     // the near map: +-160 m around the camera (horizontally),
 constexpr float kNearBelow = 50.0f;     // this far below it
@@ -121,6 +128,7 @@ struct LightMap {
     IDirect3DSurface9* surface = nullptr;
     float a0 = 0, sa = 1, b0 = 0, sb = 1, d0 = 0, sd = 1; // light space: across (u), up (v), along (f)
     float centre[3] = {};  // the camera the near map was laid around
+    float half = 0.0f;     // the near map's half width (m)
     UINT cursor = 0;       // meshes before this one are in the map
     bool cleared = false;
     bool complete = false; // drawn through once: the shaders may use it
@@ -171,6 +179,8 @@ DWORD g_lastSweep = 0;
 DWORD g_lastLog = 0;
 bool g_firstLog = false;
 bool g_full = false;
+size_t g_settledCount = 0;           // casters kept when the count last changed
+DWORD g_settledSince = 0;            // and when
 double g_toMs = 0.0;
 double g_cpuTotal = 0.0; // the recording's and the maps' CPU time since the start (perflog)
 
@@ -181,6 +191,10 @@ bool g_invValid = false;
 
 // World bounds of every kept mesh: what the whole-track map must cover.
 float g_boundsLo[3] = {1e30f, 1e30f, 1e30f}, g_boundsHi[3] = {-1e30f, -1e30f, -1e30f};
+float g_farLimit = 0.0f;       // setFarLimit: 0 = every static mesh is kept
+unsigned g_farLeftOut = 0;     // meshes left out as far scenery on this map (the log)
+bool g_emptyLogged = false;    // the stats once on a map where nothing was kept (why: the log)
+unsigned g_emptyFrames = 0;
 
 IDirect3DSurface9* g_nullTarget = nullptr; // NULL format colour target (no memory), else R32F
 IDirect3DVertexShader9* g_vs = nullptr;
@@ -188,6 +202,7 @@ IDirect3DPixelShader9* g_ps = nullptr;
 bool g_unsupported = false;
 bool g_loggedResources = false;
 LightMap g_far, g_near[2];
+Maps g_lastMaps; // what update() gave the shaders last (lastMaps)
 int g_nearFront = -1; // the near map the shaders use, -1 none yet
 int g_nearBuild = -1; // the near map being drawn, -1 none
 bool g_lightSet = false;
@@ -767,9 +782,20 @@ bool fitFar() {
 }
 
 // The near map's region around the camera.
+// Photo mode (setPhoto): twice as wide. Frame time doesn't count there and photos show what lies
+// beyond 160 m (the stands, the arches), which otherwise came from the whole-track map at 1.4 m a
+// texel: columns in stepped bands, shadows metres off their casters (its bias grows with the texel).
+// At 320 m, 16 cm a texel, still a tenth of that.
+bool g_photo = false;
+float nearHalf() {
+    return g_photo ? 2.0f * kNearHalf : kNearHalf;
+}
+
 void fitNear(LightMap& m, const float camera[3]) {
-    const float lo[3] = {camera[0] - kNearHalf, camera[1] - kNearBelow, camera[2] - kNearHalf};
-    const float hi[3] = {camera[0] + kNearHalf, camera[1] + kNearAbove, camera[2] + kNearHalf};
+    const float half = nearHalf();
+    const float lo[3] = {camera[0] - half, camera[1] - kNearBelow, camera[2] - half};
+    const float hi[3] = {camera[0] + half, camera[1] + kNearAbove, camera[2] + half};
+    m.half = half;
     float b[6];
     lightBox(lo, hi, b);
     const float d = dot3(camera, g_f);
@@ -1244,6 +1270,23 @@ void recordDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT 
             m.hi[j] = m.world[3][j] + kUnboundedReach;
         }
     }
+    // Far scenery (setFarLimit): wider than the limit, or its middle farther than it from the camera
+    // (horizontally). Its key stays known: not looked at again on this map.
+    if (g_farLimit > 0.0f && g_invValid) {
+        const float wide = fmaxf(m.hi[0] - m.lo[0], m.hi[2] - m.lo[2]);
+        const double dx = 0.5 * (m.lo[0] + m.hi[0]) - g_invView[3][0], dz = 0.5 * (m.lo[2] + m.hi[2]) - g_invView[3][2];
+        if (wide > g_farLimit || dx * dx + dz * dz > static_cast<double>(g_farLimit) * g_farLimit) {
+            if (alpha >= 0) {
+                releaseAlpha(g_alpha.back());
+                g_alpha.pop_back();
+                g_stats.alphaKept--;
+            }
+            if (++g_farLeftOut == 1) TMVS_LOG("casters: far scenery left out (beyond %.0f m from the camera or wider than that)", g_farLimit);
+            gfx::release(vb);
+            gfx::release(ib);
+            return;
+        }
+    }
     for (int j = 0; j < 3; j++) {
         g_boundsLo[j] = fminf(g_boundsLo[j], m.lo[j]);
         g_boundsHi[j] = fmaxf(g_boundsHi[j], m.hi[j]);
@@ -1262,6 +1305,7 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     out = Maps();
+    g_lastMaps = Maps();
     g_stats.frames++;
     const DWORD now = GetTickCount();
     // Things that moved never come back to the same place: forget them after a while.
@@ -1323,7 +1367,8 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
         if (!want) {
             const float* c = g_near[g_nearFront].centre;
             const float dx = camera[0] - c[0], dz = camera[2] - c[2];
-            want = dx * dx + dz * dz > kNearMove * kNearMove || fabsf(camera[1] - c[1]) > kNearMove * 0.5f;
+            want = dx * dx + dz * dz > kNearMove * kNearMove || fabsf(camera[1] - c[1]) > kNearMove * 0.5f ||
+                   g_near[g_nearFront].half != nearHalf();
         }
         if (want) {
             g_nearBuild = g_nearFront < 0 ? 0 : 1 - g_nearFront;
@@ -1422,7 +1467,12 @@ bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camer
     QueryPerformanceCounter(&t1);
     g_stats.updateMs += milliseconds(t0, t1);
     g_cpuTotal += milliseconds(t0, t1);
+    g_lastMaps = out;
     return out.nearMap.texture || out.farMap.texture;
+}
+
+void lastMaps(Maps& out) {
+    out = g_lastMaps;
 }
 
 void reset(const char* why, bool log) {
@@ -1431,6 +1481,9 @@ void reset(const char* why, bool log) {
         TMVS_LOG("casters: %u meshes let go (%s)", static_cast<unsigned>(g_casters.size()), why);
     }
     forgetMeshes();
+    g_farLeftOut = 0;
+    g_emptyLogged = false;
+    g_emptyFrames = 0;
     g_firstLog = false;
     g_lastLog = GetTickCount();
     g_farBuilds = 0;
@@ -1442,10 +1495,34 @@ double cpuMs() {
 }
 
 void frameDone() {
-    g_stride = (g_frameDraws + kChecksPerFrame - 1) / kChecksPerFrame;
-    g_stride = g_stride < 1 ? 1 : (g_stride > kMaxStride ? kMaxStride : g_stride);
+    const DWORD now = GetTickCount();
+    if (g_casters.size() != g_settledCount || !g_settledSince) {
+        g_settledCount = g_casters.size();
+        g_settledSince = now;
+    }
+    const bool settled = now - g_settledSince > kSettledAfterMs;
+    const unsigned checks = settled ? kSettledChecksPerFrame : kChecksPerFrame;
+    const unsigned maxStride = settled ? kSettledMaxStride : kMaxStride;
+    g_stride = (g_frameDraws + checks - 1) / checks;
+    g_stride = g_stride < 1 ? 1 : (g_stride > maxStride ? maxStride : g_stride);
     g_phase = (g_phase + 1) % g_stride;
     g_frameDraws = 0;
+    // A map where nothing was kept after 1200 frames of recording: the stats once, so the log says why
+    // (TrackMania Original 2026-11-22: CasterShadows on and no "casters" line at all - no vertex shader
+    // with the camera, other projection, paused?). Before, the stats came only once meshes were kept.
+    if (!g_casters.empty() || g_emptyLogged || g_stats.draws == 0) return;
+    if (++g_emptyFrames >= 1200) {
+        g_emptyLogged = true;
+        logStats("nothing kept yet");
+    }
+}
+
+void setFarLimit(float metres) {
+    g_farLimit = metres > 0.0f ? metres : 0.0f;
+}
+
+void setPhoto(bool photo) {
+    g_photo = photo;
 }
 
 void pauseRecording(bool paused) {
@@ -1475,6 +1552,7 @@ unsigned keptAlphaMeshes() {
 }
 
 void releaseDevice() {
+    g_lastMaps = Maps();
     releaseMap(g_far);
     releaseMap(g_near[0]);
     releaseMap(g_near[1]);

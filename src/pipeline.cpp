@@ -30,7 +30,9 @@ const char* const kEntryPoints[] = {
     "PS_SmaaEdges", "PS_SmaaWeights", "PS_SmaaBlend",
     "PS_SpillSourceNeon", "PS_NeonGlow", "PS_NeonAdd", "PS_NeonTemporal",
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
-    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights",
+    "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
+    "PS_LightSurface", "PS_LightSurfaceEngine", "PS_LightSurfaceGameLight",
+    "PS_Underwater",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -218,8 +220,17 @@ bool Pipeline::compileAll(IDirect3DDevice9* device) {
     IDirect3DPixelShader9* compiled[kPassCount] = {};
     m_lastError.clear();
     bool ok = true;
+    // TMVS_SHADERS_ONLY=PS_Clouds,PS_Final (previewer, with --shaders): only these from disk, the
+    // rest precompiled. A full compile from disk takes minutes (the skies).
+    char only[512] = {};
+    if (fromDisk && !GetEnvironmentVariableA("TMVS_SHADERS_ONLY", only, sizeof(only))) only[0] = 0;
     for (int i = 0; i < kPassCount; i++) {
-        if (fromDisk) {
+        bool disk = fromDisk;
+        if (disk && only[0]) {
+            const std::string list = std::string(",") + only + ",";
+            disk = list.find(std::string(",") + kEntryPoints[i] + ",") != std::string::npos;
+        }
+        if (disk) {
             compiled[i] = gfx::compilePixelShader(device, source, kEntryPoints[i], "tmvs.hlsl", &m_lastError);
         } else {
             const HRESULT hr = device->CreatePixelShader(reinterpret_cast<const DWORD*>(kPrecompiledShaders[i].code), &compiled[i]);
@@ -272,6 +283,7 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
     for (auto& t : m_giHistory) ok &= t.create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     m_giValid = false;
     ok &= m_hdr.create(device, width, height, D3DFMT_A16B16G16R16F);
+    for (auto& t : m_lit) ok &= t.create(device, width, height, D3DFMT_A16B16G16R16F);
     ok &= m_rays[0].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_rays[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
     UINT bw = width, bh = height;
@@ -289,6 +301,7 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
     // Optional effects: small or cheap enough to keep around.
     ok &= m_clouds.create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_reflect.create(device, hw, hh, D3DFMT_A16B16G16R16F);
+    ok &= m_reflectSoft.create(device, hw, hh, D3DFMT_A16B16G16R16F);
     ok &= m_spill[0].create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     ok &= m_spill[1].create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
     for (auto& t : m_spillHistory) ok &= t.create(device, (width + 3) / 4, (height + 3) / 4, D3DFMT_A16B16G16R16F);
@@ -319,9 +332,12 @@ bool Pipeline::ensureTargets(IDirect3DDevice9* device, UINT width, UINT height) 
 void Pipeline::EyeHistory::destroy() {
     for (auto& t : giHistory) t.destroy();
     for (auto& t : spillHistory) t.destroy();
+    for (auto& t : cloudHistory) t.destroy();
     for (auto& t : neonHistory) t.destroy();
     for (auto& t : taa) t.destroy();
-    giValid = spillValid = neonValid = taaValid = temporalValid = havePrevious = historyValid = false;
+    for (auto& t : aoHistory) t.destroy();
+    aoValid = false;
+    giValid = spillValid = cloudValid = neonValid = taaValid = temporalValid = havePrevious = historyValid = false;
 }
 
 void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
@@ -337,13 +353,19 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     for (int i = 0; i < 2; i++) {
         std::swap(m_giHistory[i], o.giHistory[i]);
         std::swap(m_spillHistory[i], o.spillHistory[i]);
+        std::swap(m_cloudHistory[i], o.cloudHistory[i]);
         std::swap(m_neonHistory[i], o.neonHistory[i]);
         std::swap(m_taa[i], o.taa[i]);
+        std::swap(m_aoHistory[i], o.aoHistory[i]);
     }
+    std::swap(m_aoIndex, o.aoIndex);
+    std::swap(m_aoValid, o.aoValid);
     std::swap(m_giIndex, o.giIndex);
     std::swap(m_giValid, o.giValid);
     std::swap(m_spillIndex, o.spillIndex);
     std::swap(m_spillValid, o.spillValid);
+    std::swap(m_cloudIndex, o.cloudIndex);
+    std::swap(m_cloudValid, o.cloudValid);
     std::swap(m_neonIndex, o.neonIndex);
     std::swap(m_neonValid, o.neonValid);
     std::swap(m_taaIndex, o.taaIndex);
@@ -370,18 +392,41 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     }
 }
 
+IDirect3DTexture9* Pipeline::menuBackdrop(IDirect3DDevice9* device) {
+    IDirect3DSurface9* back = nullptr;
+    if (!device || FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return nullptr;
+    D3DSURFACE_DESC desc{};
+    back->GetDesc(&desc);
+    bool ok = desc.MultiSampleType == D3DMULTISAMPLE_NONE;
+    IDirect3DSurface9* from = back;
+    UINT w = desc.Width, h = desc.Height;
+    for (int i = 0; ok && i < 4; i++) {
+        w = std::max(1u, w / 2), h = std::max(1u, h / 2);
+        ok = m_menuBlur[i].create(device, w, h, D3DFMT_A8R8G8B8) && SUCCEEDED(device->StretchRect(from, nullptr, m_menuBlur[i].surface, nullptr, D3DTEXF_LINEAR));
+        from = m_menuBlur[i].surface;
+    }
+    back->Release();
+    return ok ? m_menuBlur[3].texture : nullptr;
+}
+
 void Pipeline::destroyTargets(bool keepWorld) {
     m_otherEye.destroy(); // a VR eye's history has this size too
+    for (auto& t : m_menuBlur) t.destroy(); // the F8 menu's glass: the back buffer's size
     // The screen's size: these follow the image.
     m_linearDepth.destroy();
     m_nd.destroy();
     m_ndHalf.destroy();
     m_occlusion.destroy();
     m_occlusionTmp.destroy();
+    for (auto& t : m_aoHistory) t.destroy();
+    m_aoValid = false;
+    m_occlusionOut = nullptr;
     m_sky.destroy();
+    m_skyEnv.destroy();
     for (auto& t : m_gi) t.destroy();
     for (auto& t : m_giHistory) t.destroy();
     m_hdr.destroy();
+    for (auto& t : m_lit) t.destroy();
     for (auto& t : m_rays) t.destroy();
     for (auto& t : m_bloomDown) t.destroy();
     for (auto& t : m_bloomUp) t.destroy();
@@ -393,9 +438,14 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_ldr2.destroy();
     m_materials.destroy();
     m_materialIds.destroy();
+    m_overlay.destroy(); // left out once: every Reset (fullscreen) failed while it lived
+    m_overlayOn = false;
     m_depthCopy.destroy();
     m_clouds.destroy();
+    for (auto& t : m_cloudHistory) t.destroy();
+    m_cloudValid = false;
     m_reflect.destroy();
+    m_reflectSoft.destroy();
     m_clearWater.destroy();
     for (auto& t : m_spill) t.destroy();
     m_spillSource.destroy();
@@ -438,6 +488,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     gfx::release(m_heightDepth);
     gfx::release(m_cloudNoise);
     gfx::release(m_waterAtlas);
+    gfx::release(m_waterWaves);
     gfx::release(m_lut);
     gfx::release(m_smaaArea);
     gfx::release(m_smaaSearch);
@@ -655,8 +706,13 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[20][0] = static_cast<float>(s.skyMode);
     // Day-for-night only when the map itself isn't already a night map.
     // A black hole lights the scene like a dim, warm sun: less dark than a starry night.
+    // NightDepth (2.0) deepens the automatic darkening toward a real night: 0.25 is the darkening up to
+    // 1.7 (0.35 on a night map, 0.95 on a day map), 1 darkens a night map as much as a day map. The
+    // black hole's own light stays.
+    const float depth = fminf(fmaxf(s.nightDepth, 0.0f), 1.0f);
+    const float nightOnNight = 0.15f + 0.8f * depth, nightOnDay = fminf(0.9f + 0.2f * depth, 1.0f);
     c[20][1] = s.skyNight >= 0.0f ? s.skyNight
-                                  : (nightSky ? (mapNight || blackHole ? 0.35f : 0.95f) : (ringWorld && !mapNight ? 0.35f : 0.0f));
+                                  : (nightSky ? (blackHole ? 0.35f : (mapNight ? nightOnNight : nightOnDay)) : (ringWorld && !mapNight ? 0.35f : 0.0f));
     c[20][2] = s.skyRotation * 3.14159265f / 180.0f;
     c[20][3] = s.skyBrightness;
     c[21][0] = s.cloudAmount;
@@ -677,7 +733,8 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[23][0] = s.wetness;
     c[23][1] = s.rain;
     c[23][2] = s.puddles;
-    c[23][3] = s.waterSurfaces;
+    // WaterLook Calm: none of our waves and reflections on the water (the game's own mirror stays).
+    c[23][3] = s.waterLook != 0 ? 0.0f : s.waterSurfaces; // 1 and 2 (Clear, Reflective, gone in 2.0) read as Calm
     c[24][0] = s.motionBlur;
     c[24][1] = s.depthOfField;
     c[24][2] = s.focusDistance;
@@ -1251,6 +1308,36 @@ bool Pipeline::buildMaterialMask(IDirect3DDevice9* device, const Inputs& in) {
     device->SetPixelShaderConstantF(32, added, 1);
     m_quad.draw(device, in.width, in.height);
     device->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
+    device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetDepthStencilSurface(nullptr);
+    ds->Release();
+    return true;
+}
+
+// Where other mods' code drew into the camera (stencil kOverlayBit, see the plugin): white there.
+bool Pipeline::buildOverlayMask(IDirect3DDevice9* device, const Inputs& in) {
+    if (!in.overlayDraws || in.materialMask || in.materialClasses) return false;
+    IDirect3DTexture9* const stencil = in.stencil ? in.stencil : in.depth;
+    if (!stencil || !m_solidPS || !m_overlay.create(device, in.width, in.height, D3DFMT_A8R8G8B8)) return false;
+    for (int i = 0; i < 16; i++) device->SetTexture(i, nullptr);
+    IDirect3DSurface9* ds = nullptr;
+    if (FAILED(stencil->GetSurfaceLevel(0, &ds)) || !ds) return false;
+    device->SetRenderTarget(0, m_overlay.surface);
+    device->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+    device->SetDepthStencilSurface(ds);
+    device->SetPixelShader(m_solidPS);
+    device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+    device->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE, FALSE);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    device->SetRenderState(D3DRS_STENCILMASK, kOverlayBit);
+    device->SetRenderState(D3DRS_STENCILREF, kOverlayBit);
+    device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+    device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+    const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    device->SetPixelShaderConstantF(32, white, 1);
+    m_quad.draw(device, in.width, in.height);
     device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
     device->SetDepthStencilSurface(nullptr);
@@ -2543,6 +2630,53 @@ bool Pipeline::ensureWaterAtlas(IDirect3DDevice9* device) {
     return true;
 }
 
+bool Pipeline::bindWaterWaves(IDirect3DDevice9* device, int stage) {
+    static bool s_failed = false; // one try per session, as the atlas
+    if (!m_waterWaves && !s_failed) {
+        const std::vector<std::vector<uint32_t>> levels = waterfx::buildWaves();
+        const UINT n = waterfx::kWaveSize, count = static_cast<UINT>(levels.size());
+        IDirect3DTexture9* staging = nullptr;
+        bool ok = SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging, nullptr));
+        for (UINT level = 0; ok && level < count; level++) {
+            const UINT size = n >> level;
+            D3DLOCKED_RECT rect{};
+            ok = SUCCEEDED(staging->LockRect(level, &rect, nullptr, 0));
+            if (!ok) break;
+            for (UINT y = 0; y < size; y++)
+                memcpy(static_cast<BYTE*>(rect.pBits) + static_cast<size_t>(y) * rect.Pitch, &levels[level][static_cast<size_t>(y) * size], size * 4);
+            staging->UnlockRect(level);
+        }
+        ok = ok && SUCCEEDED(device->CreateTexture(n, n, count, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &m_waterWaves, nullptr)) &&
+             SUCCEEDED(device->UpdateTexture(staging, m_waterWaves));
+        gfx::release(staging);
+        if (!ok) {
+            gfx::release(m_waterWaves);
+            s_failed = true;
+            TMVS_LOG("water: the waves' texture could not be made (no waves)");
+        } else {
+            // Seen at a flat angle a pixel covers metres along the view and centimetres across it:
+            // anisotropic filtering keeps the waves across the view where trilinear alone would blur
+            // them all away (or, without mips, alias them into a checker).
+            D3DCAPS9 caps{};
+            device->GetDeviceCaps(&caps);
+            const bool aniso = (caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC);
+            m_wavesAnisotropy = aniso ? (caps.MaxAnisotropy < 8 ? caps.MaxAnisotropy : 8) : 0;
+            TMVS_LOG("water: waves' texture %ux%u, %u levels, anisotropy %lu", n, n, count, m_wavesAnisotropy);
+        }
+    }
+    if (!m_waterWaves) return false;
+    device->SetTexture(stage, m_waterWaves);
+    device->SetSamplerState(stage, D3DSAMP_MINFILTER, m_wavesAnisotropy > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, m_wavesAnisotropy > 1 ? m_wavesAnisotropy : 1);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    device->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, 0);
+    return true;
+}
+
 // The height of the water surface nearest `y`: the Stadium water blocks' (one height), the sea the
 // engine reports or the measured one. False: none is known.
 bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
@@ -2561,6 +2695,14 @@ bool Pipeline::waterLevelOf(const Inputs& in, float y, float& level) const {
         if (fabsf(levels[i] - y) < fabsf(level - y)) level = levels[i];
     }
     return true;
+}
+
+// Whether the car may be in water: water was seen around it in the last 2 s, or the rings saw nothing
+// lately to tell (the probe not running: no materials, the camera looking away, the car's own view).
+bool Pipeline::waterAroundCar(const Inputs& in) const {
+    const float sinceWater = in.time - m_carWaterTime, sinceDry = in.time - m_carDryTime;
+    if (sinceWater >= 0.0f && sinceWater < 2.0f) return true;
+    return !(sinceDry >= 0.0f && sinceDry < 2.0f);
 }
 
 namespace {
@@ -2592,9 +2734,18 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
     const float moved = sqrtf((p[0] - m_waterPrev[0]) * (p[0] - m_waterPrev[0]) + (p[1] - m_waterPrev[1]) * (p[1] - m_waterPrev[1]) +
                               (p[2] - m_waterPrev[2]) * (p[2] - m_waterPrev[2]));
     if (!m_waterValid || moved > 150.0f * dt + 1.0f) {
-        m_waterIn = depth > 0.05f;
+        m_waterIn = depth > 0.05f && waterAroundCar(in);
         m_waterInFor = 0.0f;
         if (!m_waterIn) m_waterWake = 0.0f;
+    } else if (!m_waterIn && depth > 0.05f && !waterAroundCar(in)) {
+        // Under the water's height, but the rings around the car showed dry ground and no water lately:
+        // a dirt road or a lawn at the water blocks' height, a valley under the sea level. No splash.
+        if (in.time - m_waterRefuseLogTime >= 5.0f || in.time < m_waterRefuseLogTime) {
+            m_waterRefuseLogTime = in.time;
+            TMVS_LOG("water: tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f, but no water around the car (last seen %.1f s ago, "
+                     "dry %.1f s ago; %.0f of %.0f points on water): no splash",
+                     depth, level, p[0], p[2], in.time - m_carWaterTime, in.time - m_carDryTime, m_carProbe[0], m_carProbe[1]);
+        }
     } else if (!m_waterIn && depth > 0.05f) {
         // Where it crossed the surface, between the last frame and this one.
         const float before = level - m_waterPrevBottom;
@@ -2615,7 +2766,10 @@ void Pipeline::updateWater(const Inputs& in, const Settings& s, float dt) {
             e.time = in.time;
             if (in.time - m_waterLogTime >= 1.0f || in.time < m_waterLogTime) {
                 m_waterLogTime = in.time;
-                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f)", speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength);
+                TMVS_LOG("water: splash at %.0f m/s, %.0f deg entry (strength %.2f): tyres %.2f m under the water's height (%.2f m) at %.0f, %.0f; "
+                         "water around the car seen %.1f s ago (%.0f of %.0f points)",
+                         speed, atan2f(fmaxf(-v[1], 0.0f), horizontal) * 57.29578f, e.strength, depth, level, p[0], p[2], in.time - m_carWaterTime,
+                         m_carProbe[0], m_carProbe[1]);
             }
         }
         m_waterIn = true;
@@ -3086,6 +3240,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
 
     // The game's materials (lamps, cars, glass, grass) for the lighting and the final pass.
     const bool materials = buildMaterialMask(device, in);
+    m_overlayOn = materials && buildOverlayMask(device, in);
     m_materialsOn = materials;
     m_materialTexture = in.materialMask ? in.materialMask : m_materials.texture;
     // z: a night sky replaces the game's, its sunset clouds and their mirror image in the sea go.
@@ -3110,8 +3265,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 122). Without the materials (an unknown build, no draw hooks) each pixel's colour decides
     // in the lighting pass, as before the pass.
     const bool neonByMaterial = materials && in.neonMaterials;
-    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
-    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon
+    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, materials && in.legacyMaterials ? 1.0f : 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon; y: the 2006 engine's ground materials stay dry
     const bool neonPass = engineLights && neonByMaterial && s.borderGlow > 0.0f && s.quality >= 2 &&
                           (m_neon.valid() || m_neon.create(device, m_width, m_height, D3DFMT_A8R8G8B8));
     // Its strength: the blended edges of wide strips count now, x 0.8 keeps A01's near strips and
@@ -3136,9 +3291,27 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const float lampGlareTaken = lampLight ? fminf(fmaxf(s.lampGlare, 0.0f), 1.0f) : 0.0f;
     const float lampCore = floodlights * (1.0f - lampGlareTaken);
     const bool lampNight = skyReplacesSun(s) || (in.sunColorKnown && classifyMood(in.sunColor) == Mood::Night);
-    const float lampSky = s.lampSkyHalos && lampMask && lampNight ? lampCore : 0.0f;
+    // Over our own sky at night always (not only with LampSkyHalos): the lamps' cones and halos are
+    // drawn over the sky without depth, and the night sky painted over them (my screens 231/232).
+    const float lampSky = (s.lampSkyHalos || s.skyMode > 0) && lampMask && lampNight ? 1.0f : 0.0f;
     const float waterConstants[4] = {s.cleanWater && waterKnown ? 1.0f : 0.0f, 1.0f - lampCore, lampSky, floodlights};
     device->SetPixelShaderConstantF(51, waterConstants, 1);
+    // c59 (u_Wave): the waves' slope, 1 / size and fine layer. Stadium's pools (water blocks, kind 2)
+    // calm: a swell twice as long, a third of the slope, the fine ripples nearly gone; the sea as built.
+    const bool pools = in.water[2] > 1.5f;
+    // No fine layer anywhere (its 7 m waves read as micro-ripples that flickered); the sea's swell
+    // 1.4 times as long.
+    // Pools (my screens 312/313): a few large, slow, soft waves, an almost smooth surface: half the
+    // slope again and twice as long (224 and 84 m tiles, the shortest wave about 4 m), at 0.4 of the
+    // pace (w). Before, 2 m waves read as fine ripples close to the camera.
+    // z: WaterClarity runs (as its pass below): the water's Fresnel is the physical one, the game's sky mirrored.
+    // WaterLook 1 Clear and 2 Reflective run our clear water; 0 Game and 3 Calm keep the game's water.
+    const bool clearLook = false; // Clear and Reflective are gone (2.0): settings.ini's 1 and 2 read as Calm
+    const bool clearWater = materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && clearLook && waterKnown;
+    // Pools (water9, my screens 336/337): the long swell carries the slope (0.3), its shorter layer at
+    // pace squared, so large, slow waves instead of small ones.
+    const float waveConstants[4] = {pools ? 0.3f : 0.9f, pools ? 0.25f : 0.7f, clearWater ? (s.waterLook >= 2 ? 2.0f : 1.0f) : (s.waterLook != 0 ? 3.0f : 0.0f), pools ? 0.4f : 1.0f};
+    device->SetPixelShaderConstantF(59, waveConstants, 1);
 
     // Temporal state: history is only valid for the same camera as last frame.
     const bool temporal = in.temporal;
@@ -3172,6 +3345,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     profileBegin(device);
     setFrameConstants(device, in, s);
     const UINT hw = m_ndHalf.width, hh = m_ndHalf.height;
+    // u_ShadowFilter (ShadowFilter; the normals' pass reads it too). Every frame: the game's shaders use c60.
+    const float filterConstants[4] = {s.shadowFilter > 0 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(60, filterConstants, 1);
 
     // 1. Geometry reconstruction.
     bind(device, 0, in.depth, false);
@@ -3230,6 +3406,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, current, false);
         bind(device, 1, nullptr, false);
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
+        const float noTaaSharpen[4] = {};
+        device->SetPixelShaderConstantF(33, noTaaSharpen, 1); // no TAASharpen here (PS_Sharpen reads c33)
         runPass(device, sharpen ? kSharpen : kCopy, output, in.width, in.height);
         if (upscale) upscaleOutput(device, in, s, screen);
         profileEnd();
@@ -3245,7 +3423,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         return true;
     }
     // 1a. The sea the game reports no height for (TMUF Island), from its water material.
-    if (step && materials && s.waterSurfaces > 0.0f && ((in.water[2] >= 0.0f && in.water[2] < 0.5f) || in.water[2] > 1.5f)) measureSeaLevel(device);
+    if (step && materials && s.waterSurfaces > 0.0f && in.water[2] >= 0.0f) measureSeaLevel(device, in);
 
     // 1b. Long-range shadows: update the world-space height map.
     // Extra cameras (replay blends) use the map as it is: it follows the main camera.
@@ -3314,7 +3492,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
             bind(device, 3, casterMaps.nearMap.texture, false);
             bind(device, 4, casterMaps.farMap.texture, false);
         }
+        // Without TAA the AO noise stays the same from frame to frame (interleaved gradient noise, the
+        // bilateral blur hides it). It turned every frame here for PS_AOTemporal to average, but that
+        // history is thrown away at every depth edge (the car, kerbs, the stands far away): there the
+        // turning noise crawled while I stood still (capture 276, MSAA 4x, TAA off: 0.28% of the pixels
+        // changed by more than 2 levels from one frame to the next, 0.01% with the noise still).
+        const bool aoNoise = false;
+        if (aoNoise) {
+            const float turning[4] = {longConstants[0], longConstants[1], static_cast<float>(m_frame % 64), longConstants[3]};
+            device->SetPixelShaderConstantF(34, turning, 1);
+        }
+        bind(device, 5, m_materialsOn ? m_materialTexture : nullptr, false); // the car (u_Mat.x)
         runPass(device, kOcclusionShadow, m_occlusion);
+        device->SetTexture(5, nullptr);
         if (casterShadows) {
             device->SetTexture(3, nullptr); // depth textures bound as textures
             device->SetTexture(4, nullptr);
@@ -3326,9 +3516,28 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, m_occlusionTmp.texture, false);
         passConstants(device, 0.0f, 1.0f / hh);
         runPass(device, kBilateralBlur, m_occlusion);
+        m_occlusionOut = m_occlusion.texture;
+        // Over frames: the noise above turned this frame (aoNoise), the history averages it out (the
+        // grain on the ground around the car without TAA). Its own share: TAA, where it runs, averages too.
+        if (aoNoise && m_aoHistory[0].create(device, hw, hh, D3DFMT_A16B16G16R16F) && m_aoHistory[1].create(device, hw, hh, D3DFMT_A16B16G16R16F)) {
+            const int previous = m_aoIndex;
+            m_aoIndex ^= 1;
+            bind(device, 0, m_occlusion.texture, false);
+            bind(device, 1, m_aoHistory[previous].texture, true);
+            bind(device, 2, m_ndHalf.texture, false);
+            passConstants(device, (m_aoValid && m_temporalValid) ? 1.0f : 0.0f, 0.2f);
+            runPass(device, kAOTemporal, m_aoHistory[m_aoIndex]);
+            m_aoValid = true;
+            m_occlusionOut = m_aoHistory[m_aoIndex].texture;
+        } else {
+            m_aoValid = false;
+        }
+        device->SetPixelShaderConstantF(34, longConstants, 1); // the other passes' noise as before
     } else {
         device->SetRenderTarget(0, m_occlusion.surface);
         device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
+        m_occlusionOut = m_occlusion.texture;
+        m_aoValid = false;
     }
 
     // 2b. Volumetric light: shadow heights from the height map, then the view rays through
@@ -3373,8 +3582,9 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const int q = s.quality < 0 ? 0 : (s.quality > 2 ? 2 : s.quality);
         bind(device, 0, m_ndHalf.texture, false);
         bind(device, 1, in.color, true);
-        // Own noise sequence (also without TAA): the history below averages it out.
-        passConstants(device, kGISamples[q], 10.0f, static_cast<float>(m_frame % 64));
+        // Own noise sequence (also without TAA): the history below averages it out. Without TAA
+        // (w) both of its numbers are gradient noise, which the blur evens out better.
+        passConstants(device, kGISamples[q], 10.0f, static_cast<float>(m_frame % 64), s.taa ? 0.0f : 1.0f);
         runPass(device, kGI, m_gi[0]);
         bind(device, 0, m_gi[0].texture, false);
         bind(device, 1, m_ndHalf.texture, false);
@@ -3389,7 +3599,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, m_gi[0].texture, false);
         bind(device, 1, m_giHistory[previous].texture, true);
         bind(device, 2, m_ndHalf.texture, false);
-        passConstants(device, (m_giValid && m_temporalValid) ? 1.0f : 0.0f, 0.0f);
+        // Without TAA nothing averages after this: its own wider clamp and the car's history (y).
+        passConstants(device, (m_giValid && m_temporalValid) ? 1.0f : 0.0f, s.taa ? 0.0f : 1.0f);
         runPass(device, kGITemporal, m_giHistory[m_giIndex]);
         m_giValid = true;
     } else {
@@ -3397,8 +3608,10 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     }
 
     // 3. Custom sky, the average sky colour (fog), volumetric clouds.
+    bool skyEnv = false;
     if (s.skyMode > 0) {
         bind(device, 0, m_nd.texture, false);
+        bind(device, 2, in.color, false); // the coverage test (foliage drawn over the game's sky)
         if (s.skyMode == 4) {
             // The aurora's curtains are the costliest sky: march them at half resolution
             // (borrowing the light shaft target, which is only used later) and upscale with
@@ -3412,7 +3625,19 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                           1.0f / m_rays[0].width, 1.0f / m_rays[0].height);
         }
         const int mode = s.skyMode < 1 ? 1 : (s.skyMode > 5 ? 5 : s.skyMode);
+        const float onScreen[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, onScreen, 1);
         runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_sky);
+        // The same sky in every direction above the horizon (c33 x 1, 512 x 512, stereographic), for
+        // what the water and wet surfaces mirror off screen (the lighting pass, s7). About 7 % of a
+        // 1080p sky pass. Not the ring world (its shader has no slots left for it).
+        skyEnv = mode != 5 && (s.wetness > 0.0f || s.reflections > 0.0f || s.waterSurfaces > 0.0f) &&
+                 (m_skyEnv.valid() || m_skyEnv.create(device, 512, 512, D3DFMT_A16B16G16R16F));
+        if (skyEnv) {
+            const float environment[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+            device->SetPixelShaderConstantF(33, environment, 1);
+            runPass(device, static_cast<Pass>(kSkyClear + mode - 1), m_skyEnv);
+        }
     }
     const float dt = m_historyValid ? fmaxf(in.time - m_lastTime, 0.0f) : 0.0f;
     if (step) m_lastTime = in.time;
@@ -3433,6 +3658,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     }
     const gfx::Target& skyAverage = m_skyAverage[m_skyIndex];
     const bool clouds = s.volumetricClouds > 0.0f && ensureCloudNoise(device);
+    IDirect3DTexture9* cloudsOut = m_clouds.texture;
     if (clouds) {
         bind(device, 4, skyAverage.texture, false);
         device->SetTexture(7, m_cloudNoise);
@@ -3443,8 +3669,33 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(7, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         device->SetSamplerState(7, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP);
         device->SetSamplerState(7, D3DSAMP_SRGBTEXTURE, FALSE);
-        runPass(device, kClouds, m_clouds);
+        // Over frames (PS_Clouds): each frame marches from another depth and is blended into the
+        // last one's clouds. One frame alone showed the march's steps as a hatching along every
+        // cloud edge, and TAA (where it runs) smeared it more than it averaged it (my screen 181).
+        // A repeat of the frame (the export's sub-pixel samples) reads the history without moving
+        // it on; other views (no history of their own) get one frame as before.
+        const float cloudFrame = static_cast<float>(m_frame % 64);
+        const bool cloudHistory = m_cloudHistory[0].create(device, hw, hh, D3DFMT_A16B16G16R16F) &&
+                                  m_cloudHistory[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
+        if (cloudHistory && step) {
+            const int previous = m_cloudIndex;
+            m_cloudIndex ^= 1;
+            bind(device, 5, m_cloudHistory[previous].texture, true);
+            passConstants(device, (m_cloudValid && m_temporalValid) ? 0.1f : 1.0f, cloudFrame);
+            runPass(device, kClouds, m_cloudHistory[m_cloudIndex]);
+            m_cloudValid = true;
+            cloudsOut = m_cloudHistory[m_cloudIndex].texture;
+        } else {
+            const bool read = cloudHistory && m_cloudValid && m_temporalValid;
+            if (read) bind(device, 5, m_cloudHistory[m_cloudIndex].texture, true);
+            passConstants(device, read ? 0.1f : 1.0f, cloudFrame);
+            runPass(device, kClouds, m_clouds);
+            cloudsOut = m_clouds.texture;
+        }
+        device->SetTexture(5, nullptr);
         device->SetTexture(7, nullptr);
+    } else {
+        m_cloudValid = false;
     }
 
     // 3b. Reflections and neon light spill.
@@ -3485,6 +3736,11 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         // screen's edge instead of 40-120 m (the stands across a pool showed as plain sky).
         passConstants(device, s.waterFarReflections ? 1.0f : 0.0f, 0.0f);
         runPass(device, kReflect, m_reflect);
+        // Smoothed: the trace's steps and its noise showed as dotted, frayed edges on what the
+        // water mirrors, and the half-res pixels as stairs (my screens 207-216).
+        bind(device, 0, m_reflect.texture, false);
+        passConstants(device, 0.0f, 0.0f, 1.0f / m_reflect.width, 1.0f / m_reflect.height);
+        runPass(device, kReflectFilter, m_reflectSoft);
     }
     const bool spill = s.neonLight > 0.0f;
     if (spill) {
@@ -3541,7 +3797,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 3d. WaterClarity: the game's image with clear water on the water's pixels (PS_ClearWater), the
     // lighting starts from it. Only with the game's materials (they tell the water) and its height.
     IDirect3DTexture9* lightingColour = in.hdr ? in.hdr : in.color;
-    if (materials && s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && waterKnown && ensureWaterAtlas(device) &&
+    if (clearWater && ensureWaterAtlas(device) &&
         (m_clearWater.valid() || m_clearWater.create(device, m_hdr.width, m_hdr.height, D3DFMT_A16B16G16R16F))) {
         bind(device, 0, lightingColour, false);
         bind(device, 1, m_nd.texture, false);
@@ -3549,25 +3805,45 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         device->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
         device->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         bind(device, 13, m_materialTexture, false);
-        passConstants(device, s.waterClarity, 0.0f);
+        bindWaterWaves(device, 12);
+        // The floor under the water, when the plugin copied it before the game's water (same size).
+        bool floorKnown = false;
+        if (in.waterFloorDepth && in.waterFloorColour) {
+            D3DSURFACE_DESC a{}, b{};
+            in.waterFloorDepth->GetLevelDesc(0, &a);
+            in.waterFloorColour->GetLevelDesc(0, &b);
+            floorKnown = a.Width == m_clearWater.width && a.Height == m_clearWater.height && b.Width == a.Width && b.Height == a.Height;
+        }
+        if (floorKnown) {
+            bind(device, 2, in.waterFloorDepth, false);
+            bind(device, 3, in.waterFloorColour, false);
+        }
+        passConstants(device, s.waterClarity, floorKnown ? 1.0f : 0.0f);
         runPass(device, kClearWater, m_clearWater);
         device->SetTexture(5, nullptr);
+        if (floorKnown) {
+            device->SetTexture(2, nullptr);
+            device->SetTexture(3, nullptr);
+        }
         lightingColour = m_clearWater.texture;
     }
 
     // 4. Lighting composite.
     bind(device, 0, in.color, false);
     bind(device, 1, m_nd.texture, false);
-    bind(device, 2, m_occlusion.texture, false);
+    bind(device, 2, m_occlusionOut, false);
     bind(device, 3, m_ndHalf.texture, false);
     bind(device, 4, skyAverage.texture, false);
     bind(device, 5, m_sky.texture, false);
-    bind(device, 6, m_clouds.texture, true);
-    bind(device, 8, m_reflect.texture, true);
+    bind(device, 6, cloudsOut, true);
+    bind(device, 7, skyEnv ? m_skyEnv.texture : nullptr, true); // unbound: alpha 1, the plain sky colours
+    bind(device, 8, m_reflectSoft.texture, true);
     bind(device, 9, m_spillHistory[m_spillIndex].texture, true);
     bind(device, 10, m_rays[1].texture, true);
     bind(device, 11, m_giHistory[m_giIndex].texture, false);
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
+    // WaterSurfaces: the waves' slope (s12; unbound, the shader reads no waves).
+    if (s.waterSurfaces > 0.0f) bindWaterWaves(device, 12);
     if (in.hdr) bind(device, 0, in.hdr, false); // GameHdr: light above 1.0 (the guesses in there clamp it)
     if (lightingColour != (in.hdr ? in.hdr : in.color)) bind(device, 0, lightingColour, false); // WaterClarity
     // EngineLights: light sources from the game, not guessed (s14 = what its additive draws added).
@@ -3576,11 +3852,24 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // what the game's lamps light. A pass of its own: without it PS_LightingEngine is as it was.
     const bool gameLight = engineLights && in.gameLight && s.gameLight;
     if (gameLight) bind(device, 15, in.gameLight, false);
+    // Two passes (the one was out of instruction slots and temp registers): the surface up to the
+    // reflections into the four m_lit targets at once, then the reflections, haze, night and lights
+    // from them into m_hdr. Pass B reads m_lit on s2, s9, s11 and s13 (what only pass A needs).
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, m_lit[i].surface);
+    runPass(device, gameLight ? kLightSurfaceGameLight : (engineLights ? kLightSurfaceEngine : kLightSurface), m_lit[0]);
+    for (DWORD i = 1; i < 4; i++) device->SetRenderTarget(i, nullptr);
+    bind(device, 2, m_lit[0].texture, false);
+    bind(device, 9, m_lit[1].texture, false);
+    bind(device, 11, m_lit[2].texture, false);
+    bind(device, 13, m_lit[3].texture, false);
     runPass(device, gameLight ? kLightingGameLight : (engineLights ? kLightingEngine : kLighting), m_hdr);
+    device->SetTexture(2, nullptr);
+    device->SetTexture(13, nullptr);
     if (gameLight) device->SetTexture(15, nullptr);
     device->SetTexture(14, nullptr);
     device->SetTexture(10, nullptr);
     device->SetTexture(11, nullptr);
+    device->SetTexture(7, nullptr);
     device->SetTexture(8, nullptr);
     device->SetTexture(9, nullptr);
     if (neonPass) {
@@ -3597,11 +3886,57 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
 
     // 4a. CarHeadlights: two spotlights on the car (PS_Headlights), added to the lit image. Without the
     // engine's car there is no lamp to put them on.
-    if (s.carHeadlights > 0.0f && in.carPoseKnown) {
-        const float* p = in.carPosePosition;
-        const float* f = in.carForward;
-        const float* r = in.carRight;
-        const float* u = in.carPoseUp;
+    // The older games lose the car for single frames (TMO, my log of 2026-11-27: "neon trail follows
+    // the car nowhere" and back every 5-80 ms): the lamps went out for those frames, a hard flicker
+    // in Horror, where they are the only light. The last pose holds for up to 0.3 s, moved on by
+    // the car's speed for the first 60 ms (a 2-3 frame gap at 100 km/h: the light stays on the
+    // car), and fades out over its last 0.1 s; a pause or the menu still takes the lamps away.
+    float headLevel = 0.0f;
+    float headAge = 0.0f;
+    if (s.carHeadlights > 0.0f) {
+        headAge = m_headValid ? in.time - m_headTime : 1e9f;
+        if (in.carPoseKnown) {
+            if (step) {
+                float v[3] = {};
+                float v2 = 0.0f;
+                if (headAge > 1e-4f && headAge < 0.3f) {
+                    for (int j = 0; j < 3; j++) {
+                        v[j] = (in.carPosePosition[j] - m_headPose[0][j]) / headAge;
+                        v2 += v[j] * v[j];
+                    }
+                }
+                for (int j = 0; j < 3; j++) m_headVelocity[j] = v2 > 0.0f && v2 < 150.0f * 150.0f ? m_headVelocity[j] + (v[j] - m_headVelocity[j]) * 0.5f : 0.0f;
+                m_headTime = in.time;
+                m_headValid = true;
+            }
+            memcpy(m_headPose[0], in.carPosePosition, sizeof(m_headPose[0]));
+            memcpy(m_headPose[1], in.carForward, sizeof(m_headPose[1]));
+            memcpy(m_headPose[2], in.carRight, sizeof(m_headPose[2]));
+            memcpy(m_headPose[3], in.carPoseUp, sizeof(m_headPose[3]));
+            headLevel = 1.0f;
+            headAge = 0.0f;
+        } else {
+            headLevel = headAge >= 0.0f && headAge < 0.3f ? fminf((0.3f - headAge) * 10.0f, 1.0f) : 0.0f;
+        }
+        static unsigned s_frames = 0, s_held = 0;
+        static bool s_logged = false;
+        if (step && !s_logged && (in.carPoseKnown || headLevel > 0.0f)) {
+            s_frames++;
+            if (!in.carPoseKnown) s_held++;
+            if (s_frames == 3000) {
+                s_logged = true;
+                TMVS_LOG("headlights: the engine's car missing in %u of %u frames with the lamps on (its last pose held over each gap)", s_held, s_frames);
+            }
+        }
+    }
+    if (headLevel > 0.0f) {
+        const float ahead = fminf(headAge, 0.06f);
+        float held[3];
+        for (int j = 0; j < 3; j++) held[j] = m_headPose[0][j] + m_headVelocity[j] * ahead;
+        const float* p = held;
+        const float* f = m_headPose[1];
+        const float* r = m_headPose[2];
+        const float* u = m_headPose[3];
         // The Stadium car's lamps: 1.9 m ahead of the drawn position, 0.62 m to each side, a little
         // above the wheel centres; aimed 4 degrees down at the road (my estimate of the car's model).
         const float pitch = 0.07f;
@@ -3620,7 +3955,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         };
         float constants[4][4];
         memcpy(constants, h, sizeof(constants));
-        constants[0][0] = fminf(s.carHeadlights, 1.0f);
+        constants[0][0] = fminf(s.carHeadlights, 1.0f) * headLevel;
         constants[0][3] = fminf(fmaxf(s.carHeadlightRange, 20.0f), 200.0f);
         device->SetPixelShaderConstantF(64, &constants[0][0], 4);
         bind(device, 0, in.hdr ? in.hdr : in.color, false);
@@ -3636,6 +3971,30 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 4b. Neon trail behind the car, into the HDR image so it blooms.
     if (s.neonTrail > 0.0f && ensureTrail(device)) drawTrail(device, in, s, step ? dt : 0.0f);
     else m_trailReset = true;
+
+    // 4c. Under the water (WaterClarity): the camera below the water's level sees the lit image through
+    // the water (PS_Underwater), the surface from below. Into m_clearWater and copied back.
+    {
+        const float* V = in.view;
+        const float camY = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]); // as the caster maps' camera
+        const float level = camY < in.water[0] ? in.water[0] : in.water[1];
+        if (s.waterClarity > 0.0f && s.waterSurfaces > 0.0f && clearLook && waterKnown && camY < level - 0.02f && level - camY < 30.0f &&
+            (m_clearWater.valid() || m_clearWater.create(device, m_hdr.width, m_hdr.height, D3DFMT_A16B16G16R16F)) &&
+            m_clearWater.width == m_hdr.width && m_clearWater.height == m_hdr.height) {
+            bind(device, 0, m_hdr.texture, false);
+            bind(device, 1, m_nd.texture, false);
+            bind(device, 4, skyAverage.texture, false);
+            bindWaterWaves(device, 12);
+            passConstants(device, level, 1.0f);
+            runPass(device, kUnderwater, m_clearWater);
+            device->SetTexture(0, nullptr);
+            device->StretchRect(m_clearWater.surface, nullptr, m_hdr.surface, nullptr, D3DTEXF_NONE);
+            if (!m_underwaterLogged) {
+                m_underwaterLogged = true;
+                TMVS_LOG("water: under the water (camera %.2f m, the water's level %.2f m)", camY, level);
+            }
+        }
+    }
 
     // 4c. The video export's own frames: this sample's lit scene goes into the frame's float sum.
     // Every sample but the frame's last ends here; the last grades the average from here on, as
@@ -3906,7 +4265,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 2, m_rays[0].texture, true);
     bind(device, 3, m_adapted[m_adaptIndex].texture, false);
     bind(device, 4, m_nd.texture, false);
-    bind(device, 5, m_occlusion.texture, true);
+    bind(device, 5, m_occlusionOut, true);
     bind(device, 6, m_bloomDown[2].texture, true);
     // The colour look-up table: texel centres of an N^3 table (scale, offset), mix.
     const bool lut = in.lut > 0.001f && s.debugView == 0 && ensureLut(device);
@@ -3925,7 +4284,10 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // the tone curve pulled lamps and the surfaces they light to grey). s8 = the game's image.
     // Not with EngineLights: the lamps glow as the game drew them, nothing needs putting back.
     const bool mapNight = in.sunColorKnown && classifyMood(in.sunColor) == Mood::Night && s.debugView == 0 && !engineLights;
-    if (mapNight) bind(device, 8, in.color, false);
+    // The older games: the grade keeps the colour of what the game drew white (s8 too, c33.z).
+    const bool keepWhites = in.legacy && s.debugView == 0;
+    if (mapNight || keepWhites) bind(device, 8, in.color, false);
+    lampScale[2] = keepWhites ? 1.0f : 0.0f;
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
     // Where the depth of field blurs, the lamps aren't put back sharp: s9 = its focus distance.
     if (dofFocus) bind(device, 9, dofFocus, false);
@@ -3940,12 +4302,16 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (lampReady) bind(device, 10, m_lampUp[0].texture, true);
     // Disabled post passes are skipped entirely, not just passed through. SMAA takes FXAA's
     // place (FXAA if its textures can't be made).
-    const bool smaa = s.fxaa && s.smaa && post && !in.floatOutput && ensureSmaa(device, in.width, in.height);
-    const bool fxaa = s.fxaa && post && !smaa;
     const bool taa = s.taa && post && temporal && m_taa[0].create(device, in.width, in.height, D3DFMT_A16B16G16R16F) &&
                      m_taa[1].create(device, in.width, in.height, D3DFMT_A16B16G16R16F);
+    // TAA with its jitter smooths the edges itself: FXAA or SMAA before it blurred twice (TAANoFXAA).
+    const bool edgeAA = s.fxaa && !(taa && s.taaJitter && s.taaNoFxaa);
+    const bool smaa = edgeAA && s.smaa && post && !in.floatOutput && ensureSmaa(device, in.width, in.height);
+    const bool fxaa = edgeAA && post && !smaa;
+    // TAASharpen: the sharpen pass also runs for it (only with TAA, not under the FSR upscale).
+    const bool taaSharpen = taa && s.taaSharpen > 0.001f;
     // Not on the HDR10 frame: the sharpen pass works on 0..1 and cuts at white.
-    const bool sharpen = s.sharpen > 0.001f && post && !upscale && !(in.floatOutput && in.hdrPeak > 0.0f);
+    const bool sharpen = (s.sharpen > 0.001f || taaSharpen) && post && !upscale && !(in.floatOutput && in.hdrPeak > 0.0f);
     // Chain: Final -> [FXAA | SMAA] -> [TAA] -> [Sharpen | Copy] -> output (RenderScale: -> EASU -> RCAS).
     // The export's frame stays float all the way (its 10 bits, its own dither at the end).
     gfx::Target* ldr = &m_ldr;
@@ -4005,7 +4371,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (taa) {
         const int previous = m_taaIndex;
         m_taaIndex ^= 1;
-        bind(device, 0, current, in.jitter[0] != 0.0f || in.jitter[1] != 0.0f);
+        bind(device, 0, current, (in.jitter[0] != 0.0f || in.jitter[1] != 0.0f) && !s.taaRawSamples);
         bind(device, 1, m_taa[previous].texture, true);
         bind(device, 2, m_nd.texture, false);
         bind(device, 3, m_hdr.texture, false); // alpha: where the neon trail lies
@@ -4014,7 +4380,20 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
                                    longConstants[3]};
         device->SetPixelShaderConstantF(34, taaValid, 1);
         passConstants(device, in.jitter[0], in.jitter[1], m_prevJitter[0], m_prevJitter[1]);
+        bind(device, 4, m_overlayOn && s.taaOverlayFix ? m_overlay.texture : nullptr, true);
+        const float taaTuning[4] = {s.taaOverlayFix ? 1.0f : 0.0f, s.taaCrisp * 0.25f, s.taaRawSamples ? 1.0f : 0.0f,
+                                    m_overlayOn && s.taaOverlayFix ? 1.0f : 0.0f};
+        // The values that reach the shader, once and at every change (in my test two of them showed nothing).
+        static float s_loggedTuning[6] = {-1.0f};
+        const float tuning[6] = {taaTuning[0], taaTuning[1], taaTuning[2], taaTuning[3], s.taaSharpen, s.taaJitter ? 1.0f : 0.0f};
+        if (memcmp(s_loggedTuning, tuning, sizeof(tuning)) != 0) {
+            memcpy(s_loggedTuning, tuning, sizeof(tuning));
+            TMVS_LOG("taa: overlay fix %.0f, least current share %.3f, raw samples %.0f, overlay mask %.0f, sharpening %.2f, jitter %.0f, edge smoothing %s",
+                     tuning[0], tuning[1], tuning[2], tuning[3], tuning[4], tuning[5], smaa ? "SMAA" : (fxaa ? "FXAA" : "none"));
+        }
+        device->SetPixelShaderConstantF(33, taaTuning, 1);
         runPass(device, kTAA, m_taa[m_taaIndex]);
+        bind(device, 4, nullptr, false);
         m_prevJitter[0] = in.jitter[0];
         m_prevJitter[1] = in.jitter[1];
         m_taaValid = true;
@@ -4026,6 +4405,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 0, current, false);
         bind(device, 1, shelter ? m_shelter[m_shelterIndex].texture : nullptr, false);
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
+        const float sharpTuning[4] = {taaSharpen ? s.taaSharpen : 0.0f, 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(33, sharpTuning, 1);
         runPass(device, sharpen ? kSharpen : kCopy, output, in.width, in.height);
     }
     // Rain particles go on top of the finished image: TAA would erase thin, fast drops as
@@ -4057,17 +4438,30 @@ void Pipeline::finishRender(IDirect3DDevice9* device, const Inputs& in, BOOL sof
     if (softwareVP) device->SetSoftwareVertexProcessing(TRUE);
 }
 
-// Every 15 frames the water material on screen is summed up (PS_WaterLevel) and its 1x1 result
-// copied to system memory right behind the pass (AsyncReadback), read two frames later or once the
-// copy is done, whichever is later. A flat sheet of it (within 0.6 m) is the sea. Before, the copy
+// Every 15 frames (every 4th with the car near the water's height) the water material on screen is
+// summed up (PS_WaterLevel) and its 2x1 result copied to system memory right behind the pass
+// (AsyncReadback), read two frames later or once the copy is done, whichever is later. A flat sheet
+// of it (within 0.6 m) is the sea; the second pixel is the water around the car. Before, the copy
 // was queued only at the read, and its lock waited until the GPU had worked through everything
-// queued in that frame so far, 4 times a second.
-void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
+// queued in that frame so far.
+void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
     // Not done after 6 frames (the previewer, which queues frames without presenting them): read
     // anyway (that waits).
     if (m_waterRead.pending() && m_frame - m_waterDrawn >= 2 && (m_waterRead.ready() || m_frame - m_waterDrawn >= 6)) {
-        float v[4] = {};
-        if (m_waterRead.read([&](const AsyncReadback::Data& d) { memcpy(v, d.bits, sizeof(v)); })) {
+        float both[8] = {};
+        if (m_waterRead.read([&](const AsyncReadback::Data& d) { memcpy(both, d.bits, sizeof(both)); })) {
+            const float* v = both;
+            // Water around the car: seen on the water material, or seen and all dry.
+            m_carProbe[0] = both[4];
+            m_carProbe[1] = both[5];
+            const int around = both[4] >= 1.0f ? 1 : (both[5] >= 6.0f ? 0 : -1);
+            if (around == 1) m_carWaterTime = m_carProbeTime;
+            if (around == 0) m_carDryTime = m_carProbeTime;
+            if (around >= 0 && around != m_carAroundLogged) {
+                m_carAroundLogged = around;
+                TMVS_LOG("water: around the car (near the water's height): %s (%.0f of %.0f points seen on the water material)",
+                         around ? "water" : "dry ground, no splash there", both[4], both[5]);
+            }
             if (v[1] >= 8.0f && !m_waterMaterialSeen) {
                 m_waterMaterialSeen = true;
                 TMVS_LOG("pipeline: the map's water is the game's water material (%.0f points)", v[1]);
@@ -4081,11 +4475,19 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device) {
             }
         }
     }
-    if (!m_waterRead.pending() && m_frame % 15 == 0) {
+    // The car's tyres near the water's height (WaterSplash): every 4th frame, so the water around it is
+    // known by the time it gets there (a splash is decided the frame the tyres go under).
+    float level = 0.0f;
+    const float bottom = in.carPosePosition[1] + in.carPoseUp[1] * in.carWheels[3];
+    const bool carProbe = in.carPoseKnown && waterLevelOf(in, bottom, level) && fabsf(bottom - level) < 4.0f;
+    if (!m_waterRead.pending() && m_frame % (carProbe ? 4 : 15) == 0) {
         const int i = m_waterIndex ^= 1;
-        if (m_waterLevel[i].create(device, 1, 1, D3DFMT_A32B32G32R32F)) {
+        if (m_waterLevel[i].create(device, 2, 1, D3DFMT_A32B32G32R32F)) {
             bind(device, 0, m_nd.texture, false);
             bind(device, 1, m_materialTexture, false);
+            const float car[4] = {in.carPosePosition[0], level, in.carPosePosition[2], carProbe ? 1.0f : 0.0f};
+            device->SetPixelShaderConstantF(33, car, 1);
+            m_carProbeTime = in.time;
             runPass(device, kWaterLevel, m_waterLevel[i]);
             if (m_waterRead.queue(device, m_waterLevel[i].surface)) m_waterDrawn = m_frame;
         }

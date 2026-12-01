@@ -283,8 +283,15 @@ int scenarioLoad(const std::wstring& root) {
     check(clipLast && clipLast->key == "F4", "Capture hotkey \"clip-last\" registered with the key from clips.ini (F4)");
     const fakehost::Hotkey* hires = fakehost::hotkey(capture, "photo-hires");
     check(hires && hires->key == "Shift+F12", "Capture hotkey \"photo-hires\" is Shift + the capture key");
-    check(!fakehost::hotkey(tmvs, "menu") && !fakehost::hotkey(capture, "menu"), "no F8 menu key (Horizon's menu only)");
+    check(!fakehost::hotkey(tmvs, "menu") && !fakehost::hotkey(capture, "menu"), "no page key without open_page (an ABI 1.2 host)");
+    const fakehost::Hotkey* fullMenu = fakehost::hotkey(tmvs, "full-menu");
+    check(fullMenu && fullMenu->key == "F8", "TMVS hotkey \"full-menu\" (TMVS's own menu) with the 1.5 menu key (F8)");
     check(upscaling->hotkeys.empty() && packs->hotkeys.empty(), "Upscaling and Packs register no hotkeys");
+    // ABI 1.9: TMVS's page draws its own round tabs in Stadium; Capture keeps the host's tab strip.
+    bool ownTabs = !tmvs->panels.empty(), captureTabs = false;
+    for (const fakehost::Panel& p : tmvs->panels) ownTabs = ownTabs && (p.flags & HORIZON_PANEL_OWN_TABS) != 0;
+    for (const fakehost::Panel& p : capture->panels) captureTabs = captureTabs || (p.flags & HORIZON_PANEL_OWN_TABS) != 0;
+    check(ownTabs && !captureTabs, "TMVS's panels ask for their own tabs (HORIZON_PANEL_OWN_TABS), Capture's don't");
 
     Device d;
     check(createDevice(d, true), "a HAL device created through the host's calls");
@@ -321,6 +328,37 @@ int scenarioLoad(const std::wstring& root) {
     check(panels == 9 && narrow > 1000, line);
     checkField("uiScale", "1.25");
     checkField("uiRoom", "480");
+    checkField("theme", "0"); // no style: our own look
+
+    // ABI 1.8/1.9 (Horizon Host 0.3.3): the pages in the host's theme, in the narrow container and in a wide one
+    // (Stadium: round page tabs, the help panel beside the rows). The style's fonts are null (the host's current
+    // font stands in) and the blur is off: the tint alone. A 1.7 style (no theme fields) keeps our own look.
+    struct ThemeRun {
+        uint32_t theme;
+        float room;
+        const char* kind;
+    };
+    for (const ThemeRun& run : {ThemeRun{HORIZON_THEME_STADIUM, 480.0f, "1"}, ThemeRun{HORIZON_THEME_STADIUM, 1150.0f, "1"},
+                                ThemeRun{HORIZON_THEME_EXCHANGE, 1150.0f, "2"}, ThemeRun{HORIZON_THEME_CLASSIC, 1150.0f, "0"}}) {
+        fakehost::g_style = HorizonStyle{};
+        fakehost::g_style.size = sizeof(HorizonStyle);
+        fakehost::g_style.scale = 1.25f;
+        fakehost::g_style.theme = run.theme;
+        fakehost::g_style.accent = fakehost::g_style.accent_deep = HorizonColor{0.25f, 0.91f, 0.58f, 1.0f};
+        fakehost::g_style.text = fakehost::g_style.text2 = HorizonColor{0.93f, 0.96f, 0.95f, 1.0f};
+        fakehost::g_style.menu_tint = HorizonColor{0.02f, 0.05f, 0.06f, 0.62f};
+        fakehost::g_ui.page_w = run.room;
+        const int drawn = drawEverything(&panels);
+        snprintf(line, sizeof(line), "ABI 1.8: every page drawn in the %s theme in a %.0f px container (%d panels, %d vertices)",
+                 run.theme == HORIZON_THEME_EXCHANGE ? "Exchange" : run.theme == HORIZON_THEME_CLASSIC ? "Classic" : "Stadium", run.room, panels, drawn);
+        check(panels == 9 && drawn > 1000, line);
+        checkField("theme", run.kind);
+    }
+    fakehost::g_style.size = static_cast<uint32_t>(offsetof(HorizonStyle, theme)); // a 1.7 host
+    drawEverything(&panels);
+    checkField("theme", "0");
+    fakehost::g_style = HorizonStyle{};
+    fakehost::g_ui.page_w = 480.0f;
     for (auto& p : fakehost::g_plugins) {
         p->api.abi_minor = 2;
         p->api.size = static_cast<uint32_t>(offsetof(HorizonHostApi, open_page));
@@ -444,7 +482,7 @@ int scenarioModulesFirst(const std::wstring& root) {
     check(loadModules(), "the four modules load");
     checkField("attached", "1111");
     const fakehost::Hotkey* menuKey = fakehost::hotkey(fakehost::find("tmvs"), "menu");
-    check(menuKey && menuKey->key == "F8", "ABI 1.3 host: the TMVS hotkey \"menu\" with the 1.5 menu key (F8)");
+    check(menuKey && menuKey->key == "Shift+F8", "ABI 1.3 host: the TMVS hotkey \"menu\" (the page) with Shift + the 1.5 menu key");
     if (menuKey) menuKey->callback(menuKey->user);
     check(fakehost::g_openedPage == "tmvs" && fakehost::g_menuOpen == 1, "it opens Horizon's menu on the TMVS page (open_page)");
     wchar_t name[64];

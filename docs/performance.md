@@ -74,7 +74,7 @@ The passes of Vibrant at 2560×1440 on the GTX 1080 Ti (6.1 ms in all):
 | Reflections | 0.5 ms | 0.7 ms on a wet track |
 | Bounce light | 0.45 ms | |
 | Colour grade, bloom, tone curve | 0.4 ms | |
-| Edge smoothing (SMAA) and TAA | 0.5 ms | |
+| Anti-aliasing (SMAA) | 0.5 ms | only where MSAA isn't used; MSAA's cost is in the game's 3D drawing (perf line: `MSAA 4x ...`) |
 | Clouds | 0.3 ms | volumetric clouds more |
 | Volumetric light | 0.25 ms | |
 | Light shafts | up to 0.5 ms | only with the sun on screen |
@@ -152,7 +152,7 @@ wait sits before the next frame's drawing) and adds less delay.
 
 How much it gives depends on how the frame splits. A Sunrise log at 1440p (GTX 1080 Ti) showed 20.9 ms frames with
 about 8 ms of GPU work (game 3D 1.9 ms, the mod 6.2 ms) and the GPU idle for the rest: under Immediate those 8 ms add to
-the CPU's ~12 ms; with 1 Frame the frame could come down towards the CPU's ~12�13 ms. Not measured yet; the perf line
+the CPU's ~12 ms; with 1 Frame the frame could come down towards the CPU's ~12–13 ms. Not measured yet; the perf line
 below shows the split.
 
 Where it is stored (the game reads it at start):
@@ -196,13 +196,25 @@ The GPU part:
 - **game 3D**: the game drawing its scene (with GameHdr and GameGBuffer: into the mod's targets).
 - **mod**: from the end of the scene to the shaded image, the copies around the passes included; **passes**: the
   most expensive passes by name; **caster maps**: drawing the CasterShadows maps.
+- **Instant replay** (only while it records): the clips' own work on the GPU, the copy of the frame (and on AMD and
+  Intel the conversion and read-back); taken off the rest.
 - **rest of the GPU frame**: shadow maps of the game, HUD, menus and idle time. Near 0: the GPU is the limit.
-  Large: the CPU is, or the GPU waits while the game's CPU work runs (Immediate).
+  Large: the CPU is, or the GPU waits while the game's CPU work runs (Immediate); then GPU times may include waiting for
+  it. Measured from one Present to the next only when both frames were measured (before, frames skipped while the GPU
+  ran far behind made one span of several frames: 17 ms of "rest" at 153 FPS).
 - **game 3D drawing calls**: how long the game took to issue its scene's drawing (the mod's hooks in it included). About
   as long as *game 3D* on the GPU: the GPU was waiting for the calls, a render scale can't make that part faster. With a
   render scale the line ends with how many frames were drawn scaled.
+- **MSAA** (*Anti-aliasing* On, when it draws with MSAA): samples, on how many frames, the **resolve** on the GPU, how
+  many of the camera's draws were drawn again into the readable depth and their CPU time (inside *game 3D drawing
+  calls*), and the video memory of its targets. The rest of MSAA's GPU time is inside *game 3D*: compare that number
+  with *Anti-aliasing* Off on the same map.
 
 Without the engine hooks (a game build the mod doesn't know) the CPU part is only "game and the rest" and TMVS.
+
+A second line right after it splits the GPU's rest: `perf: the game besides its 3D scene, ms a frame: GPU before its
+main camera ..., after the shaded image (HUD, menus) ...; its other cameras: ...` (how many a frame into cube maps,
+into square targets and into other targets, GPU and CPU for each). GPU spans include idle time.
 
 ## Auto quality
 
@@ -222,7 +234,7 @@ effects are off right now. Details: [settings.md](settings.md) (*Auto quality*).
 - Pick the **Performance** preset, or set **Effect quality** to Low.
 - Set **Render scale** below 1 (0.77, 0.67): the game and the effects at a lower resolution, FSR 1 up to the screen
   (see above). Costs some sharpness, keeps every effect.
-- Switch off volumetric clouds and light shafts first, then long-range shadows and TAA.
+- Switch off volumetric clouds and light shafts first, then long-range shadows.
 - In the game's own options: antialiasing off (the mod does it anyway), FX post-processing off.
 - Keep the **target FPS** of auto quality at a rate your PC reaches with the shaders (e.g. 75 on a GTX 1080 Ti
   at 1440p). A target it can't reach even with everything off (240) does nothing: auto quality only acts where it can get there.

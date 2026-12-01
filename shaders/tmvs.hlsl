@@ -63,8 +63,10 @@ float4 u_Head1     : register(c65); // the left lamp (world), glare strength
 float4 u_Head2     : register(c66); // the right lamp (world), beam strength
 float4 u_Head3     : register(c67); // the lamps' aim (world, unit)
 float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their material (s13 g 0 on them, above 0.1 elsewhere; PS_NeonGlow), 0 = by their colour
+                                    // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground off the road) gets no wet sheen either; their dirt road (g .30, LegacyWetDirtRoads) keeps it
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
+float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, w pace (0 = 1); z: 1 = WaterClarity runs (clear water: physical Fresnel, the game's sky mirrored)
                                     // y (EngineLights): the part of the added light taken from the lamp's core, 1 - Floodlights x (1 - LampGlare) (0 = as before, below 0 brighter); z: the part added over the sky (LampSkyHalos: Floodlights x (1 - LampGlare); 0 = dropped, as before); w: Floodlights for the light they spill (1 = as before)
 float4 u_LightGrid : register(c52); // LongShadowQuality 1: horizontal light direction (world x, z), the light grid's corner along it and across it (m)
 float4 u_LightGrid2 : register(c53); // 1 / light grid size (m), horizontal length of the light direction, margin growth per m of ray, range (m; 0 = s2 is the height map)
@@ -77,6 +79,7 @@ float4 u_FarU      : register(c54); // the same for the whole-track map in s4
 float4 u_FarV      : register(c55);
 float4 u_FarD      : register(c56);
 float4 u_Far       : register(c57);
+float4 u_ShadowFilter : register(c60); // x: ShadowFilter, 1 = New (stable long shadows, grass as ground, strength before the blur), 0 = Old (as 1.6)
 
 sampler2D s0 : register(s0);
 sampler2D s1 : register(s1);
@@ -86,11 +89,13 @@ sampler2D s4 : register(s4);
 sampler2D s5 : register(s5);
 sampler2D s6 : register(s6);
 sampler3D s7 : register(s7); // tiling cloud noise (volume texture)
+sampler2D s7e : register(s7); // the sky in every direction above the horizon (lighting pass: skyEnvUV)
 sampler2D s8 : register(s8);
 sampler2D s9 : register(s9);
 sampler2D s10 : register(s10); // volumetric light (lighting pass)
 sampler2D s11 : register(s11); // global illumination (lighting pass)
 sampler3D s12 : register(s12); // colour look-up table (final pass)
+sampler2D s12w : register(s12); // the waves' slope (lighting, clear water: waterfx::buildWaves), wrapped, with mips
 sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top
 sampler2D s14 : register(s14); // the light the game's additive draws added, float (lighting pass, EngineLights)
 sampler2D s15 : register(s15); // GameLight: the light the game's shaders lit each surface with (rgb) and its distance from the eye (w, 0 = none) (lighting pass)
@@ -183,14 +188,26 @@ float4 PS_LinearDepth(float2 uv : TEXCOORD0) : COLOR0 {
     // lifted by one row (z / focal px: 0.6 m at 200 m from a high camera, the water no longer
     // matched its height). Each side on its own: a slope across an edge drew outlines. Only a
     // layer clearly in front counts: the depth's own steps, carried over, made speckles.
+    // Not where the other side carries this pixel's own surface on: that is a crease (two faces of a
+    // block or the arch meeting at an angle), where one face's plane carried past the bend lies in
+    // front of the other. Snapped, every pixel one beside the bend came forward a little (0.6% of
+    // the distance at most): a dotted line along the seam that the AO turned into dark dots (my
+    // capture 318: the START arch, 741 dots in a 600 x 120 crop of the AO, 0 now). A layer that
+    // z-fights has the other layer on both sides of a stripe, or no smooth surface beside it.
     float z = c;
     float tolerance = 0.006 * c;
+    float carried[4];
     [unroll] for (int i = 0; i < 4; i++) {
         float2 o = (i < 2 ? float2(i * 2 - 1, 0) : float2(0, i * 2 - 5)) * px;
         float inv = 2.0 / rawZ(uv + o) - 1.0 / rawZ(uv + 2.0 * o);
-        float n = inv > 0.0 ? 1.0 / inv : SKY_Z;
+        carried[i] = inv > 0.0 ? 1.0 / inv : SKY_Z;
+    }
+    [unroll] for (int k = 0; k < 4; k++) {
+        float n = carried[k];
         float ahead = c - n;
-        if (ahead > 0.0003 * c && ahead < tolerance) z = min(z, n);
+        float other = carried[k < 2 ? 1 - k : 5 - k]; // the opposite side
+        bool smoothOther = abs(other - c) <= 0.0003 * c;
+        if (ahead > 0.0003 * c && ahead < tolerance && !smoothOther) z = min(z, n);
     }
     return float4(z, 0, 0, 1);
 }
@@ -209,6 +226,10 @@ float4 prepare(float2 uv, uniform bool gameNormals) {
     float zc = sampleZ(uv);
     if (zc >= SKY_Z) return float4(0, 0, 0, SKY_Z);
 
+    // Far away the depth comes in steps (24 bits: 2 cm at 250 m) that span two or three pixels of a wall
+    // seen head-on, and the normal from the next pixel tilted by them from pixel to pixel. From 80 m on the
+    // neighbours are taken 2 (160 m: 3) pixels away: the same surface, a third of the wobble.
+    px *= u_ShadowFilter.x > 0.5 ? clamp(floor(zc / 80.0), 1.0, 3.0) : 1.0;
     float zl = sampleZ(uv - float2(px.x, 0)), zr = sampleZ(uv + float2(px.x, 0));
     float zu = sampleZ(uv - float2(0, px.y)), zd = sampleZ(uv + float2(0, px.y));
     float zl2 = sampleZ(uv - float2(2 * px.x, 0)), zr2 = sampleZ(uv + float2(2 * px.x, 0));
@@ -345,11 +366,73 @@ float longShadow(float3 pView, float3 nView, float noise, float2 jitter) {
 // light): s3 around the camera (fine), s4 over the whole track (coarse). -1 where the point is
 // outside the map, else 0 (lit) .. 1 (shadowed). Four taps, bilinear weights, moved by
 // `jitter` within a texel: the blur after this pass and TAA turn the texel steps into a soft edge.
-float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter) {
+// Without TAA (u_Temporal.x 0, the MSAA default) nothing averages the jitter over frames: the taps moved
+// by a fixed per-pixel pattern left a dither the blur can't smooth on thin or distant things (the stands'
+// beams, roofs, pillars: their half-res texels have no neighbours at their depth), and it crawled with
+// the slightest camera movement (my captures 316, 317: A03, sun 4.8 degrees up). There a fixed 4 x 4
+// tent instead: the same value for the same world point in every frame, smooth across texels.
+// The receiver goes off its surface by the map's own texel (`nWorld`, `slack` 0..1 where the light
+// grazes it): the whole-track map's texels are 0.72 x 0.24 m (2.9 m along the ground under that sun),
+// far more than the old fixed 0.1 m + 0.2% of the distance, and its surfaces shaded themselves in
+// stripes (acne) that moved with the half-res pixels.
+// `foot`: the half-res pixel's size on the surface (m). Far away one pixel covers several of the whole-track
+// map's texels: four taps around one point picked a different texel with every tenth of a pixel the camera
+// moved (aliasing, worst on distant grass and roofs seen flat). The taps then spread over the pixel (up to
+// 4 texels apart), with the bias grown to match.
+float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter, float3 nWorld, float slack, float foot) {
+    float texelM = max(prm.y / max(length(ru.xyz), 1e-6), prm.z / max(length(rv.xyz), 1e-6));
+    // How far one texel stretches over the receiving face: its width over the sine between the face and the
+    // map's axis (flat ground under a 5 degree sun: 0.24 m / 0.084 = 2.9 m up the light; a wall the light
+    // grazes at 6 degrees: 0.97 m / 0.1 = 10 m). From 4 m on the map can't tell the face's own texels from
+    // others in front of it, and its shadow fades out (to 0 at 8 m): lit, as the game draws such faces.
+    float3 au = normalize(ru.xyz), av = normalize(rv.xyz);
+    float stretch = max(prm.y / max(length(ru.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(au, nWorld) * dot(au, nWorld))), 0.02),
+                        prm.z / max(length(rv.xyz), 1e-6) / max(sqrt(saturate(1.0 - dot(av, nWorld) * dot(av, nWorld))), 0.02));
+    const bool filterNew = u_ShadowFilter.x > 0.5;
+    float keep = filterNew ? 1.0 - smoothstep(4.0, 8.0, stretch) : 1.0;
+    w.xyz += nWorld * (texelM * 1.5 * slack * (filterNew ? 1.0 : 0.0));
     float2 uv = float2(dot(w, ru), dot(w, rv));
     if (any(uv < 0.0) || any(uv > 1.0)) return -1.0;
-    float d = dot(w, rd) - prm.w;
+    if (keep <= 0.0) return 0.0;
+    // The bias grows with the map's texel (a texel's width along the light): the whole-track map's
+    // texels are 1.4 m, and with the fixed bias distant grass and dirt shaded themselves in dark,
+    // horizontally streaked stipple (shadow acne; my screens 215, 235, 236: seen from high above).
+    float d = dot(w, rd) - prm.w - prm.y / max(length(ru.xyz), 1e-6) * length(rd.xyz);
+    // Past the map's depth window (along the light, beyond its far end) the cleared depth (1.0) lies in
+    // front of the receiver: everything there tested as shadowed, a dark area with the map's square
+    // texel edges that moved with the near map (it follows the camera). Not in this map.
+    if (d > 1.0) return -1.0;
     float2 t = prm.yz;
+    [branch] if (u_Temporal.x < 0.5 && filterNew) {
+        float2 cellT = uv / t - 0.5;
+        float spread = clamp(foot / max(texelM, 1e-4), 1.0, 4.0);
+        [branch] if (spread > 1.01) {
+            float dd = d - (spread - 1.0) * prm.w;
+            float sumS = 0.0;
+            [unroll] for (int j = 0; j < 4; j++) {
+                [unroll] for (int i = 0; i < 4; i++) {
+                    float2 o = float2(i, j) - 1.5;
+                    float2 q = floor(cellT + o * spread) + 0.5;
+                    float2 a = 2.0 - abs(o);
+                    sumS += (tex2Dlod(map, float4(q * t, 0, 0)).r < dd ? 1.0 : 0.0) * a.x * a.y;
+                }
+            }
+            return sumS / 16.0 * keep;
+        }
+        // 4 x 4 texels around the point, tent weights (1.5 texels wide): continuous as it moves.
+        float2 baseT = floor(cellT) - 1.0;
+        float sum = 0.0, wsum = 0.0;
+        [unroll] for (int j = 0; j < 4; j++) {
+            [unroll] for (int i = 0; i < 4; i++) {
+                float2 k = baseT + float2(i, j);
+                float2 a = saturate(1.5 - abs(k - cellT));
+                float wt = a.x * a.y;
+                sum += (tex2Dlod(map, float4((k + 0.5) * t, 0, 0)).r < d ? 1.0 : 0.0) * wt;
+                wsum += wt;
+            }
+        }
+        return sum / max(wsum, 1e-4) * keep;
+    }
     float2 cell = uv / t - 0.5 + (jitter - 0.5);
     float2 f = frac(cell);
     float2 c = (floor(cell) + 0.5) * t;
@@ -357,14 +440,39 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float s10 = tex2Dlod(map, float4(c + float2(t.x, 0), 0, 0)).r < d ? 1.0 : 0.0;
     float s01 = tex2Dlod(map, float4(c + float2(0, t.y), 0, 0)).r < d ? 1.0 : 0.0;
     float s11 = tex2Dlod(map, float4(c + t, 0, 0)).r < d ? 1.0 : 0.0;
-    return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
+    return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y) * keep;
 }
 
-float casterShadow(float3 pView, float3 nView, float2 jitter) {
+float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float grass, float foot) {
     // Off the surface a little along its normal: grazing light must not find the surface itself.
-    float4 w = float4(worldPosition(pView) + viewToWorldDir(nView) * (0.1 + 0.002 * pView.z), 1.0);
-    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter) : -1.0;
-    if (s < 0.0 && u_Far.x > 0.5) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter);
+    // And as far towards the light: the normal is rebuilt from the depth and tilts from pixel to
+    // pixel on curved panels, and a low sun (A01 at sunset, 5 degrees) lit and shaded the Stadium
+    // car's fenders column by column (my screen 185); the step towards the light holds for any
+    // normal. Twice the normal's step where the light grazes the surface.
+    // The detail grass (grass 1: the blades around the camera, a hand high) takes the ground's normal:
+    // the normals rebuilt from the blades point anywhere and moved the test from pixel to pixel.
+    float3 nWorld = lerp(viewToWorldDir(nView), float3(0, 1, 0), grass);
+    float r = 0.1 + 0.002 * pView.z;
+    float ndl = saturate(dot(nWorld, u_SunWorld.xyz));
+    float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - ndl) + u_SunWorld.xyz * (r * 2.0 + car * 1.5), 1.0);
+    float slack = sqrt(saturate(1.0 - ndl * ndl));
+    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter, nWorld, slack, foot) : -1.0;
+    // The last 5% towards the near map's edge fade into the whole-track map: its bias and texels are
+    // coarser, and a hard switch drew the near map's square around the camera.
+    if (u_Far.x > 0.5 && u_ShadowFilter.x < 0.5) {
+        if (s < 0.0) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+    } else if (u_Far.x > 0.5) {
+        float fade = 0.0;
+        if (s >= 0.0) {
+            float2 nuv = float2(dot(w, u_CasterU), dot(w, u_CasterV));
+            float2 e = min(nuv, 1.0 - nuv);
+            fade = saturate(min(e.x, e.y) * 20.0);
+        }
+        [branch] if (fade < 1.0) {
+            float f = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+            if (f >= 0.0) s = s >= 0.0 ? lerp(f, s, fade) : f;
+        }
+    }
     return s;
 }
 
@@ -392,7 +500,11 @@ float longShadowGrid(float3 pView, float3 nView) {
     // the wall (and the lookups blend the next cell in), its face lit by a low light came out in
     // dark stripes, one per grid row.
     float3 nWorld = viewToWorldDir(nView);
-    float3 origin = worldPosition(pView) + nWorld * 0.2 + float3(nWorld.x, 0.0, nWorld.z) * 1.6 / u_LightGrid2.x / 1024.0;
+    // Floors take no step sideways (it is for wall faces): far away the normal rebuilt from the
+    // depth wavers from pixel to pixel, the step with it, and each pixel of a road or a lawn read
+    // another grid cell: dark speckles all over distant ground (my screens 225, 226, 235).
+    float floor01 = smoothstep(0.6, 0.95, abs(nWorld.y));
+    float3 origin = worldPosition(pView) + nWorld * 0.2 + float3(nWorld.x, 0.0, nWorld.z) * (1.6 * (1.0 - floor01)) / u_LightGrid2.x / 1024.0;
     const float t0 = 0.7; // as the trace's first step: the receiver's own wall stays out
     float3 q = origin + sun * t0;
     float2 along = float2(dot(q.xz, u_LightGrid.xy), dot(q.xz, float2(-u_LightGrid.y, u_LightGrid.x)));
@@ -404,14 +516,34 @@ float longShadowGrid(float3 pView, float3 nView) {
     // own highest cell does: a low light drew each row's end as a tooth metres long.
     float t = t0 + max(caster.g, 0.0) / u_LightGrid2.y;
     float width = (0.3 + t * 0.04) * u_LightGrid2.x;
-    float level = q.y + 0.35 + t0 * u_LightGrid2.z + 10000.0; // what a caster must rise above
+    // What a caster must rise above; the margin grows with the distance (the depth's precision and
+    // the grid's cells: a lawn's own bumps shaded it in dots far away).
+    float level = q.y + 0.35 + pView.z * 0.004 + t0 * u_LightGrid2.z + 10000.0;
+    // A wall face (not a floor): casters within three cells of it are its own top (or the next
+    // block's), not a shadow. Its normal, rebuilt from the depth, wavers from pixel to pixel far away
+    // and the step off the face with it: a low light grazing the face drew it in a dithered pattern
+    // of dark grid cells (my screen 215, the barrier wall 330 m off at sunset), changing with the
+    // camera. Those fade out between three and six cells; the screen-space trace shades what is near.
+    // Floors keep them near the camera (a wall's foot in its shadow), with a soft change between (a wall's
+    // rounded top); far away a floor's own window grows too (3 cells every 60 m): a lawn 160 m off at
+    // sunset was half shaded by its own bumps in blotches (my screen 225, the grid from the depth).
+    float cell3 = 3.0 / u_LightGrid2.x / 1024.0;
+    // Farther away the face's own top reaches farther (its normal wavers more): 3 cells near, 3 more
+    // every 120 m (the stadium's facade 150 m off in vertical dotted streaks, my screen 225).
+    float own = cell3 * (1.0 + pView.z / 120.0);
     float occlusion = 0.0;
     [unroll] for (int k = 0; k < 4; k++) {
         float2 c = tex2Dlod(s2, float4(uv.x, uv.y + (k - 1.5) * 0.5 * width, 0, 0)).rg;
         // r < 5000: nothing seen towards the light (or a blend with nothing). The last fifth of the
         // range fades: every cell counts now, a tall caster's shadow would end in a straight cut.
         float tc = t0 + c.g / u_LightGrid2.y;
-        if (c.r > 5000.0) occlusion += saturate((c.r - level) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w);
+        // On a floor what lies within two cells must rise 0.6 m more: the lawn's and the dirt's own
+        // bumps (the grid holds each cell's highest of four) shaded the ground beside them in dark
+        // dots (my screens 225, 235: grass from a high camera).
+        // And farther along the ray 3 cm per metre more (about 2 degrees of sun): a low sun grazes the
+        // ground, and its gentle rise (heights from the depth) shaded it in a dither.
+        float lv = level + floor01 * (0.6 * saturate(1.0 - (tc - t0) / (cell3 * 0.667)) + tc * 0.03);
+        if (c.r > 5000.0) occlusion += saturate((c.r - lv) / (0.3 + tc * 0.04)) * saturate((u_LightGrid2.w - tc) * 5.0 / u_LightGrid2.w) * lerp(saturate((tc - t0) / own - 1.0), saturate((tc - t0) / (cell3 * pView.z / 60.0 + 1e-3) - 1.0), floor01);
     }
     return occlusion * 0.25;
 }
@@ -514,7 +646,12 @@ float4 PS_Volumetric(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
 // bright shafts in between. Returns (extra light, lit fraction for the regular haze).
 float4 volumetricLight(float2 uv, float3 rd, float daylight) {
     if (u_Volume.x <= 0.0) return float4(0, 0, 0, 1);
-    float2 v = tex2Dlod(s10, float4(uv, 0, 0)).rg;
+    // Through a 4 x 4 box of the half-res march (four bilinear taps): its steps are offset per pixel
+    // (noise) and nothing averaged that without TAA: a fine checker over dark walls and underpasses
+    // (my screen 252, ten times the game's speckles).
+    float2 o = u_Screen.zw * 2.0;
+    float2 v = (tex2Dlod(s10, float4(uv + float2(-o.x, -o.y), 0, 0)).rg + tex2Dlod(s10, float4(uv + float2(o.x, -o.y), 0, 0)).rg +
+                tex2Dlod(s10, float4(uv + float2(-o.x, o.y), 0, 0)).rg + tex2Dlod(s10, float4(uv + o, 0, 0)).rg) * 0.25;
     float mu = dot(rd, u_SunWorld.xyz);
     float phase = henyeyGreenstein(mu, 0.6) * 0.6 + 0.05;
     float haze = 1.0 - exp(-v.y * u_Volume.y * (u_Atmo.x * 0.0009 + 0.0015) * 3.0);
@@ -531,8 +668,24 @@ float4 volumetricLight(float2 uv, float3 rd, float daylight) {
 float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 nd = tex2Dlod(s0, float4(uv, 0, 0));
     if (nd.w >= SKY_Z) return float4(1, 1, 1, 1);
+    // The car (s5 = the game's materials, g 1; u_Mat.x: known) does not shade itself. Its normals are
+    // rebuilt from the depth and tilt from pixel to pixel on the curved panels; the screen-space trace
+    // (half res) and the caster maps (8 cm a texel near the camera, the car drawn into them too) shaded
+    // its pods, wing and fenders in blocks and stairs 2-4 px wide, at sunset and by day (my screens
+    // 185, 200, 201). The game's image already has the car's own shading. A bridge or the stands
+    // still shade it: the caster test starts 1.5 m towards the light, above the car.
+    float matG = u_Mat.x > 0.5 ? tex2Dlod(s5, float4(uv, 0, 0)).g : 0.0;
+    float car = saturate(matG * 2.0 - 1.0);
+    // Grass (the class's g 64/255; not dirt's 77): Stadium's detail grass is blades a hand high around
+    // the camera (VDep Fence, StadiumGrassFence), the grass beyond is flat. The blades occluded each other
+    // in the AO and the sun trace: a dark octagon around the camera that moved with it, 30% darker than
+    // the grass outside it, where the game shows no edge (my captures 324/325, 311). Grass doesn't occlude
+    // grass here; everything else (kerbs, walls, the car) still darkens it.
+    float grass = u_Mat.x > 0.5 && u_ShadowFilter.x > 0.5 && abs(matG - 0.251) < 0.03 ? 1.0 : 0.0;
     float3 p = viewPosition(uv, nd.w);
     float3 n = nd.xyz;
+    // The detail grass: the ground's normal (its blades' rebuilt normals point anywhere).
+    float3 nS = grass > 0.5 ? worldToViewDir(float3(0, 1, 0)) : n;
     float noise = ign(vpos);
     // Changes every frame too (a fixed per-pixel pattern can't be averaged by TAA: the blur
     // turned it into blotches that slid over the floor with the camera).
@@ -553,22 +706,29 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 suv = uv + float2(cos(a), sin(a)) * (radiusPx * t + 1.0) * u_Screen.zw * 2.0;
         float3 v = viewPosition(suv, tex2Dlod(s0, float4(suv, 0, 0)).w) - p;
         float vv = dot(v, v);
-        float cosine = dot(v, n) * rsqrt(vv + 1e-6);
+        float cosine = dot(v, nS) * rsqrt(vv + 1e-6);
         float minDist = 0.01 * p.z; // below depth precision / z-fighting
-        occlusion += saturate(cosine - 0.12) * saturate(1.0 - vv / (radius * radius)) * saturate(vv / (minDist * minDist) - 1.0);
+        float occ = saturate(cosine - 0.12) * saturate(1.0 - vv / (radius * radius)) * saturate(vv / (minDist * minDist) - 1.0);
+        [branch] if (grass > 0.5 && occ > 0.0) occ *= abs(tex2Dlod(s5, float4(suv, 0, 0)).g - 0.251) < 0.03 ? 0.0 : 1.0;
+        occlusion += occ;
     }
     float ao = saturate(1.0 - occlusion * 2.2 / AO_SAMPLES);
     ao = ao * ao;
     ao = lerp(1.0, ao, saturate(1.5 - p.z / (250.0 * u_Water.w))); // fade far away
+    // Nor does the car occlude itself: with MSAA its shell is missing from the readable depth in places (captures
+    // 295, 302, 307: the copy of the body has the inner structure 0.3 m behind it), and the AO then drew the
+    // suspension and the road's grates through the side pods and the wing. The game's image has the car's own
+    // shading; what the car casts on the road stays (those pixels aren't car).
+    ao = lerp(ao, 1.0, car);
 
     // --- Screen-space sun shadows (traced against the full-resolution depth) ---
     float sunVis = 1.0;
     float3 l = u_SunView.xyz;
-    float ndl = dot(n, l);
+    float ndl = dot(nS, l);
     if (u_SunView.w > 0.5 && ndl > 0.0 && u_Light.z > 0.0) {
         const float STEPS = u_Quality.y;
         float maxLen = u_Light.w;
-        float3 origin = p + n * (0.02 + p.z * 0.003);
+        float3 origin = p + nS * (0.02 + p.z * 0.003);
         float hit = 0.0;
         [loop] for (int s = 0; s < (int)STEPS; s++) {
             float t = (s + noise) / STEPS;
@@ -579,14 +739,15 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
             if (any(quv < 0.0) || any(quv > 1.0)) break;
             float sceneZ = tex2Dlod(s1, float4(quv, 0, 0)).w;
             float delta = q.z - sceneZ;
-            if (delta > 0.02 + q.z * 0.004 && delta < 0.3 + t * 0.12) {
+            if (delta > 0.02 + q.z * 0.004 && delta < 0.3 + t * 0.12 &&
+                (grass < 0.5 || abs(tex2Dlod(s5, float4(quv, 0, 0)).g - 0.251) >= 0.03)) {
                 float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
                 hit = saturate(edge * 20.0);
                 break;
             }
         }
         // Grazing sun: rely less on the trace (depth precision) and more on N.L.
-        hit *= saturate(ndl * 6.0);
+        hit *= saturate(ndl * 6.0) * (1.0 - car);
         sunVis = 1.0 - hit * saturate(1.5 - p.z / (300.0 * u_Water.w));
     }
     float longVis = 1.0;
@@ -597,11 +758,26 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 jitter = float2(noise2, frac(noise2 * 13.71 + noise));
         // CasterShadows: the map of the game's meshes where it reaches; beyond it the light grid
         // (LongShadowQuality 1) or the trace.
-        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter) : -1.0;
+        // The half-res pixel's size on the surface (m): its size at that distance over the cosine of the view.
+        float foot = p.z / max(abs(u_Proj.y) * 0.25 * u_Screen.y, 1.0) / max(abs(dot(nS, normalize(p))), 0.25);
+        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car, grass, foot) : -1.0;
         float occluded = casters >= 0.0 ? casters
-                         : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, n) : longShadow(p, n, frac(noise + 0.5), jitter));
+                         : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, nS) : longShadow(p, nS, frac(noise + 0.5), jitter));
         longVis = 1.0 - occluded * u_Temporal.w;
         sunVis = min(sunVis, longVis);
+    }
+    // ShadowFilter New: how much of the sun's shadow a surface takes (by N.L, floors by the sun's height)
+    // is weighed in here, before the blur, not per full-res pixel in the lighting. There it came from the
+    // pixel's own normal, and far away (and on the detail grass) those normals waver from pixel to pixel:
+    // ground and walls lying evenly in the stands' long shadow came out as salt-and-pepper noise
+    // (captures 356, 358 with the game's own maps: in the previewer 416 speckles per mille on the grass,
+    // 15 with LongShadows 0). The blur below averages what is left.
+    [branch] if (u_ShadowFilter.x > 0.5 && u_SunView.w > 0.5) {
+        float3 nW = viewToWorldDir(nS);
+        float floorUp = smoothstep(0.75, 0.92, nW.y);
+        float strength = lerp(smoothstep(0.02, 0.3, dot(nS, u_SunView.xyz)), saturate(u_SunWorld.y * 4.0), floorUp);
+        sunVis = 1.0 - (1.0 - sunVis) * strength;
+        longVis = 1.0 - (1.0 - longVis) * strength;
     }
     return float4(ao, sunVis, longVis, 1);
 }
@@ -617,7 +793,10 @@ float4 PS_BilateralBlur(float2 uv : TEXCOORD0) : COLOR0 {
         float4 nd = tex2Dlod(s1, float4(suv, 0, 0));
         float w = exp(-i * i / 10.0);
         w *= exp(-abs(nd.w - centerND.w) / (0.02 * centerND.w + 0.05));
-        w *= pow(saturate(dot(nd.xyz, centerND.xyz)), 4.0) + 0.001;
+        // The normals' weight eases off with distance (to none at 120 m): far away the normals rebuilt
+        // from the depth waver from pixel to pixel, every neighbour counted as another surface and the
+        // shadows' dither stayed as speckles on distant grass and walls (my screens 225, 226, 235).
+        w *= pow(saturate(dot(nd.xyz, centerND.xyz)), 4.0 * saturate(1.0 - centerND.w / 120.0)) + 0.001;
         sum += tex2Dlod(s0, float4(suv, 0, 0)).rgb * w;
         wsum += w;
     }
@@ -629,7 +808,7 @@ float4 PS_BilateralBlur(float2 uv : TEXCOORD0) : COLOR0 {
 // that faces this pixel lights it with its own colour from the game's image: green from
 // the grass on the walls, red from the car on the road, blue from the neon borders.
 //   s0 = half normal/depth, s1 = scene colour (sRGB, bilinear), u_Pass0.x = samples,
-//   u_Pass0.y = radius (m). out.rgb = bounced light (linear)
+//   u_Pass0.y = radius (m), u_Pass0.z = frame, u_Pass0.w = TAA off. out.rgb = bounced light (linear)
 // ---------------------------------------------------------------------------------
 float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 nd = tex2Dlod(s0, float4(uv, 0, 0));
@@ -639,7 +818,11 @@ float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // u_Pass0.z: frame (0..63), the noise changes every frame; PS_GITemporal averages it.
     float2 seed = vpos + u_Pass0.z * 5.588238;
     float noise = frac(52.9829189 * frac(dot(seed, float2(0.06711056, 0.00583715))));
-    float noise2 = frac(hash12(vpos + 41.7) + u_Pass0.z * 0.618034);
+    // Without TAA (u_Pass0.w) the step along the spiral is interleaved gradient noise as well: the
+    // white noise of the hash came out of the blur as blotches that changed every frame.
+    float2 seed2 = vpos.yx + float2(23.0, 61.0) + u_Pass0.z * 3.141593;
+    float noise2 = u_Pass0.w > 0.5 ? frac(52.9829189 * frac(dot(seed2, float2(0.06711056, 0.00583715))))
+                                   : frac(hash12(vpos + 41.7) + u_Pass0.z * 0.618034);
     float radius = u_Pass0.y;
     float projScale = abs(u_Proj.y) * 0.5 * u_Screen.y * 0.25; // quarter-res pixels per metre at z = 1
     float radiusPx = clamp(radius * projScale / p.z, 2.0, u_Screen.y * 0.08);
@@ -667,14 +850,52 @@ float4 PS_GI(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     return float4(min(sum / samples * fade, 4.0), 1);
 }
 
+// Without TAA (u_Pass0.y) nothing averages the bounce light after this pass. The cross clamp of the
+// TAA path is far narrower than the blurred GI's blotches (its neighbours sit inside one), so it held
+// the history to this frame and the light boiled on the road around the car and on the car. Here the
+// history is clipped to the mean +- 2 standard deviations of the 3 x 3 texels two quarter-res texels
+// apart (past a blotch) and keeps a longer share (this frame at least 0.06). The car has no motion
+// vectors and moves with a chasing camera: where the camera's reprojection lands on another depth
+// (the car, the road coming out from under it) the same screen spot's history is taken if its
+// depth fits.
+float4 giTemporalOwn(float2 uv, float3 current, float z, float2 prevUV, float prevZ) {
+    float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
+    float error = any(prevUV < 0.0) || any(prevUV > 1.0) ? 1.0 : abs(history.a - prevZ) / max(prevZ, 0.1);
+    if (error > 0.03) {
+        float4 still = tex2Dlod(s1, float4(uv, 0, 0));
+        float stillError = abs(still.a - z) / max(z, 0.1);
+        if (stillError < error) {
+            history = still;
+            error = stillError;
+        }
+    }
+    float2 q = u_Screen.zw * 4.0; // quarter res
+    float3 m1 = current, m2 = current * current;
+    static const float2 ring[8] = {float2(2, 0), float2(-2, 0), float2(0, 2), float2(0, -2),
+                                   float2(2, 2), float2(-2, 2), float2(2, -2), float2(-2, -2)};
+    [unroll] for (int k = 0; k < 8; k++) {
+        float3 c = tex2Dlod(s0, float4(uv + ring[k] * q, 0, 0)).rgb;
+        m1 += c;
+        m2 += c * c;
+    }
+    m1 /= 9.0;
+    float3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+    float3 lo = min(m1 - sigma * 2.0, current) - 0.01, hi = max(m1 + sigma * 2.0, current) + 0.01;
+    history.rgb = clamp(history.rgb, lo, hi);
+    float weight = lerp(0.06, 1.0, smoothstep(0.03, 0.1, error));
+    return float4(lerp(history.rgb, current, weight), z);
+}
+
 // GI history: s0 = this frame's GI (blurred), s1 = history (rgb, view z), s2 = half
-// normal/depth, u_Pass0.x = history valid. Moving surfaces and disocclusions start over.
+// normal/depth, u_Pass0.x = history valid, u_Pass0.y = TAA off (its own clamp, giTemporalOwn).
+// Moving surfaces and disocclusions start over.
 float4 PS_GITemporal(float2 uv : TEXCOORD0) : COLOR0 {
     float3 current = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
     float z = tex2Dlod(s2, float4(uv, 0, 0)).w;
     if (u_Pass0.x < 0.5 || z >= SKY_Z) return float4(current, z);
     float prevZ;
     float2 prevUV = reproject(worldPosition(viewPosition(uv, z)), prevZ);
+    if (u_Pass0.y > 0.5) return giTemporalOwn(uv, current, z, prevUV, prevZ);
     if (any(prevUV < 0.0) || any(prevUV > 1.0)) return float4(current, z);
     float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
     float error = abs(history.a - prevZ) / max(prevZ, 0.1);
@@ -692,6 +913,44 @@ float4 PS_GITemporal(float2 uv : TEXCOORD0) : COLOR0 {
     }
     float3 margin = (hi - lo) * 0.25 + 0.01;
     history.rgb = clamp(history.rgb, lo - margin, hi + margin);
+    return float4(lerp(history.rgb, current, weight), z);
+}
+
+// AO and sun shadows over frames (half res), without TAA too: PS_OcclusionShadow's noise turns every
+// frame for this pass only, here the frames are averaged, so the grain on the ground around the car
+// (the static noise the blur could not reach at the car's edge) goes. The car has no motion vectors:
+// its shadow on the road would trail behind it, so the history is held to the range this frame's
+// neighbourhood shows, the current frame keeps a fair share, and where the depth jumps (the car's
+// silhouette) or the reprojected depth disagrees, only the current frame counts.
+//   s0 = AO/shadow (blurred, this frame), s1 = history (rgb, view z in a), s2 = half normal/depth,
+//   u_Pass0.x = history valid, u_Pass0.y = least share of this frame. out = rgb, view z.
+float4 PS_AOTemporal(float2 uv : TEXCOORD0) : COLOR0 {
+    float3 current = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float4 nd = tex2Dlod(s2, float4(uv, 0, 0));
+    float z = nd.w;
+    if (u_Pass0.x < 0.5 || z >= SKY_Z) return float4(current, z);
+    float prevZ;
+    float2 prevUV = reproject(worldPosition(viewPosition(uv, z)), prevZ);
+    if (any(prevUV < 0.0) || any(prevUV > 1.0)) return float4(current, z);
+    float4 history = tex2Dlod(s1, float4(prevUV, 0, 0));
+    float error = abs(history.a - prevZ) / max(prevZ, 0.1);
+    // The cross around it in this frame: its range (the clamp) and how far the depth jumps (an edge:
+    // the car). Two pixels out: the blur before made neighbours alike.
+    float2 t = u_Screen.zw * 2.0; // half res
+    float3 lo = current, hi = current;
+    float jump = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        float2 o = k == 0 ? float2(2, 0) : (k == 1 ? float2(-2, 0) : (k == 2 ? float2(0, 2) : float2(0, -2)));
+        float2 suv = uv + o * t;
+        float3 c = tex2Dlod(s0, float4(suv, 0, 0)).rgb;
+        lo = min(lo, c);
+        hi = max(hi, c);
+        jump = max(jump, abs(tex2Dlod(s2, float4(suv, 0, 0)).w - z) / z);
+    }
+    float3 margin = (hi - lo) * 0.15 + 0.01;
+    history.rgb = clamp(history.rgb, lo - margin, hi + margin);
+    float weight = max(u_Pass0.y, smoothstep(0.02, 0.06, error));
+    weight = max(weight, smoothstep(0.03, 0.1, jump));
     return float4(lerp(history.rgb, current, weight), z);
 }
 
@@ -746,7 +1005,9 @@ float3 stars(float3 rd, float density) {
     float3 sum = 0;
     [loop] for (int layer = 0; layer < 3; layer++) {
         float scale = layer == 0 ? 70.0 : (layer == 1 ? 160.0 : 340.0);
-        float chance = layer == 0 ? 0.035 : (layer == 1 ? 0.08 : 0.1);
+        // Fewer and dimmer than before, the big ones most (a natural night, not a planetarium: my
+        // screens 190, 232, 234 against the game's own night in 189 and 233).
+        float chance = layer == 0 ? 0.02 : (layer == 1 ? 0.05 : 0.065);
         float3 p = rd * scale;
         float3 cell = floor(p);
         float h = hash13(cell + layer * 71.0);
@@ -754,9 +1015,9 @@ float3 stars(float3 rd, float density) {
             float3 center = cell + 0.5 + (float3(hash13(cell + 3.1), hash13(cell + 5.7), hash13(cell + 9.3)) - 0.5) * 0.6;
             float d = length(p - center);
             float size = layer == 0 ? 0.07 : (layer == 1 ? 0.16 : 0.15);
-            float b = smoothstep(size, 0.0, d) * (layer == 0 ? 14.0 : (layer == 1 ? 5.5 : 2.6));
-            if (layer == 0) b += exp(-d * 30.0) * 0.6; // glow of the bright ones (feeds the bloom)
-            float twinkle = 0.75 + 0.25 * sin(u_Proj2.z * (2.0 + h * 5.0) + h * 40.0);
+            float b = smoothstep(size, 0.0, d) * (layer == 0 ? 8.0 : (layer == 1 ? 4.0 : 2.2));
+            if (layer == 0) b += exp(-d * 30.0) * 0.35; // glow of the bright ones (feeds the bloom)
+            float twinkle = 0.85 + 0.15 * sin(u_Proj2.z * (2.0 + h * 5.0) + h * 40.0);
             float t = frac(h * 91.7);
             float3 tint = t < 0.3 ? float3(0.7, 0.8, 1.0) : (t < 0.8 ? float3(1, 1, 1) : float3(1.0, 0.8, 0.6));
             sum += tint * b * twinkle;
@@ -766,7 +1027,12 @@ float3 stars(float3 rd, float density) {
 }
 
 // Milky way: a dusty band of glowing gas along a great circle.
-float3 galaxy(float3 rd) {
+// 2.0: smooth gas read as smoke, not as a milky way: a band in front of the night sky over the flags,
+// grey with a brown bulge, brighter than the sky around it by a factor of five after the night
+// exposure (my screen 199). A real one is made of faint stars: the band is now grainy (star clouds in
+// two sizes), about a third as bright, cold grey-blue all along (the bulge was warm), and the faint red
+// nebulae are half as strong.
+float3 galaxy(float3 rd, uniform bool grainy) {
     float3 bandNormal = normalize(float3(0.35, 0.55, 0.76));
     float band = dot(rd, bandNormal);
     float core = exp(-band * band * 18.0);
@@ -775,23 +1041,82 @@ float3 galaxy(float3 rd) {
     float dust = smoothstep(0.45, 0.75, fbm(rd * 9.0 - 7.0));
     float3 axis = normalize(cross(bandNormal, float3(0, 1, 0)));
     float bulge = pow(saturate(dot(rd, axis) * 0.5 + 0.5), 6.0);
-    float3 col = lerp(float3(0.45, 0.55, 0.85), float3(0.85, 0.75, 0.8), gas);
-    col = lerp(col, float3(1.0, 0.82, 0.62), bulge);
-    float3 g = col * (core * (0.006 + gas * 0.035) * (1.0 + bulge * 1.2) + wide * 0.0015);
-    g *= 1.0 - dust * core * 0.6;
-    // Faint nebula clouds elsewhere.
+    float3 col = lerp(float3(0.55, 0.62, 0.8), float3(0.74, 0.78, 0.86), gas);
+    col = lerp(col, float3(0.84, 0.85, 0.88), bulge);
+    // Not under Ring World (grainy false): its shader went past the 3900-slot check, the band stays
+    // smooth there.
+    float grain = 1.0;
+    if (grainy) {
+        grain = noise3(rd * 70.0) * 0.6 + noise3(rd * 160.0 + 5.0) * 0.4;
+        grain = 0.2 + 1.6 * grain * grain;
+    }
+    float3 g = col * (core * (0.0022 + gas * 0.0105) * (1.0 + bulge * 0.6) * grain + wide * 0.0005);
+    g *= 1.0 - dust * core * 0.75;
+    // Faint nebula clouds elsewhere: hardly there, a dim red and a dim blue (were a purple veil).
     float neb = pow(fbm(rd * 2.5 + 11.0), 3.0);
-    g += float3(0.5, 0.15, 0.6) * neb * 0.04 + float3(0.1, 0.3, 0.6) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.04;
+    g += float3(0.35, 0.12, 0.12) * neb * 0.006 + float3(0.1, 0.18, 0.35) * pow(fbm(rd * 3.0 - 5.0), 4.0) * 0.015;
     return g;
 }
 
-float3 spaceBackground(float3 rd) {
-    return galaxy(rd) * 2.2 + stars(rd, u_Sky2.y) + float3(0.004, 0.006, 0.012);
+// Orion (2.0): the constellation as it is in the sky, its seven bright stars and Meissa at their real
+// places (right ascension and declination, about the belt), the Orion nebula under the belt and a
+// faint red arc of Barnard's loop around them. Drawn here, not from a photo. Low in the south-west, it
+// turns with the sky (SkyRotation).
+static const float4 kOrion[8] = {
+    // x: degrees east of the belt's middle (RA, times cos dec), y: degrees north, z: magnitude, w: colour (0 blue .. 1 orange)
+    float4(4.7, 8.6, 0.5, 1.0),    // Betelgeuse
+    float4(-5.36, -7.0, 0.13, 0.0), // Rigel
+    float4(-2.74, 7.55, 1.64, 0.15), // Bellatrix
+    float4(2.86, -8.47, 2.07, 0.1), // Saiph
+    float4(1.14, -0.74, 1.77, 0.1), // Alnitak
+    float4(0.0, 0.0, 1.69, 0.1),   // Alnilam
+    float4(-1.05, 0.9, 2.23, 0.1), // Mintaka
+    float4(-0.27, 11.13, 3.4, 0.2), // Meissa (the head)
+};
+
+float3 orion(float3 rd) {
+    float3 centre = normalize(rotateY(float3(-0.55, 0.36, 0.56), u_Sky.z)); // about 25 degrees up: in view over the stands
+    float3 ex = normalize(cross(float3(0, 1, 0), centre));
+    float3 ey = cross(centre, ex);
+    float3 local = float3(dot(rd, ex), dot(rd, ey), dot(rd, centre));
+    if (local.z < 0.9) return 0; // farther than ~25 degrees from it
+    float2 deg = local.xy / local.z * 57.29578;
+    float3 sum = 0;
+    [loop] for (int i = 0; i < 8; i++) {
+        float4 st = kOrion[i];
+        float d = length(deg - st.xy);
+        float b = pow(10.0, -0.4 * st.z);
+        float3 tint = lerp(float3(0.75, 0.85, 1.0), float3(1.0, 0.72, 0.45), st.w);
+        sum += tint * b * (exp(-d * d * 180.0) * 10.0 + exp(-d * 9.0) * 0.05);
+    }
+    // The Orion nebula (M42), 4 degrees under the belt: a small glowing cloud, pink with a pale core.
+    float2 m42 = deg - float2(-0.22, -4.19);
+    float neb = exp(-dot(m42, m42) * 1.4);
+    sum += float3(0.85, 0.42, 0.55) * neb * 0.05 + float3(0.7, 0.9, 1.0) * exp(-dot(m42, m42) * 12.0) * 0.04;
+    // Barnard's loop: a faint red arc about 8 degrees from the belt, on its eastern side.
+    float r = length(deg - float2(0.5, -1.0));
+    float arc = exp(-(r - 8.5) * (r - 8.5) * 0.9) * smoothstep(-1.0, 3.0, deg.x) * (0.6 + 0.4 * fbm(rd * 40.0));
+    sum += float3(0.6, 0.1, 0.12) * arc * 0.012;
+    return sum * saturate(u_Sky2.y);
+}
+
+// The sky environment for the reflections (skyPass) is a 512 map: stars in it were big blurry
+// squares in the sea seen from high above (my screen 196). It carries the smooth sky only; the
+// water gets its own fine glints (the lighting pass) and on screen the sky's sharp pixels.
+static bool g_skyEnv = false;
+
+float3 spaceBackground(float3 rd, uniform bool grainy) {
+    // 2.0: a darker, nearly black night (it was a blue-violet glow) and Orion.
+    // The night's own glow rises toward the horizon (airglow): a flat black down to it looked painted.
+    float3 c = galaxy(rd, grainy) * 1.8 + float3(0.0015, 0.0022, 0.0045) * (1.0 + 3.0 * exp(-max(rd.y, 0.0) * 5.0));
+    if (!g_skyEnv) c += stars(rd, u_Sky2.y) + orion(rd);
+    return c;
 }
 
 // Shooting stars: every few seconds one streaks across the upper sky.
 float3 meteors(float3 rd, float amount) {
     float3 sum = 0;
+    if (g_skyEnv) return sum; // a thin streak, smeared in the 512 environment
     float t = u_Proj2.z / 2.7;
     [loop] for (int k = 0; k < 2; k++) {
         float slot = floor(t + k * 0.5) - k * 0.5;
@@ -879,7 +1204,7 @@ float4 diskSample(float3 x, float3 dir, float3 n, float3 e1, float3 e2) {
 // space-time, so the shadow, the photon ring and the disk lensed over and under the hole
 // all come out of the bending itself.
 //   bh = direction of the hole, dist = camera distance in Schwarzschild radii (size).
-float3 blackHoleSky(float3 rd, float3 bh, float dist) {
+float3 blackHoleSky(float3 rd, float3 bh, float dist, uniform bool grainy) {
     float3x3 frame = skyFrame(bh);
     float cosA = dot(rd, bh);
     float angle = acos(clamp(cosA, -1.0, 1.0));
@@ -942,7 +1267,7 @@ float3 blackHoleSky(float3 rd, float3 bh, float dist) {
         float deflect = dist > 0.0 ? 2.0 / (dist * max(sin(angle), 1e-4)) : 0.0;
         outDir = deflect > 0.0 ? normalize(rd + normalize(bh - rd * cosA + 1e-5) * deflect) : rd;
     }
-    col += background * spaceBackground(outDir);
+    col += background * spaceBackground(outDir, grainy);
     if (dist <= 0.0) return col;
     // Soft glow of the inner disk scattered around the hole (feeds the bloom).
     // Light of the inner disk scattered around the hole: a tight hot glow and a wide halo
@@ -1129,7 +1454,7 @@ float3 ringWorldSky(float3 rd) {
 
     // Background: stars, galaxy and a small, far black hole (with its lensing).
     // (No black hole: distance 0, just the stars - one copy of the background either way.)
-    float3 col = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / (u_BlackHole.w * 0.55) : 0.0);
+    float3 col = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / (u_BlackHole.w * 0.55) : 0.0, false);
     // The sun as a star (with a black hole, the hole is the light).
     if (u_BlackHole.w <= 0.0) {
         float mu = dot(rd, sun);
@@ -1318,7 +1643,7 @@ float3 clearSky(float3 rd) {
         col = lerp(col, cloudCol, cover * smoothstep(0.01, 0.15, rd.y) * 0.9);
     }
     // Night: fade to a starry sky.
-    col += spaceBackground(rd) * saturate(1.0 - day * 1.5) * 0.6;
+    col += spaceBackground(rd, true) * saturate(1.0 - day * 1.5) * 0.6;
     return col;
 }
 
@@ -1425,20 +1750,50 @@ float3 easuSample(sampler2D tex, float2 uv, float4 size) {
 // One sky mode. `mode` is a literal in every entry point, so each one only carries its own
 // sky (smaller shaders, faster to compile and to run). The aurora's curtains come from the
 // half-res pass in s1 (u_Pass0 = its size).
+// Under our night skies: streaks of cloud low over the horizon and the last of the dusk along it,
+// as the game's own night sky has them (my screen 245 against 246: our night was a clean black with
+// sharp stars and a grey band, "too clean"). The clouds hide the stars behind them, faintly lit by
+// the band below; the band is warm toward the west (the sun's side), blue elsewhere.
+// The dusk band's colour along the horizon in direction rd (warm toward the west).
+float3 nightDusk(float3 rd) {
+    float3 west = normalize(rotateY(float3(-0.8, 0.0, 0.6), u_Sky.z));
+    float side = saturate(dot(normalize(float3(rd.x, 0.0, rd.z) + 1e-5), west) * 0.5 + 0.5);
+    return lerp(float3(0.016, 0.026, 0.055), float3(0.070, 0.042, 0.026), side * side * side);
+}
+
+float3 nightClouds(float3 c, float3 rd) {
+    float y = rd.y;
+    float band = exp(-max(y, 0.0) * 6.0);
+    float3 dusk = nightDusk(rd);
+    c += dusk * band * saturate(u_Sky.y * 1.5);
+    if (y > 0.0) {
+        // Long thin streaks along the horizon from any direction: coarse around (the horizontal
+        // direction on a circle, no seam), fine up and down (1 / height, as layers far away).
+        float2 h = normalize(rd.xz + 1e-5);
+        float d = fbm(float3(h.x * 2.2, 0.55 / (y + 0.05) + u_Proj2.z * 0.002, h.y * 2.2) + float3(3.1, 0.0, 7.7));
+        float cover = smoothstep(0.38, 0.62, d) * smoothstep(0.0, 0.03, y) * (1.0 - smoothstep(0.3, 0.7, y));
+        // Dark streaks against the glow, their undersides lit by it.
+        float3 cloud = lerp(float3(0.002, 0.003, 0.006), dusk * 1.4, band * smoothstep(0.6, 0.4, d));
+        c = lerp(c, cloud, cover * 0.95 * saturate(u_Sky.y * 1.5));
+    }
+    return c;
+}
+
 float3 customSky(float3 rd, uniform int mode) {
     float3 c;
     if (mode == 1) {
         c = clearSky(rd);
     } else if (mode == 2) {
-        c = spaceBackground(rd);
+        c = spaceBackground(rd, true);
         float3 moon = normalize(rotateY(float3(0.4, 0.5, -0.75), u_Sky.z));
         float m = dot(rd, moon);
         c += float3(0.9, 0.95, 1.0) * (smoothstep(0.9993, 0.9996, m) * 3.0 + pow(saturate(m), 400.0) * 0.4);
         float4 planet = ringedPlanet(rd, moon, normalize(rotateY(float3(-0.62, 0.14, 0.8), u_Sky.z)));
         c = c * (1.0 - planet.a) + planet.rgb * 0.5;
         c += meteors(rd, saturate(u_Sky2.y));
+        c = nightClouds(c, rd);
     } else if (mode == 3) {
-        c = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / u_BlackHole.w : 0.0);
+        c = blackHoleSky(rd, blackHoleDirection(), u_BlackHole.w > 0.0 ? 70.0 / u_BlackHole.w : 0.0, true);
         float3 pdir = dirFromAngles(u_Planet.z, u_Planet.w);
         float4 planet = ringedPlanet(rd, normalize(blackHoleDirection() * 0.45 - pdir * 0.75 + float3(0, 0.35, 0)), pdir);
         c = c * (1.0 - planet.a) + planet.rgb;
@@ -1447,7 +1802,7 @@ float3 customSky(float3 rd, uniform int mode) {
         c = ringWorldSky(rd);
         c += meteors(rd, saturate(u_Sky2.y) * 0.6);
     } else {
-        c = spaceBackground(rd) * 0.7;
+        c = spaceBackground(rd, true) * 0.7;
         c += meteors(rd, saturate(u_Sky2.y));
         // Below the horizon: dark ground haze (the space skies go on: you're in space).
         c = lerp(c, c * 0.15 + float3(0.01, 0.012, 0.02), smoothstep(0.0, -0.08, rd.y));
@@ -1455,13 +1810,86 @@ float3 customSky(float3 rd, uniform int mode) {
     return c * u_Sky.w;
 }
 
-// Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth
+// How much of a sky pixel (by depth) is the game's sky and not foliage drawn over it (2.0). Leaves
+// and branches are drawn blended without writing depth (TMO's Rally trees, my capture 166), so by
+// depth alone the custom sky replaced the tree crowns. The game's sky is smooth from pixel to pixel
+// (a photo or a gradient); leaves are a busy texture: where the game's colour changes a lot within
+// a few pixels, its own picture stays. On a day sky only: a night map's sky has its stars (sharp),
+// and near the sun the game's sun disc has an edge.
+// Busy alone also took the edges of the game's painted clouds (a dark cloud against a bright
+// sunset sky): under a night sky they stayed as thin dark smoke trails over the stars, the cloud
+// bodies (smooth) went (B02 at night, my capture 176). The painted sky is a magnified texture: its
+// edges are ramps, straight from pixel to pixel; leaves and twigs are sharp, the colour jumps back
+// and forth. So foliage also needs a bend across the centre (second difference, any of the four
+// lines through it), measured on the same nine taps. The stands' glass roofs (also drawn over the
+// sky without depth) are smooth between their beams: there the mod's sky shows through them again,
+// as before the busy test. Keeping them by nearby geometry kept cloud bits along every cable too.
+// The edge pixels that passed both were still half the game's sky: a dark cloud's outline against
+// a sunset is a mix of the two, and under a night sky it stayed as a thin grey rim around every
+// cloud (Horror's real night on a sunset map, my screen 183). The thing in front is the dark end of
+// the nine taps, the sky behind it the bright end: a pixel keeps the game's picture by its share of
+// the dark end only (alpha), and that picture is taken down to the dark end's brightness (y) - the
+// cloud's or the leaf's own colour, without the sky mixed in. Sky seen between leaves is replaced
+// too now.
+// x = how much of the pixel is sky (the mod's sky over it), y = the game's colour scaled to the
+// thing in front.
+float2 skyCoverage(float2 uv, float3 rd) {
+    if (u_Light2.y < -0.5) return float2(1.0, 1.0);
+    float2 px = u_Screen.zw * 2.0;
+    float lo = 1e3, hi = 0.0;
+    float l[9], w[9];
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float2 q = uv + float2(i, j) * px;
+            int k = (j + 1) * 3 + (i + 1);
+            l[k] = luma(toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb));
+            // Only the sky's own neighbours: an edge against a wall or a tower is no foliage (it
+            // kept the game's sky as a bright outline around everything).
+            w[k] = tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+            lo = w[k] > 0.5 ? min(lo, l[k]) : lo;
+            hi = w[k] > 0.5 ? max(hi, l[k]) : hi;
+        }
+    }
+    float busy = (hi - lo) / (hi + 0.05); // (no neighbour: hi 0, lo 1e3: negative, all sky)
+    float bend = 0.0;
+    [unroll] for (int m = 0; m < 4; m++) bend = max(bend, abs(l[m] + l[8 - m] - 2.0 * l[4]) * w[m] * w[8 - m]);
+    float keep = smoothstep(0.08, 0.2, busy) * smoothstep(0.25, 0.55, bend / (hi + 0.05));
+    if (u_SunView.w > 0.5) keep *= smoothstep(0.995, 0.98, dot(rd, u_SunWorld.xyz));
+    float alpha = saturate((hi - l[4]) / max(hi - lo, 1e-4));
+    return float2(1.0 - keep * alpha, saturate(lo / max(l[4], 1e-4)));
+}
+
+// The sky environment (u_Pass1.x = 1): the same sky over the whole upper half of the sky, not only
+// what is on screen, for the reflections (the lighting pass, s7). A stereographic map: the zenith
+// in the middle, the horizon on the circle that touches the edges. Its alpha is 0 (an unbound
+// sampler reads 1 there).
+float2 skyEnvUV(float3 r) { return r.xz / (1.0 + abs(r.y)) * 0.5 + 0.5; }
+
+// Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
+// colour (the coverage test). alpha = how much of the pixel is sky. u_Pass1.x = 1: the environment.
 float4 skyPass(float2 uv, uniform int mode) {
-    if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
-    float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
-    float3 c = customSky(rd, mode);
-    if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w;
-    return float4(min(c, 12.0), 1);
+    // Not the ring world (5): it is at the slot limit (the pipeline makes no environment for it).
+    bool env = mode != 5 && u_Pass1.x > 0.5;
+    float2 q = uv * 2.0 - 1.0;
+    q /= max(length(q), 1.0); // outside the circle: the horizon (bilinear taps at its edge)
+    float q2 = dot(q, q);
+    float3 rd = float3(2.0 * q.x, 1.0 - q2, 2.0 * q.y) / (1.0 + q2);
+    if (!env) {
+        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
+        rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
+    }
+    g_skyEnv = env;
+    float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
+    if (env) return float4(min(c, 12.0), 0);
+    if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
+    // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
+    // instruction slots left for it).
+    float2 coverage = skyCoverage(uv, rd);
+    float cover = coverage.x;
+    // The foliage kept gets the night as the ground does (the lighting pass: bluer, darker).
+    float3 game = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb) * coverage.y;
+    game = lerp(game, luma(game) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
+    return float4(lerp(game, min(c, 12.0), cover), cover);
 }
 float4 PS_SkyClear(float2 uv : TEXCOORD0) : COLOR0 { return skyPass(uv, 1); }
 float4 PS_SkyStars(float2 uv : TEXCOORD0) : COLOR0 { return skyPass(uv, 2); }
@@ -1608,9 +2036,14 @@ float4 PS_Shelter(float2 uv : TEXCOORD0) : COLOR0 {
 }
 
 // ---------------------------------------------------------------------------------
-// Volumetric clouds (half res): a ray-marched cumulus layer, lit by the sun. Rendered
-// for every pixel as if it were sky; the lighting pass composites it over sky pixels.
-//   s7 = tiling cloud noise (r: Perlin-Worley, g/b/a: Worley octaves)
+// Volumetric clouds (half res): a ray-marched cumulus layer, lit by the sun or the moon.
+// Rendered for every pixel as if it were sky; the lighting pass composites it over sky pixels.
+// Over frames: each frame starts its march at another depth and the result is blended into the
+// last frame's clouds, found where the cloud layer was seen then. The layer sits behind
+// everything, so nothing hides it from one frame to the next and the history always fits.
+//   s4 = sky average (1x1), s5 = last frame's clouds (bilinear), s7 = tiling cloud noise
+//   (r: Perlin-Worley, g/b/a: Worley octaves)
+//   u_Pass0.x = share of this frame (1 = no history), u_Pass0.y = frame (0..63)
 //   out.rgb = in-scattered light, out.a = transmittance
 // ---------------------------------------------------------------------------------
 float cloudShape(float3 p, float heightFrac) {
@@ -1618,18 +2051,20 @@ float cloudShape(float3 p, float heightFrac) {
     float4 n = tex3Dlod(s7, float4((p + wind) / 5600.0, 0));
     float shape = n.r * 0.75 + n.g * 0.25;
     // Flat, dense bottoms and rounded, thinning tops.
-    float profile = smoothstep(0.0, 0.12, heightFrac) * smoothstep(1.0, 0.45, heightFrac);
+    float profile = smoothstep(0.0, 0.1, heightFrac) * smoothstep(1.0, 0.5, heightFrac);
     float coverage = u_Clouds.y;
-    return saturate((shape * profile - (1.0 - coverage)) / max(coverage, 0.05));
+    // Half the old ramp: the edge of a cloud is a few dozen metres, not a few hundred (soft grey
+    // cotton with no outline, my screen 181).
+    return saturate((shape * profile - (1.0 - coverage * 0.9)) / max(coverage * 0.3, 0.05));
 }
 
-float cloudDensity(float3 p, float heightFrac) {
-    float d = cloudShape(p, heightFrac);
-    if (d <= 0.0) return 0.0;
-    // Erode the edges with finer noise (wisps).
+float cloudDensity(float3 p, float heightFrac, float d) {
+    // Erode the edges with finer noise: billows on the sides, wisps underneath.
     float3 wind = float3(u_Proj2.z * 50.0, -u_Proj2.z * 9.0, u_Proj2.z * 19.0) * (0.4 + u_Nature.z * 4.0);
-    float4 n = tex3Dlod(s7, float4((p + wind) / 1300.0, 0));
-    float erode = (1.0 - (n.g * 0.5 + n.b * 0.3 + n.a * 0.2)) * 0.45;
+    float4 n = tex3Dlod(s7, float4((p + wind) / 620.0, 0));
+    float detail = n.g * 0.5 + n.b * 0.3 + n.a * 0.2;
+    detail = lerp(1.0 - detail, detail, saturate(heightFrac * 4.0)); // wispy below, billowy above
+    float erode = detail * 0.6;
     return saturate((d - erode) / (1.0 - erode));
 }
 
@@ -1642,46 +2077,81 @@ float4 PS_Clouds(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float t1 = min((base + thickness - camY) / rd.y, t0 + thickness * 5.0);
     float steps = u_Quality.z;
     float dt = (t1 - t0) / steps;
-    float t = t0 + dt * ign(vpos);
+    // Gradient noise turned by the golden ratio each frame: over the frames every pixel samples
+    // the whole step, the history averages that out (no pattern left, also without TAA).
+    float jitter = frac(52.9829189 * frac(dot(vpos, float2(0.06711056, 0.00583715))) + u_Pass0.y * 0.618034);
+    float t = t0 + dt * jitter;
     float3 cam = cameraWorld();
 
     bool sunKnown = u_SunView.w > 0.5;
     float3 sun = sunKnown ? u_SunWorld.xyz : float3(0, 1, 0);
     float mu = dot(rd, sun);
-    // Dual-lobe phase: bright silver lining towards the sun, some back scattering.
-    float phase = (henyeyGreenstein(mu, 0.6) * 0.7 + henyeyGreenstein(mu, -0.2) * 0.3) * 4.0 * PI;
     float day = sunKnown ? u_SunWorld.w : 0.2;
-    float3 sunLight = u_SunColor.rgb / max(luma(u_SunColor.rgb), 0.1) * 1.8 * day;
+    // The sun's (or the moon's) colour at its strength: on a night map the game's "sun" is the
+    // moon, daylight 0.35 at most (pipeline: gameNight).
+    float3 sunLight = u_SunColor.rgb / max(luma(u_SunColor.rgb), 0.1) * 2.2 * day;
+    // Night map (u_Light2.y -1): moonlight is weak and nearly white to the eye; the game's violet
+    // "moon colour" made violet smoke of them.
+    if (u_Light2.y < -0.5) sunLight = lerp(luma(u_SunColor.rgb).xxx, u_SunColor.rgb, 0.35) / max(luma(u_SunColor.rgb), 0.1) * 0.8 * day;
     float4 skyAvg = tex2Dlod(s4, float4(0.5, 0.5, 0, 0));
-    float3 ambient = lerp(skyAvg.rgb, u_SkyColor.rgb * 0.45, 0.5) * (0.35 + 0.65 * day);
+    // Light from the sky dome: the sky the scene has. The preset's sky colour only by day: at night
+    // it lit the clouds as bright as a day sky would, flat grey smoke on a dark sky (screen 181).
+    float3 ambient = skyAvg.rgb * (u_Light2.y < -0.5 ? 0.55 : 0.8) + u_SkyColor.rgb * 0.25 * day * day;
+    // Two lobes: a bright silver lining towards the sun, a little back scattering.
+    float phaseFwd = henyeyGreenstein(mu, 0.65) * 4.0 * PI;
+    float phaseBack = henyeyGreenstein(mu, -0.15) * 4.0 * PI;
 
     float transmittance = 1.0;
     float3 scattered = 0;
+    float depthSum = 0.0, depthWeight = 0.0;
     [loop] for (int i = 0; i < (int)steps; i++) {
         float3 pos = cam + rd * t;
         float hf = (pos.y - base) / thickness;
-        float d = cloudDensity(pos, hf);
-        if (d > 0.003) {
-            // Optical depth towards the sun (4 growing steps through the coarse shape).
-            float od = 0.0;
-            [unroll] for (int j = 1; j <= 4; j++) {
-                float3 lp = pos + sun * (j * j * 55.0);
-                od += cloudShape(lp, (lp.y - base) / thickness) * (j * 2 - 1) * 55.0;
+        float shape = cloudShape(pos, hf);
+        [branch] if (shape > 0.0) {
+            float d = cloudDensity(pos, hf, shape);
+            if (d > 0.003) {
+                // Optical depth towards the light (4 growing steps through the coarse shape).
+                float od = 0.0;
+                [unroll] for (int j = 1; j <= 4; j++) {
+                    float3 lp = pos + sun * (j * j * 45.0);
+                    od += cloudShape(lp, (lp.y - base) / thickness) * (j * 2 - 1) * 45.0;
+                }
+                // Beer's law in three octaves standing in for multiple scattering (Wrenninge):
+                // the sunlit side bright, the core and the far side dark but never black.
+                float direct = exp(-od * 0.016) * (phaseFwd * 0.7 + phaseBack * 0.3) +
+                               exp(-od * 0.004) * 0.45 * lerp(phaseFwd, 1.0, 0.6) +
+                               exp(-od * 0.001) * 0.18;
+                // Powder: thin edges facing the light scatter less of it back (dark-edged billows
+                // seen with the sun behind, bright rims seen against it).
+                float powder = lerp(1.0 - exp(-d * 12.0), 1.0, saturate(mu * 0.5 + 0.5));
+                // Sky light: from above, the bottoms see less of it.
+                float skyLit = lerp(0.2, 1.0, saturate(hf * 1.4)) * lerp(1.0, 0.6, saturate(d));
+                float3 light = sunLight * direct * powder + ambient * skyLit * 1.1;
+                float stepT = exp(-0.05 * d * dt);
+                float absorbed = transmittance * (1.0 - stepT);
+                scattered += absorbed * light;
+                depthSum += absorbed * t;
+                depthWeight += absorbed;
+                transmittance *= stepT;
+                if (transmittance < 0.02) break;
             }
-            // Beer's law plus a softer term standing in for multiple scattering.
-            float lightT = max(exp(-od * 0.012), exp(-od * 0.003) * 0.35);
-            float powder = 1.0 - exp(-d * 6.0);
-            float3 light = sunLight * lightT * phase * lerp(0.6, 1.0, powder) + ambient * lerp(0.45, 1.1, hf);
-            float stepT = exp(-0.03 * d * dt);
-            scattered += transmittance * light * (1.0 - stepT);
-            transmittance *= stepT;
-            if (transmittance < 0.02) break;
         }
         t += dt;
     }
     // Far clouds dissolve into the horizon haze.
     float fade = exp(-t0 / 22000.0) * smoothstep(0.012, 0.07, rd.y);
-    return float4(scattered * fade, lerp(1.0, transmittance, fade));
+    float4 current = float4(scattered * fade, lerp(1.0, transmittance, fade));
+    if (u_Pass0.x >= 1.0) return current;
+
+    // Where the layer was seen last frame: at the depth the light came from (the base without
+    // clouds). Wind moves it by metres a second at a kilometre or more: no smear to speak of.
+    float hit = depthWeight > 1e-3 ? depthSum / depthWeight : t0;
+    float prevZ;
+    float2 prevUV = reproject(cam + rd * hit, prevZ);
+    if (prevZ <= 0.0 || any(prevUV < 0.0) || any(prevUV > 1.0)) return current;
+    float4 history = tex2Dlod(s5, float4(prevUV, 0, 0));
+    return lerp(history, current, u_Pass0.x);
 }
 
 // ---------------------------------------------------------------------------------
@@ -1711,6 +2181,18 @@ float waterTolerance(float level) {
     return clamp(0.15 + abs(cameraWorld().y - level) * 0.001, 0.15, 0.4);
 }
 
+// How far one step of the depth moves a point at `uv` up or down in the world: the stored view z
+// (FP16: 11 significant bits, a step of up to 0.1 % of z, half of it as rounding) and, further out,
+// the game's 24-bit depth itself (near plane 0.2 m: a step of z^2 x 3e-7, 1.2 m at 2 km, 19 m at
+// 8 km). Far out from a high camera that is more than any tolerance above: the plane test failed
+// row by row, and the sea came out as horizontal streaks of the game's grey water and of
+// reflections that started from the stepped depth (my screens 195-197: y off by 30 m and more in
+// rows from a camera 7.8 km up). viewPosition(uv, 1) is the view ray at z = 1: its world y is how
+// much y changes with z.
+float depthStepHeight(float2 uv, float z) {
+    return z * (0.0006 + z * 3e-7) * abs(viewToWorldDir(viewPosition(uv, 1.0)).y);
+}
+
 // How well a point lies on the game's water (u_Water.z = 1): 1 on it, 0 off it. `level` = the
 // water height it was compared with.
 float waterLevelMatch(float3 world, out float level) {
@@ -1718,6 +2200,12 @@ float waterLevelMatch(float3 world, out float level) {
     float tol = waterTolerance(level);
     return smoothstep(tol, tol * 0.6, abs(world.y - level));
 }
+
+// Far away the water goes back to the game's own (1.5 - 2.5 km): from high above (my capture 326,
+// 7.6 km up) our waves, reflections and clear water came out as blotches and grey patches on a pool a
+// hundred pixels wide (the waves far finer than a pixel, the reflection's trace and the depth coarse),
+// where the game's water was clean.
+float waterNear(float dist) { return saturate((2500.0 - dist) / 1000.0); }
 
 // Where the view ray `rd` (world) meets the water plane at `level`: exact, unlike the depth.
 float3 waterSurface(float3 rd, float level, float3 fallback) {
@@ -1729,7 +2217,10 @@ float3 waterSurface(float3 rd, float level, float3 fallback) {
 // Open water (TMUF Island/Bay/Coast): flat, blue.
 float waterMask(float3 c, float3 nWorld, float3 world, float z, float emissive) {
     if (u_Weather.w <= 0.0 || u_Water.z == 0.0) return 0.0;
-    float level = smoothstep(0.93, 0.99, nWorld.y) * (1.0 - emissive) * u_Weather.w;
+    // With the game's materials (u_Mat.x) the material says what is water (PS_Lighting): by height
+    // alone the flat beach at sea level was water too, its edge cut by the depth's rows into a comb
+    // (my screen 205).
+    float level = smoothstep(0.93, 0.99, nWorld.y) * (1.0 - emissive) * u_Weather.w * (u_Water.z > 0.5 ? 1.0 - u_Mat.x : 1.0);
     if (u_Water.z > 0.5) {
         // The game tells where its water is (the height its own water shaders use): every
         // flat surface at that height is water - pools, rivers, the sea.
@@ -1762,23 +2253,37 @@ float2 rippleSlope(float2 xz, float t) {
     return g * 0.3;
 }
 
-// Gentle swell plus fine chop for open water. `footprint` = metres per pixel on the water
-// (along the view): waves shorter than ~2 pixels can't be shown and only alias into moire
-// and grain at a distance, so each one fades out before it gets there.
-float2 waveSlope(float2 xz, float t, float footprint) {
-    float2 g = 0;
-    float2 d0 = float2(0.8, 0.6), d1 = float2(-0.4, 0.92), d2 = float2(0.97, -0.24), d3 = float2(-0.7, -0.7);
-    float px = 3.0 * footprint; // no wave under 3 pixels of this: it only aliases
-    g += d0 * cos(dot(d0, xz) * 0.9 + t * 1.3) * 0.05 * saturate(7.0 / px - 1.0);
-    g += d1 * cos(dot(d1, xz) * 1.7 + t * 1.9) * 0.035 * saturate(3.7 / px - 1.0);
-    g += d2 * cos(dot(d2, xz) * 3.1 + t * 2.6) * 0.025 * saturate(2.0 / px - 1.0);
-    g += d3 * cos(dot(d3, xz) * 5.3 + t * 3.4) * 0.015 * saturate(1.2 / px - 1.0);
-    float chop = saturate(0.5 / px - 1.0);
-    if (chop > 0.0) {
-        float2 q = xz * 2.0 + t * 0.6;
-        g += float2(noise2(q + float2(0.08, 0)) - noise2(q - float2(0.08, 0)), noise2(q + float2(0, 0.08)) - noise2(q - float2(0, 0.08))) * 0.35 * chop;
-    }
-    return g;
+// Open water's waves: three layers of one tiling wave field (s12, waterfx::buildWaves: a few
+// hundred waves of random direction and length, r g = slope, b = 1 when bound), each turned, sized
+// and drifting its own way: 56, 21 and 7.3 m tiles at 0, 67 and -138 degrees, so the sum doesn't
+// repeat where one could see it. Before, four even cosines (7 m and shorter) made a regular checker
+// far out and looked too small and too close together (my screens 189-194).
+// Read with the pixel's footprint on the water (`rd` = view ray, `dist` = its length): across the
+// view a pixel is `px` wide, along it px / |rd.y| long. The mips and anisotropic filtering average
+// the waves a pixel can't show: far out the water calms down instead of aliasing into streaks.
+float2 waveLayer(float2 xz, float2 cs, float tile, float2 drift, float4 fp) {
+    float2x2 turn = float2x2(cs.x, -cs.y, cs.y, cs.x) / tile;
+    float4 w = tex2Dgrad(s12w, mul(turn, xz) + drift, mul(turn, fp.xy * fp.w), mul(turn, float2(-fp.y, fp.x) * fp.z));
+    return mul((w.rg * 2.0 - 1.0) * w.b, float2x2(cs.x, -cs.y, cs.y, cs.x)); // back to the world's axes
+}
+
+// fp = the view's direction on the water (xy), the pixel's width across it (z) and length along it (w).
+// u_Wave: x the slope, y 1 / the size (a third layer of 7.3 m tiles is gone: its waves read as micro-ripples). Stadium's pools are small and
+// sheltered: a gentle swell twice as long, a third of the slope, the fine layer nearly gone (the
+// sea's waves there looked like many small squiggles, my screens 206-216); the sea keeps 1, 1, 1.
+// u_Wave.w: the waves' pace (0 = 1). Stadium's pools 0.4: four times as long, the drift in metres
+// would have been four times as fast too.
+float2 waveSlope(float2 xz, float t, float3 rd, float dist) {
+    t *= u_Wave.w > 0.0 ? u_Wave.w : 1.0;
+    float px = dist * 2.0 * u_Wave.y / (abs(u_Proj.y) * u_Screen.y);
+    float4 fp = float4(normalize(rd.xz + float2(1e-5, 0.0)), px, px / max(abs(rd.y), 0.02));
+    xz *= u_Wave.y;
+    // The second, shorter layer's share falls with the pace (pools 0.4: 0.16): in the pools the long
+    // swell only, its waves 10 - 110 m (my screens 336/337: still small waves, no large ones).
+    float pace = u_Wave.w > 0.0 ? u_Wave.w : 1.0;
+    float2 g = waveLayer(xz, float2(1.0, 0.0), 56.0, t * float2(0.016, 0.006), fp) * 0.6;
+    g += waveLayer(xz, float2(0.391, 0.921), 21.0, t * float2(-0.02, 0.028), fp) * (0.45 * pace * pace);
+    return g * (0.35 * u_Wave.x);
 }
 
 // Short grass blades seen through a few height layers (parallax), swaying in the wind.
@@ -2077,9 +2582,46 @@ float rainStreaks(float3 rd, float sceneDist) {
     return acc;
 }
 
+// Under a night sky: the haze between the camera and the sky in direction `d`, as the lighting pass's
+// aerial perspective puts it over the far water and ground (its colour, after their night darkening).
+// The custom sky had none: the sea ended in a hard line, a pale band under a black sky (my screens
+// 189-191). rgb = its colour, a = how much (0 by day).
+float horizonGlow(float y) {
+    return 0.6 * exp(-abs(y) * 22.0);
+}
+
+float4 nightHaze(float3 d, float daylight, float4 skyAvg) {
+    float falloff = max(u_Atmo.y * 0.012, 1e-4);
+    float haze = (u_Atmo.x * 0.0009 + u_Snow.x * 0.005) * u_Sky3.w * exp(-u_UpView.w * falloff) / (max(d.y, 1e-4) * falloff);
+    float3 fog = lerp(u_SkyColor.rgb * 0.7 * (0.3 + 0.7 * daylight), skyAvg.rgb, skyAvg.a * 0.75);
+    fog = lerp(fog, luma(fog) * float3(0.55, 0.72, 1.0), u_Sky.y * 0.55) * lerp(1.0, 0.16, u_Sky.y);
+    // Our sky's own colour just above the horizon (the environment, s7): a grey haze over a dark blue
+    // night made a flat stripe with an edge above and below (my screen 246).
+    // The starry night (sky mode 2): its colour at the horizon worked out, not read from the map: the
+    // map's clouds alias along the horizon (512 texels around), and that grain ran up the haze as
+    // vertical bars over the sky and the far sea (my screens 258, 259, 266). The other skies read it.
+    float4 e = 1.0;
+    if (abs(u_Sky.x - 2.0) < 0.5) e = float4((nightDusk(d) * saturate(u_Sky.y * 1.5) + 0.006) * u_Sky.w, 0.0);
+    else if (u_Sky.x > 0.5) e = tex2Dlod(s7e, float4(skyEnvUV(normalize(float3(d.x, 0.01, d.z) + 1e-5)), 0, 0));
+    fog = lerp(e.rgb, fog, e.a);
+    // At least a glow along the horizon, whatever the haze setting: with little haze (Horizon) the
+    // night sky met the sea in a hard straight line, where the game's own night has a soft band
+    // (my screens 204, 233/234). A few degrees high, up to 60 %.
+    return float4(fog, max(1.0 - exp(-haze), horizonGlow(d.y)) * u_Sky.y);
+}
+
 float3 skyReflection(float3 r, float4 skyAvg, float daylight) {
     float3 zenith = u_SkyColor.rgb * (0.2 + 0.8 * daylight) * 0.8;
     return lerp(skyAvg.rgb, zenith, saturate(r.y * 1.5));
+}
+
+// A ray mirrored up from the water can't meet the water: a hit there is the depth's steps (the
+// stepped depth lies in front of the plane in places). The game's water material says so at any
+// distance; the plane test alone failed far out in rows (FP16 depth), and the sea mirrored itself
+// in grey fans and shards around the islands (my screen 196).
+bool reflectsWater(float2 quv, float sceneZ) {
+    float level;
+    return tex2Dlod(s13, float4(quv, 0, 0)).b > 0.5 || waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1;
 }
 
 // Far water reflections (WaterFarReflections, u_Pass0.x of PS_Reflect): the reflection on the
@@ -2114,8 +2656,7 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
         float sceneZ = tex2Dlod(s1, float4(quv, 0, 0)).w;
         float delta = rayZ - sceneZ;
         // Only what stands above the water can be mirrored in it (as below).
-        float level;
-        if (delta > 0.0 && waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1) delta = -1.0;
+        if (delta > 0.0 && reflectsWater(quv, sceneZ)) delta = -1.0;
         float t = length(viewPosition(quv, rayZ) - p);
         // The ray's depth changes by a long way in one step across the screen: a thin mast or a
         // banner's rim fell between two steps and the mirror image came out in dashes and holes.
@@ -2139,8 +2680,10 @@ float4 traceWaterFar(float3 p, float3 r, float noise, float steps) {
                 zPrev = rayZ;
                 continue;
             }
+            // Fades over the outer 12 % of the screen (a quarter before: what stood near the screen's
+            // sides barely mirrored in the water, my screen 340; 8 % made a visible edge).
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 10.0) * saturate((1.0 - t / tMax) * 3.0);
+            float confidence = saturate(edge * 8.0) * saturate((1.0 - t / tMax) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -2163,7 +2706,10 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     if (nd.w >= SKY_Z) return 0;
     float3 nWorld = viewToWorldDir(nd.xyz);
     bool glossy = (u_Weather.x > 0.0 || u_Nature.w > 0.0) && nWorld.y > 0.5;
-    bool water = u_Weather.w > 0.0 && u_Water.z != 0.0 && nWorld.y > 0.9;
+    // The game's water material (with its height known) is water whatever the normal rebuilt from
+    // the depth says: far out that normal tilts with the depth's steps, row by row (streaks).
+    bool matWater = u_Water.z > 0.5 && tex2Dlod(s13, float4(uv, 0, 0)).b > 0.5;
+    bool water = u_Weather.w > 0.0 && u_Water.z != 0.0 && (nWorld.y > 0.9 || matWater);
     if (!glossy && !water) return 0;
 
     float3 p = viewPosition(uv, nd.w);
@@ -2174,14 +2720,14 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     if (water && u_Water.z > 0.5) {
         float waterY;
         float3 world = worldPosition(p);
-        float match = waterLevelMatch(world, waterY);
+        float match = max(waterLevelMatch(world, waterY), matWater && (abs(world.y - waterY) < 1.0 + depthStepHeight(uv, nd.w) * 2.0 || nd.w > 600.0) ? 1.0 : 0.0);
         // Clean water: this pass reads the half-res depth, the nearest of each 2x2 pixels, at
         // the 2x2's centre: the point comes out up to half a full-res pixel in front of the plane,
         // above the water by about that pixel's height. From a high camera at mid distance that
         // is more than the tolerance: whole rows of the water missed the plane and traced from
         // the stepped depth, unchecked (horizontal streaks of the ramps in the channels).
         // The ground lies 1 m above the water, well beyond one pixel up to 600 m.
-        onWater = u_Water2.x > 0.5 ? abs(world.y - waterY) < waterTolerance(waterY) * 0.8 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 : match > 0.5;
+        onWater = match > 0.5 || (u_Water2.x > 0.5 && abs(world.y - waterY) < waterTolerance(waterY) * 0.8 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 + depthStepHeight(uv, nd.w));
         if (onWater) {
             float3 rdView = normalize(viewPosition(uv, 1.0));
             p = worldToViewDir(waterSurface(viewToWorldDir(rdView), waterY, world) - cameraWorld());
@@ -2204,7 +2750,14 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float tPrev = 0.05;
     // A polished dry track is a mirror: finer steps so the reflection holds together.
     float steps = (u_Nature.w > 1.0 ? 48.0 : 32.0) * (photo ? 2.0 : 1.0);
-    [branch] if (onWater && u_Water2.x > 0.5 && u_Pass0.x > 0.5) return traceWaterFar(p, r, noise, steps);
+    // A ray that comes back towards the camera (looking down at the water from high above) finds
+    // nothing it could mirror on screen: what it meets there faces away from it or lies behind what
+    // the camera sees, and a hit is the depth's steps (grey fans and shards around the islands, my
+    // screen 196). It fades out to the sky between level and 17 degrees towards the camera.
+    [branch] if (onWater && u_Water2.x > 0.5 && u_Pass0.x > 0.5) {
+        float4 far = traceWaterFar(p, r, noise, steps);
+        return float4(far.rgb, far.a * saturate(1.0 + r.z / 0.3));
+    }
     [loop] for (int i = 1; i <= (int)steps; i++) {
         float t = (i - 1 + noise) / steps;
         t = t * t * maxDist + 0.1;
@@ -2218,8 +2771,7 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         // (FP16, z-fight snap) and lies in front of the plane in places: the water "hit"
         // itself and mirrored itself in rows (stripes at mid distance). Only what stands
         // above the water can be mirrored in it.
-        float level;
-        if (onWater && delta > 0.0 && waterLevelMatch(worldPosition(viewPosition(quv, sceneZ)), level) > 0.1) delta = -1.0;
+        if (onWater && delta > 0.0 && reflectsWater(quv, sceneZ)) delta = -1.0;
         if (delta > 0.0 && delta < 0.4 + t * 0.1) {
             // Refine between the last two steps.
             float a = tPrev, b = t;
@@ -2242,7 +2794,7 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
                 }
             }
             float edge = min(min(quv.x, 1.0 - quv.x), min(quv.y, 1.0 - quv.y));
-            float confidence = saturate(edge * 10.0) * saturate((1.0 - t / maxDist) * 3.0);
+            float confidence = saturate(edge * 4.0) * saturate((1.0 - t / maxDist) * 3.0);
             float3 hit = toLinear(tex2Dlod(s0, float4(quv, 0, 0)).rgb);
             // Light sources stay bright in the reflection.
             float peak = max(hit.r, max(hit.g, hit.b));
@@ -2252,6 +2804,23 @@ float4 PS_Reflect(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         tPrev = t;
     }
     return 0;
+}
+
+// Pass: the reflections smoothed (half res, s0 = PS_Reflect, u_Pass0.zw = its texel). A 3 x 3 tent
+// on the colour weighted by the hit confidence (a miss gives no colour, only its 0). The trace's
+// steps and its noise left the edges of what the water mirrors dotted and frayed, the road under a
+// bridge grainy, and the half-res pixels showed as stairs (my screens 207-216: on a still frame the
+// water looked noisier than the game's own).
+float4 PS_ReflectFilter(float2 uv : TEXCOORD0) : COLOR0 {
+    float4 sum = 0;
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float4 s = tex2Dlod(s0, float4(uv + float2(i, j) * u_Pass0.zw, 0, 0));
+            float k = (2.0 - abs(i)) * (2.0 - abs(j));
+            sum += float4(s.rgb * s.a, s.a) * k;
+        }
+    }
+    return float4(sum.rgb / max(sum.a, 1e-4), sum.a / 16.0);
 }
 
 // ---------------------------------------------------------------------------------
@@ -2265,20 +2834,37 @@ float3 upsampleOcclusion(float2 uv, float z, float3 n) {
     float2 halfTexel = u_Screen.zw * 2.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0;
+    float wsum = 0, match = 0, nearest = 1e9;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
             float4 nd = tex2Dlod(s3, float4(suv, 0, 0));
             float2 f = 1.0 - abs(uv - suv) / halfTexel;
-            float w = max(f.x * f.y, 0.001);
-            w *= exp(-abs(nd.w - z) / (0.03 * z + 0.05));
-            w *= pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002;
+            // The normals' weight only tells surfaces apart (more than 30 degrees): far away the normals
+            // rebuilt from the depth's 2 cm steps (at 250 m) waver by a few degrees from pixel to pixel, and
+            // pow(dot, 8) then picked a different one of the four half-res texels for every pixel. Where the
+            // half-res shadow was mixed (a wall grazed by a low sun), that drew it as per-pixel noise in
+            // vertical streaks (my capture 338, A03 stands, 254 m).
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) *
+                      ((u_ShadowFilter.x > 0.5 ? smoothstep(0.5, 0.85, dot(nd.xyz, n)) : pow(saturate(dot(nd.xyz, n)), 8.0)) + 0.002);
+            float w = max(f.x * f.y, 0.001) * m;
+            match = max(match, m);
+            nearest = min(nearest, nd.w);
             sum += tex2Dlod(s2, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
     }
-    return wsum > 1e-4 ? sum / wsum : 1.0;
+    // Thin things (a pipe, a pole, a truss 1 - 3 pixels wide, a car's edge from afar) often have none
+    // of the four half-res texels on them: the least wrong one (the wall or road behind, lit or in
+    // shadow) came through, a different one from pixel to pixel - a speckled strip along the arches'
+    // pipes (my screen 211), a dotted ring around a distant car. Without a texel that matches them
+    // they get less and less of this pass's darkening (the game's own shading and shadows stay):
+    // softer, never speckled.
+    // Only a pixel in front of all four (the pipe before the wall) goes without: one behind them (the
+    // road beside the car, whose texels hold the car) keeps the weighted value - faded, it left a light
+    // rim around the car's contact shadow and ambient occlusion (my screens 242, 243).
+    float inFront = step(z, nearest * 0.97 - 0.05);
+    return lerp(1.0, sum / max(wsum, 1e-6), max(smoothstep(0.05, 0.3, match), 1.0 - inFront));
 }
 
 // Rain on every surface, not only the road: thin streams running down steep wet surfaces
@@ -2336,20 +2922,22 @@ float3 upsampleGI(float2 uv, float z, float3 n) { // from quarter res, depths fr
     float2 halfTexel = u_Screen.zw * 4.0;
     float2 base = (floor(uv / halfTexel - 0.5) + 0.5) * halfTexel;
     float3 sum = 0;
-    float wsum = 0;
+    float wsum = 0, match = 0, nearest = 1e9;
     [loop] for (int j = 0; j < 2; j++) {
         [loop] for (int i = 0; i < 2; i++) {
             float2 suv = base + float2(i, j) * halfTexel;
             float4 nd = tex2Dlod(s3, float4(suv, 0, 0));
             float2 f = 1.0 - abs(uv - suv) / halfTexel;
-            float w = max(f.x * f.y, 0.001);
-            w *= exp(-abs(nd.w - z) / (0.03 * z + 0.05));
-            w *= pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002;
+            float m = exp(-abs(nd.w - z) / (0.03 * z + 0.05)) * (pow(saturate(dot(nd.xyz, n)), 8.0) + 0.002);
+            float w = max(f.x * f.y, 0.001) * m;
+            match = max(match, m);
+            nearest = min(nearest, nd.w);
             sum += tex2Dlod(s11, float4(suv, 0, 0)).rgb * w;
             wsum += w;
         }
     }
-    return wsum > 1e-4 ? sum / wsum : 0.0;
+    // As upsampleOcclusion: no matching texel (a thin thing), no bounce light rather than the wrong one.
+    return sum / max(wsum, 1e-6) * max(smoothstep(0.05, 0.3, match), 1.0 - step(z, nearest * 0.97 - 0.05));
 }
 
 // Light sources in the game's LDR image: lamps and neon strips. Returns 0..1.
@@ -2479,7 +3067,37 @@ float lampLight(float2 uv, float dist) {
 // without the guess it has room, and PS_Lighting stays exactly as it was.
 // gameLight (PS_LightingGameLight, GameLight): engine, and the night spares what the game's lamps
 // light, by the game's own light (s15).
-float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
+// The lighting in two passes (my split of 2026-11-27: the one pass was at 3900 instruction slots
+// and out of temp registers, no room left for a fix). Pass A (PS_LightSurface*) shades the surface
+// up to the reflections and writes what the rest needs into four float targets (MRT); pass B
+// (PS_Lighting*) adds the reflections, the haze, the night and the lights. Each part as it was:
+// the image is the same but for the float targets' rounding.
+//   o0 = colour (linear, before the reflections), wet    o1 = waves' slope xy, water, puddle
+//   o2 = glow (the lights' own, added at the end), dry   o3 = bounce light (GI), sun visibility
+// Sky pixels: o0 = the finished sky.
+// How much of the game's added light is a lamp's bright core (the glare spreads that part, the
+// lighting takes it out): the bulbs, not their dim cones and pools on the road.
+float lampCore(float3 added) {
+    return smoothstep(0.35, 1.0, max(added.r, max(added.g, added.b)));
+}
+
+struct SurfaceOut {
+    float4 o0 : COLOR0;
+    float4 o1 : COLOR1;
+    float4 o2 : COLOR2;
+    float4 o3 : COLOR3;
+};
+
+SurfaceOut surfaceOut(float4 a, float4 b, float4 c, float4 d) {
+    SurfaceOut o;
+    o.o0 = a;
+    o.o1 = b;
+    o.o2 = c;
+    o.o3 = d;
+    return o;
+}
+
+SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
     // s0: with GameHdr the game's float image: the colour keeps the light its 8-bit target cut
     // (a floodlit ramp, the car body: texture instead of flat white). The lamp guess and the
     // glow work on the 0..1 range they were tuned on.
@@ -2507,45 +3125,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float veil = u_Snow.x > 0.0 ? snowVeil(rd, sceneDist) : 0.0;
     float4 volume = volumetricLight(uv, rd, daylight);
 
-    if (nd.w >= SKY_Z) {
-        if (u_Sky.x > 0.5) {
-            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb;
-        } else {
-            // Game sky: richer gradient, glow around the sun.
-            float horizon = 1.0 - saturate(rd.y * 3.0);
-            float3 graded = lerp(c, c * c / max(luma(c), 1e-3), 0.35); // deepen saturation
-            graded *= 1.0 + horizon * 0.25;
-            c = lerp(c, graded, u_Atmo.w);
-            if (u_SunView.w > 0.5) {
-                float mu = dot(rd, u_SunWorld.xyz);
-                c += sunScatter(rd, u_Rays.z * 0.5) * daylight;
-                // The sun as on the clear sky: a soft core that blooms and a wider glow, no disc with an
-                // edge (the game's own sun flare is hidden). All of it follows Sun glow (0 in storms).
-                float sunMu = saturate(mu);
-                c += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5) * u_Rays.z * daylight;
-            }
-        }
-        // Day-for-night on the game's own sky (storm, manual night setting).
-        if (u_Sky.x < 0.5) c = lerp(c, luma(c) * float3(0.85, 0.9, 1.0), saturate(u_Sky.y * 1.6)) * lerp(1.0, 0.3, u_Sky.y);
-        if (u_Clouds.x > 0.0) {
-            float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
-            // Lightning lights the cloud layer from inside.
-            float3 inner = float3(0.75, 0.8, 1.0) * u_Light2.z * (1.0 - cloud.a) * 1.4;
-            c = c * lerp(1.0, cloud.a, u_Clouds.x) + (cloud.rgb * lerp(1.0, 0.45, u_Sky.y) + inner) * u_Clouds.x;
-        }
-        c += float3(0.6, 0.65, 0.85) * u_Light2.z * 0.3 * saturate(rd.y * 3.0 + 0.3);
-        c += lightningBolt(rd);
-        if (u_SunView.w > 0.5) c += volume.rgb;
-        if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + 0.03) * streaks;
-        if (u_Snow.x > 0.0) {
-            c = lerp(c, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.35) * (1.0 - saturate(rd.y * 1.5)));
-            c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
-        }
-        // LampSkyHalos: a lamp's halo reaches past what the lamp sits on, over the sky; the sky
-        // above replaced it and cut the halo at the silhouette (a hard edge along the arch).
-        [branch] if (engine && u_Water2.z > 0.0) c += added * (1.0 + u_Rays.w * u_Engine.y) * u_Water2.z;
-        return float4(c, 1);
-    }
+    if (nd.w >= SKY_Z) return surfaceOut(0, 0, 0, 0); // the sky: pass B
 
     float3 n = nd.xyz;
     float3 p = viewPosition(uv, nd.w);
@@ -2573,6 +3153,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // surface) keeps the game's brightness but is no light source of its own: it was boosted
     // to flat white. Lamps keep their guess.
     float4 mat = u_Mat.x > 0.5 ? tex2Dlod(s13, float4(uv, 0, 0)) : float4(0, 0, 0, 0);
+    // ShadowFilter New: grass (g 64/255) is lit with the ground's normal. The detail grass's blades and the
+    // depth's steps far away gave every pixel its own N.L, a salt-and-pepper sun term (capture 356).
+    if (u_ShadowFilter.x > 0.5 && abs(mat.g - 0.251) < 0.03) {
+        nWorld = float3(0, 1, 0);
+        nLight = worldToViewDir(nWorld);
+    }
     // Clean highlights: a car is no lamp. At night its bright body (white, facing up) passed for
     // one and glowed x HighlightBoost: a washed-out, pink-white car. Its lights have the game's
     // own glow sprites.
@@ -2604,8 +3190,10 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // height, 32 px at 1440p), those within 35 % of the pixel's brightness only: a dark seam, a
     // tyre or a barrier next to the road leaves no lighter halo on it. The road's average stays
     // as dark as before. Only in the EngineLights entry points (PS_Lighting has no slots left
-    // and is as it was); CleanHighlights off is the old look. Hard weights, not a ramp: the
-    // GameLight entry point is at its slot limit.
+    // and is as it was); CleanHighlights off is the old look. The weights ramp down from 15 to 50 %:
+    // hard ones (in or out) flipped from pixel to pixel on a textured wall or stand, the average with
+    // them and the tame with the average - a checkered dither over the stands and walls far away (my
+    // screens 215, 217, 235; the tame halves its strength over two steps of its ramp).
     float glare = 0.0;
     if (engine) {
         float around = luma(c);
@@ -2616,12 +3204,18 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             float2 dir = float2(0.92387953, 0.38268343); // 22.5 degrees, turned by 45 each tap
             [loop] for (int k = 0; k < 8; k++) {
                 float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
-                sum += float2(t, 1.0) * (abs(t - centre) < centre * 0.35 ? 1.0 : 0.0);
+                sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4));
                 dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
             }
             around = toLinear(sum.x / sum.y).x; // grey: its luma
         }
-        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat));
+        // Nor on a car (the game's material g 1; glass .5 and the rest as before): its paint is no
+        // asphalt with a baked sun, and its normals, rebuilt from the depth, tilt from pixel to pixel
+        // along every panel and crease. Each tilted pixel kept its brightness between darkened ones:
+        // thin white lines and 2-4 px blocks over the Stadium car's nose, pods and wing (my screen
+        // 185). Only here: PS_Lighting (EngineLights off) is at its slot limit.
+        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat)) *
+                (1.0 - saturate(mat.g * 2.0 - 1.0));
     } else {
         glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
     }
@@ -2653,7 +3247,14 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float water = waterMask(c, nWorld, world, nd.w, emissive);
     // The game's own water material (the TMUF sea, which reports no height): water wherever
     // it is flat, at any distance.
-    water = max(water, mat.b * smoothstep(0.9, 0.98, nWorld.y) * u_Weather.w);
+    // With its height known the material's water is flat by definition: the plane, not the normal
+    // rebuilt from the depth (far out it tilts with the depth's steps, row by row: streaks). Beyond
+    // 600 m the material alone: the depth there can't tell the plane, and the z-fight snap pulls
+    // whole runs of pixels beside an island off it (dark fans across the sea). Not in the GameLight
+    // entry point (its temp registers).
+    float offPlane = min(abs(world.y - u_Water.x), abs(world.y - u_Water.y));
+    float depthStep = gameLight ? 0.0 : depthStepHeight(uv, nd.w);
+    water = max(water, mat.b * (!gameLight && u_Water.z > 0.5 ? max(step(offPlane, 1.0 + depthStep * 2.0), step(600.0, nd.w)) : smoothstep(0.9, 0.98, nWorld.y)) * u_Weather.w);
     // Grass at the water's height (Island shores, the Stadium lawn 1 m above its water blocks)
     // is no water. Puddles and this only in the EngineLights entry points: PS_Lighting has
     // no slots left (3900).
@@ -2667,6 +3268,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // Computed once for here and the night sky's sea below (saves instruction slots).
     float seaFar = u_Water.z > 0.5 && u_Water.z < 1.5 ? step(abs(world.y - u_Water.x), 1.0 + nd.w * 0.003) : 0.0;
     if (nd.w > 400.0) water = max(water, seaFar * u_Weather.w);
+    water *= waterNear(dist);
     // --- Snow on the ground (dry, matte: no wet sheen or puddles under it) ---
     float3 snowColour;
     float snow = snowCover(c, world, nWorld, dist, grass, emissive, water, snowColour);
@@ -2677,6 +3279,12 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         wet *= 1.0 - snow;
         puddle *= 1.0 - snow;
     }
+    // The 2006 engine's ground materials (u_Neon.y: grass, dirt, sand, snow, rock by their textures): no wet
+    // sheen on them either (the dry reflection goes below, grassMat, as on Forever; puddles stay off the grass
+    // class, which these games' ground all is). Their dirt roads (LegacyWetDirtRoads) are Forever's dirt
+    // (g .30): no dry mirror, but wet and puddles as on any road. Not in the GameLight entry point: at its
+    // temp register limit, and those games have no game light (GameLight is Forever's).
+    if (!gameLight) wet *= 1.0 - (mat.g < 0.275 ? grassMat : 0.0) * u_Neon.y;
     float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
     // Dry reflections: 0..1 a glossy sheen, 1..2 polished like a showroom floor (objects and
     // checkpoints mirror clearly in the dry track).
@@ -2689,6 +3297,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // reflection blur (ReflectionBlur, a disc of 8 taps) and polish: what it mirrored came out
     // soft and grainy.
     dry *= saturate(1.0 - 0.85 * dirt - water * u_Water2.x) * (1.0 - grassMat);
+    // WaterLook Calm (u_Wave.z 3): the game's water keeps its own mirror, none of the dry track's on it.
+    if (u_Wave.z > 2.5) dry *= 1.0 - mat.b;
     reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish));
     polish *= dry;
     float2 slope = 0;
@@ -2703,11 +3313,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             xz = waterSurface(rd, waterY, world).xz;
         }
         if (u_Weather.y > 0.0) slope = rippleSlope(xz, t) * u_Weather.y * (puddle + water + wet * 0.25);
-        if (water > 0.0) {
-            // A pixel on the water is stretched along the view by 1 / |rd.y|.
-            float footprint = dist / (abs(u_Proj.y) * 0.5 * u_Screen.y * max(abs(rd.y), 0.05));
-            slope += waveSlope(xz, t, footprint) * water;
-        }
+        if (water > 0.0) slope += waveSlope(xz, t, rd, dist) * water;
         // Rough wet asphalt breaks the reflection up.
         if (wet > 0.0) {
             float2 q = world.xz * 6.0;
@@ -2721,8 +3327,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // swung the mirrored sky between the bright horizon and the darker sky above and the Fresnel
     // term with it: the regular wave field came out as a checker of bright and dark dashes.
     float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * 0.75));
-    // Refraction: the pool floor seen through moving waves, a little bluer with depth.
-    if (water > 0.0) {
+    // Refraction: the pool floor seen through moving waves, a little bluer with depth. Not with
+    // WaterClarity (u_Wave.z): its pass did both, the floor moved twice and turned bluer twice.
+    if (water > 0.0 && u_Wave.z < 0.5) {
         float2 refr = worldToViewDir(float3(slope.x, 0.0, slope.y)).xy * float2(1, -1) * 0.03;
         float3 below = toLinear(tex2Dlod(s0, float4(uv + refr, 0, 0)).rgb) * (luma(c) / max(luma(albedo), 1e-3));
         c = lerp(c, below * float3(0.82, 0.95, 1.0), water * 0.85);
@@ -2741,13 +3348,33 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     // --- Sun and sky light ---
     float ao = lerp(1.0, occ.r, u_Light.x);
-    float sunVis = occ.g;
+    // The car (the game's material g 1, PS_LightingEngine only: the others are at their limits): the shadows of the maps
+    // (casters, long shadows; b), not the screen-space trace. Traced at half resolution from normals
+    // rebuilt from the depth, the car's curved panels shaded themselves in stripes one half-res
+    // column wide under a low sun (A01 at sunset; my screen 185, the rear fenders). What the maps
+    // hold (a bridge, the stands) still shades it.
+    float sunVis = engine && !gameLight ? lerp(occ.g, occ.b, saturate(mat.g * 2.0 - 1.0)) : occ.g;
     float shadow = 1.0;
     // The sky's colour at the brightness of white (shadows and ambient occlusion take it on).
     const float3 skyTint = u_SkyColor.rgb / max(luma(u_SkyColor.rgb), 1e-3);
     if (u_SunView.w > 0.5) {
-        float ndl = saturate(dot(nLight, u_SunView.xyz));
-        shadow = lerp(1.0, sunVis, u_Light.z * saturate(ndl * 4.0));
+        float ndlRaw = dot(nLight, u_SunView.xyz);
+        float ndl = saturate(ndlRaw);
+        // The shadow's strength by N.L over a gentle ramp (-0.1 to 0.3), none on what faces away from the
+        // sun (the game has darkened that side already; half of it there shaded the twisted columns' far
+        // sides facet by facet, my screen 244). It took N.L x 4 before: under a low sun (5 degrees at sunset)
+        // ground, roofs and stands sit at N.L 0.05 - 0.15, and the normal rebuilt from the depth wavers
+        // by as much far away, so every shadow there came out in a checker and streaks of stronger and
+        // weaker pixels (my screens 215, 225, 235, 236; with the caster maps, in game and in the previewer's
+        // --casters splat).
+        // Floors keep the old strength, by the sun's height alone (a low sun gave flat ground a third of
+        // the shadow; the same for every pixel of it, so no checker).
+        float floorUp = smoothstep(0.75, 0.92, nWorld.y);
+        // Faces the sun only grazes (N.L under 0.15) take little of it: the game has them nearly unlit
+        // already, and there the maps' texels stretch over metres of the face (a wall at 6 degrees to the
+        // light: one texel of the whole-track map covers 10 m of it), so their shadow was noise (capture 338).
+        // ShadowFilter New: the strength is in sunVis already (PS_OcclusionShadow, before its blur).
+        shadow = lerp(1.0, sunVis, u_Light.z * (u_ShadowFilter.x > 0.5 ? 1.0 : lerp(smoothstep(-0.1, 0.3, ndlRaw), saturate(u_SunWorld.y * 4.0), floorUp)));
         // In shadow: lose direct light and take on the sky's colour.
         float shadowed = (1.0 - shadow);
         c *= lerp(1.0, 0.32, shadowed);
@@ -2767,9 +3394,137 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // Neon light spilling onto nearby surfaces (screen-space, blurred light buffer).
     if (u_Light2.x > 0.0) {
         float3 spill = upsampleSpill(uv, nd.w);
-        // Far away the glow would shrink to nothing: it gets stronger with distance.
-        c += spill * u_Light2.x * 4.0 * lerp(1.0, 2.0, saturate(dist / 120.0)) * lerp(0.15, 1.0, saturate(luma(c) * 5.0)) * ao * (1.0 - emissive);
+        // Far away the glow would shrink to nothing: it gets stronger with distance (at night).
+        // By day a neon strip lights sunlit concrete hardly at all: the spill on the road beside the kerbs
+        // was a bluish-white band 40-60 px wide along both kerbs of every curve, doubled far away and
+        // full on the bright road, that slid over the road with the view like a reflection (my captures
+        // 288, 348, 349; NeonLight 0 took it off). By day a quarter of it, no distance boost.
+        float dayCut = saturate(daylight);
+        c += spill * u_Light2.x * 4.0 * lerp(1.0, 2.0, saturate(dist / 120.0) * (1.0 - dayCut)) * lerp(1.0, 0.25, dayCut) *
+             lerp(0.15, 1.0, saturate(luma(c) * 5.0)) * ao * (1.0 - emissive);
     }
+
+    // One bounce of light (added in pass B, after the reflections): the surface's own colour (the
+    // game's image is the best albedo there is) times the light bounced onto it, less where it's
+    // occluded. The game's image is already shaded (darker than the true albedo), hence the boost.
+    float3 bounce = u_Volume.z > 0.0 ? albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r) : 0.0;
+    return surfaceOut(float4(c, wet), float4(slope, water, puddle), float4(glow, dry), float4(bounce, shadow));
+}
+
+// Pass B: s2/s9/s11/s13 = pass A's o0..o3 (point sampled), the rest as for pass A. The sky is drawn
+// here (pass A leaves it).
+float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLight) {
+    float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
+    // As in pass A.
+    float3 cGame = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float3 c = toLinear(cGame);
+    float3 added = 0;
+    if (engine && u_Engine.x > 0.5) {
+        float3 surface = toLinear(max(cGame - tex2Dlod(s14, float4(uv, 0, 0)).rgb, 0.0));
+        added = max(c - surface, 0.0);
+        c = surface;
+    }
+    float3 rdView = normalize(viewPosition(uv, 1.0));
+    float3 rd = viewToWorldDir(rdView);
+    float daylight = u_SunWorld.w;
+    float4 skyAvg = tex2Dlod(s4, float4(0.5, 0.5, 0, 0));
+    float sceneDist = nd.w >= SKY_Z ? SKY_Z : length(viewPosition(uv, nd.w));
+    float streaks = u_Weather.y > 0.0 ? rainStreaks(rd, sceneDist) : 0.0;
+    float veil = u_Snow.x > 0.0 ? snowVeil(rd, sceneDist) : 0.0;
+    float4 volume = volumetricLight(uv, rd, daylight);
+    if (nd.w >= SKY_Z) {
+        if (u_Sky.x > 0.5) {
+            c = tex2Dlod(s5, float4(uv, 0, 0)).rgb; // with the game's foliage over its sky kept (skyCoverage)
+        } else {
+            // Game sky: richer gradient, glow around the sun.
+            float horizon = 1.0 - saturate(rd.y * 3.0);
+            float3 graded = lerp(c, c * c / max(luma(c), 1e-3), 0.35); // deepen saturation
+            graded *= 1.0 + horizon * 0.25;
+            c = lerp(c, graded, u_Atmo.w);
+            if (u_SunView.w > 0.5) {
+                float mu = dot(rd, u_SunWorld.xyz);
+                c += sunScatter(rd, u_Rays.z * 0.5) * daylight;
+                // The sun as on the clear sky: a soft core that blooms and a wider glow, no disc with an
+                // edge (the game's own sun flare is hidden). All of it follows Sun glow (0 in storms).
+                float sunMu = saturate(mu);
+                c += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5) * u_Rays.z * daylight;
+            }
+        }
+        // Day-for-night on the game's own sky (storm, manual night setting).
+        if (u_Sky.x < 0.5) c = lerp(c, luma(c) * float3(0.85, 0.9, 1.0), saturate(u_Sky.y * 1.6)) * lerp(1.0, 0.3, u_Sky.y);
+        // Under a night sky the haze lies over the horizon too (nightHaze). Not in the GameLight entry
+        // point (its temp registers).
+        if (!gameLight && u_Sky.y > 0.0) {
+            float4 haze = nightHaze(rd, daylight, skyAvg);
+            // The band along the horizon brighter than the haze above it (on the sky only: mirrored in
+            // the sea at a grazing angle it made a thin bright strip, my screen 234).
+            c = lerp(c, haze.rgb, haze.a);
+        }
+        if (u_Clouds.x > 0.0) {
+            float4 cloud = tex2Dlod(s6, float4(uv, 0, 0));
+            // Lightning lights the cloud layer from inside.
+            float3 inner = float3(0.75, 0.8, 1.0) * u_Light2.z * (1.0 - cloud.a) * 1.4;
+            c = c * lerp(1.0, cloud.a, u_Clouds.x) + (cloud.rgb * lerp(1.0, 0.45, u_Sky.y) + inner) * u_Clouds.x;
+        }
+        c += float3(0.6, 0.65, 0.85) * u_Light2.z * 0.3 * saturate(rd.y * 3.0 + 0.3);
+        // Not in the GameLight entry point: there it ran out of temp registers (the bolt's noise on
+        // top of the sky branch) once the waves became texture reads.
+        if (!gameLight) c += lightningBolt(rd);
+        if (u_SunView.w > 0.5) c += volume.rgb;
+        if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + 0.03) * streaks;
+        if (u_Snow.x > 0.0) {
+            c = lerp(c, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.35) * (1.0 - saturate(rd.y * 1.5)));
+            c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
+        }
+        // LampSkyHalos: a lamp's halo reaches past what the lamp sits on, over the sky; the sky
+        // above replaced it and cut the halo at the silhouette (a hard edge along the arch).
+        // As on the surfaces below: Floodlights, and Lamp glare takes the bright cores only.
+        // Over the game's own sky always (it drew its glows there, the sun's too): taken out here and
+        // not put back, the floodlights' glow ended at the panels' outline in stepped boxes (my screen 254).
+        [branch] if (engine && (u_Water2.z > 0.0 || u_Sky.x < 0.5)) {
+            float glareTaken = u_Water2.w > 0.0 ? 1.0 - (1.0 - u_Water2.y) / u_Water2.w : 0.0;
+            c += added * (1.0 + u_Rays.w * u_Engine.y) * u_Water2.w * (1.0 - glareTaken * lampCore(added));
+        }
+        return float4(c, 1);
+    }
+    float4 l0 = tex2Dlod(s2, float4(uv, 0, 0));
+    float4 l1 = tex2Dlod(s9, float4(uv, 0, 0));
+    float4 l2 = tex2Dlod(s11, float4(uv, 0, 0));
+    float4 l3 = tex2Dlod(s13, float4(uv, 0, 0));
+    float3 nLight = nd.xyz;
+    float2 o = u_Screen.zw * 3.0;
+    [loop] for (int k = 0; k < 4; k++) {
+        float2 dir = k == 0 ? float2(1, 1) : (k == 1 ? float2(-1, 1) : (k == 2 ? float2(1, -1) : float2(-1, -1)));
+        float4 s4 = tex2Dlod(s3, float4(uv + dir * o, 0, 0));
+        nLight += s4.xyz * (abs(s4.w - nd.w) < 0.02 * nd.w ? 1.0 : 0.0);
+    }
+    nLight = normalize(nLight);
+    float3 nWorld = viewToWorldDir(nLight);
+    float3 world = worldPosition(viewPosition(uv, nd.w));
+    float flatness = smoothstep(0.8, 0.97, nWorld.y);
+    float dist = sceneDist;
+    c = l0.rgb;
+    float wet = l0.a;
+    float2 slope = l1.xy;
+    float water = l1.z, puddle = l1.w;
+    float3 glow = l2.rgb;
+    float dry = l2.a;
+    float shadow = l3.a;
+    float polish = saturate(u_Nature.w - 1.0);
+    float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
+    // A dry road by day is a soft sheen, not a mirror: at most half (the preset's Reflections 0.6 made
+    // every sign a sharp mirror image in the asphalt, my screens 219, 222, 238/239). Polished (1..2)
+    // stays the showroom floor it asks for.
+    float dryOnly = dry * (1.0 - max(max(wet, puddle), water)) * (1.0 - polish);
+    // Below Reflections 1 (the day presets' 0.6) a dry road keeps a quarter, not a half: the faint gloss
+    // of the road blocks still showed (my test after the sheen change). From 1 on, half as before.
+    float dryCut = dryOnly * (u_Nature.w < 1.0 ? 0.75 : 0.5);
+    reflectivity = max(reflectivity, min(u_Nature.w, 1.0) * dry * lerp(0.35, 1.0, polish) * (1.0 - dryCut));
+    polish *= dry;
+    // The water's mirrored sky takes three quarters of the waves' slope (a quarter before, and a
+    // floor of 0.4 to the reflection: seen flat the water became one grey mirror sheet without waves,
+    // depth or shallows, my screens 224/230). The waves are irregular now (no checker to hide).
+    float3 nRefl = normalize(lerp(nWorld, float3(0.0, 1.0, 0.0), saturate(water * 2.0)) + float3(-slope.x, 0.0, -slope.y) * (1.0 - water * u_Water2.x * lerp(0.25, 0.95, u_Sky.y)));
 
     // --- Reflections ---
     if (reflectivity > 0.0) {
@@ -2785,8 +3540,13 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // Rough wet asphalt and the polished dry track blur the reflection (5 taps): no
         // speckles from the half-res ray hits. Puddles and water stay sharp.
         float soften = max(polish, wet * (1.0 - max(puddle, water)));
+        // Reflective water: half of a small disc (3 px) over the half-res trace fills its single-pixel
+        // misses (the near water looked full of holes, my screen 359).
+        if (u_Wave.z > 1.5) soften = max(soften, water * 0.5);
         // Reflection blur (u_Sky3.z): the dry track becomes a glossy sheen instead of a mirror.
-        float blurDry = u_Sky3.z * dry;
+        // Dry: always well blurred (at least 0.75 of ReflectionBlur's range), and what the trace hits
+        // only as a faint gloss (a quarter): no sharp signs mirrored in a dry road.
+        float blurDry = max(u_Sky3.z, 0.75 * dryOnly) * dry;
         soften = max(soften, blurDry);
         if (soften > 0.0) {
             // A disc of 8 taps, turned per pixel (TAA averages the turns into a smooth blur,
@@ -2801,15 +3561,45 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             }
             ssr = lerp(ssr, soft / 10.0, soften);
         }
-        // Standing water reads as a mirror even from above (the eye adapts to it): strongly
-        // where it mirrors objects and lights, gently where it only mirrors the sky (a pale
-        // sky everywhere made puddles look like camouflage patches).
-        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle, water) * lerp(0.1, 0.4, ssr.a));
+        ssr.a *= 1.0 - (u_Nature.w < 1.0 ? 0.9 : 0.75) * dryOnly;
+        // Standing water reads as a mirror even from above (the eye adapts to it). Puddles strongly
+        // where they mirror objects and lights, gently where they only mirror the sky (a pale sky
+        // everywhere made puddles look like camouflage patches). The game's water mirrors the sky as
+        // much as what the trace hits: it took 0.1 where the trace showed the sky, reflections came and
+        // went with the camera's angle, and looking down at the water left nothing of the sky in it
+        // (my screens 191-194). The water's floor follows the angle (Fresnel): looking straight down
+        // from high above it showed a starry sky in place of a sea (my screen 196).
+        // Near the physical value now (0.15 grazing, 0.07 at 65 degrees): 0.25-0.4 laid the sky over the
+        // dark water as one grey mirror sheet, no depth, shallows or waves (my screens 224/230).
+        // What the trace hits (stands, pillars, bridges) still mirrors at 0.4: only the sky's part is low.
+        // Clear water (WaterClarity shows its floor): the physical Fresnel, looking down the floor shows
+        // (2 %, what the trace hits a little more), at a flat angle the mirror takes over (my screens
+        // 312/313: the 0.4 floor laid the stands' mirror image over the pool seen from above).
+        // In game (my screens 336/337, 340) what the water mirrors faded too soon with the camera's
+        // angle: what the trace hits (stands, pillars, banners) mirrors at 30 % at least, the sky by
+        // Schlick's curve with 4 % at least. (A wider curve for the sky too laid a pale sheet over the
+        // pool in my previewer test of 336/337.)
+        // Reflective (u_Wave.z 2, WaterLook): Stadium's pools have no floor, so what lies under the
+        // surface shows nothing; looking down a little the mirror fell from 30 % (the trace's hits) to
+        // 4 % (the sky) in one step where the trace stopped, a hard cut to dark water (my test of
+        // water9). Here the water mirrors almost always: 80 % up to 60 degrees below the horizon, then
+        // smoothly less, 12 % looking straight down (from 80 degrees), where the clear water shows.
+        // By the view's angle to the flat water, not the waves' normal (no flicker between the two).
+        float waterF = u_Wave.z > 1.5 ? lerp(0.8, 0.12, smoothstep(0.87, 0.985, -rd.y))
+                     : u_Wave.z > 0.5 ? max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), lerp(0.04, 0.3, ssr.a))
+                                      : lerp(lerp(0.15, 0.02, saturate(NdotV * 1.5)), 0.4, ssr.a);
+        float F = max(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), max(puddle * lerp(0.1, 0.4, ssr.a), water * waterF));
         F = max(F, polish * lerp(0.05, 0.55, ssr.a));
-        // Where the reflection traced nothing: the sky we draw in the mirrored direction, where
-        // that is on screen (planets, the black hole, stars in the far water), else its average.
+        // Where the reflection traced nothing: the sky we draw, in the mirrored direction. On screen
+        // its own pixels (sharp stars, planets, the black hole), elsewhere the sky environment (s7:
+        // the same sky all round). Before, off screen it was a plain average and a dark zenith: no
+        // sky at the screen's left and right edges, none looking down, a hard edge at the horizon.
         float3 skyR = skyReflection(r, skyAvg, daylight);
         if (u_Sky.x > 0.5) {
+            float4 env = tex2Dlod(s7e, float4(skyEnvUV(r), 0, 0));
+            skyR = lerp(env.rgb, skyR, env.a);
+            // Stars in the water: fine glints in the mirrored direction (the environment has none),
+            // a pixel each, they move with the waves.
             float3 rv = worldToViewDir(r);
             if (rv.z > 0.01) {
                 float2 suv = projectToUV(rv * 100.0) + distort * 2.0;
@@ -2821,11 +3611,68 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
                     float4 sky = 0;
                     [unroll] for (int k = 0; k < 3; k++) sky += tex2Dlod(s5, float4(suv + float2(0.0, (k - 1.0) * 0.011), 0, 0));
                     sky /= 3.0;
-                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7);
+                    // Not on water: the waves moved the sky's sharp stars from pixel to pixel, a
+                    // noise of flashing points (my screen 204); the water's stars are PS_ClearWater's glints.
+                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7 * (1.0 - water));
                 }
             }
+            // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
+            if (!gameLight && u_Sky.y > 0.0) {
+                float4 haze = nightHaze(r, daylight, skyAvg);
+                // Only the air's own haze over the mirrored sky, not the horizon band (it smoothed the
+                // mirrored clouds away: a flat sea at night, my screen 246).
+                skyR = lerp(skyR, haze.rgb, min(haze.a, saturate(1.0 - horizonGlow(r.y) * 1.3)));
+            }
+            // The night below darkens the surfaces (x 0.16); the sky is already the night's: what it
+            // mirrors stays as bright as the sky above the horizon (the water was black against it).
+            skyR /= lerp(1.0, 0.16, u_Sky.y);
         }
-        float3 refl = lerp(skyR, ssr.rgb, ssr.a);
+        // Where the trace has nothing the water falls back halfway to the game's own water (it carries
+        // the game's reflection), not to our sky alone: as a mirrored stand or bridge left the screen
+        // or the trace with the camera's pitch, the water jumped from it to the bright sky (my screens
+        // 193/194, 207/208).
+        // (Not at night under our sky: the game's water is a flat grey there, my screen 246.)
+        // With the game's own sky (sky mode 0) the game's water already mirrors that sky (clouds, dusk
+        // band): all of it, not half with a flat average of the sky: the far sea was a grey sheet with a
+        // dark band where the game's own sea mirrors the dusk (my screens 264 against 265, TMVS off).
+        float gameWater = water * (u_Sky.x > 0.5 ? 0.5 * (1.0 - u_Sky.y) : 1.0);
+        // Clear water under the game's sky: the fallback above is our own clear water (the game's mirror
+        // went with its murk), so where the trace has nothing the water mirrored nothing (my screen 312:
+        // a flat blue-green sheet up to the horizon). The game's sky where the mirrored direction meets
+        // it on the screen.
+        [branch] if (u_Wave.z > 0.5 && u_Sky.x < 0.5 && water > 0.0) {
+            float3 rv = worldToViewDir(r);
+            float2 suv = projectToUV(rv * 100.0);
+            // Faded in as the mirrored direction comes forward (a hard line where it turned behind the
+            // camera, 337).
+            float edge = saturate(rv.z * 6.0) * saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 16.0);
+            edge *= tex2Dlod(s1, float4(suv, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+            float3 skyS = toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb);
+            [branch] if (u_Wave.z > 1.5) {
+                // Reflective: past the screen's top (and where an object the trace missed stands) the
+                // sky is the one at the screen's top in that column (three taps, only the sky's), so
+                // the mirror goes on into what lies above the screen instead of ending in dark water
+                // (the water's own colour) at the screen's edges and looking down.
+                float2 tuv = float2(clamp(rv.z > 0.01 ? suv.x : uv.x, 0.05, 0.95), 0.01);
+                float3 top = 0;
+                float n = 0.0;
+                [unroll] for (int k = -1; k <= 1; k++) {
+                    float2 q = tuv + float2(k * 0.04, 0.0);
+                    float onSky = tex2Dlod(s1, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+                    top += toLinear(tex2Dlod(s0, float4(q, 0, 0)).rgb) * onSky;
+                    n += onSky;
+                }
+                skyR = lerp(n > 0.0 ? top / n : skyR, skyS, edge);
+                // A third of the water's own colour in what the screen's top stands in for: the sky
+                // there alone read as a pale, icy sheet with hard edges against what the trace mirrors
+                // (my previewer test of 337/359).
+                gameWater = 0.35 * (1.0 - edge);
+            } else {
+                skyR = lerp(skyR, skyS, edge);
+                gameWater *= 1.0 - edge;
+            }
+        }
+        float3 refl = lerp(lerp(skyR, toLinear(cGame), gameWater), ssr.rgb, ssr.a);
         c = lerp(c, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles and water, broad on wet asphalt.
         if (u_SunView.w > 0.5) {
@@ -2841,10 +3688,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     c = rainOnSurfaces(c, world, nWorld, dist, skyAvg.rgb * 0.8 + 0.04, puddle);
 
-    // One bounce of light: the surface's own colour (the game's image is the best albedo
-    // there is) times the light bounced onto it, less where it's occluded. The game's image
-    // is already shaded (darker than the true albedo), hence the boost.
-    if (u_Volume.z > 0.0) c += albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r);
+    c += l3.rgb; // one bounce of light (pass A)
 
     // Aerial perspective: exponential height fog lit by the sky and the sun. Haze distance
     // (u_Sky3.w) brings it nearer: the same haze over a shorter way.
@@ -2858,12 +3702,20 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float3 fogColor = lerp(u_SkyColor.rgb * 0.7 * (0.3 + 0.7 * daylight), skyAvg.rgb, skyAvg.a * 0.75);
     fogColor = lerp(fogColor, snowHaze(skyAvg.rgb), saturate(u_Snow.x * 0.6));
     if (u_SunView.w > 0.5) fogColor += sunScatter(rd, u_Atmo.z * 0.6) * daylight * volume.a;
+    // At night under our sky the haze is our sky's colour at the horizon (before the night's
+    // darkening below, hence the division): the far sea ran into the sky without a grey stripe.
+    if (!gameLight && u_Sky.y > 0.0 && u_Sky.x > 0.5) {
+        float4 haze = nightHaze(float3(rd.x, 0.0, rd.z), daylight, skyAvg);
+        fogColor = lerp(fogColor, haze.rgb / lerp(1.0, 0.16, u_Sky.y), u_Sky.y);
+        fogAmount = max(fogAmount, 0.6 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
+    }
     c = lerp(c, fogColor, saturate(fogAmount));
     if (u_SunView.w > 0.5) c += volume.rgb;
 
     // Day-for-night for the night skies: darker, cooler, less saturated - but lights keep glowing.
     float night = u_Sky.y;
     float3 unlit = c;
+    float3 moonlit = c * float3(0.035, 0.045, 0.07) * night * (0.5 + 0.5 * saturate(nWorld.y)) * (1.0 - saturate(fogAmount));
     // GameLight: where the game's lamps light the surface (its own light, s15), the darkening and
     // the moon's blue step back: the lamp-lit stays as bright and as warm as the game drew it,
     // everything else gets the night as before. Only where the game's light is the night's (a
@@ -2873,7 +3725,16 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // (No "lamp > 0" test: with lamp 0 the line below is the else line, and the test cost the
     // GameLight entry point the slots the glare tame's taps above needed.)
     if (gameLight) c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
-    else c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55) * lerp(1.0, 0.16, night);
+    else {
+        // Without the game's light (GameLight off, as in most games): on a night map what the game
+        // drew brightly lit is lamp light (the night itself is dark there): the lamps' cones and
+        // pools on the road and the headlights' keep most of their light. The night darkened them
+        // with everything else: no light pools on the road at night (my screens 231/232).
+        if (night > 0.0 && u_Light2.y < -0.5) lamp = smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8;
+        c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
+    }
+    // A little moonlight and sky light: under the night's darkening the islands were black shapes.
+    if (!gameLight) c += moonlit;
     // A black hole in the sky is the brightest light around: warm light on everything that
     // faces it, and the haze glows towards it.
     float4 bh = blackHoleLight();
@@ -2888,7 +3749,16 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // Floodlights (their own strength) and LampGlare (this part of them is spread around the lamp
     // in the final pass instead): taken off or added on. A branch: without it the line above came
     // out a bit different, 1 in 255 on a few pixels.
-    [branch] if (engine && u_Water2.y != 0.0) c -= added * (1.0 + u_Rays.w * u_Engine.y) * (1.0 - 0.6 * saturate(fogAmount)) * u_Water2.y;
+    // Lamp glare takes only the lamps' bright cores (lampCore): it took all the light the game adds,
+    // the lamps' cones on the road and the headlights' beams and pools with it, and spread it thin
+    // in the final pass (no light pools at night, dim headlights: my screens 231/232). Floodlights
+    // below 1 still take a part of everything. u_Water2.w = Floodlights, y = 1 - Floodlights x (1 -
+    // the glare's part).
+    [branch] if (engine && u_Water2.y != 0.0) {
+        float glareTaken = u_Water2.w > 0.0 ? 1.0 - (1.0 - u_Water2.y) / u_Water2.w : 0.0;
+        float taken = saturate(1.0 - u_Water2.w) + u_Water2.w * glareTaken * lampCore(added);
+        c -= added * (1.0 + u_Rays.w * u_Engine.y) * (1.0 - 0.6 * saturate(fogAmount)) * taken;
+    }
     // Light the game added on top (headlight pools) is no darker than the game drew it: the
     // night darkening turned the pools grey and flat. Only the part the game added (above
     // the night-darkened surface), a little below its brightness so it keeps a falloff.
@@ -2903,6 +3773,9 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 float4 PS_Lighting(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, false, false); }
 float4 PS_LightingEngine(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, true, false); }
 float4 PS_LightingGameLight(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 { return lighting(uv, vpos, true, true); }
+SurfaceOut PS_LightSurface(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, false, false); }
+SurfaceOut PS_LightSurfaceEngine(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, true, false); }
+SurfaceOut PS_LightSurfaceGameLight(float2 uv : TEXCOORD0, float2 vpos : VPOS) { return lightingSurface(uv, vpos, true, true); }
 
 // ---------------------------------------------------------------------------------
 // Neon light spill: coloured light sources light up the surfaces around them.
@@ -3546,7 +4419,8 @@ float4 PS_LampSource(float2 uv : TEXCOORD0) : COLOR0 {
         [unroll] for (int i = 0; i < 2; i++) {
             float2 suv = uv + (float2(i, j) * 2.0 - 1.0) * u_Screen.zw;
             float3 cGame = tex2Dlod(s0, float4(suv, 0, 0)).rgb;
-            sum += max(toLinear(cGame) - toLinear(max(cGame - tex2Dlod(s14, float4(suv, 0, 0)).rgb, 0.0)), 0.0);
+            float3 a = max(toLinear(cGame) - toLinear(max(cGame - tex2Dlod(s14, float4(suv, 0, 0)).rgb, 0.0)), 0.0);
+            sum += a * lampCore(a);
         }
     }
     float3 added = sum * 0.25 * (1.0 + u_Rays.w * u_Engine.y);
@@ -3719,10 +4593,15 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         c += lamp.rgb * u_Pass1.x + tint * lamp.a * u_Pass1.y;
     }
 
-    // Light shafts.
+    // Light shafts: light scattered in the air between the camera and what the pixel shows, so they grow
+    // with its distance (full on the sky). Added in full everywhere, a low sun behind the stands laid a grey
+    // veil and bright bands over the near road and the barriers that moved with the view (my capture 375:
+    // the barrier 145 against the game's 102, 111 without the shafts).
     if (u_SunScreen.w > 0.0) {
         float3 rays = tex2D(s2, uv).rgb;
-        c += rays * u_Rays.x * u_SunScreen.z * 0.3;
+        float viewZ = tex2Dlod(s4, float4(uv, 0, 0)).w;
+        float reach = viewZ >= SKY_Z ? 1.0 : 1.0 - exp(-viewZ / 150.0);
+        c += rays * u_Rays.x * u_SunScreen.z * 0.3 * reach;
     }
     // Ghosts are only plausible for point-like sources: limit them to the visible sun.
     if (u_Bloom.z * u_SunScreen.z > 0.0) c += lensFlare(uv) * u_Bloom.z * 0.35 * u_SunScreen.z;
@@ -3733,6 +4612,34 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     c *= u_Grade0.x * exp2(autoEv);
 
     c = grade(c);
+    // The older games (u_Pass1.z, s8 = the game's image): what the game drew white keeps its colour.
+    // TMO's snow is a little cream in the game already (sRGB 214, 205, 199). Their presets push the
+    // grade further than on Forever (config: applyLegacyIntensity), and saturation, vibrance (it lifts
+    // the dullest colours most), the warm white balance and the warm sun on top of that turned it
+    // orange-beige (Vibrant, Golden Hour; my screen 182), the snow in shade too. Bright, nearly grey
+    // pixels of the game take half its own tint at the graded brightness, the sunlit ones (the
+    // brightest) a fifth of the sun's colour on top: Golden Hour's low sun still warms them a little.
+    // Sand, dirt, wood, the light stone of Rally's walls (grey 0.09 against the snow's 0.03; my capture
+    // 166) and the sky keep the grade. Two taps between four pixels each: the snow
+    // texture's grain alone looked colourful pixel by pixel.
+    [branch] if (u_Pass1.z > 0.0) {
+        float2 o = u_Screen.zw * 1.5;
+        float3 drawn = (tex2Dlod(s8, float4(uv + o, 0, 0)).rgb + tex2Dlod(s8, float4(uv - o, 0, 0)).rgb) * 0.5;
+        float top = max(drawn.r, max(drawn.g, drawn.b));
+        float grey = (top - min(drawn.r, min(drawn.g, drawn.b))) / max(top, 1e-3);
+        // Soft ramps, so that where snow and dirt mix (the game blends them over a few metres) the
+        // grade comes back gradually. With grey 0.035..0.08 and brightness 0.35..0.55 the border's
+        // pixels (grey 0.02..0.10, brightness 0.69..0.83 on capture 184) flipped between the two:
+        // grey blocks in yellow dirt and yellow-orange specks in the snow. Snow (grey up to 0.04,
+        // brightness 0.93..0.98) keeps over 90 %; Rally's light stone (grey 0.09) a sixth at most.
+        float keep = smoothstep(0.45, 0.85, top) * (1.0 - smoothstep(0.02, 0.11, grey)) * u_Pass1.z;
+        if (tex2Dlod(s4, float4(uv, 0, 0)).w >= SKY_Z) keep = 0.0;
+        float3 drawnLinear = toLinear(drawn);
+        float3 tint = lerp(float3(1, 1, 1), drawnLinear / max(luma(drawnLinear), 1e-4), 0.5);
+        float3 sunTint = u_SunColor.rgb / max(luma(u_SunColor.rgb), 1e-3);
+        tint *= lerp(float3(1, 1, 1), sunTint, 0.2 * smoothstep(0.6, 0.85, top) * (u_SunView.w > 0.5 ? u_SunWorld.w : 0.0));
+        c = lerp(c, luma(c) * tint, keep);
+    }
     // u_Pass0.w above 1: the HDR10 video, the curve runs on up to its peak (in the game's whites).
     const bool hdr = u_Pass0.w > 1.0;
     c = tonemap(c, hdr ? u_Pass0.w : 1.0);
@@ -3890,7 +4797,7 @@ float4 PS_FXAA(float2 uv : TEXCOORD0) : COLOR0 {
 // ---------------------------------------------------------------------------------
 #define SMAA_HLSL_3
 #define SMAA_RT_METRICS u_Pass0
-#define SMAA_PRESET_HIGH
+#define SMAA_PRESET_ULTRA // threshold 0.05, 32 search steps, diagonals 16, corners: its best quality
 #include "SMAA.hlsl"
 
 // s0 = LDR (gamma, as FXAA sees it) -> edges (rg). No edge: discarded, the target is cleared.
@@ -4037,24 +4944,80 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     float3 e = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
     float3 f = tex2Dlod(s0, float4(uv + float2(t.x, 0), 0, 0)).rgb;
     float3 h = tex2Dlod(s0, float4(uv + float2(0, t.y), 0, 0)).rgb;
-    if (u_Post.y <= 0.001) return float4(lerp(e * drop.z, flake.rgb, flake.a), 1);
+    // u_Pass1.x: TAASharpen (0 unless TAA ran this frame).
+    if (u_Post.y <= 0.001 && u_Pass1.x <= 0.001) return float4(lerp(e * drop.z, flake.rgb, flake.a), 1);
     float3 mn = min(min(min(d, e), min(f, b)), h);
     float3 mx = max(max(max(d, e), max(f, b)), h);
     float3 amp = saturate(min(mn, 2.0 - mx) / max(mx, 1e-4));
     amp = sqrt(amp);
     float peak = -1.0 / lerp(8.0, 5.0, saturate(u_Post.y));
     float3 w = amp * peak;
+    // Edges only: the cross weighs the flattest areas most, and at Sharpen 0.8 it multiplied the
+    // final pass's dither (1/255) and the game's texture grain (my screen 186: grain over the
+    // pylons, road borders and the track's sides; with MSAA there is no FXAA before it). On capture
+    // 186 as in the game the image without sharpening is a little calmer than the game's own (its
+    // high frequencies 6.8 against 7.8 on a pylon), the full cross made it 18.4. Faded in between
+    // 24/255 and 96/255 of local contrast: outlines, lines and seams sharpen, surfaces stay at the
+    // game's grain (8.8).
+    // And out again on hard outlines (from 64/255 to 128/255): a column's edge against the grass
+    // (or a car against the road) was pushed to the bright end of its cross, the pixel beside it to the
+    // dark end - every silhouette got a dotted outline of single bright and dark pixels the game image
+    // doesn't have (my screen 244: 158 such pixels in a 160 x 107 crop of a column, 19 now, 10 in the game's
+    // image). Sharpening is left for the texture's detail and fine lines.
+    float range = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
+    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range));
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
+    if (u_Post.y <= 0.001) c = e;
+    if (u_Pass1.x > 0.001) {
+        // TAA's history is a little blurred over a wider reach than the cross above sees: the 3x3
+        // around the pixel (1 2 1 weights), the difference added back, kept between the 3x3's
+        // darkest and brightest so edges don't ring.
+        float3 a = tex2Dlod(s0, float4(uv + float2(-t.x, -t.y), 0, 0)).rgb;
+        float3 g = tex2Dlod(s0, float4(uv + float2(t.x, -t.y), 0, 0)).rgb;
+        float3 i = tex2Dlod(s0, float4(uv + float2(-t.x, t.y), 0, 0)).rgb;
+        float3 k = tex2Dlod(s0, float4(uv + float2(t.x, t.y), 0, 0)).rgb;
+        float3 blur = (e * 4.0 + (b + d + f + h) * 2.0 + a + g + i + k) / 16.0;
+        float3 lo = min(mn, min(min(a, g), min(i, k)));
+        float3 hi = max(mx, max(max(a, g), max(i, k)));
+        // Only this term is kept inside: clamping the sum would cut off the cross's own overshoot.
+        c += clamp(e + (e - blur) * (u_Pass1.x * 2.0), lo, hi) - e;
+    }
     return float4(lerp(saturate(c * drop.z), flake.rgb, flake.a), 1);
 }
 
 // Utility: raw depth (INTZ) -> R32F, used for frame captures.
 // u_Pass0.xy = where the copied area starts, u_Pass0.zw = its size (uv of the source)
-// Pass: where the game's water material lies (1x1, read back by the CPU). TMUF Island reports no
+// Pass: where the game's water material lies (2x1, read back by the CPU). TMUF Island reports no
 // sea level: measured here, the sea gets the exact water plane (waves, reflections) like a
 // reported one. s0 = full normal/depth, s1 = materials (b water).
-// out = sum of the heights, count, lowest, highest
+// out (left pixel) = sum of the heights, count, lowest, highest
+// Right pixel: is there water around the car (WaterSplash)? u_Pass1 = the car's tyres (world x, z) at
+// the water's height (y), w 1 = known. 48 points on rings 2.5 - 22 m around it, at that height: those
+// the camera sees (nothing in front of them) count, and of them those on the water material. The
+// height alone fired the splash on a Stadium dirt road near 8 m (Lasse Stadium Short 03, my screen 199).
+// out = points on water, points seen
 float4 PS_WaterLevel(float2 uv : TEXCOORD0) : COLOR0 {
+    [branch] if (uv.x > 0.5) {
+        if (u_Pass1.w < 0.5) return 0;
+        float onWater = 0.0, seen = 0.0;
+        [loop] for (int ring = 0; ring < 4; ring++) {
+            float radius = ring == 0 ? 2.5 : (ring == 1 ? 6.0 : (ring == 2 ? 12.0 : 22.0));
+            [loop] for (int k = 0; k < 12; k++) {
+                float a = (k + ring * 0.5) * 0.5235988;
+                float3 v = worldToViewDir(float3(u_Pass1.x + cos(a) * radius, u_Pass1.y, u_Pass1.z + sin(a) * radius) - cameraWorld());
+                if (v.z < 0.3) continue;
+                float2 q = projectToUV(v);
+                if (any(q < 0.0) || any(q > 1.0)) continue;
+                // Seen: nothing in front of it (the ground may lie below it: Stadium's dirt is under the
+                // water blocks' height, 7.4 - 7.9 m, and the camera sees through the point to it).
+                float zq = tex2Dlod(s0, float4(q, 0, 0)).w;
+                if (zq >= SKY_Z || zq < v.z - (0.4 + v.z * 0.01)) continue;
+                seen += 1.0;
+                onWater += tex2Dlod(s1, float4(q, 0, 0)).b > 0.5 ? 1.0 : 0.0;
+            }
+        }
+        return float4(onWater, seen, 0, 0);
+    }
     float sum = 0.0, n = 0.0, lo = 1e6, hi = -1e6;
     [loop] for (int j = 0; j < 16; j++) {
         [loop] for (int i = 0; i < 24; i++) {
@@ -4119,14 +5082,22 @@ float3 historyCatmullRom(float2 uv) {
 
 // u_Pass0.xy = this frame's jitter, u_Pass0.zw = the history's jitter (uv shift of the image;
 // 0 without jitter). The history is kept unjittered: the current frame is read back shifted.
+// u_Pass1.x = 1: the overlay fix (TAAOverlayFix, see the car below), u_Pass1.y = the least share of
+// the current frame (TAACrisp, 0 = none), u_Pass1.z = 1: the jittered frame is read as it is (TAARawSamples).
 float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
-    float2 cuv = uv + u_Pass0.xy;
+    // Shifted back by the jitter and read between four pixels (bilinear), the sub-pixel samples
+    // of the jittered raster were blurred together again before they were averaged: soft and
+    // not much antialiased. Raw: pixel i of this frame goes to pixel i of the history (a sub-pixel
+    // off, which the averaging over frames turns into the supersampling), and the history is
+    // looked up where the unjittered camera saw the point.
+    const bool raw = u_Pass1.z > 0.5;
+    float2 cuv = raw ? uv : uv + u_Pass0.xy;
     float3 current = tex2Dlod(s0, float4(cuv, 0, 0)).rgb;
     float z = tex2Dlod(s2, float4(cuv, 0, 0)).w;
     if (u_Temporal.y < 0.5) return float4(current, z);
 
     float prevZ;
-    float2 prevUV = reproject(worldPosition(viewPosition(cuv, min(z, 20000.0))), prevZ) - u_Pass0.zw;
+    float2 prevUV = reproject(worldPosition(viewPosition(cuv, min(z, 20000.0))), prevZ) - u_Pass0.zw + (raw ? u_Pass0.xy : 0.0);
     // The player's car moves with the chase camera: reprojected by the camera's motion its
     // history was looked for where the road had been, failed the depth test and the car showed
     // the raw jittered frame while driving (grainy, its half-res reflections in steps; sharp
@@ -4136,7 +5107,9 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     // holds the image without jitter, so "the same place" is uv (cuv minus this frame's
     // jitter); cuv minus the last frame's jitter moved it by the difference of the two and the
     // car trembled standing still with TAA on (my test).
+    bool isCar = false;
     if (u_Mat.x > 0.5 && z < 40.0 && tex2Dlod(s13, float4(cuv, 0, 0)).g > 0.45) {
+        isCar = true;
         float2 screenUV = uv;
         float screenZ = tex2Dlod(s1, float4(screenUV, 0, 0)).a;
         if (abs(screenZ - z) < 0.03 * z + 0.05) {
@@ -4148,11 +5121,14 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
 
     // Neighbourhood statistics of the current frame (variance clipping in YCoCg), 3x3.
     float3 m1 = 0, m2 = 0;
+    float yMin = 1e4, yMax = -1e4;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             float3 s = toYCoCg(tex2Dlod(s0, float4(cuv + float2(x, y) * u_Screen.zw, 0, 0)).rgb);
             m1 += s;
             m2 += s * s;
+            yMin = min(yMin, s.x);
+            yMax = max(yMax, s.x);
         }
     }
     m1 /= 9.0;
@@ -4164,9 +5140,16 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     float speed = length((uv - prevUV) * u_Screen.xy);
     float still = 1.0 - saturate(speed / 3.0);
     float gamma = lerp(1.25, 2.25, still);
+    // Digits a mod draws onto the car (CenterSpeed's speed) carry the car's depth and material,
+    // so they are car pixels here; around their hard edges the box was wide and the old digits
+    // stayed for a second (my test). On the car the box is tight (more reflections' noise is
+    // left, the car is a small part of the image).
+    const bool overlayFix = isCar && u_Pass1.x > 0.5;
+    if (overlayFix) gamma = lerp(1.0, 1.5, still);
     float3 boxMin = m1 - sigma * gamma, boxMax = m1 + sigma * gamma;
 
     float3 history = toYCoCg(historyCatmullRom(prevUV));
+    const float historyY = history.x;
     // Clip towards the box centre.
     float3 centre = (boxMin + boxMax) * 0.5, extent = (boxMax - boxMin) * 0.5 + 1e-4;
     float3 v = history - centre;
@@ -4174,7 +5157,7 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
     float m = max(a.x, max(a.y, a.z));
     if (m > 1.0) history = centre + v / m;
 
-    float weight = lerp(0.1, 0.06, still);
+    float weight = max(lerp(0.1, 0.06, still), u_Pass1.y);
     // Disocclusion and moving objects (the car, opponents): the history must have seen
     // this surface at the depth the reprojection expects.
     float historyZ = tex2Dlod(s1, float4(prevUV, 0, 0)).a;
@@ -4184,7 +5167,7 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
         // centre alone the history was thrown away there each time: edges, thin masts and stars
         // showed the raw jittered frame and shook. The history passes when its depth lies
         // between the nearest and farthest of the 3x3 around (as far apart as the jitter moves).
-        weight = lerp(0.1, 0.04, still);
+        weight = max(lerp(0.1, 0.04, still), u_Pass1.y);
         float zNear = z, zFar = z;
         [unroll] for (int j = 0; j < 9; j++) {
             float zj = tex2Dlod(s2, float4(cuv + float2(j % 3 - 1, j / 3 - 1) * u_Screen.zw, 0, 0)).w;
@@ -4223,6 +5206,23 @@ float4 PS_TAA(float2 uv : TEXCOORD0) : COLOR0 {
         // sub-pixel changes on the waves and the mirror images' edges came through at half
         // strength and trembled (TAAJitter). Less of the current frame then, down to 0.15.
         weight = lerp(weight, max(weight, lerp(0.5, 0.15, still)), onWater);
+    }
+    // Overlay on the car: where the old and the new brightness differ by more than the 3x3 around
+    // the pixel can explain (a sub-pixel shift of an edge stays inside it, a digit that changed
+    // does not), the history is of another picture: take the new frame, nearly all of it.
+    if (overlayFix) {
+        float dY = abs(toYCoCg(current).x - historyY);
+        float change = dY / (yMax - yMin + 0.04);
+        weight = max(weight, smoothstep(0.6, 1.0, change) * smoothstep(0.1, 0.2, dY) * 0.9);
+    }
+    // Where another mod's code drew (s4, white; CenterSpeed's digits): this frame only, with a margin
+    // of two pixels for what the filtering of the history drags along.
+    [branch] if (u_Pass1.w > 0.5) {
+        float overlay = 0.0;
+        [unroll] for (int k = 0; k < 9; k++) {
+            overlay = max(overlay, tex2Dlod(s4, float4(uv + float2(k % 3 - 1, k / 3 - 1) * 2.0 * u_Screen.zw, 0, 0)).r);
+        }
+        weight = lerp(weight, 1.0, overlay);
     }
     // The neon trail (s3: the HDR image, alpha above 1 where it lies) floats above the road
     // whose depth the reprojection uses: at speed its history came from the wrong place and
@@ -4488,11 +5488,39 @@ float3 poolFloor(float2 xz, float footprint) {
     return sand * (0.8 + 0.4 * lerp(0.5, noise2(xz * 23.0), f2));
 }
 
+// The game's water around a pixel (pools), without its fine ripples: the game draws its water with
+// a fine normal map, and its brightness and hue carried that pattern into ours (micro waves, my
+// screens 312/313). Two rings of four taps (1.2 and 2.6 % of the screen's height), only on water.
+float3 gameWaterSoft(float2 uv, float3 game) {
+    float3 sum = game * 2.0;
+    float n = 2.0;
+    float rp = max(6.0, 0.012 * u_Screen.y);
+    [unroll] for (int k = 0; k < 8; k++) {
+        float a = k * 1.5707963 + (k >= 4 ? 0.7853982 : 0.0);
+        float2 q = uv + float2(cos(a), sin(a)) * (k >= 4 ? rp * 2.2 : rp) * u_Screen.zw;
+        float w = tex2Dlod(s13, float4(q, 0, 0)).b > 0.5 ? 1.0 : 0.0;
+        sum += toLinear(tex2Dlod(s0, float4(q, 0, 0)).rgb) * w;
+        n += w;
+    }
+    return sum / n;
+}
+
+// Clear pool water, its light: absorbed per metre (red first: clear in the shallows, blue-green
+// deeper) and the water's own blue scattered back. Stadium's pools are 1.7 m deep: at the edge the
+// floor's own colour, in the middle a light blue-green, never cyan paint.
+static const float3 WATER_ABSORB = float3(0.36, 0.075, 0.045);
+static const float3 WATER_SCATTER = float3(0.025, 0.075, 0.11);
+
 float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     float4 src = tex2Dlod(s0, float4(uv, 0, 0));
     [branch] if (tex2Dlod(s13, float4(uv, 0, 0)).b < 0.5 || u_Water.z < 0.5) return src;
     float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
     float clarity = u_Pass0.x;
+    bool pools = u_Water.z > 1.5;
+    // The floor under the water (u_Pass0.y): the depth and image from just before the game drew its
+    // water (plugin: waterBeforeDraw), so the floor's real depth and colour. Without (TrackMania 2,
+    // older captures) the depth is guessed from the edges as before.
+    bool floorKnown = u_Pass0.y > 0.5;
     // Far away (230 - 350 m) the edge taps stop (a tap ring of 5 m is a few pixels there, and the
     // depth beside an edge is too coarse to tell land from water): the depth stays the deep
     // average, and the bottom's detail (waves, sand, caustics) gives way to its average. The
@@ -4509,63 +5537,208 @@ float4 PS_ClearWater(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     // with the plain tolerance (15 - 40 cm) rows of pixels failed it by a few centimetres,
     // and the game's grey water showed through them as pale streaks (20 - 150 m from a camera
     // high above the pool; the reflection pass allows a pixel the same way).
-    float allow = 0.5 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5;
+    float allow = 0.5 + nd.w / (abs(u_Proj.y) * u_Screen.y) * 1.5 + depthStepHeight(uv, nd.w) * 2.0;
     float onPlane = 1.0 - smoothstep(allow * 0.7, allow, abs(world.y - level));
-    float blend = saturate(clarity * 2.0) * onPlane;
-    [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
+    // Far out (where the edge taps stop) only a third of ours: there it has no depth left (the deep
+    // average), and the game's water does: its shallows around the islands and its texture. They
+    // went under one even colour (my screens 229/230). With the floor known it knows the depth.
+    float blend = saturate(clarity * 2.0) * onPlane * lerp(0.3, 1.0, reach);
+    // Looking steeply down real water mirrors 2-5 % and shows its floor: the game's water is an opaque
+    // milky sheet with fine ripples there (my screen 251). From 10 to 35 degrees down ours takes over
+    // whatever Water clarity says (near, where the floor is ours: reach).
+    float steep = saturate((-rd.y - 0.17) / 0.4) * reach;
+    blend = max(blend, onPlane * steep);
     float3 surf = waterSurface(rd, level, world);
+    float dSurf = length(surf - cam);
+    blend *= waterNear(dSurf);
+    [branch] if (blend <= 0.0 || rd.y > -0.01) return src;
     float t = u_Proj2.z;
 
-    // The edges: three rings of six taps (0.9, 2.4 and 5.5 m around the point), each tap asks what the
-    // camera sees there: something above the water's level but under 5 m is land, a wall or a pier.
-    float turn = ign(vpos) * 1.0471976;
-    float3 hit = 0;
-    [branch] if (reach > 0.0) [unroll] for (int ring = 0; ring < 3; ring++) {
-        float radius = ring == 0 ? 0.9 : (ring == 1 ? 2.4 : 5.5);
-        float count = 0.0;
-        [loop] for (int k = 0; k < 6; k++) {
-            float a = turn + (k + ring * 0.5) * 1.0471976;
-            float3 qv = worldToViewDir(surf + float3(cos(a), 0.0, sin(a)) * radius - cam);
-            if (qv.z < 0.3) continue;
-            float2 quv = projectToUV(qv);
-            if (any(quv < 0.003) || any(quv > 0.997)) continue;
-            float zq = tex2Dlod(s1, float4(quv, 0, 0)).w;
-            float yq = worldPosition(viewPosition(quv, zq)).y;
-            count += (zq < SKY_Z && yq > level + 0.3 && yq < level + 5.0) ? 1.0 : 0.0;
-        }
-        hit[ring] = saturate(count / 3.0) * reach; // half the ring on land counts as all of it
-    }
-    float depth = 2.6 * (1.0 - 0.92 * hit.x) * (1.0 - 0.7 * hit.y) * (1.0 - 0.4 * hit.z) + 0.05;
+    float3 game = toLinear(src.rgb);
+    float3 gameSoft = pools ? gameWaterSoft(uv, game) : game;
+    // The light on the water is what the game lit its surface with (shadows of the stands stay).
+    // In the pools the game's water is mostly its mirror of the bright sky: taken as the light, our clear
+    // water came out a milky sheet under the reflections (water9, my captures 336/337); half of it.
+    float lit = clamp(luma(gameSoft), 0.02, 1.2) * (pools ? 0.5 : 1.0);
 
     // Through the surface: refracted by the waves (the same slope the lighting gives them).
     float footprint = nd.w / (abs(u_Proj.y) * 0.5 * u_Screen.y * max(abs(rd.y), 0.05));
     // The bottom seen through the waves wobbles by decimetres: at a few centimetres a pixel that
     // is a pattern of wavy bands (the sand moves with every wave), so the refraction fades with
     // the pixel size (gone at 12 cm, 40 m away from a camera 25 m up) and with distance.
-    float2 slope = waveSlope(surf.xz, t, footprint) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
-    float3 refracted = refract(rd, normalize(float3(-slope.x * 0.8, 1.0, -slope.y * 0.8)), 0.752);
-    float cosT = max(-refracted.y, 0.25);
-    float2 floorXZ = surf.xz + refracted.xz * (depth / cosT);
-    float3 k = float3(0.30, 0.06, 0.04) * lerp(1.5, 0.4, clarity);
-    float3 through = exp(-k * 2.0 * depth / cosT);
+    float2 slope = waveSlope(surf.xz, t, rd, dSurf) * (1.0 - distant) * (1.0 - saturate((footprint - 0.03) / 0.09));
+    float3 colour;
+    float foam = 0.0;
+    float hue = 0.8; // the game's hue kept (below)
+    // The copy holds a floor only where the game drew one before its water. Stadium's pools have none
+    // (my captures 336-340: nothing under the water, the sky not drawn yet either): there the depth
+    // counted as 8 m and the pools turned nearly black. Only a floor below the surface counts.
+    float zFloor = floorKnown ? linearDepth(tex2Dlod(s2, float4(uv, 0, 0)).r) : SKY_Z;
+    float3 floorW = worldPosition(viewPosition(uv, min(zFloor, 1e4)));
+    [branch] if (zFloor < SKY_Z && floorW.y < level - 0.05) {
+        // The floor behind the surface: how far the view runs through the water to it, and how deep
+        // it lies. Beer-Lambert over both (the light comes down to the floor, then up to the eye).
+        float path = max(length(floorW - cam) - dSurf, 0.0);
+        float below = clamp(level - floorW.y, 0.0, 8.0);
+        // The floor's image moved by the waves, by what the light's bend makes of the path (a quarter
+        // of the slope per metre), unless that point is no floor under water (a pillar above it).
+        float3 shiftV = worldToViewDir(float3(slope.x, 0.0, slope.y) * (-0.25 * min(path, 4.0)));
+        float zs = worldToViewDir(surf - cam).z;
+        float2 uvF = uv + shiftV.xy * float2(0.5 * u_Proj.x, -0.5 * u_Proj.y) / max(zs, 0.5);
+        if (tex2Dlod(s13, float4(uvF, 0, 0)).b < 0.5 || linearDepth(tex2Dlod(s2, float4(uvF, 0, 0)).r) < zs) uvF = uv;
+        float3 floorCol = toLinear(tex2Dlod(s3, float4(uvF, 0, 0)).rgb);
+        floorCol *= 1.0 + causticLines(floorW.xz, t) * 0.8 * u_SunWorld.w * exp(-0.3 * below) * (1.0 - distant);
+        float3 k = WATER_ABSORB * lerp(1.5, 0.5, clarity);
+        float3 through = exp(-k * (path + below));
+        colour = floorCol * through + WATER_SCATTER * lit * 2.2 * (1.0 - through.g);
+        // Where the water meets the concrete the view runs through no water: the floor's own colour,
+        // no hard line (the shore fades over the first 30 cm of water).
+        colour = lerp(floorCol, colour, saturate(path / 0.3));
+        hue = 0.35;
+    } else {
+        // The edges: three rings of six taps (0.9, 2.4 and 5.5 m around the point), each tap asks what the
+        // camera sees there: something above the water's level but under 5 m is land, a wall or a pier.
+        float turn = ign(vpos) * 1.0471976;
+        float3 hit = 0;
+        [branch] if (reach > 0.0) [unroll] for (int ring = 0; ring < 3; ring++) {
+            float radius = ring == 0 ? 0.9 : (ring == 1 ? 2.4 : 5.5);
+            float count = 0.0;
+            [loop] for (int k = 0; k < 6; k++) {
+                float a = turn + (k + ring * 0.5) * 1.0471976;
+                float3 qv = worldToViewDir(surf + float3(cos(a), 0.0, sin(a)) * radius - cam);
+                if (qv.z < 0.3) continue;
+                float2 quv = projectToUV(qv);
+                if (any(quv < 0.003) || any(quv > 0.997)) continue;
+                float zq = tex2Dlod(s1, float4(quv, 0, 0)).w;
+                float yq = worldPosition(viewPosition(quv, zq)).y;
+                count += (zq < SKY_Z && yq > level + 0.3 && yq < level + 5.0) ? 1.0 : 0.0;
+            }
+            hit[ring] = saturate(count / 3.0) * reach; // half the ring on land counts as all of it
+        }
+        float depth = 2.6 * (1.0 - 0.92 * hit.x) * (1.0 - 0.7 * hit.y) * (1.0 - 0.4 * hit.z) + 0.05;
+        float3 refracted = refract(rd, normalize(float3(-slope.x * 0.8, 1.0, -slope.y * 0.8)), 0.752);
+        float cosT = max(-refracted.y, 0.25);
+        float2 floorXZ = surf.xz + refracted.xz * (depth / cosT);
+        float3 k = (pools ? WATER_ABSORB : float3(0.30, 0.06, 0.04)) * lerp(1.5, 0.4, clarity);
+        float3 through = exp(-k * 2.0 * depth / cosT);
+        // Stadium's pools are concrete, a light grey (sand on the sea's floor).
+        float3 bottom = pools ? float3(0.40, 0.40, 0.38) : float3(0.42, 0.37, 0.28);
+        [branch] if (distant < 1.0) {
+            // Pools: smooth concrete, only its broad shading (the sand's 9 and 4 cm grain drew fine
+            // streaks over the pool seen flat, my screen 312).
+            float3 sand = pools ? lerp(0.85, 1.05, noise2(floorXZ * 0.4)) * float3(0.42, 0.42, 0.40) : poolFloor(floorXZ, footprint);
+            bottom = lerp(sand, bottom, distant);
+            bottom *= 1.0 + causticLines(floorXZ, t) * (pools ? 0.8 : 1.6) * u_SunWorld.w * exp(-0.18 * depth) * (1.0 - distant);
+        }
+        float3 deep = pools ? WATER_SCATTER * 1.6 : float3(0.015, 0.13, 0.16);
+        colour = (bottom * through * 1.5 + deep * (1.0 - through.g) * 2.4) * lit * 1.5;
 
-    // The light on the water is what the game lit its surface with (shadows of the stands stay).
-    float lit = clamp(luma(toLinear(src.rgb)), 0.02, 1.2);
-    float3 bottom = float3(0.42, 0.37, 0.28);
-    [branch] if (distant < 1.0) {
-        bottom = lerp(poolFloor(floorXZ, footprint), bottom, distant);
-        bottom *= 1.0 + causticLines(floorXZ, t) * 1.6 * u_SunWorld.w * exp(-0.18 * depth) * (1.0 - distant);
+        // Foam where the water meets an edge, and a faint lacy band further out. In the pools only a
+        // trace: their walls are smooth concrete and the water stands still.
+        float lace = tex2Dlod(s5, float4(frac(surf.xz * 0.45 + float2(t * 0.011, -t * 0.007)), 0, 0)).g;
+        foam = saturate(hit.x * (0.55 + 0.7 * lace) + hit.y * 0.25 * lace * lace) * (pools ? 0.25 : 1.0);
+        colour = lerp(colour, float3(0.9, 0.95, 1.0) * lit * 1.7, foam * 0.8);
     }
-    float3 deep = float3(0.015, 0.13, 0.16);
-    float3 colour = (bottom * through * 1.5 + deep * (1.0 - through.g) * 2.4) * lit * 1.5;
 
-    // Foam where the water meets an edge, and a faint lacy band further out.
-    float lace = tex2Dlod(s5, float4(frac(surf.xz * 0.45 + float2(t * 0.011, -t * 0.007)), 0, 0)).g;
-    float foam = saturate(hit.x * (0.55 + 0.7 * lace) + hit.y * 0.25 * lace * lace);
-    colour = lerp(colour, float3(0.9, 0.95, 1.0) * lit * 1.7, foam * 0.8);
+    // Stars in the water under our night sky: a few soft glints held on the surface (3 m cells, one
+    // in thirty lit), drifting with the waves and slowly fading in and out (8 to 10 s), none near the
+    // camera and few looking down. At least a pixel wide, so they stay put when the camera moves,
+    // and dimmer as they get smaller far out. Here and not in the lighting (its slots); the
+    // lighting darkens the water for the night (x 0.55 x 0.16), hence the strength. Before: a hash
+    // of the mirrored direction in the lighting, every wave a new star, a noise of flashing points
+    // near the camera (my screens 203-205).
+    [branch] if (u_Sky.x > 0.5 && u_Sky.y > 0.0) {
+        float2 gq = (surf.xz + t * float2(0.06, 0.025)) / 3.0;
+        float2 gc = floor(gq);
+        float gh = hash12(gc);
+        float2 gd = (gq - gc - 0.5 - (float2(gh, hash12(gc + 7.1)) - 0.5) * 0.6) * 3.0;
+        // A pixel across, stretched along the view as far as a pixel reaches there (a short streak,
+        // as a star on a rippled sea).
+        float gr = max(0.08, nd.w / (abs(u_Proj.y) * 0.5 * u_Screen.y));
+        float2 along = normalize(rd.xz + 1e-5);
+        float ga = dot(gd, along) * max(-rd.y, 0.05), gx = dot(gd, float2(-along.y, along.x));
+        float twinkle = 0.5 + 0.5 * sin(t * 0.7 + gh * 60.0);
+        float flat = 1.0 - saturate(-rd.y * 1.5);
+        colour += step(0.97, gh) * exp(-(ga * ga + gx * gx) / (gr * gr)) * (0.08 / gr) * twinkle * twinkle * flat * flat *
+                  smoothstep(40.0, 150.0, dSurf) * saturate(u_Sky2.y) * u_Sky.y * 18.0;
+    }
 
-    float3 water = toSRGB(lerp(toLinear(src.rgb), colour, blend));
+    // The game's own hue (its water is a grey blue or green): ours, a clear tropical cyan, read as
+    // cyan paint in Stadium's pools (my screens 207-216, 223/224). Our brightness and detail (depth,
+    // floor, foam), the game's colour at 80 % (35 % over the real floor: its colour is the floor's).
+    // In the pools the game's water without its ripples (gameSoft), also where ours blends out.
+    colour = lerp(colour, luma(colour) * gameSoft / max(luma(gameSoft), 1e-4), hue * (1.0 - foam) * (1.0 - 0.45 * steep)); // the game's blue-grey stays (no cyan)
+    // Pools a fifth greyer: under the presets' colour grade Stadium's pools still read turquoise.
+    if (pools) colour = lerp(luma(colour), colour, 0.8);
+    float3 water = toSRGB(lerp(gameSoft, colour, blend));
     return float4(water, src.a);
+}
+
+// ---------------------------------------------------------------------------------
+// Under the water (the camera below the water's level, WaterClarity): the lit image seen through
+// the water. Everything below the surface fades with its distance into the water's own blue-green
+// (Beer-Lambert, red first: the floor and walls show for a few tens of metres); looking up, the
+// surface from below: the world above inside Snell's window (48.6 degrees around straight up),
+// beyond it the surface mirrors the water (total internal reflection), its edge moving with the
+// waves. The game draws a grey sheet over the whole screen there (at the near plane, with depth:
+// my screen 322); the plugin leaves that sheet out (waterBeforeDraw), so the depth is the scene's.
+// Where the sheet is still there (older captures: depth 0.2 m everywhere) its grey picture is
+// taken as the brightness of what lies behind it and the window is made from the sky's colour.
+//   s0 = lit HDR image (linear), s1 = full normal/depth, s4 = the sky's average (1x1)
+//   u_Pass0.x = the water's level (world y), y = 1: a sheet may cover the scene (see above)
+// ---------------------------------------------------------------------------------
+// Seen from inside, a pool is blue-green: the floor's light gives the water its green.
+static const float3 UNDERWATER_TINT = float3(0.16, 0.62, 0.66);
+
+float4 PS_Underwater(float2 uv : TEXCOORD0) : COLOR0 {
+    float3 c = tex2Dlod(s0, float4(uv, 0, 0)).rgb;
+    float4 nd = tex2Dlod(s1, float4(uv, 0, 0));
+    float level = u_Pass0.x;
+    float3 cam = cameraWorld();
+    float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
+    float under = max(level - cam.y, 0.0);
+    float3 skyA = tex2Dlod(s4, float4(0.5, 0.5, 0, 0)).rgb;
+    // The light down here: the sky's and the sun's, through the water above the camera.
+    float3 light = skyA + u_SunColor.rgb * u_SunColor.w * saturate(u_SunWorld.y + 0.2) * u_SunWorld.w * 0.4;
+    float3 fog = UNDERWATER_TINT * 0.3 * light * exp(-WATER_ABSORB * under);
+    fog *= lerp(0.45, 1.3, saturate(rd.y * 0.5 + 0.5)); // brighter looking up, darker down
+    float3 k = WATER_ABSORB * 0.8 + 0.02; // a little murk (visibility 30 - 50 m in a pool)
+    // Where the view leaves the water: the surface from below, waves on it.
+    float tSurf = rd.y > 1e-3 ? under / rd.y : 1e6;
+    float3 surfW = cam + rd * min(tSurf, 1e4);
+    float2 slope = waveSlope(surfW.xz, u_Proj2.z, rd, min(tSurf, 1e4)) * 2.0;
+    float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+    float cosI = saturate(dot(rd, n));
+    float sinT2 = 1.7778 * (1.0 - cosI * cosI); // (4/3)^2
+    float cosT = sqrt(saturate(1.0 - sinT2));
+    // Fresnel from the water's side: 2 % straight up, all of it at the critical angle and beyond (the
+    // window's rim a little soft: the waves bend it by more than a pixel).
+    float F = max(0.02 + 0.98 * pow(1.0 - cosT, 5.0), smoothstep(0.85, 1.0, sinT2));
+    float3 mirrored = fog * 0.9; // the water and the pool seen in the surface
+    bool sheet = u_Pass0.y > 0.5 && nd.w < 0.35;
+    float3 res;
+    [branch] if (!sheet) {
+        float dist = nd.w >= SKY_Z ? 1e6 : length(worldPosition(viewPosition(uv, nd.w)) - cam);
+        float3 seen = c;
+        float path = dist;
+        if (dist > tSurf) {
+            seen = lerp(c, mirrored, F);
+            path = tSurf;
+        }
+        float3 T = exp(-k * path);
+        res = seen * T + fog * (1.0 - T);
+    } else {
+        // The game's sheet: its picture is its own grey fog over the floor and the lamps. Its brightness
+        // stays (the floor's lines, the lamps), the colour becomes the water's.
+        float3 tint = UNDERWATER_TINT / luma(UNDERWATER_TINT);
+        float lum = luma(c);
+        res = lum * lerp(float3(1, 1, 1), tint, 0.75) * 0.9 + max(c - 0.8, 0.0);
+        // Looking up: Snell's window with the sky in it, the mirrored water around it.
+        float3 T = exp(-k * min(tSurf, 1e3));
+        float3 up = lerp(skyA * 1.4, mirrored, F) * T + fog * (1.0 - T);
+        res = lerp(res, up + max(c - 0.8, 0.0), saturate(rd.y * 3.0));
+    }
+    return float4(res, 1.0);
 }
 
 // ---------------------------------------------------------------------------------

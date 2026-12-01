@@ -34,9 +34,9 @@ static bool isMachine(const Field& f) {
                                            "TargetFPS", "WeatherSound", "CinematicOnlyInReplays", "VideoExportBest", "VideoCodec",
                                            "VideoBitrate", "VideoQuality", "Video10Bit", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
                                            "VideoShutter", "VideoLensDof", "VideoGrain", "VideoAspect", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
-                                           "TAAJitter", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
+                                           "TAAJitter", "AntiAliasing", "TAAOverlayFix", "TAANoFXAA", "TAARawSamples", "TAASharpen", "TAACrisp", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
                                            "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
-                                           "RenderScale", "FsrSharpness"};
+                                           "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss"};
     for (const char* key : kMachine) {
         if (!strcmp(key, f.key)) return true;
     }
@@ -49,7 +49,7 @@ static bool isMachine(const Field& f) {
 // changed default of an older field still fails the fingerprint below. (Version 1 ships with 1.4.1, so until
 // then the defaults of these may still change: LampGlare and LampHaze got theirs from my test.)
 static bool isAddedSinceV1(const Field& f) {
-    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam"};
+    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam", "NightDepth"};
     for (const char* key : kAdded) {
         if (!strcmp(key, f.key)) return true;
     }
@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
     const Settings defaults = shareCodeBase();
     CHECK(shareCodeFor(defaults) == "TMVS1:" + b64("V=1"));
     // A default changed since then is written out, so older versions read it right.
-    CHECK(shareCodeFor(Settings()) == "TMVS1:" + b64("V=1;Sharpen=0.8"));
+    CHECK(shareCodeFor(Settings()) == "TMVS1:" + b64("V=1;TAA=0;Sharpen=0.8"));
 
     // The Settings defaults are the base of every code: if one changes, old codes change meaning.
     // Bump the share code version and keep reading the old one against the old default (config.cpp).
@@ -345,8 +345,11 @@ int main(int argc, char** argv) {
     // Config: a code becomes your unsaved look on top of the closest built-in preset.
     {
         Config& config = Config::get();
+        // Built-in presets at Intensity Extreme (TMVS 2.0): the codes below are Neon at that level.
+        config.intensity = Intensity::Extreme;
         Settings neon;
         applyPreset(neon, Preset::Neon);
+        applyIntensity(neon, Preset::Neon, Intensity::Extreme);
         // An exact copy of a built-in preset selects it.
         std::string message;
         CHECK(config.applyShareCode(shareCodeFor(neon), message));
@@ -363,6 +366,7 @@ int main(int argc, char** argv) {
         CHECK(config.shareCode() == shareCodeFor(neon));
         Settings pristine;
         applyPreset(pristine, Preset::Neon);
+        applyIntensity(pristine, Preset::Neon, Intensity::Extreme);
         CHECK(lookDiffs(config.baseline(), pristine) == 0);
         // A refused code leaves the look alone and says why.
         const Settings keep = config.settings;

@@ -34,6 +34,12 @@ bool menuOpen();
 // to draw nothing; once false it is told once to draw again.
 void capture(bool active);
 bool capturing();
+// Once a frame: TMVS photo mode (F6) on or off. The host hides every widget, panel, its bar and toasts while it is on
+// (its menu still opens): as a module the host flag HORIZON_HOST_FLAG_PHOTO (with the capture flag, so older hosts hide
+// what they hid before), next to the host its export HorizonHost_SetPhotoMode (host 0.3.4; every frame while on, off
+// once). An older host without either: its widgets stay, as before.
+void photoMode(bool on);
+bool photoModeOn();
 // Shutdown: a capture still on ends.
 void release();
 
@@ -41,6 +47,7 @@ void release();
 // uiState: what of Horizon is on screen (kMenuOpen ...); capture: the plugin capture flag
 // (HORIZON_HOST_FLAG_CAPTURE: hides only its bar and the windows set to hide in photos and videos).
 void useHosted(uint32_t (*uiState)(), void (*capture)(bool active), uint32_t version);
+void useHostedPhoto(void (*photo)(bool on));
 
 // Tests: how often the host was searched for, and the clock between searches.
 int searches();

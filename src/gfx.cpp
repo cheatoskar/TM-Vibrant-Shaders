@@ -3,7 +3,9 @@
 #include <d3dcompiler.h>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <intrin.h>
 #include <map>
 #include <mutex>
 
@@ -119,8 +121,8 @@ void quadShaders(std::vector<ShaderSource>& out) {
 }
 
 IDirect3DPixelShader9* compilePixelShader(IDirect3DDevice9* device, const std::string& source, const char* entry, const char* name,
-                                          std::string* errors) {
-    ID3DBlob* code = compile(source, entry, "ps_3_0", name, errors);
+                                          std::string* errors, const char* profile) {
+    ID3DBlob* code = compile(source, entry, profile, name, errors);
     if (!code) return nullptr;
     IDirect3DPixelShader9* shader = nullptr;
     device->CreatePixelShader(static_cast<const DWORD*>(code->GetBufferPointer()), &shader);
@@ -138,7 +140,26 @@ IDirect3DVertexShader9* compileVertexShader(IDirect3DDevice9* device, const std:
     return shader;
 }
 
-bool Target::create(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fmt) {
+namespace {
+
+// The live Targets by their texture (a Target is copied and swapped by value, its address says nothing).
+struct LiveTarget {
+    IDirect3DSurface9* surface;
+    UINT width, height;
+    D3DFORMAT format;
+    const void* madeBy;
+};
+std::mutex g_liveMutex;
+std::map<IDirect3DTexture9*, LiveTarget> g_live;
+unsigned g_generation = 0;
+
+} // namespace
+
+bool Target::valid() const {
+    return surface != nullptr && generation == g_generation;
+}
+
+__declspec(noinline) bool Target::create(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fmt) {
     if (valid() && width == w && height == h && format == fmt) return true;
     destroy();
     if (FAILED(device->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &texture, nullptr)) || !texture) {
@@ -150,13 +171,60 @@ bool Target::create(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fmt) {
     width = w;
     height = h;
     format = fmt;
+    generation = g_generation;
+    std::lock_guard<std::mutex> lock(g_liveMutex);
+    g_live[texture] = {surface, w, h, fmt, _ReturnAddress()};
     return true;
 }
 
 void Target::destroy() {
+    if (texture && generation != g_generation) {
+        // releaseLiveTargets() freed it already: only forget it.
+        texture = nullptr;
+        surface = nullptr;
+    } else if (texture) {
+        std::lock_guard<std::mutex> lock(g_liveMutex);
+        g_live.erase(texture);
+    }
     release(surface);
     release(texture);
     width = height = 0;
+}
+
+size_t liveTargets(std::string* report) {
+    std::lock_guard<std::mutex> lock(g_liveMutex);
+    if (report) {
+        for (const auto& entry : g_live) {
+            const LiveTarget& t = entry.second;
+            HMODULE module = nullptr;
+            char where[MAX_PATH + 32] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   static_cast<LPCSTR>(t.madeBy), &module) && module) {
+                char path[MAX_PATH] = {};
+                GetModuleFileNameA(module, path, MAX_PATH);
+                const char* name = strrchr(path, '\\');
+                snprintf(where, sizeof(where), "%s+0x%lx", name ? name + 1 : path,
+                         static_cast<unsigned long>(reinterpret_cast<uintptr_t>(t.madeBy) - reinterpret_cast<uintptr_t>(module)));
+            }
+            char line[MAX_PATH + 96];
+            snprintf(line, sizeof(line), "%s%ux%u fmt=%d made at %s", report->empty() ? "" : "; ", t.width, t.height,
+                     static_cast<int>(t.format), where);
+            *report += line;
+        }
+    }
+    return g_live.size();
+}
+
+size_t releaseLiveTargets() {
+    std::lock_guard<std::mutex> lock(g_liveMutex);
+    const size_t count = g_live.size();
+    for (auto& entry : g_live) {
+        if (entry.second.surface) entry.second.surface->Release();
+        entry.first->Release();
+    }
+    g_live.clear();
+    if (count) g_generation++;
+    return count;
 }
 
 bool Quad::init(IDirect3DDevice9* device) {

@@ -20,6 +20,13 @@ struct DeviceCallbacks {
     void (*draw)(IDirect3DDevice9* device) = nullptr;
     // After the game's draw (GameHdr: an additive draw's own target is unbound again).
     void (*drawDone)(IDirect3DDevice9* device) = nullptr;
+    // After the game's draw, before drawDone: true = the same draw is made once more, then redrawEnd puts
+    // the states back; asked again after it, at most twice a draw (a brighter ghost, the MSAA copy into
+    // the readable depth, msaa.h).
+    bool (*redrawBegin)(IDirect3DDevice9* device) = nullptr;
+    void (*redrawEnd)(IDirect3DDevice9* device) = nullptr;
+    // LateCopy: around the copy made at d3d9 + 5 (before: true before redrawBegin, false after the last redrawEnd).
+    void (*lateDraw)(IDirect3DDevice9* device, bool before) = nullptr;
     // An indexed draw, after `draw`, with its parameters (CasterShadows keeps static meshes).
     void (*drawIndexed)(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start,
                         UINT count) = nullptr;
@@ -42,7 +49,8 @@ struct DeviceCallbacks {
     // rects to use instead, or the given ones. The Clear's flags and values: a depth clear of the
     // scaled target is repeated at the full size.
     const D3DRECT* (*clearRects)(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, float z, DWORD stencil) = nullptr;
-    void (*stretchRects)(IDirect3DSurface9* src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) = nullptr;
+    // MSAA: the source may be replaced (a copy out of the multisampled image takes its resolve).
+    void (*stretchRects)(IDirect3DSurface9** src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) = nullptr;
     // GetRenderTarget(0) called from another mod's DLL (not the game, not this plugin, not a system
     // DLL): the surface to report instead of `bound` (null: `bound`). GameHdr: the game's own
     // target while the float one stands in, so CenterSpeed finds the car drawn into the back buffer.
@@ -63,6 +71,14 @@ void hostedAdjustPresentParams(D3DPRESENT_PARAMETERS* params); // before CreateD
 void hostedBeforeReset(IDirect3DDevice9* device);
 void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr);
 void hostedPresent(IDirect3DDevice9* device); // the host's pre_present: before its own UI is drawn
+// The host's post_present (ABI minor 3): the game's Present returned. Between hostedPresent and this
+// call the host draws its own interface (ImGui) on the game's device; those draws are not the game's
+// and no callback sees them. Only armed once the host said it calls post_present
+// (setHostPostPresent): an older host never would, and every later draw would count as the host's.
+void hostedPostPresent(IDirect3DDevice9* device);
+void setHostPostPresent(bool calls);
+// Draws of the host's interface since the start (the log), for the check that the fence works.
+long hostDrawsSkipped();
 
 // Hooks a device that another mod created (see hook.cpp). observeOnly: watch Present / Reset only.
 bool attachDevice(IDirect3DDevice9* device, bool observeOnly);
@@ -105,6 +121,17 @@ void diagFrame();
 // Calls made by the plugin itself between these are not traced or intercepted.
 void beginInternal();
 void endInternal();
+
+// Where the draw being made right now comes from when it is another mod's code (CenterSpeed's digits,
+// any overlay): the return address of the call, else nullptr. Valid inside the draw callbacks.
+const void* foreignDrawCaller();
+// While the plugin draws a game draw once more (the MSAA depth copy, inside an internal scope), another
+// mod's hook behind ours that asks for the render target is still answered as during the game's draw.
+void setRedrawForOtherMods(bool on);
+// Our redraws (the MSAA depth copy) straight into d3d9, past other mods' hooks (true), or through them.
+void setBareRedraws(bool on);
+// [Debug] LateCopy: the copy into the readable depth made at d3d9 + 5 (with the state every mod set) instead of after the call.
+void setLateCopy(bool on);
 
 struct InternalScope {
     InternalScope() { beginInternal(); }

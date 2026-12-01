@@ -31,11 +31,11 @@ The menu shows *Unknown game build: effects also apply to the HUD*. The mod know
 
 ## Edges look more jagged than before
 
-The game's own antialiasing (MSAA) is switched off on purpose: the depth effects need a single-sample depth buffer. SMAA (or FXAA) and TAA replace it. Set anisotropic filtering to 16x in the game options for sharp roads in the distance.
+The game's own antialiasing (MSAA) is switched off on purpose: the depth effects need a single-sample depth buffer. *Anti-aliasing* On draws the image with the mod's own MSAA instead; `tmvs.log` says `anti-aliasing: MSAA 4x for the game's image`, or why it fell back to SMAA (*Render scale* below 1.00, *Game HDR* off, a card without it). Set anisotropic filtering to 16x in the game options for sharp roads in the distance.
 
 ## Fine patterns shimmer
 
-Grates and thin lines can shimmer with *TAA: sub-pixel jitter*. It is off by default; if you turned it on, turn it off again (Advanced → Image).
+Far cables and other lines thinner than a pixel can flicker: no post-process anti-aliasing can fix that. Your graphics driver's supersampling can (AMD VSR, NVIDIA DSR): turn it on and set the game to the higher resolution.
 
 ## Blotchy shadows
 

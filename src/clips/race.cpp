@@ -461,7 +461,7 @@ std::string stripCodes(const std::string& text) {
     return out;
 }
 
-std::string fileSafe(const std::string& text) {
+std::string fileSafe(const std::string& text, size_t most) {
     std::string out;
     for (char c : stripCodes(text)) {
         const unsigned char u = static_cast<unsigned char>(c);
@@ -470,25 +470,50 @@ std::string fileSafe(const std::string& text) {
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    if (out.size() > 60) {
-        size_t cut = 60;
+    if (out.size() > most) {
+        size_t cut = most;
         while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) cut--; // not inside a UTF-8 character
         out.resize(cut);
     }
     return out.empty() ? std::string("Clip") : out;
 }
 
-std::wstring uniqueClipPath(const std::wstring& dir, const std::wstring& name, const std::function<bool(const std::wstring&)>& taken) {
-    std::wstring path = dir + L"\\" + name + L".mp4";
+std::string captureStem(const std::string& map, int year, int month, int day, int hour, int minute, int second) {
+    // Nothing left of the name once its codes are gone ("$o$z"): no map name.
+    if (stripCodes(map).find_first_not_of(" .") == std::string::npos) return std::string();
+    char time[32];
+    snprintf(time, sizeof(time), " %04d-%02d-%02d %02d-%02d-%02d", year, month, day, hour, minute, second);
+    return fileSafe(map, 80) + time;
+}
+
+std::wstring captureStemNow() {
+    const std::string map = mapName();
+    if (map.empty()) return std::wstring();
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    const std::string stem = captureStem(map, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    if (stem.empty()) return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, stem.c_str(), -1, nullptr, 0);
+    std::wstring out(n > 0 ? n - 1 : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, stem.c_str(), -1, &out[0], n);
+    return out;
+}
+
+std::wstring uniqueFilePath(const std::wstring& dir, const std::wstring& name, const std::wstring& ext, const std::function<bool(const std::wstring&)>& taken) {
+    std::wstring path = dir + L"\\" + name + ext;
     for (int n = 2; taken(path); n++) {
         if (n > 999) {
             // Everything taken (it never is): the time in ms makes it new.
-            path = dir + L"\\" + name + L" (" + std::to_wstring(GetTickCount64()) + L").mp4";
+            path = dir + L"\\" + name + L" (" + std::to_wstring(GetTickCount64()) + L")" + ext;
             break;
         }
-        path = dir + L"\\" + name + L" (" + std::to_wstring(n) + L").mp4";
+        path = dir + L"\\" + name + L" (" + std::to_wstring(n) + L")" + ext;
     }
     return path;
+}
+
+std::wstring uniqueClipPath(const std::wstring& dir, const std::wstring& name, const std::function<bool(const std::wstring&)>& taken) {
+    return uniqueFilePath(dir, name, L".mp4", taken);
 }
 
 size_t clipNameReserve() {

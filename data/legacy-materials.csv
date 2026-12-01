@@ -1,0 +1,516 @@
+game,environment,material,class,reflections,confidence,signature,census,note,textures
+eswc,Stadium,StadiumControlAuvent,deco,keep,sure,stadiumwarpauventn stadiumcontrolo stadiumwarpauventd stadiumwarpauvents,not seen,,stadiumwarpauventn stadiumcontrolo stadiumwarpauventd stadiumwarpauvents defaultcubereflectsoft
+eswc,Stadium,StadiumControlAuvent2,deco,keep,sure,stadiumwarpauvent2n stadiumcontrolo stadiumwarpauvent2d stadiumcontrolauvent2s,not seen,,stadiumwarpauvent2n stadiumcontrolo stadiumwarpauvent2d stadiumcontrolauvent2s defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumControlAuventAlpha,deco,keep,sure,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumcontrolo,not seen,,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumcontrolo defaultcubereflectsoft
+eswc,Stadium,StadiumControlGlass,glass,keep,sure,stadiumcontrolglassd stadiumcontrolglasss stadiumcontrolglassn stadiumcontrolo,seen,,stadiumcontrolglassd stadiumcontrolglasss stadiumcontrolglassn stadiumcontrolo defaultcubereflecthardspeca fresnelspecglass defaultclouds
+eswc,Stadium,StadiumControlInterior,deco,keep,sure,stadiumcontrolinteriorn stadiumcontrolo stadiumcontrolinteriord stadiumcontrolinteriors,not seen,,stadiumcontrolinteriorn stadiumcontrolo stadiumcontrolinteriord stadiumcontrolinteriors defaultcubereflectsoft defaultclouds fresnelspec
+eswc,Stadium,StadiumControlLogos,deco,keep,sure,stadiumwarplogosn stadiumcontrolo stadiumwarplogosd stadiumwarplogoss,not seen,,stadiumwarplogosn stadiumcontrolo stadiumwarplogosd stadiumwarplogoss defaultcubereflectsoft
+eswc,Stadium,StadiumControlScreen2x1,deco,keep,sure,advertisement stadiumwarpscreenmask,seen,,advertisement stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumControlSpots,deco,keep,sure,stadiumwarpspotsn stadiumcontrolo stadiumwarpspotsd stadiumwarpspotss,not seen,,stadiumwarpspotsn stadiumcontrolo stadiumwarpspotsd stadiumwarpspotss defaultcubereflectsoft
+eswc,Stadium,StadiumControlStands,deco,keep,sure,stadiumwarpstandsn stadiumcontrolo stadiumwarpstandsd stadiumwarpstandss,not seen,,stadiumwarpstandsn stadiumcontrolo stadiumwarpstandsd stadiumwarpstandss defaultcubereflecthardspeca defaultclouds fresnelspec
+eswc,Stadium,StadiumControlStands2,deco,keep,sure,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands2d stadiumwarpstands2s,not seen,,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands2d stadiumwarpstands2s defaultcubereflectsoft
+eswc,Stadium,StadiumControlStands3,deco,keep,sure,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands3d stadiumwarpstands2s,not seen,,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands3d stadiumwarpstands2s defaultcubereflectsoft defaultclouds fresnelspec
+eswc,Stadium,StadiumFan,deco,keep,sure,stadiumfan,seen,,stadiumfan
+eswc,Stadium,StadiumGrass,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe
+eswc,Stadium,StadiumGrassFence,deco,keep,sure,stadiumgrassfenced,not seen,"the fence's own texture (alpha), standing",stadiumgrassfenced
+eswc,Stadium,StadiumGrassOcc,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso
+eswc,Stadium,StadiumGrassOccNoFence,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso
+eswc,Stadium,StadiumInflatable,deco,keep,sure,stadiuminflatablen stadiumcontrolo stadiuminflatabled stadiuminflatables,not seen,,stadiuminflatablen stadiumcontrolo stadiuminflatabled stadiuminflatables defaultcubereflecthardspeca defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumInflatable2,deco,keep,sure,stadiuminflatable2n stadiumcontrolo stadiuminflatable2d stadiuminflatable2s,not seen,,stadiuminflatable2n stadiumcontrolo stadiuminflatable2d stadiuminflatable2s defaultcubereflectsoft defaultclouds fresnelspec
+eswc,Stadium,StadiumLoopPillar,road,keep,sure,stadiumpillarn stadiumloopo stadiumpillard stadiumpillars,not seen,,stadiumpillarn stadiumloopo stadiumpillard stadiumpillars defaultcubereflecthardspeca defaultclouds fresnelspec
+eswc,Stadium,StadiumLoopRoadBorderMetal,road,keep,sure,stadiumroadbordern stadiumloopo stadiumroadborderd stadiumroadborders,not seen,,stadiumroadbordern stadiumloopo stadiumroadborderd stadiumroadborders defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumLoopRoadBorderRubber,road,keep,sure,stadiumroadbordern stadiumloopo stadiumroadborderd stadiumroadborders,not seen,,stadiumroadbordern stadiumloopo stadiumroadborderd stadiumroadborders defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumLoopRoadDetails,road,keep,sure,stadiumroaddetailsn stadiumloopo stadiumroaddetailsd stadiumroaddetailss,not seen,,stadiumroaddetailsn stadiumloopo stadiumroaddetailsd stadiumroaddetailss defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumLoopRoadGrid,road,keep,sure,stadiumroadgridd stadiumroadgrids stadiumroadgridn stadiumloopo,not seen,,stadiumroadgridd stadiumroadgrids stadiumroadgridn stadiumloopo defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumPillar,deco,keep,sure,stadiumpillarn stadiumroado stadiumpillard stadiumpillars,not seen,,stadiumpillarn stadiumroado stadiumpillard stadiumpillars defaultcubereflecthardspeca defaultclouds fresnelspec
+eswc,Stadium,StadiumPlatformFloor,road,keep,sure,stadiumplatformfloorn stadiumroado stadiumplatformfloord stadiumplatformfloors,not seen,,stadiumplatformfloorn stadiumroado stadiumplatformfloord stadiumplatformfloors defaultcubereflectsoft
+eswc,Stadium,StadiumPubNvidiaWorldcup,deco,keep,sure,stadiumwarplogosn stadiumcontrolo stadiumpubnvidiaworldcup stadiumwarplogoss,not seen,,stadiumwarplogosn stadiumcontrolo stadiumpubnvidiaworldcup stadiumwarplogoss defaultcubereflectsoft
+eswc,Stadium,StadiumRacePub8x1A,deco,keep,sure,stadiumwarppub8x1n stadiumroado racead8x1a stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumroado racead8x1a stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumRacePub8x1B,deco,keep,sure,stadiumwarppub8x1n stadiumroado racead8x1b stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumroado racead8x1b stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumRacePub8x1C,deco,keep,sure,stadiumwarppub8x1n stadiumroado racead8x1c stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumroado racead8x1c stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumRacePub8x1D,deco,keep,sure,stadiumwarppub8x1n stadiumroado racead8x1d stadiumwarppub8x1s,not seen,,stadiumwarppub8x1n stadiumroado racead8x1d stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumRaceSignsRubber,deco,keep,sure,stadiumracesignsrubbern stadiumroado stadiumracesignsrubberd stadiumracesignsrubbers,not seen,,stadiumracesignsrubbern stadiumroado stadiumracesignsrubberd stadiumracesignsrubbers defaultcubereflectsoft
+eswc,Stadium,StadiumRoad,road,keep,sure,stadiumroadn stadiumroado stadiumroadd stadiumroads,not seen,,stadiumroadn stadiumroado stadiumroadd stadiumroads
+eswc,Stadium,StadiumRoadBorder,road,keep,sure,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders,not seen,,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders
+eswc,Stadium,StadiumRoadBorderMetal,road,keep,sure,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders,not seen,,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders
+eswc,Stadium,StadiumRoadBorderRubber,road,keep,sure,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders,not seen,,stadiumroadbordern stadiumroado stadiumroadborderd stadiumroadborders
+eswc,Stadium,StadiumRoadDetails,road,keep,sure,stadiumroaddetailsn stadiumroado stadiumroaddetailsd stadiumroaddetailss,not seen,,stadiumroaddetailsn stadiumroado stadiumroaddetailsd stadiumroaddetailss
+eswc,Stadium,StadiumRoadGrid,road,keep,sure,stadiumroadgridd stadiumroadgrids stadiumroadgridn stadiumroado,not seen,,stadiumroadgridd stadiumroadgrids stadiumroadgridn stadiumroado defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumRoadRace,road,keep,sure,stadiumroadracen stadiumroado stadiumroadraced stadiumroadraces,not seen,,stadiumroadracen stadiumroado stadiumroadraced stadiumroadraces defaultclouds defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumRoadTurbo,road,keep,sure,stadiumroadturbon stadiumroado stadiumroadturbod stadiumroadturbos,not seen,,stadiumroadturbon stadiumroado stadiumroadturbod stadiumroadturbos defaultcubereflectsoft
+eswc,Stadium,StadiumStartLogo,deco,keep,sure,stadiumwarppub8x1n stadiumroado stadiumstartlogod stadiumstartlogos,not seen,,stadiumwarppub8x1n stadiumroado stadiumstartlogod stadiumstartlogos defaultcubereflectsoft defaultclouds fresnelspec
+eswc,Stadium,StadiumStartSign,deco,keep,sure,stadiumstartsignn stadiumroado stadiumstartsignd stadiumstartsigns,not seen,,stadiumstartsignn stadiumroado stadiumstartsignd stadiumstartsigns defaultclouds defaultcubereflecthardspeca fresnelspecglass
+eswc,Stadium,StadiumStartSignGlow,deco,keep,sure,stadiumstartsignglow,seen,,stadiumstartsignglow
+eswc,Stadium,StadiumTurboAlpha,road,keep,sure,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumroado,not seen,,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumroado defaultcubereflectsoft
+eswc,Stadium,StadiumTurboSpots,road,keep,sure,stadiumwarpspotsn stadiumroado stadiumwarpspotsd stadiumwarpspotss,not seen,,stadiumwarpspotsn stadiumroado stadiumwarpspotsd stadiumwarpspotss defaultcubereflectsoft
+eswc,Stadium,StadiumTurboStands2,road,keep,sure,stadiumwarpstands2n stadiumroado stadiumwarpstands2d stadiumwarpstands2s,not seen,,stadiumwarpstands2n stadiumroado stadiumwarpstands2d stadiumwarpstands2s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpAuvent,deco,keep,sure,stadiumwarpauventn stadiumwarpo stadiumwarpauventd stadiumwarpauvents,not seen,,stadiumwarpauventn stadiumwarpo stadiumwarpauventd stadiumwarpauvents
+eswc,Stadium,StadiumWarpAuvent2,deco,keep,sure,stadiumwarpauvent2n stadiumwarpo stadiumwarpauvent2d stadiumwarpauvent2s,not seen,,stadiumwarpauvent2n stadiumwarpo stadiumwarpauvent2d stadiumwarpauvent2s
+eswc,Stadium,StadiumWarpAuventAlpha,deco,keep,sure,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumwarpo,not seen,,stadiumwarpauventalphad stadiumwarpauventalphas stadiumwarpauventalphan stadiumwarpo
+eswc,Stadium,StadiumWarpFlagA,deco,keep,sure,stadiumwarpflaga,not seen,,stadiumwarpflaga defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagB,deco,keep,sure,stadiumwarpflagb,not seen,,stadiumwarpflagb defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagC,deco,keep,sure,stadiumwarpflagc,not seen,,stadiumwarpflagc defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagD,deco,keep,sure,stadiumwarpflagd,not seen,,stadiumwarpflagd defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagE,deco,keep,sure,stadiumwarpflage,not seen,,stadiumwarpflage defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagF,deco,keep,sure,stadiumwarpflagf,not seen,,stadiumwarpflagf defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagG,deco,keep,sure,stadiumwarpflagg,not seen,,stadiumwarpflagg defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagH,deco,keep,sure,stadiumwarpflagh,not seen,,stadiumwarpflagh defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagI,deco,keep,sure,stadiumwarpflagi,not seen,,stadiumwarpflagi defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagJ,deco,keep,sure,stadiumwarpflagj,not seen,,stadiumwarpflagj defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagK,deco,keep,sure,stadiumwarpflagk,not seen,,stadiumwarpflagk defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagL,deco,keep,sure,stadiumwarpflagl,not seen,,stadiumwarpflagl defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagM,deco,keep,sure,stadiumwarpflagm,not seen,,stadiumwarpflagm defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagN,deco,keep,sure,stadiumwarpflagn,not seen,,stadiumwarpflagn defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagO,deco,keep,sure,stadiumwarpflago,not seen,,stadiumwarpflago defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagP,deco,keep,sure,stadiumwarpflagp,not seen,,stadiumwarpflagp defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagQ,deco,keep,sure,stadiumwarpflagq,not seen,,stadiumwarpflagq defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagR,deco,keep,sure,stadiumwarpflagr,not seen,,stadiumwarpflagr defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagS,deco,keep,sure,stadiumwarpflags,not seen,,stadiumwarpflags defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagT,deco,keep,sure,stadiumwarpflagt,not seen,,stadiumwarpflagt defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagU,deco,keep,sure,stadiumwarpflagu,not seen,,stadiumwarpflagu defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagV,deco,keep,sure,stadiumwarpflagv,not seen,,stadiumwarpflagv defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagW,deco,keep,sure,stadiumwarpflagw,not seen,,stadiumwarpflagw defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpFlagX,deco,keep,sure,stadiumwarpflagx,not seen,,stadiumwarpflagx defaultcubereflectsoft fresnelspec
+eswc,Stadium,StadiumWarpGarden,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgardenstripe stadiumwarpo2,not seen,grass textures with a garden stripe,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgardenstripe stadiumwarpo2
+eswc,Stadium,StadiumWarpGlass,glass,keep,sure,stadiumwarpglassd stadiumwarpglasss stadiumwarpglassn stadiumwarpglasso,seen,,stadiumwarpglassd stadiumwarpglasss stadiumwarpglassn stadiumwarpglasso defaultcubereflecthardspeca fresnelspecglass defaultclouds
+eswc,Stadium,StadiumWarpGrass,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumwarpo2,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumwarpo2
+eswc,Stadium,StadiumWarpLogos,deco,keep,sure,stadiumwarplogosn stadiumwarpo stadiumwarplogosd stadiumwarplogoss,not seen,,stadiumwarplogosn stadiumwarpo stadiumwarplogosd stadiumwarplogoss
+eswc,Stadium,StadiumWarpParking,road,keep,sure,stadiumwarpparkingn stadiumwarpo stadiumwarpparkingd stadiumwarpparkings,not seen,,stadiumwarpparkingn stadiumwarpo stadiumwarpparkingd stadiumwarpparkings defaultcubereflectsoft
+eswc,Stadium,StadiumWarpParvis,road,keep,sure,stadiumwarpparvisn stadiumwarpo2 stadiumwarpparvisd stadiumwarpparviss,not seen,,stadiumwarpparvisn stadiumwarpo2 stadiumwarpparvisd stadiumwarpparviss
+eswc,Stadium,StadiumWarpPub8x1E,deco,keep,sure,stadiumwarppub8x1n stadiumwarpo ad8x1a stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumwarpo ad8x1a stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpPub8x1F,deco,keep,sure,stadiumwarppub8x1n stadiumwarpo ad8x1b stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumwarpo ad8x1b stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpPub8x1G,deco,keep,sure,stadiumwarppub8x1n stadiumwarpo ad8x1c stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumwarpo ad8x1c stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpPub8x1H,deco,keep,sure,stadiumwarppub8x1n stadiumwarpo ad8x1d stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumwarpo ad8x1d stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpPub8x1I,deco,keep,sure,stadiumwarppub8x1n stadiumwarpo ad8x1a stadiumwarppub8x1s,seen,,stadiumwarppub8x1n stadiumwarpo ad8x1a stadiumwarppub8x1s defaultcubereflectsoft
+eswc,Stadium,StadiumWarpRoute,road,keep,sure,stadiumwarprouten stadiumwarpo2 stadiumwarprouted stadiumwarproutes,not seen,,stadiumwarprouten stadiumwarpo2 stadiumwarprouted stadiumwarproutes
+eswc,Stadium,StadiumWarpScreen2x1,deco,keep,sure,ad2x1a stadiumwarpscreenmask,seen,,ad2x1a stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumWarpScreen8x1A,deco,keep,sure,ad8x1a stadiumwarpscreenmask,seen,,ad8x1a stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumWarpScreen8x1B,deco,keep,sure,ad8x1b stadiumwarpscreenmask,seen,,ad8x1b stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumWarpScreen8x1C,deco,keep,sure,ad8x1c stadiumwarpscreenmask,seen,,ad8x1c stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumWarpScreen8x1D,deco,keep,sure,ad8x1d stadiumwarpscreenmask,seen,,ad8x1d stadiumwarpscreenmask defaultclouds
+eswc,Stadium,StadiumWarpSpots,deco,keep,sure,stadiumwarpspotsn stadiumwarpo stadiumwarpspotsd stadiumwarpspotss,not seen,,stadiumwarpspotsn stadiumwarpo stadiumwarpspotsd stadiumwarpspotss defaultcubereflectsoft
+eswc,Stadium,StadiumWarpStands,deco,keep,sure,stadiumwarpstandsn stadiumwarpo stadiumwarpstandsd stadiumwarpstandss,not seen,,stadiumwarpstandsn stadiumwarpo stadiumwarpstandsd stadiumwarpstandss defaultcubereflecthardspeca defaultclouds fresnelspec
+eswc,Stadium,StadiumWarpStands2,deco,keep,sure,stadiumwarpstands2n stadiumwarpo stadiumwarpstands2d stadiumwarpstands2s,not seen,,stadiumwarpstands2n stadiumwarpo stadiumwarpstands2d stadiumwarpstands2s defaultcubereflectsoft
+eswc,Vehicles,GrassMarkFenceIntens,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+eswc,Vehicles,GrassMarkGround,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+eswc,Vehicles,PaintWithAlpha,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+eswc,Vehicles,PainterBlendLayer,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+eswc,Vehicles,SportCarDetails,car,keep,sure,,,,
+eswc,Vehicles,SportCarGlass,glass,keep,sure,,,,
+eswc,Vehicles,SportCarRearLights,car,keep,sure,,,,
+eswc,Vehicles,SportCarSkin,car,keep,sure,,,,
+eswc,Vehicles,StadiumCarDetails,car,keep,sure,stadiumcardetails sportcardetailsselfillum,not seen,,stadiumcardetails specularcubicpc1 defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+eswc,Vehicles,StadiumCarGlass,glass,keep,sure,stadiumcardetails,seen,,defaultenvmappc0 defaultenvcubicpc1 defaultclouds envfresnelglasspc3 specularcube stadiumcardetails hemispecpc2 cubeinvhemireflec defaultenvcubic envfresnelglasspc2
+eswc,Vehicles,StadiumCarPilot,car,keep,sure,stadiumcarpilot sportcardetailsselfillum,not seen,,stadiumcarpilot defaultclouds specularcubicpc1 sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+eswc,Vehicles,StadiumCarRearLights,car,keep,sure,stadiumcardetails,seen,,stadiumcardetails defaultenvcubicpc1 defaultclouds specularcube
+eswc,Vehicles,StadiumCarSkin,car,keep,sure,stadiumcarskin,not seen,,stadiumcarskin defaultenvmappc0 defaultenvcubic defaultclouds specularcube envfresnelpc3 defaultenvcubicpc1 envfresnel
+sunrise,Bay,BayAdvertisement,deco,keep,sure,advertisement,not seen,,advertisement
+sunrise,Bay,BayBridgeAlpha,road,keep,sure,baybridgealpha,not seen,,baybridgealpha
+sunrise,Bay,BayBridgePillar,road,keep,sure,baybridgepillar,not seen,,baybridgepillar defaultclouds defaultenvcubic envfresnelpc3
+sunrise,Bay,BayBridgeRedMetal,road,keep,sure,baybridgeredmetal,not seen,,baybridgeredmetal defaultclouds
+sunrise,Bay,BayBridgeRoad,road,keep,sure,baybridgeroad,not seen,,baybridgeroad
+sunrise,Bay,BayBridgeTurbo,road,keep,sure,baybridgeturbo,not seen,,baybridgeturbo
+sunrise,Bay,BayBridgeTurbo2,road,keep,sure,baybridgeturbo2,not seen,,baybridgeturbo2
+sunrise,Bay,BayBuilding,deco,keep,sure,baybuilding baybuildingselfillum,not seen,,baybuilding defaultclouds baybuildingselfillum
+sunrise,Bay,BayBuildingBase,deco,keep,sure,baybuildingbase,not seen,,baybuildingbase defaultclouds
+sunrise,Bay,BayBuildingConcrete,road,keep,sure,baybuildingconcrete,not seen,,baybuildingconcrete defaultclouds
+sunrise,Bay,BayBuildingNotCollidable,deco,keep,sure,baybuilding baybuildingselfillum,not seen,,baybuilding defaultclouds baybuildingselfillum
+sunrise,Bay,BayBuildingRoof,deco,keep,sure,baybuildingroof,not seen,,baybuildingroof defaultclouds
+sunrise,Bay,BayCargoSkin,deco,keep,sure,baycargoskin,not seen,,baycargoskin defaultclouds
+sunrise,Bay,BayCargoUnderSea,deco,keep,uncertain,baycargoskin,not seen,,baycargoskin
+sunrise,Bay,BayCollisionAsphalt,road,keep,sure,,,,
+sunrise,Bay,BayCollisionMetal,deco,keep,sure,,,,
+sunrise,Bay,BayCollisionWood,deco,keep,sure,,,,
+sunrise,Bay,BayConcrete,road,keep,sure,bayconcrete,not seen,,bayconcrete defaultclouds
+sunrise,Bay,BayConcrete2,road,keep,sure,bayconcrete2,not seen,,bayconcrete2 defaultclouds
+sunrise,Bay,BayConcrete2Shiny,road,keep,sure,bayconcrete2,not seen,,bayconcrete2 defaultclouds defaultenvcubic envfresnelpc3
+sunrise,Bay,BayConcrete2UnderSea,deco,keep,uncertain,bayconcrete2,not seen,,bayconcrete2
+sunrise,Bay,BayContainer,deco,keep,sure,baycontainer,not seen,,baycontainer defaultclouds
+sunrise,Bay,BayDecor,deco,keep,sure,baydecor baydecorselfillum,not seen,,baydecor defaultclouds baydecorselfillum
+sunrise,Bay,BayDecorAlpha,deco,keep,sure,baydecoralpha,not seen,,baydecoralpha
+sunrise,Bay,BayDecorBase,deco,keep,sure,baydecorbase,not seen,,baydecorbase defaultclouds
+sunrise,Bay,BayDocks,deco,keep,sure,baydocks,not seen,,baydocks
+sunrise,Bay,BayDocksAlpha,deco,keep,sure,baydocksalpha,not seen,,baydocksalpha
+sunrise,Bay,BayDocksDecor,deco,keep,sure,baydocksdecor,not seen,,baydocksdecor defaultclouds
+sunrise,Bay,BayDocksHarbor,deco,keep,sure,baydocksharbor,not seen,,baydocksharbor defaultclouds
+sunrise,Bay,BayDocksHarborUnderSea,deco,keep,uncertain,baydocksharbor,not seen,,baydocksharbor
+sunrise,Bay,BayDocksRoad,road,keep,sure,baydocksroad,not seen,,baydocksroad defaultclouds
+sunrise,Bay,BayDocksUnderSea,deco,keep,uncertain,baydocks,not seen,,baydocks
+sunrise,Bay,BayEditorHelpers,deco,keep,sure,,,,
+sunrise,Bay,BayFlat,deco,keep,sure,bayflat bayflattrans,not seen,,bayflat defaultenvcubic islandspecularcube bayflattrans envfresnelpc3 bayflatenvmapcubic
+sunrise,Bay,BayFlatDetails,deco,keep,sure,bayflatdetails,not seen,,bayflatdetails defaultclouds
+sunrise,Bay,BayFluo,deco,keep,sure,,,,
+sunrise,Bay,BayHarborGround,road,keep,uncertain,bayharborground,not seen,harbour concrete,bayharborground
+sunrise,Bay,BayItemsAlpha,deco,keep,sure,bayitemsalpha,not seen,,bayitemsalpha
+sunrise,Bay,BayItemsAlphaCollidable,deco,keep,sure,bayitemsalpha,not seen,,bayitemsalpha
+sunrise,Bay,BayLightVolume,deco,keep,sure,baylightvolume,not seen,,baylightvolume
+sunrise,Bay,BayPlatformFloor,road,keep,sure,bayplatformfloor,not seen,,bayplatformfloor defaultclouds
+sunrise,Bay,BayPlatformFloorNC,road,keep,sure,bayplatformfloor,not seen,,bayplatformfloor defaultclouds
+sunrise,Bay,BayPlatformTurbo,road,keep,sure,bayplatformturbo,not seen,,bayplatformturbo defaultclouds
+sunrise,Bay,BayPlatformTurbo2,road,keep,sure,bayplatformturbo2,not seen,,bayplatformturbo2 defaultclouds
+sunrise,Bay,BayRaceSigns,deco,keep,sure,bayracesigns bayracesignsselfillum,not seen,,bayracesigns defaultclouds bayracesignsselfillum
+sunrise,Bay,BayRoad,road,keep,sure,bayroad,not seen,,bayroad
+sunrise,Bay,BayRoadSigns,road,keep,sure,bayroadsigns,not seen,,bayroadsigns
+sunrise,Bay,BaySea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Bay,BaySeaGround,deco,keep,uncertain,bayundersea1 bayundersea2,not seen,,bayundersea1 bayundersea2 bayfxblendingclouds
+sunrise,Bay,BayShops,deco,keep,sure,bayshops,not seen,,bayshops
+sunrise,Bay,BayShopsSignsFast,deco,keep,sure,bayshopssigns,not seen,,bayshopssigns
+sunrise,Bay,BayShopsSignsFastB,deco,keep,sure,bayshopssigns,not seen,,bayshopssigns
+sunrise,Bay,BayShopsSignsMedium,deco,keep,sure,bayshopssigns,not seen,,bayshopssigns
+sunrise,Bay,BayShopsSignsSlow,deco,keep,sure,bayshopssigns,not seen,,bayshopssigns
+sunrise,Bay,BayShopsSignsSlowB,deco,keep,sure,bayshopssigns,not seen,,bayshopssigns
+sunrise,Bay,BaySigns,deco,keep,sure,baysigns baysignsselfillum,not seen,,baysigns defaultclouds baysignsselfillum
+sunrise,Bay,BaySigns2,deco,keep,sure,baysigns2 baysigns2selfillum,not seen,,baysigns2 defaultclouds baysigns2selfillum
+sunrise,Bay,BayToll,deco,keep,sure,baytoll,not seen,,baytoll defaultclouds
+sunrise,Bay,BayTrees,deco,keep,sure,baytrees,not seen,,baytrees
+sunrise,Bay,BayTunnel,deco,keep,sure,baytunnel,not seen,,baytunnel
+sunrise,Bay,BayTunnelRaceSigns,deco,keep,sure,bayracesigns,not seen,,bayracesigns
+sunrise,Bay,BayTunnelRoad,road,keep,sure,bayroad,not seen,,bayroad
+sunrise,Bay,BayTunnelTurbo,road,keep,sure,bayturbo,not seen,,bayturbo
+sunrise,Bay,BayTunnelTurbo2,road,keep,sure,bayturbo2,not seen,,bayturbo2
+sunrise,Bay,BayTurbo,road,keep,sure,bayturbo,not seen,,bayturbo
+sunrise,Bay,BayTurbo2,road,keep,sure,bayturbo2,not seen,,bayturbo2
+sunrise,Bay,BayVegetation,deco,keep,sure,bayvegetation,not seen,,bayvegetation
+sunrise,Bay,BayWarpAlphaHouses,deco,keep,sure,baywarpalphahouses,not seen,,baywarpalphahouses
+sunrise,Bay,BayWarpBeach,sand,off,uncertain,baywarpgrass0 baywarpbeach baywarpgrass1 baywarpgrass2,not seen,grass textures with a beach overlay,baywarpgrass0 baywarpbeach baywarpgrass1 baywarpgrass2 baywarpgrassblendingclouds
+sunrise,Bay,BayWarpBuildings,deco,keep,sure,baywarpbuildings baywarpbuildingsselfillum,not seen,,baywarpbuildings baywarpbuildingsselfillum defaultenvcubic envfresnelpc3
+sunrise,Bay,BayWarpCityGround,road,keep,uncertain,baywarpcityground,not seen,city ground far out,baywarpcityground defaultclouds
+sunrise,Bay,BayWarpCliff,rock,off,sure,baywarpgrass0 baywarpcliff baywarpgrass1 baywarpgrass2,not seen,,baywarpgrass0 baywarpcliff baywarpgrass1 baywarpgrass2 baywarpgrassblendingclouds
+sunrise,Bay,BayWarpDocks,deco,keep,sure,baydocks,not seen,,baydocks defaultclouds
+sunrise,Bay,BayWarpFlats,deco,keep,sure,baywarpflats,not seen,,baywarpflats defaultclouds
+sunrise,Bay,BayWarpGrass,grass,off,sure,baywarpgrass0 baywarpgrass1 baywarpgrass2,not seen,,baywarpgrass0 baywarpgrass1 baywarpgrass2 baywarpgrassblendingclouds
+sunrise,Bay,BayWarpRoad,transition,keep,uncertain,baywarpgrass0 baywarproad baywarpgrass1 baywarpgrass2,not seen,the outskirts' road over the grass textures: kept,baywarpgrass0 baywarproad baywarpgrass1 baywarpgrass2 baywarpgrassblendingclouds
+sunrise,Bay,BayWarpRocks,rock,off,sure,baywarpgrass0 baywarprocks baywarpgrass1 baywarpgrass2,not seen,,baywarpgrass0 baywarprocks baywarpgrass1 baywarpgrass2 baywarpgrassblendingclouds
+sunrise,Bay,BayWarpSea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Bay,BayWarpSeaGround,deco,keep,uncertain,bayundersea1 bayundersea2,not seen,,bayundersea1 bayundersea2 bayfxblendingclouds
+sunrise,Bay,BayWindows1,glass,keep,sure,baybuilding1 baybuilding1trans lobbycube,not seen,,baybuilding1 defaultenvcubic islandspecularcube baybuilding1trans envfresnelpc3 lobbycube
+sunrise,Bay,BayWindows2,glass,keep,sure,baybuilding2 baybuilding2trans lobbycube,not seen,,baybuilding2 defaultenvcubic islandspecularcube envfresnelpc3 baybuilding2trans lobbycube
+sunrise,Bay,BayWindowsTrans,glass,keep,sure,baywindowstrans,seen,,baywindowstrans defaultenvcubic islandspecularcube defaultclouds envfresnelpc3
+sunrise,Coast,CoastAsphalt,road,keep,sure,coastasphalt,not seen,,coastasphalt defaultrgb coastfxblendingclouds
+sunrise,Coast,CoastBoats,deco,keep,sure,coastboats,not seen,,coastboats defaultclouds
+sunrise,Coast,CoastBoatsUnderSea,deco,keep,uncertain,coastboats,not seen,,coastboats
+sunrise,Coast,CoastCircuit,road,keep,sure,coastcircuit coastcircuit1 coastcircuit2,not seen,,coastcircuit coastcircuit1 coastcircuit2 coastfxblendingclouds
+sunrise,Coast,CoastCircuitAdvert,road,keep,sure,advertisement,not seen,,advertisement defaultclouds
+sunrise,Coast,CoastCircuitRumbleStrip,transition,keep,uncertain,coastdirt coastcircuittransitiongrass coastdirt1 coastdirt2,not seen,rumble strip over the dirt textures: kept,coastdirt coastcircuittransitiongrass coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastCircuitSigns,road,keep,sure,coastcircuitsigns coastcircuitsignsselfillum,not seen,,coastcircuitsigns defaultclouds coastcircuitsignsselfillum
+sunrise,Coast,CoastCircuitTransition,road,keep,sure,coastcircuit coastcircuittransition coastcircuit1 coastcircuit2,not seen,,coastcircuit coastcircuittransition coastcircuit1 coastcircuit2 coastfxblendingclouds
+sunrise,Coast,CoastCircuitTransitionGrass,transition,keep,uncertain,coastdirt coastcircuittransitiongrass coastdirt1 coastdirt2,not seen,circuit to grass over the dirt textures: kept,coastdirt coastcircuittransitiongrass coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastCircuitTurbo,road,keep,sure,coastcircuit coastcircuitturbo coastcircuit1 coastcircuit2,not seen,,coastcircuit coastcircuitturbo coastcircuit1 coastcircuit2 coastfxblendingclouds
+sunrise,Coast,CoastCircuitTurbo2,road,keep,sure,coastcircuit coastcircuitturbo2 coastcircuit1 coastcircuit2,not seen,,coastcircuit coastcircuitturbo2 coastcircuit1 coastcircuit2 coastfxblendingclouds
+sunrise,Coast,CoastCliff,rock,off,sure,coastdirt coastcliff coastdirt1 coastdirt2,not seen,,coastdirt coastcliff coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastCollisionAsphalt,road,keep,sure,,,,
+sunrise,Coast,CoastCollisionConcrete,road,keep,sure,,,,
+sunrise,Coast,CoastCollisionDirt,dirt,off,sure,,,"collision only, no texture: never drawn by name",
+sunrise,Coast,CoastCollisionMetal,deco,keep,sure,,,,
+sunrise,Coast,CoastCollisionWood,deco,keep,sure,,,,
+sunrise,Coast,CoastConcrete,road,keep,sure,coastconcrete,not seen,,coastconcrete defaultclouds
+sunrise,Coast,CoastCorniche,rock,off,uncertain,coastdirt coastcorniche coastdirt1 coastdirt2,not seen,dirt textures with the corniche's wall overlay,coastdirt coastcorniche coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastCornicheRoad,road,keep,sure,coastcornicheroad,not seen,,coastcornicheroad defaultclouds
+sunrise,Coast,CoastCornicheTransition,transition,keep,uncertain,coastdirt coastcornichetransition coastdirt1 coastdirt2,not seen,corniche to dirt: kept,coastdirt coastcornichetransition coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastCornicheTransitionRoad,road,keep,sure,coastcornichetransition,not seen,,coastcornichetransition defaultclouds
+sunrise,Coast,CoastDecorBase,dirt,off,uncertain,coastdirt coastdecorbase coastdirt1 coastdirt2,not seen,dirt textures under the decoration,coastdirt coastdecorbase coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastDirt,dirt,off,sure,coastdirt coastdirt1 coastdirt2,not seen,,coastdirt coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastEditorHelpers,deco,keep,sure,,,,
+sunrise,Coast,CoastFoam,deco,keep,sure,islandfxfoamstatic islandfxfoam2,seen,,islandfxfoamstatic islandfxfoam2 defaultclouds
+sunrise,Coast,CoastGrid,deco,keep,sure,coastgrid,not seen,,coastgrid
+sunrise,Coast,CoastItemsAlpha,deco,keep,sure,coastitemsalpha,not seen,,coastitemsalpha
+sunrise,Coast,CoastPlantes,deco,keep,sure,coastplantes,not seen,,coastplantes
+sunrise,Coast,CoastRedCobble,deco,keep,sure,coastredcobble,not seen,,coastredcobble coastfxblendingclouds
+sunrise,Coast,CoastRoad,road,keep,sure,coastroad,not seen,,coastroad
+sunrise,Coast,CoastRoadBorder,road,keep,sure,coastroad,not seen,,coastroad defaultclouds
+sunrise,Coast,CoastRoadMarks,road,keep,sure,coastroadmarks,not seen,,coastroadmarks defaultclouds
+sunrise,Coast,CoastRoadSigns,road,keep,sure,coastroadsigns,not seen,,coastroadsigns defaultclouds
+sunrise,Coast,CoastRoadSigns2,road,keep,sure,coastroadsigns2,not seen,,coastroadsigns2 defaultclouds
+sunrise,Coast,CoastRoadTransition,transition,keep,uncertain,coastdirt coastroad coastdirt1 coastdirt2,not seen,road over the dirt textures: kept,coastdirt coastroad coastdirt1 coastdirt2 coastfxblendingclouds
+sunrise,Coast,CoastRoadTurbo,road,keep,sure,coastroadturbo,not seen,,coastroadturbo
+sunrise,Coast,CoastRoadTurbo2,road,keep,sure,coastroadturbo2,not seen,,coastroadturbo2
+sunrise,Coast,CoastSea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Coast,CoastShadowSkirt,deco,keep,sure,,,,
+sunrise,Coast,CoastSigns,deco,keep,sure,coastsigns,not seen,,coastsigns defaultclouds
+sunrise,Coast,CoastStone,deco,keep,sure,coaststone,not seen,,coaststone defaultclouds
+sunrise,Coast,CoastSubSea,deco,keep,uncertain,coastsubsea coastsubsea1 coastsubsea2,not seen,,coastsubsea coastsubsea1 coastsubsea2 coastfxblendingclouds
+sunrise,Coast,CoastSubSeaTransition,deco,keep,uncertain,coastsubsea coastsubseatransition coastsubsea1 coastsubsea2,not seen,,coastsubsea coastsubseatransition coastsubsea1 coastsubsea2 coastfxblendingclouds
+sunrise,Coast,CoastTunnel,deco,keep,sure,coasttunnel,not seen,,coasttunnel
+sunrise,Coast,CoastTunnelItemsAlpha,deco,keep,sure,coastitemsalpha,not seen,,coastitemsalpha
+sunrise,Coast,CoastTunnelSigns,deco,keep,sure,coasttunnelsigns,not seen,,coasttunnelsigns
+sunrise,Coast,CoastTunnelTurbo,road,keep,sure,coasttunnelturbo,not seen,,coasttunnelturbo
+sunrise,Coast,CoastTunnelTurbo2,road,keep,sure,coasttunnelturbo2,not seen,,coasttunnelturbo2
+sunrise,Coast,CoastVegetation,deco,keep,sure,coastvegetation,not seen,,coastvegetation
+sunrise,Coast,CoastVegetation2,deco,keep,sure,coastvegetation2,not seen,,coastvegetation2
+sunrise,Coast,CoastVillage,deco,keep,sure,coastvillage,not seen,,coastvillage defaultclouds
+sunrise,Coast,CoastWarpFoam,deco,keep,sure,islandfxfoamstatic islandfxfoam2,seen,,islandfxfoamstatic islandfxfoam2 defaultclouds
+sunrise,Coast,CoastWarpForest,deco,keep,uncertain,coastwarpgrass coastwarpforest coastwarpgrass2,not seen,forest painted over the grass textures far out: kept,coastwarpgrass coastwarpforest coastwarpgrass2 coastwarpgrassblendingclouds
+sunrise,Coast,CoastWarpGrass,grass,off,sure,coastwarpgrass coastwarpgrass2,not seen,,coastwarpgrass coastwarpgrass2 coastwarpgrassblendingclouds
+sunrise,Coast,CoastWarpGroundDetails,grass,off,uncertain,coastwarpgrass coastwarpgrounddetails coastwarpgrass2,not seen,grass textures with ground details far out,coastwarpgrass coastwarpgrounddetails coastwarpgrass2 coastwarpgrassblendingclouds
+sunrise,Coast,CoastWarpMountains,rock,off,sure,coastwarpgrass coastwarpmountains coastwarpgrass2,not seen,,coastwarpgrass coastwarpmountains coastwarpgrass2 coastwarpgrassblendingclouds
+sunrise,Coast,CoastWarpRocks,rock,off,sure,coastwarpgrass coastwarprocks coastwarpgrass2,not seen,,coastwarpgrass coastwarprocks coastwarpgrass2 coastwarpgrassblendingclouds
+sunrise,Coast,CoastWarpSea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Coast,CoastWarpSubSea,deco,keep,uncertain,coastsubsea coastsubsea1 coastsubsea2,not seen,,coastsubsea coastsubsea1 coastsubsea2 coastfxblendingclouds
+sunrise,Coast,CoastYacht,deco,keep,sure,coastyacht,not seen,,coastyacht defaultclouds defaultenvcubic envfresnelpc3
+sunrise,Coast,CoastYachtAlpha,deco,keep,sure,coastyachtalpha,not seen,,coastyachtalpha islandenvmapcubic islandspecularcube defaultclouds envfresnelpc3
+sunrise,Coast,CoastYachtFloor,road,keep,sure,coastyachtfloor,not seen,,coastyachtfloor defaultclouds
+sunrise,Coast,CoastYachtUnderSea,deco,keep,uncertain,coastyacht,not seen,,coastyacht
+sunrise,Island,IslandAdvertisement,deco,keep,sure,,,,
+sunrise,Island,IslandAirportTarmac,road,keep,sure,islandtarmac,not seen,,islandtarmac
+sunrise,Island,IslandAirportTarmacBorder,road,keep,sure,islandtarmac,not seen,,islandtarmac
+sunrise,Island,IslandAirportTarmacTransition,transition,keep,uncertain,islandtarmacgrass1 islandtarmacgrass2 islandtarmac,not seen,tarmac to grass: kept,islandtarmacgrass1 islandtarmacgrass2 islandfxblendingclouds islandtarmac
+sunrise,Island,IslandBeach,sand,off,sure,islandbeach,not seen,,islandbeach
+sunrise,Island,IslandBeachFoam,deco,keep,sure,,,,
+sunrise,Island,IslandBeachUnderSea,deco,keep,uncertain,islandundersea1 islandtransition islandundersea2,not seen,,islandundersea1 islandtransition islandundersea2 islandfxblendingclouds
+sunrise,Island,IslandBoats,deco,keep,sure,islandboats islandboatsselfillum,not seen,,islandboats islandboatsselfillum defaultclouds
+sunrise,Island,IslandBoatsUnderSea,deco,keep,uncertain,islandboats,not seen,,islandboats
+sunrise,Island,IslandBuilding,deco,keep,sure,islandbuilding islandbuildingselfillum,not seen,,islandbuilding islandbuildingselfillum defaultclouds
+sunrise,Island,IslandClub,deco,keep,sure,islandclub,not seen,,islandclub defaultclouds
+sunrise,Island,IslandClubSkin,deco,keep,sure,islandclubskin islandclubskinselfillum,not seen,,islandclubskin islandclubskinselfillum defaultclouds
+sunrise,Island,IslandClubUnderSea,deco,keep,uncertain,islandclub,not seen,,islandclub
+sunrise,Island,IslandCollisionAsphalt,road,keep,sure,,,,
+sunrise,Island,IslandCollisionConcrete,road,keep,sure,,,,
+sunrise,Island,IslandCollisionMetal,deco,keep,sure,,,,
+sunrise,Island,IslandCollisionSpecial,deco,keep,sure,,,,
+sunrise,Island,IslandCollisionTurbo,road,keep,sure,,,,
+sunrise,Island,IslandCollisionTurbo2,road,keep,sure,,,,
+sunrise,Island,IslandCollisionWood,deco,keep,sure,,,,
+sunrise,Island,IslandConcrete,road,keep,sure,islandconcrete,not seen,,islandconcrete
+sunrise,Island,IslandConcreteTunnel,road,keep,sure,islandconcrete,not seen,,islandconcrete
+sunrise,Island,IslandConcreteUnderSea,deco,keep,uncertain,islandconcrete,not seen,,islandconcrete
+sunrise,Island,IslandCrashBarrier,deco,keep,sure,islandcrashbarrier,not seen,,islandcrashbarrier
+sunrise,Island,IslandCroisetteAsphalte,road,keep,sure,islandcroisette,not seen,,islandcroisette
+sunrise,Island,IslandCroisetteConcrete,road,keep,sure,islandcroisette,not seen,,islandcroisette
+sunrise,Island,IslandCroisetteTransition,transition,keep,uncertain,islandgrass1diffuse islandgrassdiffuse islandcroisette islandgrass2diffuse,not seen,promenade over the grass textures: kept,islandgrass1diffuse islandgrassdiffuse islandcroisette islandgrass2diffuse islandfxblendingclouds
+sunrise,Island,IslandDecorBase,grass,off,uncertain,islandgrass1diffuse islandgrassdiffuse islanddecorbase islandgrass2diffuse,not seen,grass textures under the decoration,islandgrass1diffuse islandgrassdiffuse islanddecorbase islandgrass2diffuse islandfxblendingclouds
+sunrise,Island,IslandDecorCliff,rock,off,sure,islanddecorcliff,not seen,,islanddecorcliff
+sunrise,Island,IslandDecorPlantes,deco,keep,sure,islanddecorplantes,not seen,,islanddecorplantes
+sunrise,Island,IslandDecorPlantesMip,deco,keep,sure,islanddecorplantes,not seen,,islanddecorplantes
+sunrise,Island,IslandEditorHelpers,deco,keep,sure,,,,
+sunrise,Island,IslandFloor,road,keep,sure,islandfloor,not seen,,islandfloor
+sunrise,Island,IslandGrass,grass,off,sure,islandgrass1diffuse islandgrass2diffuse islandgrassdiffuse,not seen,,islandgrass1diffuse islandgrass2diffuse islandgrassdiffuse islandfxblendingclouds
+sunrise,Island,IslandHighWayBorders,road,keep,sure,islandhighwaydiffuse,not seen,,islandhighwaydiffuse
+sunrise,Island,IslandHighWayTransitions,transition,keep,uncertain,islandgrass1diffuse islandgrass2diffuse islandhighwaydiffuse islandgrassdiffuse,not seen,highway over the grass textures: kept,islandgrass1diffuse islandgrass2diffuse islandfxblendingclouds islandhighwaydiffuse islandgrassdiffuse
+sunrise,Island,IslandHighWayTurbo,road,keep,sure,islandhighwayturbo,not seen,,islandhighwayturbo
+sunrise,Island,IslandHighWayUnderSea,deco,keep,uncertain,islandhighwaydiffuse,not seen,,islandhighwaydiffuse
+sunrise,Island,IslandHighway,road,keep,sure,islandhighwaydiffuse,not seen,,islandhighwaydiffuse
+sunrise,Island,IslandHighwayTunnel,road,keep,sure,islandhighwaytunnel,not seen,,islandhighwaytunnel
+sunrise,Island,IslandHighwayTunnelRoad,road,keep,sure,islandhighwaydiffuse,not seen,,islandhighwaydiffuse
+sunrise,Island,IslandHighwayTunnelSigns,road,keep,sure,islandsigns,not seen,,islandsigns
+sunrise,Island,IslandHighwayTunnelTurbo,road,keep,sure,islandhighwayturbo,not seen,,islandhighwayturbo
+sunrise,Island,IslandHighwayTunnelTurbo2,road,keep,sure,islandhighwayturbo2,not seen,,islandhighwayturbo2
+sunrise,Island,IslandHighwayTurbo2,road,keep,sure,islandhighwayturbo2,not seen,,islandhighwayturbo2
+sunrise,Island,IslandHotelBase,grass,off,uncertain,islandgrass1diffuse islandgrassdiffuse islandhotelbase islandgrass2diffuse,not seen,grass textures under the hotel,islandgrass1diffuse islandgrassdiffuse islandhotelbase islandgrass2diffuse islandfxblendingclouds
+sunrise,Island,IslandItemAlpha1Sided,deco,keep,sure,islanditemsalpha,not seen,,islanditemsalpha
+sunrise,Island,IslandItemsAlpha,deco,keep,sure,islanditemsalpha,not seen,,islanditemsalpha
+sunrise,Island,IslandLightSigns,deco,keep,sure,,,,
+sunrise,Island,IslandLightVolume,deco,keep,sure,islandlightvolume,not seen,,islandlightvolume
+sunrise,Island,IslandMetal,deco,keep,sure,islandmetal,not seen,,islandmetal
+sunrise,Island,IslandModelBasicEmissive,deco,keep,sure,,,,
+sunrise,Island,IslandPlaneDetail,deco,keep,sure,islandplanedetail,not seen,,islandplanedetail defaultclouds defaultenvcubic envfresnelpc3
+sunrise,Island,IslandPlaneDetailAlpha,deco,keep,sure,islandplanedetailalpha,not seen,,islandplanedetailalpha
+sunrise,Island,IslandPlaneSkin,deco,keep,sure,islandplaneskin,not seen,,islandplaneskin defaultclouds defaultenvcubic envfresnelpc3
+sunrise,Island,IslandPlateform,road,keep,sure,islandplateform islandplateformselfillum,not seen,,islandplateform islandplateformselfillum
+sunrise,Island,IslandPlateformAlpha,road,keep,sure,islandplateformalpha,not seen,,islandplateformalpha
+sunrise,Island,IslandPlateformFloor,road,keep,sure,islandplateformfloor,not seen,,islandplateformfloor
+sunrise,Island,IslandPlateformSpecial,road,keep,sure,islandplateformspecial,not seen,,islandplateformspecial defaultclouds
+sunrise,Island,IslandPlatformTurbo,road,keep,sure,islandplateformturbo,not seen,,islandplateformturbo
+sunrise,Island,IslandPlatformTurbo2,road,keep,sure,islandplateformturbo2,not seen,,islandplateformturbo2
+sunrise,Island,IslandRoadMarks,road,keep,sure,islandroadmarks,not seen,,islandroadmarks
+sunrise,Island,IslandRoadSigns,road,keep,sure,islandroadsigns islandroadsignsselfillum,not seen,,islandroadsigns islandroadsignsselfillum
+sunrise,Island,IslandRoadSigns2,road,keep,sure,islandroadsigns2,not seen,,islandroadsigns2
+sunrise,Island,IslandRoadSignsNight,road,keep,sure,,,,
+sunrise,Island,IslandSea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Island,IslandSeaGround,deco,keep,uncertain,islandundersea1 islandundersea2,not seen,,islandundersea1 islandundersea2 islandfxblendingclouds
+sunrise,Island,IslandShadowCaster,deco,keep,sure,,,,
+sunrise,Island,IslandShadowSkirt,deco,keep,sure,islandshadowskirt,seen,,islandshadowskirt
+sunrise,Island,IslandSigns,deco,keep,sure,islandsigns,not seen,,islandsigns
+sunrise,Island,IslandSky,deco,keep,sure,,,,
+sunrise,Island,IslandSpace,deco,keep,sure,islandspace,not seen,,islandspace defaultclouds
+sunrise,Island,IslandSpaceAlpha,deco,keep,sure,islandspacealpha,not seen,,islandspacealpha
+sunrise,Island,IslandSpaceLaunch,deco,keep,sure,islandspacelaunch,not seen,,islandspacelaunch defaultclouds
+sunrise,Island,IslandTarmacGrass,transition,keep,uncertain,islandtarmacgrass1 islandtarmacgrass2 islandtarmac,not seen,tarmac and grass textures: kept,islandtarmacgrass1 islandtarmacgrass2 islandfxblendingclouds islandtarmac
+sunrise,Island,IslandTrafficLight,deco,keep,sure,,,,
+sunrise,Island,IslandTransitionBeach,sand,off,uncertain,islandbeach islandtransition,not seen,beach texture with a transition overlay,islandbeach islandtransition
+sunrise,Island,IslandTransitionGrass,grass,off,uncertain,islandgrass1diffuse islandgrassdiffuse islandtransition islandgrass2diffuse,not seen,grass textures with a transition overlay,islandgrass1diffuse islandgrassdiffuse islandtransition islandgrass2diffuse islandfxblendingclouds
+sunrise,Island,IslandTrees,deco,keep,sure,islandtrees,not seen,,islandtrees
+sunrise,Island,IslandTreesMip,deco,keep,sure,islandtrees,not seen,,islandtrees
+sunrise,Island,IslandTunnelRoadSigns,road,keep,sure,islandroadsigns,not seen,,islandroadsigns
+sunrise,Island,IslandTunnelRoadSigns2,road,keep,sure,islandroadsigns2,not seen,,islandroadsigns2
+sunrise,Island,IslandVegetation,deco,keep,sure,islandvegetation,not seen,,islandvegetation
+sunrise,Island,IslandVegetationMip,deco,keep,sure,islandvegetation,not seen,,islandvegetation
+sunrise,Island,IslandWarpAlpha,deco,keep,sure,islandwarpalpha,seen,alpha decoration far out,islandwarpalpha
+sunrise,Island,IslandWarpGrass,grass,off,sure,islandwarpgrass1 islandwarpgrass2,not seen,,islandwarpgrass1 islandwarpgrass2 islandwarpgrassblendingclouds
+sunrise,Island,IslandWarpIsle,rock,off,uncertain,islandwarpgrass1 islandwarpisle islandwarpgrass2,not seen,far islands over the grass textures,islandwarpgrass1 islandwarpisle islandwarpgrass2 islandwarpgrassblendingclouds
+sunrise,Island,IslandWarpIsleUnderSea,deco,keep,uncertain,islandundersea1 islandwarpisle islandundersea2,not seen,,islandundersea1 islandwarpisle islandundersea2 islandfxblendingclouds
+sunrise,Island,IslandWarpMountains,rock,off,sure,islandwarpgrass1 islandwarpmountains islandwarpgrass2,not seen,,islandwarpgrass1 islandwarpmountains islandwarpgrass2 islandwarpgrassblendingclouds
+sunrise,Island,IslandWarpSea,water,keep,sure,,,,seadudvpc2_4
+sunrise,Island,IslandWarpSeaGround,deco,keep,uncertain,islandundersea1 islandundersea2,not seen,,islandundersea1 islandundersea2 islandfxblendingclouds
+sunrise,Island,IslandWarpShore,rock,off,uncertain,islandwarpgrass1 islandwarpshore islandwarpgrass2,not seen,far shore over the grass textures,islandwarpgrass1 islandwarpshore islandwarpgrass2 islandwarpgrassblendingclouds
+sunrise,Island,IslandWindowsMip,glass,keep,sure,,,,
+sunrise,Island,ModelAlpha1SidedLight,deco,keep,sure,,,,
+sunrise,Island,ModelAlpha2SidedNoLight,deco,keep,sure,,,,
+sunrise,Island,ModelAlpha2SidedNoLightLOD,deco,keep,sure,,,,
+sunrise,Island,ModelLightVolume,deco,keep,sure,,,,
+sunrise,Island,ModelNoLight,deco,keep,sure,,,,
+sunrise,Island,ModelSpecularRoad,road,keep,sure,,,,
+sunrise,Island,ModelUnderSea,deco,keep,uncertain,,,,
+sunrise,Island,ModelWindowsTrans,glass,keep,sure,,,,
+sunrise,Vehicles,BayCarDetails,car,keep,sure,baycardetails sportcardetailsselfillum,not seen,,baycardetails islandspecularcubicpc1 defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+sunrise,Vehicles,BayCarDetailsUnder,car,keep,sure,baycardetails,not seen,,baycardetails bayfxtunnelenvlighting baytunnelenvmapcubic envfresnel defaultclouds hemispecpc2 cubeinvhemireflec
+sunrise,Vehicles,BayCarGlass,glass,keep,sure,baycardetails,not seen,,islandenvmappc0 defaultenvcubicpc1 defaultclouds envfresnelglasspc3 islandspecularcube baycardetails hemispecpc2 cubeinvhemireflec defaultenvcubic envfresnelglasspc2
+sunrise,Vehicles,BayCarGlassUnder,glass,keep,sure,baycardetails,not seen,,baytunnelenvmappc0 bayfxtunnelenvlighting baytunnelenvmapcubic envfresnelglasspc3 defaultclouds baycardetails hemispecpc2 cubeinvhemireflec envfresnelglasspc2 islandspecularcube
+sunrise,Vehicles,BayCarRearLights,car,keep,sure,,,,
+sunrise,Vehicles,BayCarRearLightsUnder,car,keep,sure,baycardetails,not seen,,baycardetails bayfxtunnelenvlighting baytunnelenvmapcubic envfresnel
+sunrise,Vehicles,BayCarSkin,car,keep,sure,baycarskin,not seen,,baycarskin islandenvmappc0 defaultenvcubic defaultclouds islandspecularcube envfresnelpc3 defaultenvcubicpc1 envfresnel
+sunrise,Vehicles,BayCarSkinUnder,car,keep,sure,baycarskin,not seen,,baycarskin bayfxtunnelenvlighting baytunnelenvmapcubic envfresnelpc3 defaultclouds islandtunnelenvmapcubicpc1 envfresnel
+sunrise,Vehicles,CoastCarDetails,car,keep,sure,coastcardetails sportcardetailsselfillum,not seen,,coastcardetails islandspecularcubicpc1 defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+sunrise,Vehicles,CoastCarDetailsUnder,car,keep,sure,coastcardetails,not seen,,coastcardetails coastfxtunnelenvlighting coasttunnelenvmapcubic envfresnel defaultclouds hemispecpc2 cubeinvhemireflec
+sunrise,Vehicles,CoastCarGlass,glass,keep,sure,coastcardetails,not seen,,defaultenvmappc0 defaultenvcubicpc1 defaultclouds envfresnelglasspc3 islandspecularcube coastcardetails hemispecpc2 cubeinvhemireflec defaultenvcubic envfresnelglasspc2
+sunrise,Vehicles,CoastCarGlassUnder,glass,keep,sure,coastcardetails,not seen,,coasttunnelenvmappc0 coastfxtunnelenvlighting coasttunnelenvmapcubic envfresnelglasspc3 defaultclouds coastcardetails hemispecpc2 cubeinvhemireflec envfresnelglasspc2 islandspecularcube
+sunrise,Vehicles,CoastCarRearLights,car,keep,sure,coastcardetails,not seen,,coastcardetails defaultenvcubicpc1 defaultclouds islandspecularcube
+sunrise,Vehicles,CoastCarRearLightsUnder,car,keep,sure,coastcardetails,not seen,,coastcardetails coastfxtunnelenvlighting coasttunnelenvmapcubic envfresnel
+sunrise,Vehicles,CoastCarSkin,car,keep,sure,coastcarskin,not seen,,coastcarskin islandenvmappc0 defaultenvcubic defaultclouds islandspecularcube envfresnelpc3 defaultenvcubicpc1 envfresnel
+sunrise,Vehicles,CoastCarSkinUnder,car,keep,sure,coastcarskin,not seen,,coastcarskin coastfxtunnelenvlighting coasttunnelenvmapcubic envfresnelpc3 defaultclouds islandtunnelenvmapcubicpc1 envfresnel
+sunrise,Vehicles,LightTrail,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+sunrise,Vehicles,PaintWithAlpha,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+sunrise,Vehicles,PainterBlendLayer,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+sunrise,Vehicles,SportCarBrakeDisc,car,keep,sure,,,,
+sunrise,Vehicles,SportCarDetails,car,keep,sure,,,,
+sunrise,Vehicles,SportCarDetailsUnder,car,keep,sure,,,,
+sunrise,Vehicles,SportCarGlass,glass,keep,sure,,,,
+sunrise,Vehicles,SportCarGlassUnder,glass,keep,sure,,,,
+sunrise,Vehicles,SportCarRearLights,car,keep,sure,,,,
+sunrise,Vehicles,SportCarRearLightsUnder,car,keep,sure,,,,
+sunrise,Vehicles,SportCarSkin,car,keep,sure,,,,
+sunrise,Vehicles,SportCarSkinUnder,car,keep,sure,,,,
+original,Alpine,AlpineAdvertising,deco,keep,sure,advertisement,not seen,,advertisement
+original,Alpine,AlpineAsphalt,road,keep,sure,alpineasphaltdiffuse,not seen,,alpineasphaltdiffuse
+original,Alpine,AlpineAsphaltTurbo,road,keep,sure,alpinetunnelradiosity,not seen,,alpinetunnelradiosity
+original,Alpine,AlpineBark,deco,keep,sure,alpinebark,not seen,,alpinebark
+original,Alpine,AlpineCollisionSnow,snow,off,sure,,,"collision only, no texture: never drawn by name",
+original,Alpine,AlpineIce,ice,keep,sure,alpineicediffuse,not seen,,alpineicediffuse alpineicefresnelpc1
+original,Alpine,AlpineIceBorders,transition,keep,uncertain,alpineicediffuse alpinesnowborders,not seen,ice and snow borders: kept,alpineicefresnelpc1 alpineicediffuse alpinesnowborders
+original,Alpine,AlpineIceCanyon,ice,keep,uncertain,alpineicediffuse alpineicecanyondiffuse,not seen,ice canyon walls,alpineicefresnelpc1 alpineicediffuse alpineicecanyondiffuse
+original,Alpine,AlpineMetalGrid,deco,keep,sure,alpinemetalgrid,not seen,,alpinemetalgrid defaultclouds
+original,Alpine,AlpineMountainWarp,rock,off,sure,alpinesnow1 alpinemountainwarp alpinesnow2,not seen,,alpinesnow1 alpinemountainwarp alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineMountainWarp2,rock,off,sure,alpinesnow1 alpinemountainwarp2 alpinesnow2,not seen,,alpinesnow1 alpinemountainwarp2 alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpinePylonsWood,deco,keep,sure,alpinepylonswood,not seen,,alpinepylonswood defaultclouds
+original,Alpine,AlpineRaceFlags,deco,keep,sure,alpineraceflags,not seen,,alpineraceflags
+original,Alpine,AlpineRaceSigns,deco,keep,sure,alpineracesigns,not seen,,alpineracesigns defaultclouds
+original,Alpine,AlpineRoadChalet,road,keep,sure,alpineroadchaletdiffuse,not seen,,alpineroadchaletdiffuse defaultclouds
+original,Alpine,AlpineRoadWood,road,keep,sure,alpineroadwooddiffuse,not seen,,alpineroadwooddiffuse
+original,Alpine,AlpineRoadWoodNotCollidable,road,keep,sure,alpineroadwooddiffuse,not seen,,alpineroadwooddiffuse
+original,Alpine,AlpineRoadWoodTurbo,road,keep,sure,alpineroadwoodturbodiffuse,not seen,,alpineroadwoodturbodiffuse
+original,Alpine,AlpineRocks,rock,off,sure,alpinesnow1 alpinerocksdiffuse alpinesnow2,not seen,,alpinesnow1 alpinerocksdiffuse alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineSignsSelfIllum,deco,keep,sure,,,,
+original,Alpine,AlpineSnow,snow,off,sure,alpinesnow1 alpinesnow2,not seen,,alpinesnow1 alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineSnowBorders,snow,off,uncertain,alpinesnow1 alpinesnowborders alpinesnow2,not seen,snow textures with a border overlay,alpinesnow1 alpinesnowborders alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineSnowTreesShadows,snow,off,sure,alpinesnow1 alpinesnow2,not seen,snow textures (under the trees),alpinesnow1 alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineSnowWarp,snow,off,sure,alpinesnow1 alpinesnow2,not seen,,alpinesnow1 alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineTemple,deco,keep,sure,alpinetemplediffuse,not seen,,alpinetemplediffuse
+original,Alpine,AlpineTempleAlpha,deco,keep,sure,alpinetemplediffuse,not seen,,alpinetemplediffuse
+original,Alpine,AlpineTempleRocks,rock,off,sure,alpinesnow1 alpinetemplediffuse alpinesnow2,not seen,snow textures with the temple's rock overlay,alpinesnow1 alpinetemplediffuse alpinesnow2 alpinesnowblendingclouds
+original,Alpine,AlpineTrees,deco,keep,sure,alpinetrees,not seen,,alpinetrees
+original,Alpine,AlpineTunnelAsphalt,road,keep,sure,,,,
+original,Alpine,AlpineTunnelGlowVolume,deco,keep,sure,,,,
+original,Alpine,AlpineTunnelOutside,deco,keep,sure,alpinetunneldiffuse,not seen,,alpinetunneldiffuse
+original,Alpine,AlpineTunnelRock,rock,off,sure,,,,
+original,Alpine,AlpineTunnelTurbo,road,keep,sure,alpineasphaltturbodiffuse,not seen,,alpineasphaltturbodiffuse
+original,Alpine,AlpineTunnelWood,deco,keep,sure,,,,
+original,Alpine,EditorHelpers,deco,keep,sure,,,,
+original,Rally,DirtyRoad,dirtroad,off,sure,dirtyroaddiffuse,not seen,the dirt road,dirtyroaddiffuse
+original,Rally,EditorHelpers,deco,keep,sure,,,,
+original,Rally,RallyAdvertising,deco,keep,sure,advertisement,not seen,,advertisement
+original,Rally,RallyCastle,deco,keep,sure,rallycastle,not seen,,rallycastle defaultclouds
+original,Rally,RallyCastleArrow,deco,keep,sure,rallycastleharrows,not seen,,rallycastleharrows
+original,Rally,RallyCastleBridge,road,keep,sure,rallycastlebridge,not seen,,rallycastlebridge defaultclouds
+original,Rally,RallyCliff,rock,off,sure,grasshh1diff rallycliffdiffuse grasshh1height,not seen,,grasshh1diff rallycliffdiffuse grasshh1height
+original,Rally,RallyFeuillages,deco,keep,sure,rallyfeuillage1,not seen,,rallyfeuillage1
+original,Rally,RallyFeuillagesMipAlpha,deco,keep,sure,rallyfeuillage1,not seen,,rallyfeuillage1
+original,Rally,RallyFlags,deco,keep,sure,rallyflagdiffuse,not seen,,rallyflagdiffuse
+original,Rally,RallyGrass2,grass,off,sure,grasshh1diff grasshh1height,not seen,,grasshh1diff grasshh1height
+original,Rally,RallyGrass2Borders,grass,off,uncertain,grasshh1diff rallygrassborders grasshh1height,not seen,grass texture with a border overlay,grasshh1diff rallygrassborders grasshh1height
+original,Rally,RallyHouse,deco,keep,sure,rallyhouse,not seen,,rallyhouse defaultclouds
+original,Rally,RallyLakeWaterBorders,transition,keep,uncertain,rallylakeborderdiff,not seen,the lake's border: kept,rallylakeborderdiff
+original,Rally,RallyRoadLowtoMedium,road,keep,sure,rallyroadlowtomediumdiffuse,not seen,,rallyroadlowtomediumdiffuse
+original,Rally,RallyRoadMedium,road,keep,sure,rallyroadmediumdiffuse,not seen,,rallyroadmediumdiffuse
+original,Rally,RallyRoadMediumToLow,road,keep,sure,rallyroadlowtomediumdiffuse,not seen,,rallyroadlowtomediumdiffuse
+original,Rally,RallyRoadMediumTurbo,road,keep,sure,rallyroadmediumturbodiffuse,not seen,,rallyroadmediumturbodiffuse
+original,Rally,RallyRoadSigns,road,keep,sure,rallyroadsigns,not seen,,rallyroadsigns defaultclouds
+original,Rally,RallyShadowCaster,deco,keep,sure,,,,
+original,Rally,RallyStoneBridge,road,keep,sure,rallystonebridge,not seen,,rallystonebridge defaultclouds
+original,Rally,RallyTroncs,deco,keep,sure,rallytroncs,not seen,,rallytroncs
+original,Rally,RallyTrunk,deco,keep,sure,trunk,not seen,,trunk
+original,Rally,RallyTunnelCastle,deco,keep,sure,,,,
+original,Rally,RallyTunnelFlags,deco,keep,sure,,,,
+original,Rally,RallyTunnelGlowVolume,deco,keep,sure,,,,
+original,Rally,RallyTunnelRoadMedium,road,keep,sure,,,,
+original,Rally,RallyTunnelTurbo,road,keep,sure,rallyroadmediumturbodiffuse rallyroadmediumturbonxnynz,not seen,,rallyroadmediumturbodiffuse rallyroadmediumturbonxnynz
+original,Rally,RallyVegetation,deco,keep,sure,rallyvegetation,not seen,,rallyvegetation
+original,Rally,RallyWarpCliff,rock,off,sure,grasshh1diff rallycliffdiffuse grasshh1height,not seen,,grasshh1diff rallycliffdiffuse grasshh1height
+original,Rally,RallyWarpGrass,grass,off,sure,grasshh1diff grasshh1height,not seen,,grasshh1diff grasshh1height
+original,Rally,RallyWarpLake,water,keep,sure,,,,
+original,Rally,RallyWarpTrees,deco,keep,sure,rallywarptrees,not seen,,rallywarptrees
+original,Rally,RallyWater,water,keep,sure,,,,
+original,Rally,RallyWhiteWood,deco,keep,sure,rallywhitewood,not seen,,rallywhitewood
+original,Rally,RallyWindMill,deco,keep,sure,rallywindmilldiffuse,not seen,,rallywindmilldiffuse defaultclouds
+original,Rally,RallyWindMillWings,deco,keep,sure,rallywindmilldiffuse,not seen,,rallywindmilldiffuse defaultclouds
+original,Rally,RallyWoodBridge,road,keep,sure,rallywoodbridge,not seen,,rallywoodbridge
+original,Speed,EditorHelpers,deco,keep,sure,,,,
+original,Speed,SpeedAdvertising,deco,keep,sure,advertisement,not seen,,advertisement defaultclouds
+original,Speed,SpeedAnimatedTrafficLight,deco,keep,sure,,,,
+original,Speed,SpeedAsphalt,road,keep,sure,speedasphalt,not seen,,speedasphalt
+original,Speed,SpeedBrushedMetal,deco,keep,sure,speedbrushedmetal,not seen,,speedbrushedmetal defaultclouds
+original,Speed,SpeedCanyonWarp,rock,off,sure,speedsand speedcanyonwarp speedsand2,not seen,,speedsand speedcanyonwarp speedsand2 speedsandblendingclouds
+original,Speed,SpeedCanyonWarp2,rock,off,sure,speedsand speedcanyonwarp2 speedsand2,not seen,,speedsand speedcanyonwarp2 speedsand2 speedsandblendingclouds
+original,Speed,SpeedConcrete,road,keep,sure,speedconcrete,not seen,,speedconcrete defaultclouds
+original,Speed,SpeedConcreteBorder,road,keep,sure,speedconcreteborder,not seen,,speedconcreteborder defaultclouds
+original,Speed,SpeedCrashBarrier,deco,keep,sure,speedcrashbarrier,not seen,,speedcrashbarrier defaultclouds
+original,Speed,SpeedDecors,deco,keep,sure,speeddecors,not seen,,speeddecors defaultclouds
+original,Speed,SpeedDerrickAlphas,deco,keep,sure,speedderrickalphaspc0,not seen,,speedderrickalphaspc0
+original,Speed,SpeedMetalAlphas,deco,keep,sure,speedmetalalphas,not seen,,speedmetalalphas
+original,Speed,SpeedMetalGrid,deco,keep,sure,speedmetalgrid,not seen,,speedmetalgrid defaultclouds
+original,Speed,SpeedParkingAsphalt,road,keep,sure,speedparkingasphalt speedparkingmarks,not seen,parking asphalt,speedparkingasphalt speedparkingmarks
+original,Speed,SpeedParkingTurbo,road,keep,sure,speedparkingasphalt speedparkingturbo,not seen,parking turbo pad,speedparkingasphalt speedparkingturbo
+original,Speed,SpeedRoadSigns,road,keep,sure,speedroadsigns,not seen,,speedroadsigns defaultclouds
+original,Speed,SpeedRock,rock,off,sure,speedrock,not seen,,speedrock
+original,Speed,SpeedSaguaro,deco,keep,sure,speedsaguaro,not seen,,speedsaguaro
+original,Speed,SpeedSand,sand,off,sure,speedsand speedsand2,not seen,,speedsand speedsand2 speedsandblendingclouds
+original,Speed,SpeedSandBorder,sand,off,uncertain,speedsand speedsandborder speedsand2,not seen,sand textures with a border overlay,speedsand speedsandborder speedsand2 speedsandblendingclouds
+original,Speed,SpeedSandWarp,sand,off,sure,speedsand speedsand2,not seen,,speedsand speedsand2 speedsandblendingclouds
+original,Speed,SpeedShadowCaster,deco,keep,sure,,,,
+original,Speed,SpeedSky,deco,keep,sure,speedskyclouds speedsky,seen,,speedskyclouds speedsky
+original,Speed,SpeedTunnelAsphalt,road,keep,sure,,,,
+original,Speed,SpeedTunnelConcrete,road,keep,sure,,,,
+original,Speed,SpeedTunnelDecors,deco,keep,sure,,,,
+original,Speed,SpeedTunnelRoadSigns,road,keep,sure,,,,
+original,Speed,SpeedTunnelTurbo,road,keep,sure,,,,
+original,Speed,SpeedTurbo,road,keep,sure,speedturbo,not seen,,speedturbo
+original,Speed,SpeedWoodPlanks,deco,keep,sure,speedwoodplanks,not seen,,speedwoodplanks
+original,Vehicles,LightTrail,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+original,Vehicles,PaintWithAlpha,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+original,Vehicles,PainterBlendLayer,deco,keep,sure,,,"drawn with the cars (tyre marks, paint layers, light trail)",
+original,Vehicles,RallyCarDetails,car,keep,sure,rallycardetails sportcardetailsselfillum,not seen,,rallycardetails islandspecularcubicpc1 defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+original,Vehicles,RallyCarDetailsUnder,car,keep,sure,,,,
+original,Vehicles,RallyCarGlass,glass,keep,sure,rallycardetails,not seen,,defaultenvmappc0 defaultenvcubicpc1 envfresnelglasspc2 rallycardetails defaultclouds defaultenvcubic islandspecularcube envfresnelglasspc3 hemispecpc2 cubeinvhemireflec
+original,Vehicles,RallyCarGlassUnder,glass,keep,sure,,,,
+original,Vehicles,RallyCarRearLights,car,keep,sure,rallycardetails,not seen,,rallycardetails defaultenvcubicpc1 defaultclouds islandspecularcube
+original,Vehicles,RallyCarRearLightsUnder,car,keep,sure,,,,
+original,Vehicles,RallyCarSkin,car,keep,sure,rallycarskin,not seen,,rallycarskin defaultenvmappc0 defaultenvcubicpc1 defaultclouds islandspecularcube envfresnel defaultenvcubic envfresnelpc3
+original,Vehicles,RallyCarSkinUnder,car,keep,sure,,,,
+original,Vehicles,SnowCarDetails,car,keep,sure,snowcardetail sportcardetailsselfillum,not seen,,snowcardetail islandspecularcubicpc1 defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+original,Vehicles,SnowCarDetailsUnder,car,keep,sure,,,,
+original,Vehicles,SnowCarGlass,glass,keep,sure,snowcardetail,seen,,defaultenvmappc0 defaultenvcubicpc1 envfresnelglasspc2 snowcardetail defaultclouds defaultenvcubic islandspecularcube envfresnelglasspc3 hemispecpc2 cubeinvhemireflec
+original,Vehicles,SnowCarGlassUnder,glass,keep,sure,,,,
+original,Vehicles,SnowCarRearLights,car,keep,sure,snowcardetail,seen,,snowcardetail defaultenvcubicpc1 defaultclouds islandspecularcube
+original,Vehicles,SnowCarRearLightsUnder,car,keep,sure,,,,
+original,Vehicles,SnowCarSkin,car,keep,sure,snowcarskin,not seen,,snowcarskin defaultenvmappc0 defaultenvcubicpc1 defaultclouds islandspecularcube envfresnel defaultenvcubic envfresnelpc3
+original,Vehicles,SnowCarSkinUnder,car,keep,sure,,,,
+original,Vehicles,SpeedCarDetails,car,keep,sure,speedcardetails sportcardetailsselfillum,not seen,,speedcardetails islandspecularcube defaultclouds sportcardetailsselfillum hemispecpc2 cubeinvhemireflec
+original,Vehicles,SpeedCarDetailsUnder,car,keep,sure,,,,
+original,Vehicles,SpeedCarGlass,glass,keep,sure,speedcardetails,not seen,,islandenvmappc0 defaultenvcubicpc1 envfresnelglasspc2 speedcardetails defaultclouds defaultenvcubic islandspecularcube envfresnelglasspc3 hemispecpc2 cubeinvhemireflec
+original,Vehicles,SpeedCarGlassUnder,glass,keep,sure,,,,
+original,Vehicles,SpeedCarRearLights,car,keep,sure,speedcardetails,not seen,,speedcardetails defaultenvcubicpc1 defaultclouds islandspecularcube
+original,Vehicles,SpeedCarRearLightsUnder,car,keep,sure,,,,
+original,Vehicles,SpeedCarSkin,car,keep,sure,speedcarskin,not seen,,speedcarskin defaultenvmappc0 defaultenvcubicpc1 defaultclouds islandspecularcube envfresnel defaultenvcubic envfresnelpc3
+original,Vehicles,SpeedCarSkinUnder,car,keep,sure,,,,
+original,Vehicles,SportCarDetails,car,keep,sure,,,,
+original,Vehicles,SportCarGlass,glass,keep,sure,,,,
+original,Vehicles,SportCarRearLights,car,keep,sure,,,,
+original,Vehicles,SportCarSkin,car,keep,sure,,,,

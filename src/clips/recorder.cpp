@@ -92,6 +92,7 @@ struct Recorder::Impl {
     bool soundOn = false;
     std::vector<uint8_t> header;
     RecorderStats stats;
+    int externalSinceKey = 0; // external pictures since the last key frame
 
     // Saving.
     mutable std::mutex saveLock;
@@ -154,8 +155,9 @@ void Recorder::Impl::work() {
     e.softwareOnly = setup.softwareOnly;
     e.cancel = &cancel;
     std::string why;
-    std::unique_ptr<PictureEncoder> encoder = openEncoder(e, why);
-    if (!encoder) {
+    const bool external = !setup.external.empty();
+    std::unique_ptr<PictureEncoder> encoder = external ? nullptr : openEncoder(e, why);
+    if (!encoder && !external) {
         std::lock_guard<std::mutex> guard(lock);
         failure = why.empty() ? std::string("no encoder") : why;
         state = static_cast<int>(State::Failed);
@@ -197,7 +199,7 @@ void Recorder::Impl::work() {
     }
     {
         std::lock_guard<std::mutex> guard(lock);
-        description = encoder->description() + "; " + soundText;
+        description = (external ? setup.external : encoder->description()) + "; " + soundText;
         if (state == static_cast<int>(State::Failed)) return;
         state = static_cast<int>(State::Running);
     }
@@ -245,7 +247,7 @@ void Recorder::Impl::work() {
                 queue.pop_front();
             }
         }
-        if (job.slot >= 0) {
+        if (job.slot >= 0 && encoder) {
             times.push_back(job.time);
             const int64_t t0 = now100ns();
             std::string error;
@@ -474,8 +476,10 @@ void Recorder::start(const RecorderSetup& setup) {
     i.stats.bufferLimit = i.ring.maxBytes();
     i.soundOn = false;
     i.cancel = false;
+    i.externalSinceKey = 0;
     try {
-        i.slots.assign(kSlots, std::vector<uint8_t>(i.frameBytes));
+        // Encoded pictures from outside need no frames here.
+        i.slots.assign(setup.external.empty() ? kSlots : 0, std::vector<uint8_t>(i.frameBytes));
     } catch (const std::bad_alloc&) {
         i.slots.clear();
         i.failure = "not enough memory for the frames";
@@ -483,7 +487,7 @@ void Recorder::start(const RecorderSetup& setup) {
         return;
     }
     i.freeSlots.clear();
-    for (int k = 0; k < kSlots; k++) i.freeSlots.push_back(k);
+    for (int k = 0; k < static_cast<int>(i.slots.size()); k++) i.freeSlots.push_back(k);
     i.queue.clear();
     i.acquired = -1;
     i.stopping = false;
@@ -548,6 +552,42 @@ std::string Recorder::failure() const {
 std::string Recorder::description() const {
     std::lock_guard<std::mutex> guard(m->lock);
     return m->description;
+}
+
+void Recorder::putPicture(const uint8_t* data, size_t size, bool key, int64_t time) {
+    if (!data || !size || m->state != static_cast<int>(State::Running)) return;
+    Picture picture;
+    picture.time = time;
+    picture.key = key;
+    // The copy outside the lock (the worker and the saves take it too).
+    try {
+        picture.data = std::make_shared<const std::vector<uint8_t>>(data, data + size);
+    } catch (const std::bad_alloc&) {
+        m->fail("not enough memory for the buffer (it was freed)");
+        return;
+    }
+    std::lock_guard<std::mutex> guard(m->lock);
+    if (m->state != static_cast<int>(State::Running)) return;
+    try {
+        if (m->header.empty() && key) m->header = parameterSets(data, size);
+        m->ring.push(std::move(picture));
+    } catch (const std::bad_alloc&) {
+        m->failLocked("not enough memory for the buffer (it was freed)");
+        return;
+    }
+    m->stats.framesIn++;
+    m->stats.framesEncoded++;
+    m->stats.bufferBytes = m->ring.bytes();
+    m->stats.bufferSeconds = static_cast<double>(m->ring.newest() - m->ring.oldest()) / 1e7;
+    m->externalSinceKey = key ? 0 : m->externalSinceKey + 1;
+    if (m->externalSinceKey > std::max(600, static_cast<int>(m->setup.fps * 10.0))) m->failLocked("the encoder sends no key frames: clips could not start anywhere");
+}
+
+void Recorder::noteDropped() {
+    std::lock_guard<std::mutex> guard(m->lock);
+    if (m->state != static_cast<int>(State::Running)) return;
+    m->stats.framesIn++;
+    m->stats.framesDropped++;
 }
 
 uint8_t* Recorder::acquire() {

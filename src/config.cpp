@@ -33,6 +33,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("ShadowLength", "Shadow length (m)", "Lighting", Float, shadowLength, 1.0f, 30.0f),
         TMVS_FIELD("LongShadowRange", "Long shadow range (m)", "Lighting", Float, longShadowRange, 30.0f, 250.0f),
         TMVS_FIELD("LongShadowQuality", "Gap-free long shadows", "Lighting", Int, longShadowQuality, 0.0f, 1.0f),
+        TMVS_FIELD("ShadowFilter", "Shadow filter", "Lighting", Int, shadowFilter, 0.0f, 1.0f),
         TMVS_FIELD("AORadius", "AO radius (m)", "Lighting", Float, aoRadius, 0.3f, 5.0f),
         TMVS_FIELD("SunColor", "Sun colour", "Lighting", Color, sunColor, 0.0f, 1.0f),
         TMVS_FIELD("GameSunColor", "Game sun colour", "Lighting", Float, gameSunColor, 0.0f, 1.0f),
@@ -44,6 +45,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("SkyEnhance", "Sky enhancement", "Sky", Float, skyEnhance, 0.0f, 1.0f),
         TMVS_FIELD("SkyBrightness", "Sky brightness", "Sky", Float, skyBrightness, 0.2f, 3.0f),
         TMVS_FIELD("SkyNight", "Night darkening", "Sky", Float, skyNight, -1.0f, 1.0f),
+        TMVS_FIELD("NightDepth", "Night depth", "Sky", Float, nightDepth, 0.0f, 1.0f),
         TMVS_FIELD("SkyRotation", "Sky rotation", "Sky", Float, skyRotation, 0.0f, 360.0f),
         TMVS_FIELD("SunGlow", "Sun glow", "Sky", Float, sunGlow, 0.0f, 2.0f),
         TMVS_FIELD("CloudAmount", "Sky clouds", "Sky", Float, cloudAmount, 0.0f, 1.0f),
@@ -112,6 +114,8 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("ReflectionBlur", "Reflection blur", "Weather and surfaces", Float, reflectionBlur, 0.0f, 1.0f),
         TMVS_FIELD("WaterSurfaces", "Water", "Weather and surfaces", Float, waterSurfaces, 0.0f, 1.0f),
         TMVS_FIELD("WaterClarity", "Water clarity", "Weather and surfaces", Float, waterClarity, 0.0f, 1.0f),
+        TMVS_FIELD("WaterLook", "Water look", "Weather and surfaces", Int, waterLook, 0.0f, 3.0f),
+        TMVS_FIELD("WaterCalm", "Water calm", "Weather and surfaces", Float, waterCalm, 0.0f, 1.0f),
         TMVS_FIELD("WaterSplash", "Water splash", "Weather and surfaces", Float, waterSplash, 0.0f, 1.0f),
         TMVS_FIELD("GrassDetail", "Grass detail", "Weather and surfaces", Float, grassDetail, 0.0f, 1.0f),
         TMVS_FIELD("MowingStripes", "Mowing stripes", "Weather and surfaces", Float, mowingStripes, 0.0f, 1.0f),
@@ -145,8 +149,17 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("VideoHdrPeak", "HDR peak (nits)", "Cinematic", Float, videoHdrPeak, 400.0f, 4000.0f),
         TMVS_FIELD("VideoHdrWhite", "HDR paper white (nits)", "Cinematic", Float, videoHdrWhite, 100.0f, 400.0f),
 
+        TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
+        TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
+        TMVS_FIELD("TextureFiltering", "Texture filtering", "Image quality", Int, anisotropy, 0.0f, 16.0f),
+        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 1.0f),
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
+        TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
+        TMVS_FIELD("TAANoFXAA", "TAA replaces FXAA", "Image quality", Bool, taaNoFxaa, 0.0f, 1.0f),
+        TMVS_FIELD("TAASharpen", "TAA sharpening", "Image quality", Float, taaSharpen, 0.0f, 1.0f),
+        TMVS_FIELD("TAARawSamples", "TAA raw samples", "Image quality", Bool, taaRawSamples, 0.0f, 1.0f),
+        TMVS_FIELD("TAACrisp", "TAA crispness", "Image quality", Float, taaCrisp, 0.0f, 1.0f),
         TMVS_FIELD("FXAA", "Edge smoothing", "Image quality", Bool, fxaa, 0.0f, 1.0f),
         TMVS_FIELD("SMAA", "SMAA instead of FXAA", "Image quality", Bool, smaa, 0.0f, 1.0f),
         TMVS_FIELD("Sharpen", "Sharpening", "Image quality", Float, sharpen, 0.0f, 1.0f),
@@ -167,6 +180,9 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("CleanWater", "Clean water", "Game integration", Bool, cleanWater, 0.0f, 1.0f),
         TMVS_FIELD("WaterFarReflections", "Far water reflections", "Game integration", Bool, waterFarReflections, 0.0f, 1.0f),
         TMVS_FIELD("OverlapFix", "Overlapping blocks: last placed on top", "Game integration", Bool, overlapFix, 0.0f, 1.0f),
+        TMVS_FIELD("GhostTint", "Ghost colour", "Game integration", Bool, ghostTint, 0.0f, 1.0f),
+        TMVS_FIELD("GhostColor", "Colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
+        TMVS_FIELD("GhostVisibility", "Ghost visibility", "Game integration", Float, ghostVisibility, 0.0f, 1.0f),
         TMVS_FIELD("ReadableGameDepth", "Effects in replays", "Game integration", Bool, readableGameDepth, 0.0f, 1.0f),
         TMVS_FIELD("ShadeMenuBars", "Replay menu shading", "Game integration", Bool, shadeMenuBars, 0.0f, 1.0f),
         TMVS_FIELD("VrEffects", "Effects in VR", "Game integration", Bool, vrEffects, 0.0f, 1.0f),
@@ -176,8 +192,13 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("VrLensDrops", "Rain on the windshield", "Game integration", Bool, vrLensDrops, 0.0f, 1.0f),
         TMVS_FIELD("VrLensDistance", "Drop distance", "Game integration", Float, vrLensDistance, 0.0f, 3.0f),
         TMVS_FIELD("DisableGameFX", "Turn off game FX", "Game integration", Bool, disableGameFx, 0.0f, 1.0f),
+        TMVS_FIELD("ViewDistance", "View distance", "Game integration", Int, viewDistance, 0.0f, 4.0f),
+        TMVS_FIELD("BlockDetail", "Block detail", "Game integration", Int, blockDetail, 0.0f, 4.0f),
         TMVS_FIELD("DisableGameMSAA", "Turn off game MSAA", "Game integration", Bool, disableGameMSAA, 0.0f, 1.0f),
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyWetDirtRoads", "Wet dirt roads", "Game integration", Bool, legacyWetDirtRoads, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyGloss", "Road gloss", "Game integration", Float, legacyGloss, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
         TMVS_FIELD("GameLight", "Night on game light", "Game integration", Bool, gameLight, 0.0f, 1.0f),
     };
@@ -185,6 +206,286 @@ const std::vector<Field>& fields() {
 }
 
 #undef TMVS_FIELD
+
+const char* intensityName(Intensity level) {
+    switch (level) {
+        case Intensity::Low: return "Low";
+        case Intensity::Medium: return "Medium";
+        case Intensity::High: return "High";
+        case Intensity::Extreme: return "Extreme";
+        default: return "?";
+    }
+}
+
+void applyIntensity(Settings& s, Preset preset, Intensity level) {
+    if (level < Intensity::Low || level >= Intensity::Count || preset < Preset::Vibrant || preset >= Preset::Custom) return;
+    const int i = static_cast<int>(level);
+    // Below Extreme a hand-set value per level; Extreme keeps the preset's own (as up to 1.7) unless a
+    // line below says otherwise.
+    auto at = [i](float& v, float low, float medium, float high) {
+        if (i < 3) v = i == 0 ? low : (i == 1 ? medium : high);
+    };
+    const bool nightPreset = preset == Preset::Neon || preset == Preset::Horizon || preset == Preset::Aurora || preset == Preset::Night;
+
+    if (level == Intensity::Extreme) {
+        // The real night (my spec of 2026-11-23): the scene very dark, the sky dark with its stars, the
+        // car's headlights on. Up to 1.7 these presets kept a lot of the game's bright night.
+        if (nightPreset) {
+            if (preset != Preset::Horizon) s.skyNight = -1.0f; // automatic, at full depth
+            s.nightDepth = 1.0f;
+            s.carHeadlights = 1.0f;
+            s.carHeadlightRange = 90.0f;
+            s.carHeadlightBeam = 0.5f;
+            // The game's floodlights at half: a floodlit stadium (C12, capture 065) stayed bright under
+            // any darkening, its lamps light most of the picture.
+            if (preset != Preset::Horizon) s.floodlights = 0.5f;
+        }
+        if (preset == Preset::Neon) s.exposure = 0.2f;   // was +1.5 over a half-dark night: the night would be day again
+        if (preset == Preset::Night) {
+            s.exposure = -0.3f;
+            s.skyBrightness = 0.6f;
+            s.starAmount = 2.0f;
+        }
+        if (preset == Preset::Aurora) s.skyEffectSize = 1.3f; // a strong aurora (1 = as up to 1.7)
+        return;
+    }
+
+    // The space skies only at Extreme: the black hole (it lights the stadium) and Ring World become the
+    // starry night; the planet goes (it shows in the starry night too).
+    if (s.skyMode == 3 || s.skyMode == 5) s.skyMode = 2;
+    s.planetSize = 0.0f;
+
+    // 1. Every preset: its effects toward neutral, neutral + f * (value - neutral), f from k (Low 0.2,
+    //    Medium 0.5, High 0.78), half the step for a preset's character. The presets set by hand below
+    //    overwrite what they set.
+    const float k = i == 0 ? 0.2f : (i == 1 ? 0.5f : 0.78f);
+    auto scale = [k](float& v, float neutral, float weight) {
+        const float f = 1.0f - weight * (1.0f - k);
+        v = neutral + f * (v - neutral);
+    };
+    scale(s.sunLight, 0.0f, 0.7f);
+    scale(s.ambientTint, 0.0f, 1.0f);
+    scale(s.globalIllumination, 0.0f, 1.0f);
+    scale(s.gameSunColor, 1.0f, 1.0f);
+    scale(s.neonLight, 0.0f, 0.7f);
+    scale(s.godRays, 0.0f, 1.0f);
+    scale(s.volumetricLight, 0.0f, 1.0f);
+    scale(s.fogSunScatter, 0.0f, 1.0f);
+    scale(s.sunGlow, 0.0f, 0.7f);
+    scale(s.bloom, 0.0f, 1.0f);
+    scale(s.highlightBoost, 1.0f, 0.5f);
+    scale(s.borderGlow, 1.0f, 1.0f);
+    scale(s.reflections, 0.0f, 1.0f);
+    // The water (its mirror, waves and clarity) too: it looked the same from Low to Extreme.
+    scale(s.waterSurfaces, 0.0f, 1.0f);
+    scale(s.waterClarity, 0.0f, 1.0f);
+    scale(s.autoExposure, 0.0f, 1.0f);
+    scale(s.lensFlare, 0.0f, 1.0f);
+    scale(s.chromaticAberration, 0.0f, 1.0f);
+    scale(s.vignette, 0.0f, 1.0f);
+    scale(s.filmGrain, 0.0f, 1.0f);
+    scale(s.contrast, 1.0f, 1.0f);
+    scale(s.saturation, 1.0f, 1.0f);
+    scale(s.vibrance, 0.0f, 1.0f);
+    scale(s.lift, 0.0f, 1.0f);
+    scale(s.fogDensity, 0.0f, 0.5f);
+    scale(s.skyEnhance, 0.0f, 1.0f);
+    scale(s.volumetricClouds, 0.0f, 0.5f);
+    scale(s.temperature, 0.0f, 0.5f);
+    scale(s.tint, 0.0f, 0.5f);
+    scale(s.shadowTint, 0.0f, 0.5f);
+    scale(s.starAmount, 1.0f, 0.5f);
+
+    // 2. Night presets: the game's night is bright. Low darkens it a notch and keeps the neon, the
+    //    reflections and a nicer sky; each level goes further toward a real night (Extreme above).
+    if (nightPreset) {
+        s.skyNight = -1.0f;
+        at(s.nightDepth, 0.1f, 0.4f, 0.65f);
+        at(s.floodlights, 1.0f, 1.0f, 0.8f);
+        s.carHeadlights = 0.0f;
+    }
+
+    // 3. By hand, per preset (my contact sheets, preview-intensity/*_v3.png).
+    switch (preset) {
+        case Preset::Vibrant:
+            // Low: the game with shadows, a touch of warm light and colour. Medium: light shafts and haze
+            // come in. High: most of Vibrant. Extreme: Vibrant as it was.
+            at(s.sunLight, 0.35f, 0.45f, 0.52f);
+            at(s.ambientTint, 0.25f, 0.4f, 0.48f);
+            at(s.globalIllumination, 0.25f, 0.38f, 0.45f);
+            at(s.gameSunColor, 0.92f, 0.82f, 0.75f);
+            at(s.godRays, 0.35f, 0.9f, 1.2f); // High was 1.4: a touch less (my test 2026-11-27)
+            at(s.volumetricLight, 0.1f, 0.3f, 0.45f);
+            at(s.volumetricClouds, 0.0f, 0.2f, 0.35f);
+            at(s.fogSunScatter, 0.25f, 0.45f, 0.6f);
+            at(s.sunGlow, 0.35f, 0.55f, 0.75f);
+            at(s.bloom, 0.04f, 0.06f, 0.075f);
+            at(s.highlightBoost, 2.0f, 2.6f, 3.0f);
+            at(s.borderGlow, 1.0f, 1.0f, 1.0f);
+            at(s.reflections, 0.12f, 0.28f, 0.45f);
+            at(s.autoExposure, 0.15f, 0.3f, 0.4f);
+            at(s.lensFlare, 0.0f, 0.1f, 0.18f);
+            at(s.chromaticAberration, 0.0f, 0.02f, 0.035f);
+            at(s.vignette, 0.06f, 0.14f, 0.2f);
+            at(s.filmGrain, 0.0f, 0.006f, 0.009f);
+            at(s.contrast, 1.03f, 1.045f, 1.055f);
+            at(s.saturation, 1.04f, 1.06f, 1.07f);
+            at(s.vibrance, 0.12f, 0.18f, 0.22f);
+            at(s.temperature, 0.03f, 0.05f, 0.065f);
+            at(s.shadowTint, 0.08f, 0.16f, 0.21f);
+            at(s.skyEnhance, 0.25f, 0.42f, 0.52f);
+            at(s.neonLight, 0.3f, 0.38f, 0.42f);
+            at(s.longShadows, 0.6f, 0.7f, 0.8f);
+            // Low stays close to the game: lighter AO and shadows (the first sheet's Low was darker and
+            // flatter than the game).
+            at(s.aoStrength, 0.8f, 0.9f, 0.95f);
+            at(s.shadowStrength, 0.8f, 0.88f, 0.92f);
+            break;
+        case Preset::Realistic:
+            // The game's own colours and sky, only the light is new. Low: shadows and contact shadows,
+            // a little bounce light. Medium: a soft haze and faint shafts. High: most of it.
+            at(s.sunLight, 0.3f, 0.4f, 0.48f);
+            at(s.ambientTint, 0.2f, 0.3f, 0.38f);
+            at(s.globalIllumination, 0.3f, 0.45f, 0.6f);
+            at(s.aoStrength, 0.85f, 0.95f, 1.05f);
+            at(s.shadowStrength, 0.8f, 0.9f, 0.97f);
+            at(s.longShadows, 0.6f, 0.7f, 0.8f);
+            at(s.volumetricLight, 0.0f, 0.15f, 0.28f);
+            at(s.fogDensity, 0.05f, 0.1f, 0.15f);
+            at(s.godRays, 0.0f, 0.5f, 0.85f); // High was 1.0: a touch less (my test 2026-11-27)
+            at(s.sunGlow, 0.2f, 0.3f, 0.35f);
+            at(s.highlightBoost, 1.8f, 2.0f, 2.25f);
+            at(s.bloom, 0.03f, 0.04f, 0.045f);
+            at(s.vignette, 0.0f, 0.05f, 0.09f);
+            at(s.autoExposure, 0.15f, 0.3f, 0.4f);
+            at(s.exposure, -0.08f, -0.14f, -0.19f);
+            at(s.contrast, 1.02f, 1.04f, 1.05f);
+            at(s.saturation, 0.98f, 0.96f, 0.94f);
+            at(s.mowingStripes, 0.15f, 0.25f, 0.3f);
+            break;
+        case Preset::RainyDay:
+            // The rain grows with the level: a light shower at Low, the full rain at Extreme.
+            at(s.rain, 0.2f, 0.4f, 0.55f);
+            at(s.wetness, 0.35f, 0.55f, 0.7f);
+            at(s.puddles, 0.1f, 0.2f, 0.3f);
+            at(s.reflections, 0.35f, 0.55f, 0.75f);
+            at(s.fogDensity, 0.6f, 1.0f, 1.3f);
+            at(s.cloudCoverage, 0.7f, 0.85f, 0.9f);
+            at(s.spray, 0.05f, 0.1f, 0.12f);
+            at(s.godRays, 0.5f, 0.9f, 1.2f);
+            break;
+        case Preset::Storm:
+            at(s.rain, 0.6f, 1.0f, 1.4f);
+            at(s.wetness, 0.6f, 0.8f, 0.9f);
+            at(s.puddles, 0.2f, 0.35f, 0.45f);
+            at(s.reflections, 0.6f, 0.9f, 1.2f);
+            at(s.lightning, 0.2f, 0.45f, 0.7f);
+            at(s.fogDensity, 1.0f, 1.5f, 1.8f);
+            at(s.skyNight, 0.2f, 0.3f, 0.38f);
+            at(s.spray, 0.15f, 0.25f, 0.35f);
+            at(s.wind, 0.5f, 0.7f, 0.8f);
+            break;
+        case Preset::Snowstorm:
+            at(s.snow, 0.5f, 1.0f, 1.5f);
+            at(s.fogDensity, 0.8f, 2.0f, 4.0f);
+            at(s.wind, 0.4f, 0.6f, 0.8f);
+            at(s.spray, 0.2f, 0.4f, 0.6f);
+            break;
+        case Preset::Night:
+            // Low: the game's night a notch darker, a nicer sky, the neon and the reflections kept.
+            at(s.exposure, 0.3f, 0.2f, 0.1f);
+            at(s.borderGlow, 1.5f, 1.5f, 1.4f);
+            at(s.reflections, 0.5f, 0.5f, 0.5f);
+            at(s.starAmount, 1.2f, 1.4f, 1.6f);
+            at(s.bloom, 0.08f, 0.08f, 0.08f);
+            at(s.godRays, 0.2f, 0.35f, 0.45f);
+            at(s.vignette, 0.08f, 0.14f, 0.18f);
+            break;
+        case Preset::Neon:
+            at(s.borderGlow, 1.6f, 2.0f, 2.5f);
+            at(s.bloom, 0.12f, 0.2f, 0.3f);
+            at(s.godRays, 0.4f, 0.9f, 1.4f);
+            at(s.exposure, 0.6f, 0.7f, 0.8f);
+            at(s.globalIllumination, 0.5f, 0.7f, 0.85f);
+            at(s.fogDensity, 0.3f, 0.4f, 0.5f);
+            at(s.reflections, 0.5f, 0.6f, 0.7f);
+            at(s.starAmount, 1.6f, 2.2f, 2.6f);
+            break;
+        case Preset::Horizon:
+            // Below Extreme a starry night (the black hole is Extreme's), Horizon's cold grade.
+            at(s.borderGlow, 1.6f, 2.0f, 2.5f);
+            at(s.godRays, 0.3f, 0.6f, 1.0f);
+            at(s.fogDensity, 0.4f, 0.6f, 0.75f);
+            at(s.vignette, 0.15f, 0.25f, 0.35f);
+            at(s.contrast, 1.06f, 1.1f, 1.14f);
+            at(s.bloom, 0.08f, 0.1f, 0.12f);
+            at(s.shadowLength, 12.0f, 16.0f, 20.0f);
+            at(s.starAmount, 1.6f, 2.2f, 2.6f);
+            break;
+        case Preset::Aurora:
+            // The aurora's strength grows with the level (SkyEffectSize with the aurora sky).
+            at(s.skyEffectSize, 0.35f, 0.6f, 0.85f);
+            at(s.borderGlow, 1.4f, 2.0f, 2.5f);
+            at(s.highlightBoost, 2.5f, 3.0f, 3.5f);
+            at(s.ambientTint, 0.5f, 0.7f, 0.8f);
+            at(s.saturation, 1.05f, 1.09f, 1.12f);
+            at(s.vibrance, 0.12f, 0.2f, 0.25f);
+            at(s.temperature, -0.08f, -0.13f, -0.17f);
+            at(s.tint, -0.05f, -0.1f, -0.12f);
+            at(s.shadowTint, 0.3f, 0.45f, 0.52f);
+            at(s.vignette, 0.12f, 0.2f, 0.25f);
+            break;
+        case Preset::Horror:
+            // Black night at every level, only the headlights: Low keeps some of the game's lamps and
+            // a thinner fog, Extreme is Horror as it was (every lamp off, thick fog).
+            at(s.floodlights, 0.4f, 0.2f, 0.1f);
+            at(s.borderGlow, 0.3f, 0.15f, 0.05f);
+            at(s.fogDensity, 2.0f, 3.5f, 4.2f);
+            at(s.skyNight, 0.75f, 0.85f, 0.93f);
+            at(s.vignette, 0.3f, 0.4f, 0.48f);
+            break;
+        case Preset::GoldenHour:
+            at(s.fogDensity, 0.2f, 0.35f, 0.45f); // the formula left a haze at Low
+            break;
+        case Preset::Dreamy:
+            at(s.fogDensity, 0.15f, 0.35f, 0.55f);
+            at(s.bloom, 0.06f, 0.1f, 0.15f);
+            at(s.lift, 0.0f, 0.01f, 0.02f);
+            break;
+        case Preset::ReplayCinema:
+            at(s.fogDensity, 0.1f, 0.4f, 0.7f);
+            at(s.godRays, 0.5f, 1.0f, 1.3f);
+            break;
+        default:
+            break; // Competition, Performance: the formula above
+    }
+}
+
+void applyLegacyIntensity(Settings& s, Preset preset, Intensity level) {
+    if (level < Intensity::Low || level >= Intensity::Count || preset < Preset::Vibrant || preset >= Preset::Custom) return;
+    const int i = static_cast<int>(level);
+    // ESWC, Sunrise and Original (2.0, my TMO Rally sheet v3): the light effects find little there (no
+    // game G-buffer, no materials, no lamp light): light shafts, sun glow, bounce light, the shadows'
+    // tint and AO changed the picture by under 1 in 255 on my captures 166 and 167. What does reach it
+    // is the grade, the haze and the glow. So these move further from neutral, more with each level:
+    // the step a preset makes on Forever, times 1.4 (Low) to 3 (Extreme).
+    const float m = i == 0 ? 1.4f : (i == 1 ? 2.0f : (i == 2 ? 2.6f : 3.0f));
+    auto push = [m](float& v, float neutral, float lo, float hi) {
+        v = std::clamp(neutral + m * (v - neutral), lo, hi);
+    };
+    push(s.contrast, 1.0f, 0.8f, 1.3f);
+    push(s.saturation, 1.0f, 0.7f, 1.35f);
+    push(s.vibrance, 0.0f, -0.5f, 0.6f);
+    push(s.temperature, 0.0f, -0.35f, 0.35f);
+    push(s.tint, 0.0f, -0.25f, 0.25f);
+    push(s.lift, 0.0f, -0.03f, 0.03f);
+    push(s.vignette, 0.0f, 0.0f, 0.55f);
+    push(s.bloom, 0.0f, 0.0f, 0.35f);
+    push(s.volumetricLight, 0.0f, 0.0f, 2.0f);
+    push(s.fogDensity, 0.0f, 0.0f, 8.0f);
+    push(s.sunLight, 0.0f, 0.0f, 1.5f);
+    push(s.ambientTint, 0.0f, 0.0f, 1.0f);
+}
 
 const char* presetName(Preset preset) {
     switch (preset) {
@@ -202,6 +503,7 @@ const char* presetName(Preset preset) {
         case Preset::Storm: return "Storm";
         case Preset::Snowstorm: return "Snowstorm";
         case Preset::Horror: return "Horror";
+        case Preset::Night: return "Night";
         case Preset::Custom: return "Custom";
         default: return "?";
     }
@@ -289,18 +591,19 @@ std::string presetFromText(const std::wstring& text, const std::string& fallback
 bool isSystemField(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "DisableGameMSAA") || !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "AutoQuality") ||
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
-           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
+           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
-           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Vr", 2);
+           !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }
 
 void readFields(Settings& settings, const wchar_t* ini, const wchar_t* section, bool includeSystem, bool onlyTrail = false) {
     char* base = reinterpret_cast<char*>(&settings);
     for (const Field& f : fields()) {
         if (!includeSystem && isSystemField(f)) continue;
-        if (onlyTrail && strcmp(f.key, "NeonTrail") != 0 && strncmp(f.key, "Trail", 5) != 0) continue;
+        // The machine settings read with the field table (the others are read one by one below).
+        if (onlyTrail && strcmp(f.key, "NeonTrail") != 0 && strncmp(f.key, "Trail", 5) != 0 && strncmp(f.key, "Ghost", 5) != 0) continue;
         wchar_t key[64], value[128];
         swprintf(key, 64, L"%hs", f.key);
         if (!GetPrivateProfileStringW(section, key, L"", value, 128, ini)) continue;
@@ -427,7 +730,7 @@ int builtInIndex(const std::string& name) {
 const char* const kTagKeys[] = {
     "AOStrength", "AORadius", "ShadowStrength", "ShadowLength", "LongShadows", "LongShadowRange", "NeonLight",
     "GlobalIllumination", "SunLight", "AmbientTint", "SunColor", "GameSunColor", "SkyColor", "SunElevation", "SunAzimuth",
-    "SkyMode", "SkyNight", "SkyRotation", "SkyBrightness", "CloudAmount", "StarAmount", "SkyEffectSize", "PlanetSize",
+    "SkyMode", "SkyNight", "NightDepth", "SkyRotation", "SkyBrightness", "CloudAmount", "StarAmount", "SkyEffectSize", "PlanetSize",
     "PlanetType", "PlanetView", "PlanetAzimuth", "PlanetElevation", "VolumetricClouds", "CloudCoverage", "CloudHeight",
     "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter", "GodRays", "VolumetricLight", "GodRayDecay",
     "Bloom", "BloomRadius", "HighlightBoost", "LensFlare", "ChromaticAberration", "Vignette", "FilmGrain", "Exposure",
@@ -441,7 +744,7 @@ const char* const kTagKeys[] = {
 };
 const char* const kTagPresets[] = {
     "Vibrant", "Realistic", "Golden Hour", "Dreamy", "Neon", "Horizon", "Aurora", "Competition", "Performance",
-    "Rainy", "Replay Cinema", "Storm", "Snowstorm", "Horror",
+    "Rainy", "Replay Cinema", "Storm", "Snowstorm", "Horror", "Night",
 };
 constexpr unsigned char kTagVersion = 1;
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -698,6 +1001,7 @@ void resetLookFields(Settings& s) {
 Settings shareCodeBase() {
     Settings s;
     s.sharpen = 0.35f; // the default until 1.4
+    s.taa = true;      // the default until 2.0 (off since: it smears moving things); old codes keep their meaning
     return s;
 }
 
@@ -921,12 +1225,14 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     ShareStats stats;
     if (!decodeShareCode(text, look, stats, message)) return false;
     // The built-in preset it is closest to is what "Unsaved changes to ..." and the reset arrows
-    // refer to (as with a map's code). An exact copy of one simply is that preset.
+    // refer to (as with a map's code). An exact copy of one simply is that preset. Compared at your
+    // Intensity: a code of a preset at another level stays exactly the code's look (Custom).
     int best = 0;
     size_t fewest = SIZE_MAX;
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         Settings base = look;
         applyPreset(base, static_cast<Preset>(i));
+        applyIntensity(base, static_cast<Preset>(i), intensity);
         size_t differing = 0;
         for (const Field& f : fields()) {
             if (!isSystemField(f) && !sameExactly(f, base, look)) differing++;
@@ -942,6 +1248,7 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
     } else {
         Settings baseline = look;
         applyPreset(baseline, static_cast<Preset>(best));
+        applyIntensity(baseline, static_cast<Preset>(best), intensity);
         look.enabled = settings.enabled;
         look.debugView = settings.debugView;
         settings = look;
@@ -990,10 +1297,20 @@ void Config::scanUserPresets() {
 }
 
 // A preset's values (built-in or your own); the machine settings stay those of `out`.
+int Config::builtInLook() const {
+    if (m_mapLook && previewPreset.empty()) return -1;
+    const std::string& name = previewPreset.empty() ? preset : previewPreset;
+    for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
+        if (name == presetName(static_cast<Preset>(i))) return i;
+    }
+    return -1;
+}
+
 bool Config::namedSettings(const std::string& name, Settings& out) const {
     for (int i = 0; i < static_cast<int>(Preset::Custom); i++) {
         if (name == presetName(static_cast<Preset>(i))) {
             applyPreset(out, static_cast<Preset>(i));
+            applyIntensity(out, static_cast<Preset>(i), intensity); // built-in presets only: yours stay as you saved them
             return true;
         }
     }
@@ -1041,6 +1358,17 @@ const Config::PackChoice* Config::findPackChoice(const std::string& environment)
         if (!_stricmp(entry.first.c_str(), environment.c_str())) return &entry.second;
     }
     return nullptr;
+}
+
+void Config::setIntensity(Intensity level) {
+    if (level < Intensity::Low || level >= Intensity::Count || level == intensity) return;
+    intensity = level;
+    markDirty();
+    TMVS_LOG("config: intensity %s", intensityName(level));
+    // The built-in preset in use, again at this level (it glides in like a chosen one). Your changes
+    // (Custom), your own presets and a map's look stay.
+    if (m_mapLook || preset == kCustomPreset || isUserPreset(preset)) return;
+    applyNamed(preset);
 }
 
 void Config::resumeMoodPresets() {
@@ -1282,6 +1610,9 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepDepth = s.readableGameDepth;
     const bool keepFx = s.disableGameFx;
     const bool keepMaterials = s.gameMaterials;
+    const bool keepLegacyMaterials = s.legacyMaterials;
+    const bool keepLegacyWetDirtRoads = s.legacyWetDirtRoads;
+    const float keepLegacyGloss = s.legacyGloss;
     const bool keepNight = s.gameNight;
     const int keepMoon = s.engineMoon;
     const bool keepSkyClouds = s.gameSkyClouds;
@@ -1303,6 +1634,9 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepReplayOnly = s.cinematicOnlyInReplays;
     const Settings keepVideo = s; // the video export's settings (Video*) and VR's (Vr*): all of them belong to the installation
     const bool keepJitter = s.taaJitter;
+    const int keepAntiAliasing = s.antiAliasing;
+    const bool keepTaaOverlayFix = s.taaOverlayFix, keepTaaNoFxaa = s.taaNoFxaa, keepTaaRaw = s.taaRawSamples;
+    const float keepTaaSharpen = s.taaSharpen, keepTaaCrisp = s.taaCrisp;
     const float keepScale = s.renderScale, keepFsrSharpness = s.fsrSharpness;
     const float keepTrail = s.neonTrail, keepTrailWidth = s.trailWidth, keepTrailDuration = s.trailDuration;
     const bool keepTrailTyres = s.trailTyres;
@@ -1321,6 +1655,9 @@ void applyPreset(Settings& s, Preset preset) {
     s.readableGameDepth = keepDepth;
     s.disableGameFx = keepFx;
     s.gameMaterials = keepMaterials;
+    s.legacyMaterials = keepLegacyMaterials;
+    s.legacyWetDirtRoads = keepLegacyWetDirtRoads;
+    s.legacyGloss = keepLegacyGloss;
     s.gameNight = keepNight;
     s.engineMoon = keepMoon;
     s.gameSkyClouds = keepSkyClouds;
@@ -1356,6 +1693,23 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoHdrPeak = keepVideo.videoHdrPeak;
     s.videoHdrWhite = keepVideo.videoHdrWhite;
     s.taaJitter = keepJitter;
+    s.antiAliasing = keepAntiAliasing;
+    s.ghostTint = keepVideo.ghostTint;
+    memcpy(s.ghostColor, keepVideo.ghostColor, sizeof(s.ghostColor));
+    s.ghostVisibility = keepVideo.ghostVisibility;
+    s.msaaSamples = keepVideo.msaaSamples;
+    s.anisotropy = keepVideo.anisotropy;
+    s.roadSheenFix = keepVideo.roadSheenFix;
+    s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
+    // View distance and block detail are machine settings too: without these two lines every start (the load
+    // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
+    s.viewDistance = keepVideo.viewDistance;
+    s.blockDetail = keepVideo.blockDetail;
+    s.taaOverlayFix = keepTaaOverlayFix;
+    s.taaNoFxaa = keepTaaNoFxaa;
+    s.taaRawSamples = keepTaaRaw;
+    s.taaSharpen = keepTaaSharpen;
+    s.taaCrisp = keepTaaCrisp;
     s.renderScale = keepScale;
     s.fsrSharpness = keepFsrSharpness;
     // VR (Misc & VR) belongs to the installation too: a preset, and the load of settings.ini that
@@ -1419,16 +1773,17 @@ void applyPreset(Settings& s, Preset preset) {
             s.volumetricLight = 1.0f;
             s.skyMode = 1;
             s.cloudAmount = 0.6f;
-            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.74f; s.sunColor[2] = 0.45f;
+            // My test of 2026-11-29: a little less orange and haze, longer and stronger shafts at Extreme.
+            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.78f; s.sunColor[2] = 0.52f;
             s.gameSunColor = 0.3f;
             s.skyColor[0] = 0.5f; s.skyColor[1] = 0.62f; s.skyColor[2] = 1.0f;
             s.sunLight = 0.75f;
             s.ambientTint = 0.65f;
             s.shadowStrength = 0.75f;
-            s.fogDensity = 0.7f;
+            s.fogDensity = 0.55f;
             s.fogSunScatter = 1.4f;
-            s.godRays = 1.5f;
-            s.godRayDecay = 0.91f;
+            s.godRays = 1.9f;
+            s.godRayDecay = 0.93f;
             s.sunGlow = 1.0f;
             s.bloom = 0.09f;
             s.lensFlare = 0.4f;
@@ -1436,7 +1791,7 @@ void applyPreset(Settings& s, Preset preset) {
             s.contrast = 1.1f;
             s.saturation = 1.0f;   // 1.1 and temperature 0.75 until my test of 2026-10-17
             s.vibrance = 0.3f;
-            s.temperature = 1.0f;
+            s.temperature = 0.8f;
             s.shadowTint = 0.4f;
             s.vignette = 0.3f;
             break;
@@ -1769,6 +2124,38 @@ void applyPreset(Settings& s, Preset preset) {
             s.filmGrain = 0.03f;
             s.reflections = 0.4f;
             break;
+        case Preset::Night:
+            // 2.0: a night to race in. The starry sky with its automatic darkening (as Aurora), the neon
+            // borders a little brighter than the game's, soft glow, no heavy shafts or lens effects.
+            // Players found Neon (exposure +1.5, glow 0.4, shafts 2) and Horizon (the black hole) too
+            // strong to play with; this is the default night preset since 2.0.
+            s.skyMode = 2;
+            s.starAmount = 1.5f;
+            s.skyColor[0] = 0.32f; s.skyColor[1] = 0.45f; s.skyColor[2] = 0.85f;
+            s.borderGlow = 1.5f;
+            s.neonLight = 0.35f;
+            s.highlightBoost = 2.5f;
+            s.bloom = 0.08f;
+            s.bloomRadius = 0.8f;
+            s.godRays = 0.5f;
+            s.volumetricLight = 0.3f;
+            s.fogSunScatter = 0.4f;
+            s.sunGlow = 0.5f;
+            s.lensFlare = 0.0f;
+            s.chromaticAberration = 0.0f;
+            s.filmGrain = 0.008f;
+            s.vignette = 0.2f;
+            s.aoStrength = 1.1f;
+            s.ambientTint = 0.7f;
+            s.contrast = 1.05f;
+            s.saturation = 1.0f;
+            s.vibrance = 0.15f;
+            s.temperature = -0.1f;
+            s.shadowTint = 0.35f;
+            s.reflections = 0.5f;   // night: a sheen, not a mirror (as Neon)
+            s.autoExposure = 0.3f;
+            s.exposure = 0.9f;      // Neon's +1.5 halfway: the track stays readable under the darkened night (preview of capture 109)
+            break;
         default:
             break;
     }
@@ -1788,6 +2175,13 @@ void Config::load() {
     GetPrivateProfileStringW(L"General", L"Preset", L"", text, 128, ini);
     preset = presetFromText(text, "Vibrant");
     autoMood = GetPrivateProfileIntW(L"General", L"AutoMoodPresets", 1, ini) != 0;
+    // Intensity (2.0): before the preset below is applied. A file without the key was written before
+    // 2.0: High keeps its look (the space skies aside); a new installation starts at Medium.
+    {
+        const bool existing = GetFileAttributesW(ini) != INVALID_FILE_ATTRIBUTES;
+        const int level = static_cast<int>(GetPrivateProfileIntW(L"General", L"Intensity", existing ? 2 : 1, ini));
+        intensity = level >= 0 && level < static_cast<int>(Intensity::Count) ? static_cast<Intensity>(level) : Intensity::Medium;
+    }
     useMapLooks = GetPrivateProfileIntW(L"General", L"UseMapLooks", 1, ini) != 0;
     // Until 1.3 the menu had a simple and an advanced view: advanced opens the studio.
     const int advanced = GetPrivateProfileIntW(L"General", L"AdvancedMenu", 0, ini) != 0 ? 2 : 0;
@@ -1816,9 +2210,10 @@ void Config::load() {
     }
     hoverPreview = GetPrivateProfileIntW(L"General", L"HoverPreview", 1, ini) != 0;
     menuFull = GetPrivateProfileIntW(L"General", L"MenuFull", 0, ini) != 0;
+    menuTheme = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"MenuTheme", 2, ini)), 0, 2);
     checkUpdates = GetPrivateProfileIntW(L"General", L"CheckForUpdates", 1, ini) != 0;
     hideForHorizon = GetPrivateProfileIntW(L"General", L"HideForHorizon", 1, ini) != 0;
-    photoAuto = GetPrivateProfileIntW(L"General", L"PhotoAuto", 1, ini) != 0;
+    photoAuto = GetPrivateProfileIntW(L"General", L"PhotoAuto", 0, ini) != 0;
     photoHideHud = GetPrivateProfileIntW(L"General", L"PhotoHideHud", 1, ini) != 0;
     photoHideEditor = GetPrivateProfileIntW(L"General", L"PhotoHideEditor", 0, ini) != 0;
     photoHideCar = GetPrivateProfileIntW(L"General", L"PhotoHideCar", 0, ini) != 0;
@@ -1828,6 +2223,7 @@ void Config::load() {
     if (GetPrivateProfileStringW(L"General", L"PhotoDof", L"", text, 128, ini)) photoDof = static_cast<float>(_wtof(text));
     photoDof = photoDof < 0.0f ? 0.0f : (photoDof > 1.0f ? 1.0f : photoDof);
     splitPhotoLabels = GetPrivateProfileIntW(L"General", L"SplitPhotoLabels", 1, ini) != 0;
+    mapFileNames = GetPrivateProfileIntW(L"General", L"MapFileNames", 1, ini) != 0;
     lutFile = GetPrivateProfileStringW(L"General", L"Lut", L"", text, 128, ini) ? narrow(text) : std::string();
     lutAmount = 1.0f;
     if (GetPrivateProfileStringW(L"General", L"LutAmount", L"", text, 128, ini)) lutAmount = static_cast<float>(_wtof(text));
@@ -1858,6 +2254,10 @@ void Config::load() {
         }
     }
     rememberMoodPick = GetPrivateProfileIntW(L"General", L"RememberMoodPick", 0, ini) != 0;
+    copyGameTarget = GetPrivateProfileIntW(L"Debug", L"CopyGameTarget", 1, ini) != 0;
+    copyPastMods = GetPrivateProfileIntW(L"Debug", L"CopyPastMods", 1, ini) != 0;
+    lateCopy = GetPrivateProfileIntW(L"Debug", L"LateCopy", 1, ini) != 0;
+    roadHorizonDamp = GetPrivateProfileIntW(L"Debug", L"RoadHorizonDamp", 1, ini) != 0;
     manualPick = GetPrivateProfileIntW(L"General", L"ManualPick", 0, ini) != 0;
     menuSections = static_cast<int>(GetPrivateProfileIntW(L"General", L"MenuSections", 0, ini));
     for (int i = 0; i < static_cast<int>(Mood::Count); i++) {
@@ -1872,6 +2272,14 @@ void Config::load() {
     settings.readableGameDepth = GetPrivateProfileIntW(L"Settings", L"ReadableGameDepth", 1, ini) != 0;
     settings.disableGameFx = GetPrivateProfileIntW(L"Settings", L"DisableGameFX", 1, ini) != 0;
     settings.gameMaterials = GetPrivateProfileIntW(L"Settings", L"GameMaterials", 1, ini) != 0;
+    settings.legacyMaterials = GetPrivateProfileIntW(L"Settings", L"LegacyMaterials", 1, ini) != 0;
+    settings.legacyWetDirtRoads = GetPrivateProfileIntW(L"Settings", L"LegacyWetDirtRoads", 1, ini) != 0;
+    {
+        wchar_t gloss[32];
+        GetPrivateProfileStringW(L"Settings", L"LegacyGloss", L"0.25", gloss, 32, ini);
+        const float g = static_cast<float>(_wtof(gloss));
+        settings.legacyGloss = std::isfinite(g) ? std::clamp(g, 0.0f, 1.0f) : 0.25f;
+    }
     settings.gameNight = GetPrivateProfileIntW(L"Settings", L"GameNight", 1, ini) != 0;
     settings.engineMoon = static_cast<int>(GetPrivateProfileIntW(L"Settings", L"EngineMoon", 1, ini));
     if (settings.engineMoon < 0 || settings.engineMoon > 2) settings.engineMoon = 1;
@@ -1928,6 +2336,25 @@ void Config::load() {
         settings.videoHdrWhite = std::clamp(static_cast<float>(_wtof(target)), 100.0f, 400.0f);
     }
     settings.taaJitter = GetPrivateProfileIntW(L"Settings", L"TAAJitter", 1, ini) != 0;
+    // Anti-aliasing: Off or On (SMAA). 2 (Best, the TAA of the 2.0 test builds) is On now. A file from before
+    // the choice (it names TAA or FXAA) is On with either of them, else Off. A new file starts On.
+    if (GetPrivateProfileStringW(L"Settings", L"AntiAliasing", L"", target, 32, ini)) {
+        settings.antiAliasing = _wtoi(target) > 0 ? 1 : 0;
+    } else if (GetPrivateProfileStringW(L"Settings", L"TAA", L"", target, 32, ini) || GetPrivateProfileStringW(L"Settings", L"FXAA", L"", target, 32, ini)) {
+        settings.antiAliasing = settings.taa || settings.fxaa ? 1 : 0;
+    }
+    // On's MSAA (Anti-aliasing quality): 2, 4 or 8 samples, below 2 SMAA only; alpha to coverage with it.
+    settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
+    settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
+    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
+    settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
+    settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
+    settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);
+    settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
+    settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;
+    settings.taaRawSamples = GetPrivateProfileIntW(L"Settings", L"TAARawSamples", 0, ini) != 0;
+    if (GetPrivateProfileStringW(L"Settings", L"TAASharpen", L"", target, 32, ini)) settings.taaSharpen = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
+    if (GetPrivateProfileStringW(L"Settings", L"TAACrisp", L"", target, 32, ini)) settings.taaCrisp = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
     if (GetPrivateProfileStringW(L"Settings", L"RenderScale", L"", target, 32, ini)) {
         settings.renderScale = std::clamp(static_cast<float>(_wtof(target)), 0.5f, 1.0f);
     }
@@ -1936,6 +2363,18 @@ void Config::load() {
     }
     keys::load(ini);
     readFields(settings, ini, L"Settings", true, true);
+    // Ghost colour before its switch (GhostColor / GhostVisibility only): white or visibility 0 was the game's
+    // ghost, so Off; a colour with a visibility was a tint, so On.
+    if (!GetPrivateProfileStringW(L"Settings", L"GhostTint", L"", target, 32, ini)) {
+        const bool had = GetPrivateProfileStringW(L"Settings", L"GhostColor", L"", target, 32, ini) > 0;
+        const bool white = settings.ghostColor[0] >= 0.999f && settings.ghostColor[1] >= 0.999f && settings.ghostColor[2] >= 0.999f;
+        settings.ghostTint = had && !white && settings.ghostVisibility > 0.0f;
+        if (had && (white || settings.ghostVisibility <= 0.0f)) {
+            const Settings defaults;
+            memcpy(settings.ghostColor, defaults.ghostColor, sizeof(settings.ghostColor));
+            settings.ghostVisibility = defaults.ghostVisibility;
+        }
+    }
     if (preset == kCustomPreset) {
         // Your changes, on top of the preset they started from.
         GetPrivateProfileStringW(L"General", L"BasePreset", L"Vibrant", text, 128, ini);
@@ -1993,6 +2432,11 @@ void Config::save() {
         ini.set(L"General", L"SettingsVersion", version);
     }
     ini.set(L"General", L"AutoMoodPresets", autoMood ? L"1" : L"0");
+    {
+        wchar_t level[8];
+        swprintf(level, 8, L"%d", static_cast<int>(intensity));
+        ini.set(L"General", L"Intensity", level);
+    }
     ini.set(L"General", L"UseMapLooks", useMapLooks ? L"1" : L"0");
     wchar_t page[16];
     swprintf(page, 16, L"%d", menuPage);
@@ -2006,6 +2450,7 @@ void Config::save() {
     }
     ini.set(L"General", L"HoverPreview", hoverPreview ? L"1" : L"0");
     ini.set(L"General", L"MenuFull", menuFull ? L"1" : L"0");
+    ini.set(L"General", L"MenuTheme", std::to_wstring(menuTheme).c_str());
     ini.set(L"General", L"CheckForUpdates", checkUpdates ? L"1" : L"0");
     ini.set(L"General", L"HideForHorizon", hideForHorizon ? L"1" : L"0");
     ini.set(L"General", L"PhotoAuto", photoAuto ? L"1" : L"0");
@@ -2018,6 +2463,7 @@ void Config::save() {
     swprintf(photo, 32, L"%.2f", photoDof);
     ini.set(L"General", L"PhotoDof", photo);
     ini.set(L"General", L"SplitPhotoLabels", splitPhotoLabels ? L"1" : L"0");
+    ini.set(L"General", L"MapFileNames", mapFileNames ? L"1" : L"0");
     ini.set(L"General", L"Lut", widen(lutFile).c_str());
     swprintf(photo, 32, L"%.2f", lutAmount);
     ini.set(L"General", L"LutAmount", photo);

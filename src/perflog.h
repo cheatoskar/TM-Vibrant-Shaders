@@ -21,7 +21,9 @@
 //
 // The GPU times are spans on the GPU's clock: while the GPU waits for the CPU (a CPU-bound
 // frame) the game's span includes that wait. "rest" is the GPU frame less both spans: the
-// game's shadow maps, HUD and menus, and idle time; near zero means the GPU is the limit. The
+// game's shadow maps, HUD and menus, and idle time; near zero means the GPU is the limit. While
+// Instant replay records, its own GPU work (the copy, the conversion passes, the read-back copies)
+// is a span of its own ("Instant replay"), taken off the rest. The
 // game's main camera is also timed on the CPU (its drawing calls, the mod's hooks in them): when
 // that is about as long as its GPU span, the GPU was waiting for the calls.
 namespace tmshaders {
@@ -37,6 +39,19 @@ enum class Mark {
 
 // At the main camera's begin and end (first main camera of the frame only).
 void mark(IDirect3DDevice9* device, Mark mark);
+// Instant replay's GPU work: a timestamp at its begin and at its end (a few spans a frame).
+void clipsSpan(IDirect3DDevice9* device, bool begin);
+// MSAA (msaa.h): a timestamp before and after the resolve at the main camera's end, and what the
+// camera cost besides: `copies` of its `draws` drawn again into the readable depth (their GPU time is
+// in the game's 3D span), their CPU time, the targets' video memory. First main camera of a frame.
+void msaaSpan(IDirect3DDevice9* device, bool begin);
+void msaaCamera(int samples, unsigned copies, unsigned draws, double copyCpuMs, double megabytes);
+// The game's other cameras (RenderCameraBegin/End outside the main camera), by their target: a cube map
+// face (the car's reflection), a square texture, any other one (water reflections, the menus' 3D). Their
+// GPU and CPU time go in a second log line with the "rest" split into before the main camera and after
+// the shaded image (HUD, menus): what the game spends besides its 3D scene.
+enum class CameraKind { Cube, Square, Other, Count };
+void otherCamera(IDirect3DDevice9* device, bool begin, CameraKind kind);
 // CPU time the mod spent this frame outside the game (the pipeline's render calls).
 void addCpu(double ms);
 // RenderScale: this frame's main camera is drawn at that scale (the line says on how many frames:

@@ -19,6 +19,7 @@
 #include "misc/misc.h"
 #include "modpack.h"
 #include "modules/modules.h"
+#include "msaa.h"
 #include "overlay.h"
 #include "pipeline.h"
 #include "autoquality.h"
@@ -35,8 +36,11 @@
 #include "soundcapture.h"
 #include "videoencoder.h"
 #include "tm_shaders_version.h"
+#include <d3dcompiler.h>
 #include <set>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <d3d9.h>
 #include <psapi.h> // K32EnumProcessModules (the log when no game device turns up)
 #include <algorithm>
@@ -160,6 +164,11 @@ bool g_casterSunSet = false;
 // A camera that draws into part of the screen (the MediaTracker editor's 3D view between its
 // panels): its depth and the shaded image, the size of that part.
 gfx::Target g_partDepth;
+// WaterClarity: the floor under the game's water, copied just before its first water draw (waterBeforeDraw):
+gfx::Target g_waterFloorDepth;  // R32F, the raw depth as the game's
+gfx::Target g_waterFloorColour; // the game's target's format
+bool g_waterFloorValid = false; // copied in this main camera (cleared at its begin)
+bool g_waterFloorTried = false; // tried in this main camera (one try)
 gfx::Target g_partOut;
 // GameHdr's float scene and its added light cut to that part, so the part is shaded from the
 // game's float image like a full-screen camera (EngineLights). Without them the replay after a
@@ -228,6 +237,75 @@ bool g_gbufLightValid = false; // holds the last main camera's light
 struct GBufferDraws {
     unsigned opaque = 0, written = 0, otherShader = 0, noShader = 0, otherTarget = 0, binds = 0, light = 0;
 } g_gbufDraws, g_gbufCounting;
+// MSAA (AntiAliasing On, src/msaa.h): the main camera draws into multisampled stand-ins of g_hdrScene,
+// g_hdrAdded and the depth buffer, resolved into g_hdrScene and g_hdrAdded at its end. Every draw that
+// writes depth or stencil is drawn again into the readable depth (the INTZ texture the camera began
+// with), so the effects read the same depth and stencil as without MSAA.
+struct MsaaCamera {
+    bool active = false;                // during this main camera
+    bool resolved = false;              // this camera's image came from the multisampled targets (no SMAA after it)
+    IDirect3DSurface9* depth = nullptr; // the readable depth the camera began with (not held)
+    msaa::DepthCopy copy;               // the draw being copied into it
+    bool alphaToCoverage = false;       // MSAAAlphaToCoverage for this camera
+    bool atocSet = false;               // set for the draw being made
+    unsigned draws = 0, copies = 0, atocDraws = 0, resolvedCopies = 0; // this camera
+    // Opaque draws with their depth writes off (this camera): the player's car's, copied with depth
+    // writes on (carForced), and every other one, counted only (opaqueNoWrite).
+    unsigned carForced = 0, opaqueNoWrite = 0;
+    double copyCpuMs = 0.0;
+    LARGE_INTEGER copyStart{};
+    float clearZ = 1.0f;                // the game's last depth clear
+    bool gameMrt = false;               // the game drew into a second target during it: MSAA off from then on
+    UINT failedWidth = 0, failedHeight = 0; // the targets could not be made at this size (tried again at another)
+} g_msaa;
+
+// The targets the main camera draws into in place of the game's: multisampled during an MSAA camera.
+IDirect3DSurface9* sceneTarget() {
+    return g_msaa.active ? msaa::targets().scene : g_hdrScene.surface;
+}
+IDirect3DSurface9* addedTarget() {
+    return g_msaa.active ? msaa::targets().added : g_hdrAdded.surface;
+}
+bool multisampledTarget(IDirect3DSurface9* surface) {
+    const msaa::Targets& t = msaa::targets();
+    return surface && (surface == t.scene || surface == t.added);
+}
+
+// During an MSAA camera the depth-stencil follows render target 0: the multisampled one with a
+// multisampled target, the readable one with any other (the game's own passes in the camera: Stadium's
+// depth and shadow mask by day draw into single-sample targets with it).
+void msaaMatchDepth(IDirect3DSurface9* target) {
+    if (!g_msaa.active || !g_device) return;
+    IDirect3DSurface9* ds = nullptr;
+    g_device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    const msaa::Targets& t = msaa::targets();
+    const bool multisampled = multisampledTarget(target);
+    hook::InternalScope internal;
+    if (multisampled && ds == g_msaa.depth) g_device->SetDepthStencilSurface(t.depth);
+    else if (!multisampled && ds == t.depth) g_device->SetDepthStencilSurface(g_msaa.depth);
+}
+
+void msaaAlphaToCoverageOff(IDirect3DDevice9* device) {
+    if (!g_msaa.atocSet) return;
+    device->SetRenderState(D3DRS_ADAPTIVETESS_Y, D3DFMT_UNKNOWN);
+    g_msaa.atocSet = false;
+}
+
+void coverageAfterDraw(IDirect3DDevice9* device); // coverage mips (below): the game's texture back
+
+// A camera left open at the Present (its end never came): the readable depth bound again.
+void msaaAbandon(IDirect3DDevice9* device) {
+    if (!g_msaa.active || !device) return;
+    hook::InternalScope internal;
+    msaaAlphaToCoverageOff(device);
+    coverageAfterDraw(device);
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds && ds == msaa::targets().depth) device->SetDepthStencilSurface(g_msaa.depth);
+    g_msaa.active = false;
+}
 
 float seconds() {
     LARGE_INTEGER now;
@@ -1190,6 +1268,18 @@ void clearDepthFullSize(IDirect3DDevice9* device, DWORD flags, float z, DWORD st
 }
 
 const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, float z, DWORD stencil) {
+    if (flags & D3DCLEAR_ZBUFFER) g_msaa.clearZ = z;
+    // MSAA: a depth or stencil clear of the multisampled depth clears the readable one too (the game's
+    // passes into single-sample targets in the camera draw into it after such a clear).
+    if (g_msaa.active && (flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL))) {
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        if (ds && ds == msaa::targets().depth) {
+            hook::InternalScope internal;
+            msaa::mirrorClear(device, g_msaa.depth, count, rects, flags, z, stencil);
+        }
+    }
     if (!onScaledTarget(device)) return rects;
     if (flags & D3DCLEAR_ZBUFFER) g_rs.clearZ = z;
     const D3DVIEWPORT9& v = g_rs.logical;
@@ -1215,7 +1305,26 @@ const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT
 
 // A copy from or into the scaled target with rects in the game's numbers (a whole-surface copy
 // stretches by itself).
-void onStretchRects(IDirect3DSurface9* src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+void onStretchRects(IDirect3DSurface9** srcIn, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    // MSAA: a copy out of the multisampled image during the camera (the water's refraction takes the
+    // scene) can't stretch or convert from it: it copies from the image resolved into GameHdr's target.
+    if (g_msaa.active && multisampledTarget(*srcIn)) {
+        hook::InternalScope internal;
+        const bool added = *srcIn == msaa::targets().added;
+        IDirect3DSurface9* single = added ? g_hdrAdded.surface : g_hdrScene.surface;
+        if (single && SUCCEEDED(g_device->StretchRect(*srcIn, nullptr, single, nullptr, D3DTEXF_NONE))) {
+            *srcIn = single;
+            g_msaa.resolvedCopies++;
+        }
+    }
+    if (g_msaa.active && multisampledTarget(dst)) {
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            TMVS_LOG("msaa: the game copies into its image during the camera (Direct3D can't copy into a multisampled one): that copy is lost");
+        }
+    }
+    IDirect3DSurface9* const src = *srcIn;
     if (!g_rs.sceneScaled || !g_hdrScene.surface || (src != g_hdrScene.surface && dst != g_hdrScene.surface)) return;
     static RECT s_src, s_dst;
     if (src == g_hdrScene.surface && *srcRect) {
@@ -1682,6 +1791,709 @@ void endGBuffer(IDirect3DDevice9* device) {
     }
 }
 
+// Why this main camera can't draw multisampled with AntiAliasing On (nullptr: it can, `samples` says
+// how many), "" with anti-aliasing off.
+const char* msaaWhyNot(IDirect3DDevice9* device, const Settings& s, UINT width, UINT height, bool scaled, D3DMULTISAMPLE_TYPE* samples) {
+    *samples = D3DMULTISAMPLE_NONE;
+    if (s.antiAliasing < 1) return "";
+    if (s.msaaSamples < 2) return "MSAASamples is below 2 in settings.ini";
+    if (scaled || s.renderScale < 0.99f) return "Render scale is below 1";
+    if (s.gameGBuffer || s.gameLight) return "GameGBuffer or GameLight is on (they draw into more targets at once)";
+    if (g_gameMrt || g_msaa.gameMrt) return "the game draws into more than one target at once";
+    // The video export draws at the video's size and supersamples by itself: no second set of targets.
+    if (g_exporting) return "the video export (it supersamples by itself)";
+    const char* why = nullptr;
+    *samples = msaa::samplesFor(device, s.msaaSamples, &why);
+    if (*samples == D3DMULTISAMPLE_NONE) return why ? why : "the graphics card can't";
+    IDirect3DSurface9* ds = nullptr;
+    D3DSURFACE_DESC desc{};
+    device->GetDepthStencilSurface(&ds);
+    if (ds) {
+        ds->GetDesc(&desc);
+        ds->Release();
+    }
+    if (!ds || !depth::textureFor(ds)) return "the camera's depth buffer is not the readable one";
+    if (desc.Width < width || desc.Height < height) return "the camera's depth buffer is smaller than its image";
+    if (width == g_msaa.failedWidth && height == g_msaa.failedHeight) return "the multisampled targets could not be made at this size (video memory?)";
+    return nullptr;
+}
+
+// MSAA at the main camera's start (from beginHdr, the game's target and viewport still bound): the
+// multisampled depth goes in; the float targets are bound by beginHdr through sceneTarget/addedTarget.
+void msaaBegin(IDirect3DDevice9* device, const Settings& s, UINT width, UINT height, bool scaled) {
+    g_msaa.active = false;
+    g_msaa.resolved = false;
+    g_msaa.draws = g_msaa.copies = g_msaa.atocDraws = g_msaa.resolvedCopies = 0;
+    g_msaa.carForced = g_msaa.opaqueNoWrite = 0;
+    g_msaa.copyCpuMs = 0.0;
+    D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
+    const char* why = msaaWhyNot(device, s, width, height, scaled, &samples);
+    if (!why && !msaa::ensure(device, width, height, samples, true, &why)) {
+        g_msaa.failedWidth = width;
+        g_msaa.failedHeight = height;
+    }
+    // Each change of the choice, in plain words (a limited number of lines).
+    static const char* s_lastWhy = "start";
+    static int s_lastSamples = -1, s_lines = 0;
+    const int n = why ? 0 : static_cast<int>(samples);
+    if ((why != s_lastWhy || n != s_lastSamples) && s_lines < 30) {
+        s_lines++;
+        if (!why) {
+            if (static_cast<int>(samples) < s.msaaSamples)
+                TMVS_LOG("anti-aliasing: MSAA %dx for the game's image (%dx asked; the graphics card can't do more)", n, s.msaaSamples);
+            else TMVS_LOG("anti-aliasing: MSAA %dx for the game's image, SMAA off for it", n);
+        } else if (why[0]) {
+            TMVS_LOG("anti-aliasing: SMAA, not MSAA: %s", why);
+        }
+    }
+    s_lastWhy = why;
+    s_lastSamples = n;
+    if (why) return;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    g_msaa.depth = ds;
+    g_msaa.alphaToCoverage = s.msaaAlphaToCoverage && msaa::alphaToCoverageSupported(device);
+    if (FAILED(device->SetDepthStencilSurface(msaa::targets().depth))) return;
+    g_msaa.active = true;
+}
+
+// At the main camera's end, before anything reads the float targets: the multisampled images resolved
+// into them, the readable depth bound again.
+void msaaEnd(IDirect3DDevice9* device) {
+    g_msaa.resolved = false;
+    if (!g_msaa.active) return;
+    msaaAlphaToCoverageOff(device);
+    const msaa::Targets& t = msaa::targets();
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds == t.depth) device->SetDepthStencilSurface(g_msaa.depth);
+    g_msaa.active = false;
+    perflog::msaaSpan(device, true);
+    g_msaa.resolved = msaa::resolve(device, g_hdrScene.surface, g_hdrAddedActive ? g_hdrAdded.surface : nullptr);
+    perflog::msaaSpan(device, false);
+    perflog::msaaCamera(static_cast<int>(t.samples), g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, msaa::megabytes());
+    if (!g_msaa.resolved) {
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            TMVS_LOG("msaa: the multisampled image could not be resolved");
+        }
+    }
+    // Once per map, a few seconds in: what the copies into the readable depth were.
+    static int s_map = -1;
+    static DWORD s_since = 0;
+    if (engine::mapLoads() != s_map) {
+        if (!s_since) {
+            s_since = GetTickCount();
+        } else if (GetTickCount() - s_since > 8000) {
+            s_map = engine::mapLoads();
+            s_since = 0;
+            TMVS_LOG("msaa (map): %dx %ux%u, %u of %u draws in the main camera drawn again into the readable depth (%.2f ms CPU), %u with alpha "
+                     "to coverage, %u copies out of the image during the camera; %.0f MB",
+                     static_cast<int>(t.samples), t.width, t.height, g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, g_msaa.atocDraws,
+                     g_msaa.resolvedCopies, msaa::megabytes());
+            TMVS_LOG("msaa (map): of them %u draws of your car drawn opaque without depth writes, copied with them on; %u other opaque draws without "
+                     "depth writes (not copied)", g_msaa.carForced, g_msaa.opaqueNoWrite);
+        }
+    }
+}
+
+// MSAA, after the game's draw (hook redrawBegin): a draw into the multisampled targets that wrote
+// depth or stencil is made once more into the readable depth.
+bool ghostRedrawBegin(IDirect3DDevice9* device);
+bool ghostRedrawEnd(IDirect3DDevice9* device);
+bool g_msaaCopyDone = false; // this draw's copy into the readable depth was made (reset in onDraw)
+
+// Capture 276 (A03, MSAA 4x): the readable depth lacks the player's car body (the wheels, the cockpit
+// and the exhausts are in it), while its stencil holds the body's material id. The copy draw of the
+// body ran and passed the depth test but its depth was not written. Once per shader and map: the
+// states the copy of each of the player's car draws runs with.
+// Logged whenever a shader's states change (its depth writes on in one frame, off in the next: my run
+// 2026-11-29 19:41/19:42, the body copied first, then not), 80 lines a map at most. Called before the
+// copy starts: the game's own states.
+void logPlayerCarCopy(IDirect3DDevice9* device, const char* what) {
+    // Each (shader, what was done, depth writes, func, colour writes) once a map, 80 lines at most. Blended
+    // draws (the glass) are left out: their copy flips with the stencil tag from draw to draw and ate the whole
+    // budget in 0.1 s (my log 2026-11-30 15:00:46), so later changes of the body were not seen.
+    static int s_map = -1, s_lines = 0;
+    static std::set<std::tuple<const void*, const char*, DWORD, DWORD, DWORD>> s_seen;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_seen.clear();
+        s_lines = 0;
+    }
+    DWORD z = 0, zwrite = 0, zfunc = 0, stencil = 0, bias = 0, slope = 0, blend = 0, cw = 0;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (blend) return;
+    device->GetRenderState(D3DRS_ZENABLE, &z);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+    device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    if (s_lines >= 80 || !s_seen.insert(std::make_tuple(engine::currentShader(), what, zwrite, zfunc, cw)).second) return;
+    s_lines++;
+    device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+    device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+    D3DVIEWPORT9 vp{};
+    device->GetViewport(&vp);
+    unsigned targets = 0;
+    for (DWORD i = 1; i < 4; i++) {
+        IDirect3DSurface9* rt = nullptr;
+        if (SUCCEEDED(device->GetRenderTarget(i, &rt)) && rt) {
+            targets |= 1u << i;
+            rt->Release();
+        }
+    }
+    float b = 0.0f, s = 0.0f;
+    memcpy(&b, &bias, sizeof(b));
+    memcpy(&s, &slope, sizeof(s));
+    wchar_t file[512] = {};
+    if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+    TMVS_LOG("msaa car: your car's draw under %ls %s: z %lu write %lu func %lu, blend %lu, colour writes 0x%lx, stencil %lu, depth bias %g "
+             "slope %g, viewport z %.3f..%.3f, render targets 1-3 bound 0x%x",
+             file, what, z, zwrite, zfunc, blend, cw, stencil, b, s, vp.MinZ, vp.MaxZ, targets);
+}
+
+// An opaque draw that keeps its depth writes off: depth tested, not blended, colour written, the test
+// one that lets nearer surfaces through. The game draws the player's car body like this in some frames
+// (SportCarSkinPC3: z write 0, func 4, blend 0), so the copy into the readable depth skipped it and the
+// effects saw the road and the cockpit through the body (captures 276, 279-281).
+bool opaqueWithoutDepthWrite(IDirect3DDevice9* device) {
+    DWORD z = FALSE, zwrite = TRUE, blend = TRUE, cw = 0, func = D3DCMP_ALWAYS;
+    device->GetRenderState(D3DRS_ZENABLE, &z);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    device->GetRenderState(D3DRS_ZFUNC, &func);
+    return z != D3DZB_FALSE && !zwrite && !blend && (cw & 0x7) &&
+           (func == D3DCMP_LESS || func == D3DCMP_LESSEQUAL || func == D3DCMP_EQUAL);
+}
+
+void tagStencil(IDirect3DDevice9* device, DWORD value, DWORD mask);
+void untagStencil(IDirect3DDevice9* device);
+DWORD materialId(const void* shader, bool depthWrite, bool additive);
+bool stencilTagged();
+char g_carFrameLine[700] = {};
+const char* g_copyResult = "";
+int g_carFrameLines = 0;
+// F12's frame: occlusion queries count the samples the car draw wrote in the game's (MSAA) target and the pixels
+// its copy wrote into the readable depth (capture 300: every car draw copied with depth writes on, the shell still
+// missing from the readable depth). After the first car copy, Clears and draws straight into the readable depth
+// are logged too (something overwriting the copy).
+IDirect3DQuery9* g_carQuery[2] = {};
+bool g_carQueryRunning[2] = {};
+unsigned g_carCopiesThisFrame = 0;
+bool g_carSeenThisFrame = false;
+bool g_carFrameIsCar = false;
+DWORD g_carFrameZWrite = 0;
+// The viewport and depth bias of the game's draw and of its copy (raw bits), and the draw's place in the frame.
+char g_carFrameReal[160] = {}, g_carFrameCopy[160] = {};
+unsigned g_frameDrawIndex = 0;
+
+void describeDepthState(IDirect3DDevice9* device, char* out, size_t size) {
+    D3DVIEWPORT9 vp{};
+    device->GetViewport(&vp);
+    DWORD bias = 0, slope = 0, clip = 0;
+    device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+    device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+    device->GetRenderState(D3DRS_CLIPPLANEENABLE, &clip);
+    sprintf_s(out, size, "viewport %lu,%lu %lux%lu z %.4f..%.4f, bias 0x%08lx slope 0x%08lx, clip planes 0x%lx", vp.X, vp.Y, vp.Width, vp.Height, vp.MinZ,
+              vp.MaxZ, bias, slope, clip);
+}
+int g_carAfterLines = 0;
+
+IDirect3DQuery9* carQuery(IDirect3DDevice9* device, int which) {
+    if (!g_carQuery[which]) device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &g_carQuery[which]);
+    return g_carQuery[which];
+}
+
+void carQueryBegin(IDirect3DDevice9* device, int which) {
+    if (IDirect3DQuery9* q = carQuery(device, which)) {
+        q->Issue(D3DISSUE_BEGIN);
+        g_carQueryRunning[which] = true;
+    }
+}
+
+void carQueryEnd(int which) {
+    if (!g_carQueryRunning[which] || !g_carQuery[which]) return;
+    g_carQuery[which]->Issue(D3DISSUE_END);
+    g_carQueryRunning[which] = false;
+}
+
+
+// F12's frame, LateCopy: the device's state at our entry detour and where the copy is made (d3d9 + 5), after
+// the hooks behind ours. What differs is what such a hook changed for the real draw.
+struct StateSnap {
+    const void* vs = nullptr;
+    const void* ps = nullptr;
+    const void* vb = nullptr;
+    UINT offset = 0, stride = 0;
+    const void* ib = nullptr;
+    const void* decl = nullptr;
+    DWORD states[8] = {};
+    uint32_t vsConstants = 0, psConstants = 0;
+};
+StateSnap g_carFrameEntry;
+char g_carFrameLate[240] = {};
+
+template <typename T>
+const void* peek(T* object) {
+    if (object) object->Release(); // only compared
+    return object;
+}
+
+uint32_t hashFloats(const float* values, size_t count) {
+    uint32_t h = 2166136261u;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(values);
+    for (size_t i = 0; i < count * sizeof(float); i++) h = (h ^ bytes[i]) * 16777619u;
+    return h;
+}
+
+void snapState(IDirect3DDevice9* device, StateSnap& out) {
+    IDirect3DVertexShader9* vs = nullptr;
+    IDirect3DPixelShader9* ps = nullptr;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    IDirect3DIndexBuffer9* ib = nullptr;
+    IDirect3DVertexDeclaration9* decl = nullptr;
+    device->GetVertexShader(&vs);
+    device->GetPixelShader(&ps);
+    device->GetStreamSource(0, &vb, &out.offset, &out.stride);
+    device->GetIndices(&ib);
+    device->GetVertexDeclaration(&decl);
+    out.vs = peek(vs);
+    out.ps = peek(ps);
+    out.vb = peek(vb);
+    out.ib = peek(ib);
+    out.decl = peek(decl);
+    static const D3DRENDERSTATETYPE kStates[8] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE,
+                                                  D3DRS_ALPHATESTENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE};
+    for (int i = 0; i < 8; i++) device->GetRenderState(kStates[i], &out.states[i]);
+    float constants[256 * 4];
+    device->GetVertexShaderConstantF(0, constants, 256);
+    out.vsConstants = hashFloats(constants, 256 * 4);
+    device->GetPixelShaderConstantF(0, constants, 32);
+    out.psConstants = hashFloats(constants, 32 * 4);
+}
+
+void describeStateChange(const StateSnap& a, const StateSnap& b, char* out, size_t size) {
+    static const char* kNames[8] = {"z", "z write", "z func", "cull", "alpha test", "blend", "colour writes", "stencil"};
+    out[0] = 0;
+    auto add = [&](const char* what) {
+        if (out[0]) strcat_s(out, size, ", ");
+        strcat_s(out, size, what);
+    };
+    if (a.vs != b.vs) add("vertex shader");
+    if (a.vsConstants != b.vsConstants) add("vertex shader constants");
+    if (a.ps != b.ps) add("pixel shader");
+    if (a.psConstants != b.psConstants) add("pixel shader constants");
+    if (a.vb != b.vb || a.offset != b.offset || a.stride != b.stride) add("vertex buffer");
+    if (a.ib != b.ib) add("index buffer");
+    if (a.decl != b.decl) add("vertex declaration");
+    for (int i = 0; i < 8; i++) {
+        if (a.states[i] != b.states[i]) add(kNames[i]);
+    }
+    if (!out[0]) strcpy_s(out, size, "the same state");
+}
+
+// LateCopy (hook.cpp): around the copy made at d3d9 + 5.
+void onLateDraw(IDirect3DDevice9* device, bool before) {
+    if (!g_carFrameLine[0]) return;
+    hook::InternalScope internal;
+    if (before) {
+        StateSnap now;
+        snapState(device, now);
+        char change[200];
+        describeStateChange(g_carFrameEntry, now, change, sizeof(change));
+        sprintf_s(g_carFrameLate, "at d3d9 after the hooks behind ours: %s", change);
+    } else if (!g_carQueryRunning[0]) {
+        carQueryBegin(device, 0); // the real draw (d3d9's body, after this) counted again
+    }
+}
+
+// Waits for the count (F12's frame only, a few dozen draws). -1: no answer.
+long carQueryResult(int which) {
+    if (!g_carQuery[which]) return -1;
+    DWORD pixels = 0;
+    for (int i = 0; i < 2000000; i++) {
+        const HRESULT hr = g_carQuery[which]->GetData(&pixels, sizeof(pixels), D3DGETDATA_FLUSH);
+        if (hr == S_OK) return static_cast<long>(pixels);
+        if (hr != S_FALSE) return -1;
+    }
+    return -1;
+}
+
+void releaseCarQueries() {
+    for (auto*& q : g_carQuery) gfx::release(q);
+    g_carQueryRunning[0] = g_carQueryRunning[1] = false;
+}
+
+bool g_carCopyTagged = false; // the forced copy tagged the stencil itself (put back in onRedrawEnd)
+msaa::DepthOnlyPass g_carDepthPass; // without MSAA: the player's car body once more into the game's depth
+unsigned g_carDepthPasses = 0;      // ... how many (logged once per map)
+
+// Without MSAA the effects read the game's own depth (INTZ), which lacks the player's car body when the game
+// draws it opaque without depth writes (the same draws as with MSAA). The draw is made once more with colour
+// writes off and depth writes on: the image stays the game's own (forcing depth writes in the game's draw
+// would also hide the body's own back faces, which the game draws over each other), only the depth changes.
+bool carDepthPassBegin(IDirect3DDevice9* device) {
+    if (!g_scene.inMainCamera || g_msaa.active || hook::foreignDrawCaller() || !Config::get().settings.enabled) return false;
+    const uintptr_t player = engine::playerCarItem();
+    if (!player || engine::currentItem() != player || !opaqueWithoutDepthWrite(device)) return false;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (!ds || !depth::textureFor(ds)) return false; // not the readable depth: nothing of ours reads it
+    msaa::beginDepthOnly(device, g_carDepthPass);
+    g_carCopyTagged = false;
+    if (materialsWanted() && !stencilTagged()) {
+        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        g_carCopyTagged = true;
+    }
+    g_carDepthPasses++;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        TMVS_LOG("car: your car's draw under %ls is opaque without depth writes: drawn once more into the depth (no MSAA)", file);
+    }
+    return true;
+}
+
+bool onRedrawBegin(IDirect3DDevice9* device) {
+    carQueryEnd(0); // the game's own draw is done
+    // A brighter ghost first (the same targets), then the copy into the readable depth.
+    if (ghostRedrawBegin(device)) return true;
+    if (!g_msaaCopyDone && !g_msaa.active) {
+        g_msaaCopyDone = true; // once per draw, as the copy
+        hook::InternalScope internal;
+        const bool pass = carDepthPassBegin(device);
+        g_copyResult = pass ? "drawn once more into the depth (no MSAA)" : "no MSAA, left as it is";
+        return pass;
+    }
+    if (g_msaaCopyDone || !g_msaa.active || !g_scene.inMainCamera) return false;
+    // Effects off (F7): only the anti-aliasing runs, nothing reads the depth, so no second draw.
+    if (!Config::get().settings.enabled) return false;
+    g_msaaCopyDone = true;
+    hook::InternalScope internal;
+    msaaAlphaToCoverageOff(device); // the copy keeps the alpha test as it is
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    const uintptr_t player = engine::playerCarItem();
+    const bool playerCar = player && engine::currentItem() == player && !hook::foreignDrawCaller();
+    if (!ds || ds != msaa::targets().depth) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: another depth buffer is bound");
+        g_copyResult = "not copied: another depth buffer";
+        return false;
+    }
+    g_msaa.draws++;
+    // The player's car drawn opaque without depth writes: copied with them on, so the effects see the body.
+    // Glass and the other blended passes stay out (blended). Every other such draw is only counted.
+    const bool opaqueNoWrite = opaqueWithoutDepthWrite(device);
+    const bool forced = playerCar && opaqueNoWrite;
+    if (opaqueNoWrite && !playerCar) g_msaa.opaqueNoWrite++;
+    if (!forced && !msaa::writesDepthOrStencil(device)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil");
+        g_copyResult = opaqueNoWrite ? "not copied: opaque without depth writes, not your car" : "not copied: writes neither depth nor stencil";
+        return false;
+    }
+    if (playerCar) logPlayerCarCopy(device, forced ? "copied with depth writes on (the game's off)" : "copied");
+    QueryPerformanceCounter(&g_msaa.copyStart);
+    if (!msaa::beginDepthCopy(device, g_msaa.depth, g_msaa.copy, forced)) {
+        if (playerCar) logPlayerCarCopy(device, "not copied: the copy could not start");
+        g_copyResult = "not copied: the copy could not start";
+        return false;
+    }
+    hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
+    hook::setBareRedraws(Config::get().copyPastMods);
+    hook::setLateCopy(Config::get().lateCopy);
+    g_copyResult = forced ? "copied, depth writes forced on" : "copied";
+    if (g_carFrameLine[0]) {
+        g_carCopiesThisFrame++;
+        describeDepthState(device, g_carFrameCopy, sizeof(g_carFrameCopy));
+        hook::InternalScope queryScope;
+        carQueryBegin(device, 1);
+    }
+    // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
+    g_carCopyTagged = false;
+    if (forced && materialsWanted() && !stencilTagged()) {
+        tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        g_carCopyTagged = true;
+    }
+    if (forced) g_msaa.carForced++;
+    g_msaa.copies++;
+    return true;
+}
+
+void onRedrawEnd(IDirect3DDevice9* device) {
+    if (ghostRedrawEnd(device)) return;
+    hook::InternalScope internal;
+    carQueryEnd(1);
+    if (g_carCopyTagged) {
+        untagStencil(device); // the game's stencil states again, as onDraw left them
+        g_carCopyTagged = false;
+    }
+    if (g_carDepthPass.active) {
+        msaa::endDepthOnly(device, g_carDepthPass);
+        return;
+    }
+    hook::setRedrawForOtherMods(false);
+    msaa::endDepthCopy(device, g_msaa.copy);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    g_msaa.copyCpuMs += static_cast<double>(now.QuadPart - g_msaa.copyStart.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart);
+}
+
+// Coverage mips (msaa::makeCoverageTexture): a cut-out with hard alpha (no texel in between, as 1-bit
+// DXT1; msaaBeforeDraw judges it) drawn with alpha to coverage gets, for the
+// draw, a copy of its stage-0 texture whose smaller mip levels keep the holes' share, read half a mip
+// level softer. The grates beside Stadium's road, its roof grids and light frames: 1-bit alpha in
+// every level, so far away their holes crawled and popped (my screen 367 and its capture's depth).
+// The depth copy of the draw (onRedrawBegin) runs with the same texture and states, so the readable
+// depth takes the same alpha (cut at the game's own reference). The shadow casters record the game's
+// texture (coverageHide), their shadows stay as they were. Made once per texture, at most one a frame
+// (the game's texture until then), in video memory: released before a Reset and at a map change.
+constexpr float kCoverageBias = 0.5f;      // mip levels softer: the grid at a texel a pixel is where it crawls
+constexpr double kCoverageBudgetMB = 96.0; // all copies together
+struct CoverageCopies {
+    // The game's texture (AddRef'd while kept, so its address isn't reused) and its copy (null: none).
+    std::unordered_map<IDirect3DBaseTexture9*, IDirect3DTexture9*> made;
+    int map = -1;
+    double megabytes = 0.0;
+    unsigned builtFrame = ~0u;
+    int lines = 0;
+    // The draw being made.
+    IDirect3DBaseTexture9* saved = nullptr; // the game's texture on stage 0 (AddRef'd until put back)
+    IDirect3DTexture9* bound = nullptr;     // its copy, bound instead
+    DWORD savedBias = 0, bias = 0;
+    unsigned draws = 0;                     // since the last log line
+} g_coverage;
+
+void coverageRelease() {
+    for (auto& entry : g_coverage.made) {
+        IDirect3DBaseTexture9* source = entry.first;
+        if (source) source->Release();
+        gfx::release(entry.second);
+    }
+    g_coverage.made.clear();
+    g_coverage.megabytes = 0.0;
+}
+
+const char* formatName(D3DFORMAT format) {
+    switch (format) {
+    case D3DFMT_DXT1: return "DXT1";
+    case D3DFMT_DXT2: return "DXT2";
+    case D3DFMT_DXT3: return "DXT3";
+    case D3DFMT_DXT4: return "DXT4";
+    case D3DFMT_DXT5: return "DXT5";
+    case D3DFMT_A8R8G8B8: return "A8R8G8B8";
+    case D3DFMT_A1R5G5B5: return "A1R5G5B5";
+    case D3DFMT_A4R4G4B4: return "A4R4G4B4";
+    default: return "other";
+    }
+}
+
+// The draw about to be made gets alpha to coverage: its texture's copy on stage 0.
+void coverageAfterDraw(IDirect3DDevice9* device);
+
+void coverageBind(IDirect3DDevice9* device) {
+    coverageAfterDraw(device); // never two at once
+    IDirect3DBaseTexture9* texture = nullptr;
+    device->GetTexture(0, &texture);
+    if (!texture) return;
+    if (g_coverage.map != engine::mapLoads()) {
+        coverageRelease();
+        g_coverage.map = engine::mapLoads();
+        g_coverage.lines = 0;
+    }
+    auto it = g_coverage.made.find(texture);
+    if (it == g_coverage.made.end()) {
+        // One a frame (a 1024 x 1024 texture takes a few ms), and within the budget.
+        if (g_coverage.builtFrame == g_frame || g_coverage.megabytes >= kCoverageBudgetMB || g_coverage.made.size() >= 512) {
+            texture->Release();
+            return;
+        }
+        g_coverage.builtFrame = g_frame;
+        LARGE_INTEGER start, end;
+        QueryPerformanceCounter(&start);
+        const char* why = nullptr;
+        IDirect3DTexture9* copy = nullptr;
+        {
+            hook::InternalScope internal;
+            copy = msaa::makeCoverageTexture(device, texture, &why);
+        }
+        QueryPerformanceCounter(&end);
+        D3DSURFACE_DESC desc{};
+        const DWORD levels = texture->GetLevelCount();
+        if (texture->GetType() == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(texture)->GetLevelDesc(0, &desc);
+        double mb = 0.0;
+        if (copy) {
+            for (UINT w = desc.Width, h = desc.Height, l = 0; l < levels; l++, w = std::max(1u, w / 2), h = std::max(1u, h / 2))
+                mb += static_cast<double>(w) * h * 4.0 / (1024.0 * 1024.0);
+            g_coverage.megabytes += mb;
+        }
+        texture->AddRef(); // kept with its copy until the map changes
+        it = g_coverage.made.emplace(texture, copy).first;
+        if (g_coverage.lines < 40) {
+            g_coverage.lines++;
+            wchar_t file[512] = {};
+            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+            const double ms = static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart);
+            if (copy)
+                TMVS_LOG("msaa: coverage mips for %ls (%ux%u %s, %lu levels): made in %.1f ms, %.1f MB (%.0f MB in all)", file, desc.Width,
+                         desc.Height, formatName(desc.Format), levels, ms, mb, g_coverage.megabytes);
+            else
+                TMVS_LOG("msaa: coverage mips for %ls (%ux%u %s): not made, %s; the game's mips", file, desc.Width, desc.Height,
+                         formatName(desc.Format), why ? why : "?");
+        }
+    }
+    IDirect3DTexture9* copy = it->second;
+    if (!copy) {
+        texture->Release();
+        return;
+    }
+    hook::InternalScope internal;
+    g_coverage.saved = texture; // its reference is held until coverageAfterDraw
+    g_coverage.bound = copy;
+    device->GetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, &g_coverage.savedBias);
+    float bias = 0.0f;
+    memcpy(&bias, &g_coverage.savedBias, sizeof(bias));
+    bias += kCoverageBias;
+    memcpy(&g_coverage.bias, &bias, sizeof(bias));
+    device->SetTexture(0, copy);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.bias);
+    g_coverage.draws++;
+}
+
+// The game's texture and bias back while another part of the mod records the draw (the shadow casters).
+bool coverageHide(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return false;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.saved);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.savedBias);
+    return true;
+}
+
+void coverageShow(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.bound);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.bias);
+}
+
+void coverageAfterDraw(IDirect3DDevice9* device) {
+    if (!g_coverage.bound) return;
+    hook::InternalScope internal;
+    device->SetTexture(0, g_coverage.saved);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, g_coverage.savedBias);
+    gfx::release(g_coverage.saved);
+    g_coverage.bound = nullptr;
+}
+
+// MSAA, before each draw of the camera: an alpha-tested draw that isn't blended (fences, grids,
+// leaves) gets alpha to coverage, its cut-out edges soft as the geometry's, and coverage mips.
+void msaaBeforeDraw(IDirect3DDevice9* device) {
+    msaaAlphaToCoverageOff(device);
+    if (!g_msaa.active || !g_scene.inMainCamera) return;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (ds) ds->Release();
+    if (ds && ds != msaa::targets().depth) {
+        // A depth buffer of the game's own beside the multisampled image: Direct3D draws nothing then
+        // (the two must have the same samples). Not seen in my traces; the log says so if it happens.
+        static bool s_logged = false;
+        IDirect3DSurface9* rt = nullptr;
+        if (!s_logged) device->GetRenderTarget(0, &rt);
+        if (rt) {
+            if (multisampledTarget(rt)) {
+                s_logged = true;
+                D3DSURFACE_DESC desc{};
+                ds->GetDesc(&desc);
+                TMVS_LOG("msaa: the game drew into the multisampled image with a depth buffer of its own (%ux%u format %u): those draws are lost",
+                         desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
+            }
+            rt->Release();
+        }
+    }
+    if (!g_msaa.alphaToCoverage) return;
+    DWORD alphaTest = FALSE, blend = FALSE, func = D3DCMP_ALWAYS, ref = 0;
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+    if (!alphaTest) return;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (blend) return;
+    if (!ds || ds != msaa::targets().depth) return;
+    // Only cut-outs (fences, grids, leaves): the texture's alpha must be a mask, else ATOC makes the
+    // whole surface see-through (TMUF's turbo pads, capture 237). Judged once per texture and map.
+    device->GetRenderState(D3DRS_ALPHAFUNC, &func);
+    device->GetRenderState(D3DRS_ALPHAREF, &ref);
+    if (func != D3DCMP_GREATER && func != D3DCMP_GREATEREQUAL) return;
+    // Never the cars (Vehicles\..., the player's and the ghosts'): a car skin's alpha is a specular / reflection mask,
+    // not a cut-out, and ATOC made the player's own car see-through (screen 270, A01, the road showing through the
+    // body). And only real cut-outs: an alpha test with a low reference (below 32) only drops what is nearly empty.
+    {
+        const engine::Material m = engine::currentMaterial();
+        const bool car = m == engine::Material::Car || m == engine::Material::Glass || engine::isVehicleDraw();
+        if (car || (ref & 0xff) < 32) {
+            static std::set<std::pair<const void*, bool>> s_seen;
+            static int s_lines = 0;
+            if (s_lines < 30 && s_seen.insert({engine::currentShader(), car}).second) {
+                s_lines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                TMVS_LOG("msaa: alpha-tested %ls (ref %lu): %s, no alpha to coverage", file, ref & 0xff,
+                         car ? "a car's material" : "reference too low for a cut-out");
+            }
+            return;
+        }
+    }
+    int kind = 0;
+    {
+        // 0 not a cut-out, 1 a cut-out, 2 a cut-out with hard alpha (no texel in between: 1-bit, the grates)
+        static std::unordered_map<uint64_t, int> s_cutout;
+        static int s_map = -1, s_lines = 0;
+        if (s_map != engine::mapLoads()) {
+            s_map = engine::mapLoads();
+            s_cutout.clear();
+            s_lines = 0;
+        }
+        IDirect3DBaseTexture9* texture = nullptr;
+        device->GetTexture(0, &texture);
+        if (!texture) return;
+        const uint64_t key = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)) << 8) ^ (ref & 0xff);
+        auto it = s_cutout.find(key);
+        if (it == s_cutout.end()) {
+            double share = -1.0;
+            const bool cutout = msaa::cutoutTexture(texture, ref & 0xff, &share);
+            kind = !cutout ? 0 : share <= 0.0 ? 2 : 1;
+            if (s_cutout.size() < 4096) s_cutout.emplace(key, kind);
+            if (s_lines < 40) {
+                s_lines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                if (share < 0.0)
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): texture alpha not readable, no alpha to coverage", file, ref & 0xff);
+                else
+                    TMVS_LOG("msaa: alpha-tested %ls (ref %lu): %.0f%% of its visible texels see-through, %s", file, ref & 0xff, share * 100.0,
+                             cutout ? "alpha to coverage" : "not a cut-out, no alpha to coverage");
+            }
+            texture->Release();
+            if (!cutout) return;
+        } else {
+            texture->Release();
+            kind = it->second;
+            if (!kind) return;
+        }
+    }
+    device->SetRenderState(D3DRS_ADAPTIVETESS_Y, msaa::kAlphaToCoverage);
+    g_msaa.atocSet = true;
+    g_msaa.atocDraws++;
+    // Coverage mips only for hard alpha: its own mip levels are masks (leaves and the like with soft edges keep the game's).
+    if (kind == 2) coverageBind(device);
+}
+
 // At the main camera's start: the float target stands in for the game's.
 void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     g_hdrValid = false;
@@ -1694,7 +2506,36 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     g_gbufLightActive = false;
     g_rs.active = false;
     const Settings& s = Config::get().settings;
-    if ((!s.enabled && !modules::upscaleOnly(s.renderScale, s.enabled)) || !s.gameHdr || g_hdrGame || !rt || !g_pipeline.ready() || !hdrSupported(device)) return;
+    // Effects off with Anti-aliasing On: the camera still draws into the MSAA targets and is resolved
+    // into the game's image, nothing else runs (the game's own MSAA stays off since the start, and
+    // turning it back on would need a device reset). Only where MSAA itself can run.
+    bool msaaOnly = !s.enabled && s.antiAliasing >= 1 && s.renderScale >= 0.99f && !modules::upscaleOnly(s.renderScale, s.enabled) && s.gameHdr &&
+                    !g_hdrGame && rt && !hook::eyeProvider() && hdrSupported(device);
+    if (msaaOnly) {
+        D3DSURFACE_DESC desc{};
+        rt->GetDesc(&desc);
+        D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
+        msaaOnly = msaaWhyNot(device, s, desc.Width, desc.Height, false, &samples) == nullptr;
+        // The resolve's shaders: the pipeline may never have started with the effects off.
+        if (msaaOnly && !g_pipeline.ready() && (g_pipelineFailed || !g_pipeline.init(device, g_dev.shaderDir))) {
+            g_pipelineFailed = true;
+            msaaOnly = false;
+        }
+    }
+    {
+        // Which way the game's image goes with the effects off (each change, a limited number of lines).
+        static int s_last = -1, s_lines = 0;
+        const int now = s.enabled ? -1 : (msaaOnly ? 1 : 0);
+        if (now >= 0 && now != s_last && s_lines < 20) {
+            s_lines++;
+            TMVS_LOG(now ? "anti-aliasing: effects off, MSAA still draws the game's image (nothing else runs)"
+                         : "anti-aliasing: effects off, the game's image as it draws it (no MSAA: Anti-aliasing off or MSAA not possible)");
+        }
+        if (now >= 0) s_last = now;
+    }
+    if ((!s.enabled && !modules::upscaleOnly(s.renderScale, s.enabled) && !msaaOnly) || !s.gameHdr || g_hdrGame || !rt || !g_pipeline.ready() ||
+        !hdrSupported(device))
+        return;
     // VR: the VR mod draws the eyes into its own targets. The float target took the camera's image
     // away from them and the headset showed black (jiink's test with Game HDR on); Render scale goes
     // the same way. Both stay off while the VR mod gives eyes.
@@ -1762,8 +2603,11 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     RECT scissor{};
     device->GetViewport(&viewport);
     device->GetScissorRect(&scissor);
+    // MSAA: the multisampled targets stand in from here (sceneTarget, addedTarget), the float ones
+    // take their resolve at the camera's end.
+    msaaBegin(device, s, width, height, scaled);
     // The added light starts at 0 (the whole target: no scissor test for the Clear).
-    if (g_hdrAdded.create(device, width, height, D3DFMT_A16B16G16R16F) && SUCCEEDED(device->SetRenderTarget(0, g_hdrAdded.surface))) {
+    if (g_hdrAdded.create(device, width, height, D3DFMT_A16B16G16R16F) && SUCCEEDED(device->SetRenderTarget(0, addedTarget()))) {
         DWORD scissorTest = FALSE;
         device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorTest);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
@@ -1771,7 +2615,8 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissorTest);
     }
     beginGBuffer(device, width, height);
-    if (FAILED(device->SetRenderTarget(0, g_hdrScene.surface))) {
+    if (FAILED(device->SetRenderTarget(0, sceneTarget()))) {
+        msaaAbandon(device);
         device->SetRenderTarget(0, rt);
         device->SetViewport(&viewport);
         device->SetScissorRect(&scissor);
@@ -1792,7 +2637,9 @@ void beginHdr(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
         DWORD scissorTest = FALSE;
         device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorTest);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        device->Clear(0, nullptr, D3DCLEAR_TARGET, cleared ? g_clearedTop.color : D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0);
+        // MSAA: its depth and stencil start as the game cleared the readable one before the camera.
+        const DWORD flags = g_msaa.active ? D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : D3DCLEAR_TARGET;
+        device->Clear(0, nullptr, flags, cleared ? g_clearedTop.color : D3DCOLOR_ARGB(255, 0, 0, 0), g_msaa.clearZ, 0);
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissorTest);
     }
     if (scaled) {
@@ -1928,6 +2775,7 @@ void endHdr(IDirect3DDevice9* device) {
     RECT scissor{};
     device->GetViewport(&viewport);
     device->GetScissorRect(&scissor);
+    msaaEnd(device); // MSAA: the multisampled images into g_hdrScene and g_hdrAdded first
     const RECT area = {static_cast<LONG>(viewport.X), static_cast<LONG>(viewport.Y), static_cast<LONG>(viewport.X + viewport.Width),
                        static_cast<LONG>(viewport.Y + viewport.Height)};
     g_pipeline.beginStateSave(device);
@@ -1990,13 +2838,21 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
         g_gbufLightActive = false;
         TMVS_LOG("gbuffer: the game draws into a second target itself: no normals from its shaders");
     }
+    // MSAA: a second target beside a multisampled one would have to be multisampled too. Off from the
+    // next camera on (this one may show it).
+    if (index > 0 && surface && g_msaa.active && !g_msaa.gameMrt) {
+        g_msaa.gameMrt = true;
+        TMVS_LOG("msaa: the game draws into a second target itself during the camera: MSAA off from the next frame");
+    }
     if (index != 0 || !surface) return surface;
+    IDirect3DSurface9* out = surface;
     // The game binds its target again during the camera: the float one stays.
-    if (g_hdrGame && surface == g_hdrGame) return g_hdrScene.surface;
+    if (g_hdrGame && surface == g_hdrGame) out = sceneTarget();
     // It asked for the target during the camera (GetRenderTarget gave it the float one) and
     // binds that later, for the HUD: its own target.
-    if (!g_hdrGame && surface == g_hdrScene.surface && g_hdrLastGame) return g_hdrLastGame;
-    return surface;
+    else if (!g_hdrGame && (surface == g_hdrScene.surface || multisampledTarget(surface)) && g_hdrLastGame) out = g_hdrLastGame;
+    msaaMatchDepth(out);
+    return out;
 }
 
 // Another mod's GetRenderTarget(0) (hook.cpp tells which caller is one): during the camera it is
@@ -2006,8 +2862,16 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
 // one that draws into it with its own device calls (StretchRect, GetRenderTargetData) touches the
 // game's 8-bit target, which the camera's end overwrites.
 IDirect3DSurface9* onOtherModRenderTarget(IDirect3DSurface9* bound) {
+    // During the MSAA depth copy (render target 0 the colourless stand-in): what it gets during the game's draw.
+    // CenterSpeed handles the car's draws by the target it finds; in the copy it found the colourless one and the
+    // car's shell never reached the readable depth (my captures 295-357 with CenterSpeed on: the shell missing,
+    // the MSAA image solid; with CenterSpeed off the car was fine).
+    if (bound && g_msaa.copy.active && bound == msaa::targets().colourless && Config::get().copyGameTarget) {
+        if (g_hdrGame) return g_hdrGame;
+        return g_msaa.copy.target;
+    }
     if (!g_hdrGame || !bound) return nullptr;
-    return bound == g_hdrScene.surface || bound == g_hdrAdded.surface ? g_hdrGame : nullptr;
+    return bound == g_hdrScene.surface || bound == g_hdrAdded.surface || multisampledTarget(bound) ? g_hdrGame : nullptr;
 }
 
 // The F12 capture's statistics of the light the game added on top (capture_NNN.add16), counted
@@ -2044,30 +2908,1078 @@ bool addsLight(IDirect3DDevice9* device) {
 D3DVIEWPORT9 g_addedViewport{};
 RECT g_addedScissor{};
 
+// The player's car, once per map: every draw of its scene item (shader, blend, depth, alpha test, where it went), my
+// report of a see-through car (screens 270, 273/274: the road showing through the body, no ghost near).
+void logPlayerCarDraw(IDirect3DDevice9* device, bool routedToAdded) {
+    static int s_map = -1, s_lines = 0;
+    static std::set<std::tuple<const void*, DWORD, DWORD, DWORD, bool>> s_seen;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_seen.clear();
+        s_lines = 0;
+    }
+    if (s_lines >= 30) return;
+    DWORD blend = 0, src = 0, dst = 0, zwrite = 0, zfunc = 0, atest = 0, ref = 0, cw = 0, atoc = 0;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_DESTBLEND, &dst);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &atest);
+    device->GetRenderState(D3DRS_ALPHAREF, &ref);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+    device->GetRenderState(D3DRS_ADAPTIVETESS_Y, &atoc);
+    const void* shader = engine::currentShader();
+    if (!s_seen.insert({shader, blend ? src : 0, blend ? dst : 0, zwrite, routedToAdded}).second) return;
+    s_lines++;
+    wchar_t file[512] = {};
+    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+    TMVS_LOG("car: your car's draw under %ls: blend %lu (%lu/%lu), z write %lu func %lu, alpha test %lu ref %lu, colour writes 0x%lx, "
+             "alpha to coverage %s, MSAA %s, %s",
+             file, blend, src, dst, zwrite, zfunc, atest, ref, cw, atoc == msaa::kAlphaToCoverage ? "on" : "off", g_msaa.active ? "on" : "off",
+             routedToAdded ? "into the added light" : "into the scene");
+}
+
 void onDrawAdded(IDirect3DDevice9* device) {
+    if (g_scene.inMainCamera && !hook::foreignDrawCaller()) {
+        const uintptr_t player = engine::playerCarItem();
+        if (player && engine::currentItem() == player) {
+            // The player's car stays in the picture: its blended passes are part of its body, not light to add.
+            logPlayerCarDraw(device, false);
+            return;
+        }
+    }
     if (!g_hdrAddedActive || !g_hdrGame || !g_scene.inMainCamera || !addsLight(device)) return;
     hook::InternalScope internal;
     IDirect3DSurface9* rt = nullptr;
     device->GetRenderTarget(0, &rt);
-    const bool onScene = rt == g_hdrScene.surface;
+    const bool onScene = rt && rt == sceneTarget();
     if (rt) rt->Release();
     if (!onScene) return;
     device->GetViewport(&g_addedViewport);
     device->GetScissorRect(&g_addedScissor);
-    if (FAILED(device->SetRenderTarget(0, g_hdrAdded.surface))) return;
+    if (FAILED(device->SetRenderTarget(0, addedTarget()))) return;
     device->SetViewport(&g_addedViewport);
     device->SetScissorRect(&g_addedScissor);
     g_hdrAddedBound = true;
 }
 
+// Draws of other mods' code inside the main camera (CenterSpeed's digits on the car, any overlay): the stencil
+// gets Pipeline::kOverlayBit where they draw, TAA keeps those pixels out of its history this frame (the old
+// digits blended over the new ones for a second). Counted per frame, logged the first time per module.
+unsigned g_overlayDraws = 0;
+unsigned g_overlayLoggedFrames = 0;
+HMODULE g_overlayModule = nullptr;
+
+void noteOverlayDraw(const void* caller) {
+    g_overlayDraws++;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(caller),
+                       &g_overlayModule);
+}
+
+void logOverlayFrame() {
+    if (!g_overlayDraws) return;
+    if (g_overlayLoggedFrames++ % 3000 != 0) return;
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(g_overlayModule, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    TMVS_LOG("taa overlay: %u draws from %ls masked (stencil bit 0x10; %u frames with them so far)", g_overlayDraws, name ? name + 1 : path,
+             g_overlayLoggedFrames);
+}
+
 void overlapBiasDone(IDirect3DDevice9* device);
 
+// GhostColor / GhostVisibility. The game draws a ghost car see-through: all of it (body, wheels) with the
+// car glass shader SportCarGlassPC3, multiplied (9/1) and added (2/2), the brake discs added (my logs
+// 2026-11-27, capture 202), the same shader instance as the player's windscreen. What tells the cars apart
+// exactly is the scene item: every game draw comes with its corpus, whose CHmsCorpus +0x48 is the CHmsItem
+// it was made for (CHmsZoneDynamic::AddItem -> CHmsCorpus::SetItem), and a ghost's car is one item, its
+// CSceneMobil +0x28 (CGameCtnGhost::StartReplay_Prepare; the chain in docs/ghosts.md). A blended draw whose
+// item (engine::currentItem) is one of the race's ghosts' (engine::raceGhostItems) is a ghost's; every
+// other draw is left alone, the player's car included. The old rule by position (within 2.5 m of a ghost,
+// away from the car) only runs as a check: when a map has ghosts but no draw carried a ghost's item, the
+// log says how many blended car draws the position would have taken.
+// GhostTint Off (the default): nothing is touched, the game's own ghost. On: the game's passes stay as they
+// are, and each of the ghost's light draws (added 2/2, or alpha-blended 5/6: once per piece of the car, not
+// the darkening 9/1 pass) is drawn once more over itself (hook redrawBegin) with a pixel shader of ours that
+// gives the colour, alpha-blended (SRCALPHA / INVSRCALPHA, alpha 0.25 + 0.5 visibility), depth test on, no
+// depth writes: a translucent car of that colour on bright and dark ground alike. The first version scaled
+// the game's passes instead and the ghost vanished in my test (screens 242/243: a dark smudge where it ran).
+// Only render states of that extra draw, put back after it: nothing of the game's data or the race changes.
+// The extra draw over a ghost's light draw: wanted after the game's draw, the states it changed kept.
+struct GhostPass {
+    bool wanted = false;     // the draw being made gets the colour pass
+    bool redrawing = false;
+    float colour[4] = {};    // rgb, alpha
+    IDirect3DPixelShader9* ps = nullptr;
+    // the game's states, put back after the colour pass
+    IDirect3DPixelShader9* savedPs = nullptr;
+    float savedC0[4] = {};
+    DWORD src = 0, dst = 0, op = 0, zwrite = 0, separate = 0, blend = 0, colourWrite = 0;
+    bool movedFromAdded = false; // drawn into the scene target, not GameHdr's added light
+} g_ghostPass;
+
+// Our colour shader, one for the game's shader model (a vs_3_0 needs ps_3_0, a vs_2_x or fixed function ps_2_0).
+IDirect3DPixelShader9* ghostColourShader(IDirect3DDevice9* device) {
+    static IDirect3DPixelShader9* s_ps[2] = {};
+    static bool s_tried[2] = {};
+    IDirect3DVertexShader9* vs = nullptr;
+    device->GetVertexShader(&vs);
+    int model3 = 0;
+    if (vs) {
+        UINT size = 0;
+        if (SUCCEEDED(vs->GetFunction(nullptr, &size)) && size >= 4) {
+            std::vector<DWORD> code(size / 4);
+            if (SUCCEEDED(vs->GetFunction(code.data(), &size))) model3 = ((code[0] >> 8) & 0xff) >= 3 ? 1 : 0;
+        }
+        vs->Release();
+    }
+    if (!s_tried[model3]) {
+        s_tried[model3] = true;
+        static const char* kSource = "float4 colour : register(c0);\nfloat4 main() : COLOR { return colour; }\n";
+        s_ps[model3] = gfx::compilePixelShader(device, kSource, "main", model3 ? "GhostColour3" : "GhostColour2", nullptr,
+                                               model3 ? "ps_3_0" : "ps_2_0");
+        if (!s_ps[model3]) TMVS_LOG("ghost: the colour shader (%s) could not be made, Ghost colour stays off", model3 ? "ps_3_0" : "ps_2_0");
+    }
+    return s_ps[model3];
+}
+
+struct GhostFrame {
+    unsigned frame = ~0u;
+    uintptr_t items[8] = {};
+    int count = 0;
+    // The check by position (only until the map's log line).
+    float ghosts[8][3] = {};
+    int placedCount = 0;
+    float car[3] = {};
+    bool carKnown = false;
+} g_ghostFrame;
+
+// Per map: the draws marked by a ghost's item, and what the position rule would have taken (my log). Logged
+// once per map five seconds in by ghostFrame (every frame, draws or not), also with no ghost and Off.
+struct GhostMapLog {
+    int map = -1;
+    DWORD since = 0;
+    bool logged = false;
+    int ghosts = 0;            // most ghost items seen in one frame
+    unsigned blended = 0;      // blended draws of the main camera
+    unsigned withItem = 0;     // ... with a scene item
+    unsigned marked = 0;       // blended draws with a ghost's item
+    unsigned tinted = 0;       // ... drawn in the colour
+    unsigned byPosition = 0;   // blended car draws the position rule took, not marked
+    unsigned markedAtCar = 0;  // marked draws within 2 m of the player's car (a ghost driving through it)
+} g_ghostMapLog;
+
+// A car's own shader (the body, glass, brake discs): a Vehicles file with "Car" in its name, not marks,
+// smoke or dust. Kept per shader for the map.
+bool carShader(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_known.clear();
+    }
+    const auto it = s_known.find(shader);
+    if (it != s_known.end()) return it->second;
+    wchar_t path[512] = {};
+    bool car = false;
+    if (engine::materialFile(shader, path, 512)) {
+        const wchar_t* file = wcsrchr(path, L'\\');
+        file = file ? file + 1 : path;
+        car = wcsstr(path, L"Vehicles\\") && wcsstr(file, L"Car") && !wcsstr(file, L"Mark") && !wcsstr(file, L"Particle") &&
+              !wcsstr(file, L"Smoke") && !wcsstr(file, L"Dust") && !wcsstr(file, L"Chunk");
+    }
+    if (s_known.size() < 4096) s_known[shader] = car;
+    return car;
+}
+
+float distance(const float a[3], const float b[3]) {
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return sqrtf(x * x + y * y + z * z);
+}
+
+// The rule by position, kept as a check: a blended car draw within 2.5 m of a ghost, more than 2 m from the
+// player's car and 1 m nearer the ghost.
+bool ghostByPosition(const float world[3]) {
+    float toGhost = 1e9f;
+    for (int i = 0; i < g_ghostFrame.placedCount; i++) toGhost = std::min(toGhost, distance(world, g_ghostFrame.ghosts[i]));
+    const float toCar = g_ghostFrame.carKnown ? distance(world, g_ghostFrame.car) : 1e9f;
+    return g_ghostFrame.carKnown && toCar >= 2.0f && toGhost <= 2.5f && toGhost + 1.0f <= toCar;
+}
+
+// The items blended car draws came with (the ghost check's log, when no ghost draw is found).
+uintptr_t g_ghostCarItems[6] = {};
+int g_ghostCarItemCount = 0;
+
+void noteCarItem(IDirect3DDevice9* device) {
+    if (!g_scene.inMainCamera || g_ghostCarItemCount >= 6 || !engine::isVehicleDraw()) return;
+    DWORD blend = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    const uintptr_t item = engine::currentItem();
+    if (!blend || !item) return;
+    for (int i = 0; i < g_ghostCarItemCount; i++)
+        if (g_ghostCarItems[i] == item) return;
+    g_ghostCarItems[g_ghostCarItemCount++] = item;
+}
+
+// Once a frame (onFrameBegin): the race's ghosts' items, and the map's log line five seconds in.
+void ghostFrame() {
+    GhostMapLog& log = g_ghostMapLog;
+    if (log.map != engine::mapLoads()) {
+        log = GhostMapLog{engine::mapLoads(), GetTickCount()};
+        g_ghostCarItemCount = 0;
+    }
+    g_ghostFrame.frame = g_frame;
+    g_ghostFrame.count = engine::legacy() ? 0 : engine::raceGhostItems(g_ghostFrame.items, 8);
+    log.ghosts = std::max(log.ghosts, g_ghostFrame.count);
+    {
+        // Also whenever the number of ghosts or the switch changes (his best ghost comes after the first finish).
+        static int s_count = -1, s_tint = -1, s_lines = 0;
+        const int tint = Config::get().settings.ghostTint ? 1 : 0;
+        if (log.logged && (g_ghostFrame.count != s_count || tint != s_tint) && s_lines < 60) {
+            s_lines++;
+            TMVS_LOG("ghost: now %d ghost(s) in the race, Ghost colour %s; %u ghost draw(s) seen this map, %u colour pass(es)",
+                     g_ghostFrame.count, tint ? "on" : "off", log.marked, log.tinted);
+        }
+        s_count = g_ghostFrame.count;
+        s_tint = tint;
+        // Ghosts in the race and none of their draws found for 10 s: the items asked for and the items the
+        // blended car draws came with (my A03 report: 1 ghost, 0 draws seen), once per map.
+        static int s_diagMap = -1;
+        static DWORD s_noneSince = 0;
+        if (g_ghostFrame.count > 0 && log.marked == 0 && s_diagMap != engine::mapLoads()) {
+            if (!s_noneSince) s_noneSince = GetTickCount();
+            if (GetTickCount() - s_noneSince > 10000) {
+                s_diagMap = engine::mapLoads();
+                s_noneSince = 0;
+                char seen[200] = "";
+                int used = 0;
+                for (int i = 0; i < g_ghostCarItemCount && used < 180; i++)
+                    used += snprintf(seen + used, sizeof(seen) - used, " %p", reinterpret_cast<void*>(g_ghostCarItems[i]));
+                TMVS_LOG("ghost: %d ghost(s) but no draw of theirs found: their items %p%s; your car %p; blended car draws came with items:%s",
+                         g_ghostFrame.count, reinterpret_cast<void*>(g_ghostFrame.items[0]), g_ghostFrame.count > 1 ? " ..." : "",
+                         reinterpret_cast<void*>(engine::playerCarItem()), used ? seen : " none");
+            }
+        } else {
+            s_noneSince = 0;
+        }
+    }
+    if (log.logged) return;
+    g_ghostFrame.placedCount = engine::legacy() ? 0 : engine::raceGhostPositions(g_ghostFrame.ghosts, 8);
+    g_ghostFrame.carKnown = !engine::legacy() && engine::carLocation(g_ghostFrame.car);
+    if (GetTickCount() - log.since <= 5000) return;
+    log.logged = true;
+    const Settings& s = Config::get().settings;
+    TMVS_LOG("ghost: %d ghost(s) in the race, %u see-through draw(s) marked as a ghost's by its scene item (%u of them at your car), "
+             "%u drawn in the colour; %u blended draws of the camera, %u with a scene item; Ghost colour %s",
+             log.ghosts, log.marked, log.markedAtCar, log.tinted, log.blended, log.withItem,
+             s.ghostTint ? "on" : "off (the game's ghost)");
+    if (log.ghosts > 0 && log.marked == 0)
+        TMVS_LOG("ghost: no draw carried a ghost's item (the position rule would have taken %u car draw(s)), nothing is tinted", log.byPosition);
+}
+
+void ghostBeforeDraw(IDirect3DDevice9* device) {
+    g_ghostPass.wanted = false;
+    noteCarItem(device);
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller() || engine::legacy()) return;
+    GhostMapLog& log = g_ghostMapLog;
+    DWORD blend = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    if (!blend) return;
+    if (!log.logged) log.blended++;
+    const void* shader = engine::currentShader();
+    const uintptr_t item = engine::currentItem();
+    if (!shader || !item) return;
+    if (!log.logged) log.withItem++;
+    bool ghost = false;
+    for (int i = 0; i < g_ghostFrame.count && !ghost; i++) ghost = g_ghostFrame.items[i] == item;
+    if (ghost && log.logged) log.marked++;
+    if (!log.logged) {
+        float world[4][3] = {};
+        const bool placed = (ghost || carShader(shader)) && g_scene.haveView && g_scene.haveProjection &&
+                            casters::drawWorld(device, g_scene.view, g_scene.projection, world);
+        if (ghost) {
+            log.marked++;
+            if (placed && g_ghostFrame.carKnown && distance(world[3], g_ghostFrame.car) < 2.0f) log.markedAtCar++;
+        } else if (placed && ghostByPosition(world[3])) {
+            log.byPosition++;
+        }
+    }
+    if (!ghost) return;
+    DWORD src = 0, dst = 0, op = D3DBLENDOP_ADD;
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_DESTBLEND, &dst);
+    device->GetRenderState(D3DRS_BLENDOP, &op);
+    const bool additive = src == D3DBLEND_ONE && dst == D3DBLEND_ONE && op == D3DBLENDOP_ADD;
+    const bool alpha = src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA && op == D3DBLENDOP_ADD;
+    const bool multiply = src == D3DBLEND_DESTCOLOR && dst == D3DBLEND_ZERO && op == D3DBLENDOP_ADD;
+    const Settings& s = Config::get().settings;
+    const bool pass = s.ghostTint && (additive || alpha);
+    // Once per map: every ghost shader and blend as the game set it, and what was done with it (my log).
+    {
+        static int s_map = -1, s_lines = 0;
+        static std::set<std::tuple<const void*, DWORD, DWORD, bool>> s_seen;
+        if (s_map != engine::mapLoads()) {
+            s_map = engine::mapLoads();
+            s_seen.clear();
+        }
+        if (s_lines < 40 && s_seen.insert({shader, src, dst, s.ghostTint}).second) {
+            s_lines++;
+            wchar_t file[512] = {};
+            if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+            DWORD zwrite = 0, zfunc = 0, ref = 0, alphaTest = 0, separate = 0;
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+            device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+            device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+            device->GetRenderState(D3DRS_ALPHAREF, &ref);
+            device->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &separate);
+            TMVS_LOG("ghost: a ghost's draw under %ls: blend %lu/%lu op %lu (separate alpha %lu), z write %lu func %lu, alpha test %lu ref %lu: %s",
+                     file, src, dst, op, separate, zwrite, zfunc, alphaTest, ref,
+                     !s.ghostTint ? "left as the game draws it (Ghost colour off)"
+                     : pass ? "left as it is, then drawn once more in the colour"
+                            : "left as it is (not a light pass)");
+        }
+    }
+    if (!pass) return;
+    const float vis = std::clamp(s.ghostVisibility, 0.0f, 1.0f);
+    g_ghostPass.colour[0] = s.ghostColor[0];
+    g_ghostPass.colour[1] = s.ghostColor[1];
+    g_ghostPass.colour[2] = s.ghostColor[2];
+    g_ghostPass.colour[3] = 0.25f + 0.5f * vis;
+    g_ghostPass.wanted = true;
+}
+
+// After the game's light draw of a ghost: the same draw once more, our colour shader, alpha-blended, no depth writes.
+bool ghostRedrawBegin(IDirect3DDevice9* device) {
+    if (!g_ghostPass.wanted || g_ghostPass.redrawing) return false;
+    g_ghostPass.wanted = false;
+    hook::InternalScope internal;
+    IDirect3DPixelShader9* ps = ghostColourShader(device);
+    if (!ps) return false;
+    GhostPass& p = g_ghostPass;
+    device->GetPixelShader(&p.savedPs);
+    device->GetPixelShaderConstantF(0, p.savedC0, 1);
+    device->GetRenderState(D3DRS_SRCBLEND, &p.src);
+    device->GetRenderState(D3DRS_DESTBLEND, &p.dst);
+    device->GetRenderState(D3DRS_BLENDOP, &p.op);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &p.zwrite);
+    device->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &p.separate);
+    device->SetPixelShader(ps);
+    device->SetPixelShaderConstantF(0, p.colour, 1);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &p.blend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &p.colourWrite);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
+    // The ghost's light draws are additive: GameHdr sends them into its added-light target (onDrawAdded), which
+    // only feeds the light, not the picture, so the colour drawn there never showed (my test: 2340 colour passes a
+    // map, no green). The colour goes into the scene's own target instead.
+    p.movedFromAdded = false;
+    if (g_hdrAddedBound) {
+        device->SetRenderTarget(0, sceneTarget());
+        device->SetViewport(&g_addedViewport);
+        device->SetScissorRect(&g_addedScissor);
+        p.movedFromAdded = true;
+    }
+    {
+        // Once: what the colour pass draws into, and with what (my log).
+        static bool s_logged = false;
+        if (!s_logged) {
+            s_logged = true;
+            IDirect3DSurface9* rt = nullptr;
+            IDirect3DSurface9* ds = nullptr;
+            device->GetRenderTarget(0, &rt);
+            device->GetDepthStencilSurface(&ds);
+            D3DSURFACE_DESC rd{};
+            if (rt) rt->GetDesc(&rd);
+            DWORD zfunc = 0, stencil = 0, fog = 0;
+            device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+            device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+            device->GetRenderState(D3DRS_FOGENABLE, &fog);
+            TMVS_LOG("ghost: colour pass into %p (%ux%u fmt %u ms %u%s), depth %p, z func %lu, stencil %lu, fog %lu, the game's blend on %lu "
+                     "colour writes 0x%lx; ours: blend 5/6, alpha %.2f, shader %p",
+                     static_cast<void*>(rt), rd.Width, rd.Height, static_cast<unsigned>(rd.Format), static_cast<unsigned>(rd.MultiSampleType),
+                     p.movedFromAdded ? ", moved from the added light" : "", static_cast<void*>(ds), zfunc, stencil, fog, p.blend,
+                     p.colourWrite, p.colour[3], static_cast<void*>(ps));
+            if (rt) rt->Release();
+            if (ds) ds->Release();
+        }
+    }
+    p.redrawing = true;
+    g_ghostMapLog.tinted++;
+    return true;
+}
+
+bool ghostRedrawEnd(IDirect3DDevice9* device) {
+    if (!g_ghostPass.redrawing) return false;
+    GhostPass& p = g_ghostPass;
+    p.redrawing = false;
+    hook::InternalScope internal;
+    device->SetPixelShader(p.savedPs);
+    if (p.savedPs) p.savedPs->Release();
+    p.savedPs = nullptr;
+    device->SetPixelShaderConstantF(0, p.savedC0, 1);
+    device->SetRenderState(D3DRS_SRCBLEND, p.src);
+    device->SetRenderState(D3DRS_DESTBLEND, p.dst);
+    device->SetRenderState(D3DRS_BLENDOP, p.op);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, p.zwrite);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, p.separate);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, p.blend);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, p.colourWrite);
+    if (p.movedFromAdded) {
+        device->SetRenderTarget(0, addedTarget());
+        device->SetViewport(&g_addedViewport);
+        device->SetScissorRect(&g_addedScissor);
+        p.movedFromAdded = false;
+    }
+    return true;
+}
+
+void ghostDrawDone(IDirect3DDevice9*) {
+    g_ghostPass.wanted = false; // a draw the redraw never came for (another caller's)
+}
+
+// TextureFiltering: anisotropic filtering on the game's own textures, the road and kerbs at flat angles
+// (the game filters them trilinear: far away their texture smeared and shimmered, my screens 284-291 of
+// A03's curve). Before each draw of the game in the main camera, every stage 0-7 with a mip-mapped texture
+// that is no render target or depth texture and is filtered linearly with mip maps gets MINFILTER
+// ANISOTROPIC and MAXANISOTROPY of the setting (at most the card's); point-sampled stages, render targets
+// and the mod's own passes (hook::InternalScope: they never reach these callbacks) stay. The game's values
+// go back after the draw (onDrawDone): its own cache of sampler states stays right.
+struct AnisoSaved {
+    unsigned mask = 0;
+    DWORD minFilter[8] = {}, maxAniso[8] = {};
+};
+AnisoSaved g_aniso;
+struct AnisoCounts {
+    unsigned draws = 0, stages = 0, point = 0, targets = 0, already = 0;
+} g_anisoCounts;
+
+DWORD anisoLimit(IDirect3DDevice9* device) {
+    static DWORD s_max = 0xffffffff;
+    if (s_max == 0xffffffff) {
+        D3DCAPS9 caps{};
+        s_max = SUCCEEDED(device->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? caps.MaxAnisotropy : 0;
+        TMVS_LOG("texture filtering: the card filters anisotropic up to %lux", s_max);
+    }
+    return s_max;
+}
+
+int roadNormalStage(const void* shader);
+
+void anisoBeforeDraw(IDirect3DDevice9* device) {
+    g_aniso.mask = 0;
+    const int wanted = Config::get().settings.anisotropy;
+    if (wanted < 2 || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const DWORD level = std::min(static_cast<DWORD>(wanted), anisoLimit(device));
+    if (level < 2) return;
+    unsigned changed = 0;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        D3DSURFACE_DESC desc{};
+        bool ok = base->GetLevelCount() > 1;
+        if (ok) {
+            const D3DRESOURCETYPE type = base->GetType();
+            if (type == D3DRTYPE_TEXTURE) ok = SUCCEEDED(static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc));
+            else if (type == D3DRTYPE_CUBETEXTURE) ok = SUCCEEDED(static_cast<IDirect3DCubeTexture9*>(base)->GetLevelDesc(0, &desc));
+            else ok = false;
+        }
+        base->Release();
+        if (!ok) continue;
+        if (desc.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) {
+            g_anisoCounts.targets++;
+            continue;
+        }
+        DWORD minFilter = 0, mipFilter = 0;
+        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
+        if (minFilter == D3DTEXF_ANISOTROPIC) {
+            g_anisoCounts.already++;
+            continue;
+        }
+        if (minFilter != D3DTEXF_LINEAR || mipFilter == D3DTEXF_NONE) {
+            g_anisoCounts.point++;
+            continue;
+        }
+        g_aniso.minFilter[stage] = minFilter;
+        device->GetSamplerState(stage, D3DSAMP_MAXANISOTROPY, &g_aniso.maxAniso[stage]);
+        device->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC);
+        device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, level);
+        g_aniso.mask |= 1u << stage;
+        changed++;
+    }
+    if (!changed) return;
+    g_anisoCounts.draws++;
+    g_anisoCounts.stages += changed;
+    // Once per map, after a few thousand draws: what it changed (my log).
+    static int s_map = -1;
+    if (s_map != engine::mapLoads() && g_anisoCounts.draws >= 5000) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("texture filtering: %lux anisotropic on the game's textures: %u draws, %u texture stages changed; left alone: %u "
+                 "point-sampled or without mip maps, %u render targets, %u already anisotropic",
+                 level, g_anisoCounts.draws, g_anisoCounts.stages, g_anisoCounts.point, g_anisoCounts.targets, g_anisoCounts.already);
+        g_anisoCounts = AnisoCounts();
+    }
+}
+
+void anisoAfterDraw(IDirect3DDevice9* device) {
+    if (!g_aniso.mask) return;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        if (!(g_aniso.mask & (1u << stage))) continue;
+        device->SetSamplerState(stage, D3DSAMP_MINFILTER, g_aniso.minFilter[stage]);
+        device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, g_aniso.maxAniso[stage]);
+    }
+    g_aniso.mask = 0;
+}
+
+// -2: no road; -1: a road without a normal map; else the stage of its normal map. The material's texture files
+// are in the order of its stages (my log 2026-11-30: stages 0-3 at 1024, 1024, 1024, 2048 = StadiumRoadD, -S,
+// -N, StadiumRoadL), so the normal map's stage is its place in the list (the file ending in "N.Texture").
+int roadNormalStage(const void* shader) {
+    static std::unordered_map<const void*, int> s_road;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_road.clear();
+    }
+    auto it = s_road.find(shader);
+    if (it != s_road.end()) return it->second;
+    // The first texture (the diffuse map) names the road: StadiumRoadD, StadiumRoadBorderD, StadiumRoadDetailsD.
+    // Not any file: StadiumRoadL / StadiumRoadL2 (the shared light texture) is in nearly every Stadium block's list.
+    wchar_t files[2048] = {};
+    int result = -2;
+    if (engine::materialTextures(shader, files, 2048)) {
+        const wchar_t* end = wcschr(files, L';');
+        const std::wstring first(files, end ? static_cast<size_t>(end - files) : wcslen(files));
+        if (first.find(L"StadiumRoad") != std::wstring::npos) {
+            result = -1;
+            int index = 0;
+            for (const wchar_t* at = files; at && *at && index < 8; index++) {
+                const wchar_t* next = wcschr(at, L';');
+                std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+                for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+                if (name.find(L"n.texture") != std::wstring::npos) {
+                    result = index;
+                    break;
+                }
+                at = next ? next + 1 : nullptr;
+                while (at && *at == L' ') at++;
+            }
+        }
+    }
+    if (s_road.size() < 4096) s_road[shader] = result;
+    return result;
+}
+
+bool roadShader(const void* shader) {
+    return roadNormalStage(shader) >= -1;
+}
+
+// WaterLook Calm (water11): the game's own water draw (SeaTransPC3: its normal map, its planar reflection
+// target, its Fresnel and refraction) stays as it is: no holes, no hard edges, darker looking down, as in
+// the game. Only the fine ripples go: its normal map is sampled softer for the draw, WaterCalm x 4 mip
+// levels (lod bias, and the finest level allowed raised by as many whole levels, for a sampler without
+// mip filtering), put back after it. Which stage holds the normal map: the texture whose file says
+// "normal", else stage 0 (the shader's MapNormal); tmvs.log says once a map what the draw had bound.
+int g_calmStage = -1;
+DWORD g_calmSaved[2] = {};
+
+int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
+    int found = -1, index = 0;
+    if (engine::materialTextures(shader, files, size)) {
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(L"normal") != std::wstring::npos || name.find(L"nrm") != std::wstring::npos) {
+                found = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    return found >= 0 ? found : 0;
+}
+
+void waterCalmBeforeDraw(IDirect3DDevice9* device) {
+    g_calmStage = -1;
+    const Settings& s = Config::get().settings;
+    if (!s.enabled || s.waterLook == 0 || s.waterCalm <= 0.0f || hook::foreignDrawCaller()) return;
+    if (engine::currentMaterial() != engine::Material::Water) return;
+    const void* shader = engine::currentShader();
+    static std::unordered_map<const void*, int> s_stages;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stages.clear();
+    }
+    wchar_t files[2048] = {};
+    auto it = s_stages.find(shader);
+    const bool first = it == s_stages.end();
+    const int stage = first ? waterNormalStage(shader, files, 2048) : it->second;
+    if (first && s_stages.size() < 256) s_stages[shader] = stage;
+    IDirect3DBaseTexture9* base = nullptr;
+    if (FAILED(device->GetTexture(stage, &base)) || !base) return;
+    const DWORD levels = base->GetLevelCount();
+    base->Release();
+    const float calm = std::min(s.waterCalm, 1.0f);
+    device->GetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, &g_calmSaved[0]);
+    device->GetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, &g_calmSaved[1]);
+    float bias = 0.0f;
+    memcpy(&bias, &g_calmSaved[0], sizeof(bias));
+    bias += calm * 4.0f;
+    DWORD value = 0;
+    memcpy(&value, &bias, sizeof(value));
+    device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, value);
+    const DWORD finest = std::min<DWORD>(levels > 0 ? levels - 1 : 0, static_cast<DWORD>(calm * 4.0f));
+    if (finest > g_calmSaved[1]) device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, finest);
+    g_calmStage = stage;
+    if (first) {
+        DWORD minFilter = 0, mipFilter = 0;
+        device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
+        TMVS_LOG("water: calm: the water draw's normal map on stage %d (%lu mip levels, min filter %lu, mip filter %lu), %.1f levels softer; its textures: %ls",
+                 stage, levels, minFilter, mipFilter, calm * 4.0f, files[0] ? files : L"(none read)");
+    }
+}
+
+void waterCalmAfterDraw(IDirect3DDevice9* device) {
+    if (g_calmStage < 0) return;
+    device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
+    device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
+    g_calmStage = -1;
+}
+
+
+// Once a session: the road shader's pixel and vertex shader as the device runs them (disassembly), into
+// road_shader.txt next to tmvs.log, to read how the normal map feeds its specular.
+void dumpRoadShader(IDirect3DDevice9* device, const void* shader, int normalStage) {
+    static bool s_done = false;
+    if (s_done) return;
+    s_done = true;
+    const std::wstring path = log::dataDir() + L"\\road_shader.txt";
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    wchar_t file[512] = {}, files[2048] = {};
+    if (!engine::materialFile(shader, file, 512)) wcscpy_s(file, L"(no shader file)");
+    if (!engine::materialTextures(shader, files, 2048)) wcscpy_s(files, L"(none read)");
+    fprintf(f, "// %ls\n// textures: %ls\n// normal map at stage %d\n", file, files, normalStage);
+    auto dump = [f](const char* what, IUnknown* object, bool pixel) {
+        if (!object) return;
+        UINT size = 0;
+        HRESULT hr = pixel ? static_cast<IDirect3DPixelShader9*>(object)->GetFunction(nullptr, &size)
+                           : static_cast<IDirect3DVertexShader9*>(object)->GetFunction(nullptr, &size);
+        if (FAILED(hr) || !size) return;
+        std::vector<BYTE> code(size);
+        hr = pixel ? static_cast<IDirect3DPixelShader9*>(object)->GetFunction(code.data(), &size)
+                   : static_cast<IDirect3DVertexShader9*>(object)->GetFunction(code.data(), &size);
+        if (FAILED(hr)) return;
+        ID3DBlob* text = nullptr;
+        if (SUCCEEDED(D3DDisassemble(code.data(), size, 0, nullptr, &text)) && text) {
+            fprintf(f, "\n// ==== %s\n", what);
+            fwrite(text->GetBufferPointer(), 1, text->GetBufferSize() ? text->GetBufferSize() - 1 : 0, f);
+            text->Release();
+        }
+    };
+    IDirect3DPixelShader9* ps = nullptr;
+    IDirect3DVertexShader9* vs = nullptr;
+    device->GetPixelShader(&ps);
+    device->GetVertexShader(&vs);
+    dump("pixel shader", ps, true);
+    dump("vertex shader", vs, false);
+    float constants[16 * 4] = {};
+    if (SUCCEEDED(device->GetPixelShaderConstantF(0, constants, 16))) {
+        fprintf(f, "\n// ==== pixel shader constants c0..c15 at the draw\n");
+        for (int i = 0; i < 16; i++) fprintf(f, "// c%d = %g %g %g %g\n", i, constants[i * 4], constants[i * 4 + 1], constants[i * 4 + 2], constants[i * 4 + 3]);
+    }
+    if (ps) ps->Release();
+    if (vs) vs->Release();
+    fclose(f);
+    TMVS_LOG("road: its shaders written to %ls (%ls)", path.c_str(), file);
+}
+
+// RoadSheenFix: the light bands along the kerbs of curves that move with the view. The road's pixel shader
+// (road_shader.txt, my dump 2026-11-30): spec = cube reflection (s5, DefaultCubeReflectSoft) at R = reflect(eye, n)
+// x FresnelSpec (s6) at (dot(-eye, n), the spec map's alpha) x a horizon cut, times the spec map. At grazing angles
+// the Fresnel column is near its top, and where a banked curve tilts R into the bright sunset horizon of the cube
+// the road takes a band of sky. The normal map flat did nothing for it (my test: the geometric normal is as
+// grazing); the map white tilted R away from the horizon and the band went. So for road draws the FresnelSpec
+// texture is swapped for a copy whose grazing part (the first half of its columns, dot(-eye, n) below 0.5) is
+// held at the value the column at 0.5 has and cut to 60 % towards grazing: reflections at steeper angles and the
+// normal map's relief stay.
+struct FresnelCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    gfx::Target damped;
+    bool failed = false;
+};
+FresnelCopy g_fresnel;
+IDirect3DBaseTexture9* g_sheenSaved = nullptr;
+int g_sheenStage = -1;
+
+// The stage of the road material's FresnelSpec texture (its place in the texture list), -1 none.
+int roadFresnelStage(const void* shader) {
+    static std::unordered_map<const void*, int> s_stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stage.clear();
+    }
+    auto it = s_stage.find(shader);
+    if (it != s_stage.end()) return it->second;
+    int result = -1;
+    wchar_t files[2048] = {};
+    if (engine::materialTextures(shader, files, 2048)) {
+        int index = 0;
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(L"fresnelspec") != std::wstring::npos) {
+                result = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    if (s_stage.size() < 4096) s_stage[shader] = result;
+    return result;
+}
+
+void releaseFresnelCopy() {
+    g_fresnel.damped.destroy();
+    g_fresnel = FresnelCopy();
+}
+
+// The damped copy of the game's FresnelSpec, drawn on the GPU into our own A8R8G8B8 target of its size (any format
+// or pool: the game's is DXT1 or not lockable, my log 2026-11-30 20:40). Its columns are dot(-eye, n): below 0.6
+// each texel is held at most at the column at 0.6 and cut towards grazing to a quarter of it (my RoadStage tests:
+// FresnelSpec black took the band nearly off, the cube reflection black fully). Below dot 0.15 (the road from about
+// 15 m ahead of the chase camera on) it fades on to a tenth: the rest of the glare far down the road against a low
+// sun (my test 2026-12-01: less with the fix on, but still there in the distance). Null when it can't be made
+// (logged once).
+IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
+    if (g_fresnel.source == source && g_fresnel.damped.valid()) return g_fresnel.damped.texture;
+    if (g_fresnel.source == source && g_fresnel.failed) return nullptr;
+    g_fresnel.damped.destroy();
+    g_fresnel.source = source;
+    g_fresnel.failed = false;
+    auto fail = [](const char* why) {
+        g_fresnel.failed = true;
+        TMVS_LOG("road: RoadSheenFix can't copy the road's FresnelSpec (%s): left as the game draws it", why);
+        return static_cast<IDirect3DTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_TEXTURE) return fail("not a 2D texture");
+    D3DSURFACE_DESC desc{};
+    static_cast<IDirect3DTexture9*>(source)->GetLevelDesc(0, &desc);
+    static IDirect3DPixelShader9* s_ps = nullptr;
+    static gfx::Quad s_quad;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        static const char* kSource =
+            "sampler2D src : register(s0);\n"
+            "float4 p : register(c0); // x: the column held, y: the share left at grazing, z: where the far fade starts, w: its share left\n"
+            "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+            "    float4 v = tex2D(src, uv);\n"
+            "    if (uv.x < p.x) {\n"
+            "        float4 cap = tex2D(src, float2(p.x, uv.y));\n"
+            "        v = min(v, cap) * lerp(p.y, 1.0, uv.x / p.x);\n"
+            "    }\n"
+            "    v *= lerp(p.w, 1.0, smoothstep(0.0, p.z, uv.x));\n"
+            "    return v;\n"
+            "}\n";
+        s_ps = gfx::compilePixelShader(device, kSource, "main", "FresnelDamp");
+        if (!s_quad.init(device)) s_ps = nullptr;
+    }
+    if (!s_ps) return fail("its shader could not be made");
+    if (!g_fresnel.damped.create(device, desc.Width, desc.Height, D3DFMT_A8R8G8B8)) return fail("no video memory");
+    IDirect3DStateBlock9* state = nullptr;
+    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) return fail("no state block");
+    IDirect3DSurface9* savedTarget = nullptr;
+    IDirect3DSurface9* savedDepth = nullptr;
+    device->GetRenderTarget(0, &savedTarget);
+    device->GetDepthStencilSurface(&savedDepth);
+    device->SetRenderTarget(0, g_fresnel.damped.surface);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device->SetTexture(0, source);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetPixelShader(s_ps);
+    const float params[4] = {0.6f, 0.25f, 0.15f, 0.1f};
+    device->SetPixelShaderConstantF(0, params, 1);
+    s_quad.draw(device, desc.Width, desc.Height);
+    device->SetRenderTarget(0, savedTarget);
+    device->SetDepthStencilSurface(savedDepth);
+    if (savedTarget) savedTarget->Release();
+    if (savedDepth) savedDepth->Release();
+    state->Apply();
+    state->Release();
+    TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
+             "and faded to a tenth below dot 0.15 (the far road)",
+             desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
+    return g_fresnel.damped.texture;
+}
+
+// RoadSheenFix, part two: the faint rest of the band (my test 2026-11-30 21:05 with the Fresnel damped) is the
+// cube reflection's bright horizon itself (the cube black took the band off fully). The road draws get a copy of
+// DefaultCubeReflectSoft whose horizon (directions within about 17 degrees of level) is dimmed to 70 %, drawn on
+// the GPU face by face; the sky above and the ground below stay. [Debug] RoadHorizonDamp=0: not done.
+struct CubeCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    IDirect3DCubeTexture9* damped = nullptr;
+    bool failed = false;
+};
+CubeCopy g_cubeCopy;
+IDirect3DBaseTexture9* g_cubeSaved = nullptr;
+int g_cubeStage = -1;
+
+int roadTextureStage(const void* shader, const wchar_t* part) {
+    static std::unordered_map<std::wstring, std::unordered_map<const void*, int>> s_stage;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_stage.clear();
+    }
+    auto& cache = s_stage[part];
+    auto it = cache.find(shader);
+    if (it != cache.end()) return it->second;
+    int result = -1;
+    wchar_t files[2048] = {};
+    if (engine::materialTextures(shader, files, 2048)) {
+        int index = 0;
+        for (const wchar_t* at = files; at && *at && index < 8; index++) {
+            const wchar_t* next = wcschr(at, L';');
+            std::wstring name(at, next ? static_cast<size_t>(next - at) : wcslen(at));
+            for (wchar_t& ch : name) ch = static_cast<wchar_t>(towlower(ch));
+            if (name.find(part) != std::wstring::npos) {
+                result = index;
+                break;
+            }
+            at = next ? next + 1 : nullptr;
+            while (at && *at == L' ') at++;
+        }
+    }
+    if (cache.size() < 4096) cache[shader] = result;
+    return result;
+}
+
+void releaseCubeCopy() {
+    gfx::release(g_cubeCopy.damped);
+    g_cubeCopy = CubeCopy();
+}
+
+IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
+    if (g_cubeCopy.source == source && g_cubeCopy.damped) return g_cubeCopy.damped;
+    if (g_cubeCopy.source == source && g_cubeCopy.failed) return nullptr;
+    releaseCubeCopy();
+    g_cubeCopy.source = source;
+    auto fail = [](const char* why) {
+        g_cubeCopy.failed = true;
+        TMVS_LOG("road: RoadSheenFix can't copy the road's reflection cube (%s): left as the game draws it", why);
+        return static_cast<IDirect3DCubeTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_CUBETEXTURE) return fail("not a cube texture");
+    D3DSURFACE_DESC desc{};
+    static_cast<IDirect3DCubeTexture9*>(source)->GetLevelDesc(0, &desc);
+    static IDirect3DPixelShader9* s_ps = nullptr;
+    static gfx::Quad s_quad;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        static const char* kSource =
+            "samplerCUBE src : register(s0);\n"
+            "float4 p : register(c0); // x: the face (0..5)\n"
+            "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+            "    float2 t = uv * 2.0 - 1.0;\n"
+            "    float3 d = p.x < 0.5 ? float3(1, -t.y, -t.x) : p.x < 1.5 ? float3(-1, -t.y, t.x) : p.x < 2.5 ? float3(t.x, 1, t.y)\n"
+            "             : p.x < 3.5 ? float3(t.x, -1, -t.y) : p.x < 4.5 ? float3(t.x, -t.y, 1) : float3(-t.x, -t.y, -1);\n"
+            "    float4 v = texCUBE(src, d);\n"
+            "    float level = abs(normalize(d).y);\n"
+            "    v.rgb *= lerp(0.7, 1.0, smoothstep(0.05, 0.3, level));\n"
+            "    return v;\n"
+            "}\n";
+        s_ps = gfx::compilePixelShader(device, kSource, "main", "CubeHorizonDamp");
+        if (!s_quad.init(device)) s_ps = nullptr;
+    }
+    if (!s_ps) return fail("its shader could not be made");
+    if (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
+        !g_cubeCopy.damped)
+        return fail("no video memory");
+    IDirect3DStateBlock9* state = nullptr;
+    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
+        releaseCubeCopy();
+        return fail("no state block");
+    }
+    IDirect3DSurface9* savedTarget = nullptr;
+    IDirect3DSurface9* savedDepth = nullptr;
+    device->GetRenderTarget(0, &savedTarget);
+    device->GetDepthStencilSurface(&savedDepth);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device->SetTexture(0, source);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetPixelShader(s_ps);
+    for (int face = 0; face < 6; face++) {
+        IDirect3DSurface9* surface = nullptr;
+        if (FAILED(g_cubeCopy.damped->GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), 0, &surface)) || !surface) continue;
+        device->SetRenderTarget(0, surface);
+        const float params[4] = {static_cast<float>(face), 0.0f, 0.0f, 0.0f};
+        device->SetPixelShaderConstantF(0, params, 1);
+        s_quad.draw(device, desc.Width, desc.Width);
+        surface->Release();
+    }
+    device->SetRenderTarget(0, savedTarget);
+    device->SetDepthStencilSurface(savedDepth);
+    if (savedTarget) savedTarget->Release();
+    if (savedDepth) savedDepth->Release();
+    state->Apply();
+    state->Release();
+    TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
+             static_cast<unsigned>(desc.Format));
+    return g_cubeCopy.damped;
+}
+
+void sheenBeforeDraw(IDirect3DDevice9* device) {
+    g_sheenStage = -1;
+    if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const void* shader = engine::currentShader();
+    if (!shader) return;
+    const int normalStage = roadNormalStage(shader);
+    if (normalStage < 0) return;
+    dumpRoadShader(device, shader, normalStage);
+    if (!Config::get().settings.roadSheenFix) return;
+    const int stage = roadFresnelStage(shader);
+    if (stage < 0) return;
+    hook::InternalScope internal;
+    IDirect3DBaseTexture9* bound = nullptr;
+    device->GetTexture(stage, &bound); // AddRef'd until put back
+    if (!bound) return;
+    IDirect3DTexture9* damped = dampedFresnel(device, bound);
+    if (!damped) {
+        bound->Release();
+        return;
+    }
+    g_sheenSaved = bound;
+    device->SetTexture(stage, damped);
+    g_sheenStage = stage;
+    // The cube's horizon too.
+    g_cubeStage = -1;
+    const int cubeStage = Config::get().roadHorizonDamp ? roadTextureStage(shader, L"cubereflectsoft") : -1;
+    if (cubeStage < 0) return;
+    IDirect3DBaseTexture9* cubeBound = nullptr;
+    device->GetTexture(cubeStage, &cubeBound);
+    if (!cubeBound) return;
+    IDirect3DCubeTexture9* cube = dampedCube(device, cubeBound);
+    if (!cube) {
+        cubeBound->Release();
+        return;
+    }
+    g_cubeSaved = cubeBound;
+    device->SetTexture(cubeStage, cube);
+    g_cubeStage = cubeStage;
+}
+
+void sheenAfterDraw(IDirect3DDevice9* device) {
+    if (g_sheenStage < 0) return;
+    hook::InternalScope internal;
+    if (g_cubeStage >= 0) {
+        device->SetTexture(g_cubeStage, g_cubeSaved);
+        if (g_cubeSaved) g_cubeSaved->Release();
+        g_cubeSaved = nullptr;
+        g_cubeStage = -1;
+    }
+    device->SetTexture(g_sheenStage, g_sheenSaved);
+    if (g_sheenSaved) g_sheenSaved->Release();
+    g_sheenSaved = nullptr;
+    g_sheenStage = -1;
+}
+
+
+void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet under the water put back (below)
+
 void onDrawDone(IDirect3DDevice9* device) {
+    if (g_carFrameLine[0]) {
+        carQueryEnd(0);
+        const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
+        const bool copied = !strncmp(g_copyResult, "copied", 6);
+        const long copiedPixels = copied ? carQueryResult(1) : -1;
+        // Not a car: only a depth-writing draw whose copy differs from what it drew (by 200 pixels and a quarter).
+        const long expected = drawn > 0 ? drawn / std::max<long>(1, static_cast<long>(msaa::targets().samples)) : 0;
+        const bool mismatch = copied ? std::labs(copiedPixels - expected) > 200 && std::labs(copiedPixels - expected) * 4 > expected
+                                     : g_carFrameZWrite && drawn > 1600 && strncmp(g_copyResult, "not copied: writes neither", 26) != 0;
+        // And every big depth-writing draw (2000 pixels and more): the shell's occluder in the MSAA depth is one of them.
+        const bool big = g_carFrameZWrite && expected >= 2000;
+        g_frameDrawIndex++;
+        if (g_carFrameIsCar || mismatch || big) {
+            g_carFrameLines++;
+            TMVS_LOG("#%u %s: %s; samples drawn in the game's target %ld, pixels written by the copy %ld; game: %s; copy: %s; %s", g_frameDrawIndex,
+                     g_carFrameLine, g_copyResult, drawn, copiedPixels, g_carFrameReal, g_carFrameCopy[0] ? g_carFrameCopy : "-", g_carFrameLate);
+        }
+        g_carFrameLine[0] = 0;
+    } else if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && g_scene.inMainCamera) {
+        // After a car copy: a draw of the game straight into the readable depth (not through the copy).
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        DWORD z = 0, zwrite = 0, func = 0;
+        device->GetRenderState(D3DRS_ZENABLE, &z);
+        device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+        device->GetRenderState(D3DRS_ZFUNC, &func);
+        if (ds && ds == g_msaa.depth && z && zwrite) {
+            g_carAfterLines++;
+            D3DVIEWPORT9 vp{};
+            device->GetViewport(&vp);
+            wchar_t file[512] = {};
+            if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+            TMVS_LOG("capture after the car: a draw writes the readable depth itself: func %lu, viewport %lu,%lu %lux%lu, %ls", func, vp.X, vp.Y,
+                     vp.Width, vp.Height, file);
+        }
+    }
+    waterCalmAfterDraw(device);
+    sheenAfterDraw(device);
+    waterAfterDraw(device);
+    anisoAfterDraw(device);
     overlapBiasDone(device);
+    ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
+    coverageAfterDraw(device);
+    msaaAlphaToCoverageOff(device);
     if (!g_hdrAddedBound) return;
     hook::InternalScope internal;
-    device->SetRenderTarget(0, g_hdrScene.surface);
+    device->SetRenderTarget(0, sceneTarget());
     device->SetViewport(&g_addedViewport);
     device->SetScissorRect(&g_addedScissor);
     g_hdrAddedBound = false;
@@ -2111,11 +4023,22 @@ struct CaptureJob {
     std::wstring base; // dataDir\capture_NNN, the extensions are added
     FrameCapture frame;
     Half hdr, added, normals, light;
+    // WaterClarity's floor under the water (capture_NNN.flc16, .flz: the image in the game's float format
+    // and the raw depth, both from just before its water; empty: not copied in that frame).
+    Half floorColour;
+    std::vector<float> floorDepth;
     GBufferDraws draws;
     // The material ids (capture_NNN.mat): the header and the materials (their names read from the
     // game here), then the ids.
     std::vector<uint8_t> materialTable, ids;
     int materials = 0, lights = 0;
+    // The caster maps the shaders read this frame (capture_NNN.cst, the previewer's --casters cst): near and
+    // whole-track, each with its placement (casters::MapInfo) and its depth as 16-bit 0..1 (empty: none).
+    struct CasterMap {
+        float rows[12] = {}, texel[2] = {}, bias = 0.0f;
+        uint32_t size = 0;
+        std::vector<uint16_t> depth;
+    } casterMaps[2];
     double readMs = 0.0; // on the game's thread
 };
 
@@ -2213,6 +4136,36 @@ void writeCaptureFiles(CaptureJob& job) {
         lightStats(job.light.pixels, job.draws);
         writeHalf(job.light, L".lit16");
     }
+    // WaterClarity's floor under the water (capture_NNN.flc16 and .flz: "TMZ1", width, height, raw depth).
+    if (!job.floorColour.pixels.empty() && job.floorDepth.size() == static_cast<size_t>(job.floorColour.width) * job.floorColour.height) {
+        writeHalf(job.floorColour, L".flc16");
+        capwriter::writeVia(job.base + L".flz", [&job](const std::wstring& path) {
+            FILE* f = _wfopen(path.c_str(), L"wb");
+            if (!f) return false;
+            const uint32_t header[3] = {0x315A4D54u, job.floorColour.width, job.floorColour.height};
+            bool ok = fwrite(header, sizeof(header), 1, f) == 1 && fwrite(job.floorDepth.data(), sizeof(float), job.floorDepth.size(), f) == job.floorDepth.size();
+            ok = fclose(f) == 0 && ok;
+            return ok;
+        });
+        count(job.floorDepth.size() * 4);
+    }
+    // The caster maps (capture_NNN.cst): "TMS1", 2, then per map its size (0: none), rows (3 x 4 floats),
+    // texel (2), bias, and size x size 16-bit depths (0..65535 for 0..1), rows top-down.
+    if (!job.casterMaps[0].depth.empty() || !job.casterMaps[1].depth.empty()) {
+        capwriter::writeVia(job.base + L".cst", [&job](const std::wstring& path) {
+            FILE* f = _wfopen(path.c_str(), L"wb");
+            if (!f) return false;
+            const uint32_t header[2] = {0x31534D54u, 2};
+            bool ok = fwrite(header, sizeof(header), 1, f) == 1;
+            for (const CaptureJob::CasterMap& m : job.casterMaps) {
+                const uint32_t size = m.depth.empty() ? 0u : m.size;
+                ok = ok && fwrite(&size, 4, 1, f) == 1 && fwrite(m.rows, 4, 12, f) == 12 && fwrite(m.texel, 4, 2, f) == 2 && fwrite(&m.bias, 4, 1, f) == 1;
+                if (size) ok = ok && fwrite(m.depth.data(), 2, m.depth.size(), f) == m.depth.size();
+            }
+            return fclose(f) == 0 && ok;
+        });
+        count((job.casterMaps[0].depth.size() + job.casterMaps[1].depth.size()) * 2);
+    }
     // Which material drew each pixel (capture_NNN.mat).
     if (!job.ids.empty()) {
         const bool idsWritten = capwriter::writeVia(job.base + L".mat", [&job](const std::wstring& path) {
@@ -2252,6 +4205,26 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
     // Only the copies here (the GPU's targets into memory): converting, counting and writing the
     // 100-200 MB is the writer's.
     try {
+        // The caster maps first (4096 x 4096 each): the depth copy then goes back to the screen's size below.
+        casters::Maps maps;
+        casters::lastMaps(maps);
+        const casters::MapInfo* infos[2] = {&maps.nearMap, &maps.farMap};
+        for (int k = 0; k < 2; k++) {
+            if (!infos[k]->texture) continue;
+            std::vector<float> depth;
+            if (!g_pipeline.readDepth(device, infos[k]->texture, depth)) continue;
+            CaptureJob::CasterMap& m = job->casterMaps[k];
+            m.size = static_cast<uint32_t>(sqrt(static_cast<double>(depth.size())) + 0.5);
+            if (static_cast<size_t>(m.size) * m.size != depth.size()) continue;
+            memcpy(m.rows, infos[k]->rows, sizeof(m.rows));
+            memcpy(m.texel, infos[k]->texel, sizeof(m.texel));
+            m.bias = infos[k]->bias;
+            m.depth.resize(depth.size());
+            for (size_t i = 0; i < depth.size(); i++) {
+                const float d = depth[i] < 0.0f ? 0.0f : (depth[i] > 1.0f ? 1.0f : depth[i]);
+                m.depth[i] = static_cast<uint16_t>(d * 65535.0f + 0.5f);
+            }
+        }
         if (!g_pipeline.readColor(device, g_sceneCopy.surface, cap.color) || !g_pipeline.readDepth(device, inputs.depth, cap.depth)) {
             TMVS_LOG("capture: readback failed");
             return;
@@ -2270,6 +4243,14 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
         if (g_gbufLightValid && g_gbufLight.width == inputs.width && g_gbufLight.height == inputs.height)
             readHalf(device, g_gbufLight, job->light, "gbuffer: light not read");
         if (materialIds) readMaterialCapture(device, *job);
+        if (inputs.waterFloorColour && g_waterFloorColour.format == D3DFMT_A16B16G16R16F && g_waterFloorColour.width == inputs.width &&
+            g_waterFloorColour.height == inputs.height) {
+            readHalf(device, g_waterFloorColour, job->floorColour, "water: the floor's image not read");
+            if (!job->floorColour.pixels.empty() && !g_pipeline.readDepth(device, g_waterFloorDepth.texture, job->floorDepth)) {
+                job->floorColour.pixels.clear();
+                job->floorDepth.clear();
+            }
+        }
     } catch (const std::bad_alloc&) {
         // A 32-bit game: the copies of a large capture may not fit next to it.
         TMVS_LOG("capture: not enough memory for the copies, no capture");
@@ -2748,6 +4729,11 @@ void processSceneOne(IDirect3DDevice9* device) {
 
     Pipeline::Inputs inputs;
     inputs.color = g_sceneCopy.texture;
+    // WaterClarity: the floor under the water, when it was copied in this camera (the whole target).
+    if (g_waterFloorValid && !part && !scaledPath) {
+        inputs.waterFloorDepth = g_waterFloorDepth.texture;
+        inputs.waterFloorColour = g_waterFloorColour.texture;
+    }
     if (g_hdrValid && !part && g_hdrScene.width == width && g_hdrScene.height == height) {
         inputs.hdr = g_hdrScene.texture;
         if (g_hdrAddedValid) inputs.added = g_hdrAdded.texture;
@@ -2980,6 +4966,9 @@ void processSceneOne(IDirect3DDevice9* device) {
     inputs.freeze = photo::tiling();
     inputs.lut = updateLut();
     inputs.materials = materialsWanted();
+    // The 2006 engine's ground materials also lose the wet sheen (u_Neon.y).
+    inputs.legacyMaterials = inputs.materials && engine::legacy();
+    inputs.legacy = engine::legacy();
     g_casterSunSet = false;
     if (g_castersOn) inputs.casterMap = castersSideA;
     g_frameWidth = width;
@@ -2997,6 +4986,8 @@ void processSceneOne(IDirect3DDevice9* device) {
     g_idFrame = false;
     // The neon strips by their material (its textures) instead of by their colour.
     inputs.neonMaterials = inputs.materials && engine::neonMaterialsKnown();
+    inputs.overlayDraws = inputs.materials && !idFrame ? g_overlayDraws : 0;
+    logOverlayFrame();
     // RenderScale: a capture is taken at the full size (the next camera is drawn so).
     const bool capture = g_captureRequested && (idFrame || !inputs.materials || part) && !scaledPath;
     if (capture) g_captureRequested = false;
@@ -3004,18 +4995,45 @@ void processSceneOne(IDirect3DDevice9* device) {
     if (settings.enabled || inputs.photo || (upscaleOnly && scaledPath)) {
         // Auto quality renders a reduced copy; your settings stay untouched.
         Settings effective = settings;
+        applyAntiAliasing(effective);
         // The menu points at a preset: show it (it glides in like a chosen one).
         if (Config::get().previewSettings(effective)) effective.debugView = settings.debugView;
         smoothLook(effective, effectTime());
         // Photo mode and the video export: full quality, whatever the frame rate.
         if (!inputs.photo && !inputs.video) g_autoQuality.apply(effective);
+        // MSAA drew this camera's edges: no SMAA over them (it only softened them further).
+        if (g_msaa.resolved) effective.fxaa = false;
         // The 2006 engine (ESWC, Sunrise, Original): no material known, so the water was guessed from
         // the colour: grey road turned into mirroring water (my ESWC test, 2026-11-09; its Stadium has
         // no water at all, Sunrise's and Original's water isn't known either).
         if (engine::legacy()) {
-            effective.waterSurfaces = 0.0f;
-            effective.waterClarity = 0.0f;
+            // 2.0: with Ground materials the sea is known by its own shader (Sunrise's SeaTransPC2_2: the
+            // water class), so the water effects run on it and nowhere else: its level is measured on the
+            // material, as TMUF Island's (pipeline: measureSeaLevel), and until then nothing is water. The
+            // game's own sea shimmered in a moire far out and mirrored no sky at a flat angle (my
+            // screen 169). Without the materials: off as before.
+            if (inputs.legacyMaterials) {
+                inputs.water[0] = inputs.water[1] = -1e30f;
+                inputs.water[2] = 0.0f;
+            } else {
+                effective.waterSurfaces = 0.0f;
+                effective.waterClarity = 0.0f;
+            }
+            // Their own sky is a photo with its clouds painted in (TMO's Snow, my screen 168): the
+            // volumetric clouds drew round puffs over them, half-res and cut off against the painted
+            // ones. Under the game's sky they stay off there; the mod's own skies keep them.
+            if (effective.skyMode == 0) effective.volumetricClouds = 0.0f;
+            // The levels of the built-in presets: wider apart there (config: applyLegacyIntensity).
+            const int look = Config::get().builtInLook();
+            if (look >= 0) applyLegacyIntensity(effective, static_cast<Preset>(look), Config::get().intensity);
         }
+        // The dry track reflection is only a sheen (LegacyGloss) on the 2006 engine's roads and on United
+        // Forever's other environments (Bay, Coast, Island, Desert, Rally, Snow): at a preset's full value
+        // every road and platform mirrored the sky and the start banner (Sunrise, my screen 167, Vibrant
+        // 0.65), and Bay's asphalt mirrored the bridge's pillars and lamps like a polished floor (my
+        // screen 198, Reflections 0.7). The presets' mirror is tuned for Stadium's track; those roads are
+        // plain asphalt. Lights still show as soft streaks in them. 1 = as before.
+        if (engine::legacy() || !engine::stadium()) effective.reflections *= std::clamp(effective.legacyGloss, 0.0f, 1.0f);
         if (inputs.video) {
             effective.quality = 2;
             // The game's supersampling is the anti-aliasing. TAA would run on the first of its
@@ -3042,7 +5060,7 @@ void processSceneOne(IDirect3DDevice9* device) {
             }
             AutoQuality::applyVrQuality(effective, effective.vrQuality);
             if (!effective.vrLensDrops) effective.lensDrops = false;
-            if (!effective.vrTaa) effective.taa = false;
+            effective.taa = effective.vrTaa; // the menu's Anti-aliasing has no TAA; in VR its own switch decides
         }
         // The video export's own frames: this sample into the float sum, the last one finishes the
         // frame into g_own.frame (see OwnExport).
@@ -3259,6 +5277,7 @@ float halton(int index, int base) {
 
 void updateJitter() {
     Settings effective = Config::get().settings;
+    applyAntiAliasing(effective);
     if (!photo::active() && !g_exporting) g_autoQuality.apply(effective);
     // Hi-res tiles: no jitter (each tile must line up with its neighbours to the pixel). The
     // export's supersampling: no TAA, and the game shifts its samples itself.
@@ -3303,11 +5322,23 @@ void onFrameBegin() {
         // A night sky (or the black hole) has no sun: the game's halo and flare go too.
         engine::hideSunFlare(s.enabled && Pipeline::skyReplacesSun(s));
         engine::hideGameSky(s.enabled && Pipeline::skyReplacesSun(s) && !s.gameSkyClouds);
+        // The 2006 engine's ground materials (ignored elsewhere): switched live from the menu.
+        engine::legacyMaterials(s.enabled && s.legacyMaterials);
+        engine::legacyWetDirtRoads(s.legacyWetDirtRoads);
         // Real night stays midnight: when the weather's clock moved away (logged), it jumps back
         // before this frame is drawn. Only in gameplay (the weather of a map left may be gone).
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
     }
     updateVideoExport();
+    ghostFrame();
+    {
+        // View distance: off for the video export (photo mode turns it off in the engine itself).
+        static const float kMetres[] = {0.0f, 1500.0f, 1000.0f, 700.0f, 500.0f};
+        const int step = Config::get().settings.viewDistance;
+        engine::viewDistanceLimit(g_exporting || step < 1 || step > 4 ? 0.0f : kMetres[step]);
+    }
+    // Block detail: the game's mesh distance scale (each frame: the game sets it again with its display settings).
+    engine::blockDetail(Config::get().settings.blockDetail);
     updateLens();
     updateJitter();
     g_cameraIndex = 0;
@@ -3323,6 +5354,7 @@ void onCameraBegin(void* camera) {
     g_device->GetRenderTarget(0, &rt);
     g_scene.inMainCamera = isMainTarget(g_device, rt);
     g_cameraThisFrame = true;
+    if (g_scene.inMainCamera) g_waterFloorValid = g_waterFloorTried = false;
     if (g_scene.inMainCamera) {
         perflog::mark(g_device, perflog::Mark::GameBegin);
         g_scene.haveView = false;
@@ -3342,10 +5374,32 @@ void onCameraBegin(void* camera) {
         }
         // Material masks: nothing left from the last frame where nothing is drawn (the sky).
         if (materialsWanted()) g_device->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0);
+        g_overlayDraws = 0;
         g_idFrame = g_captureRequested && materialsWanted();
+        if (g_idFrame) {
+            g_carFrameLines = 0;
+            g_carCopiesThisFrame = 0;
+            g_carSeenThisFrame = false;
+            g_frameDrawIndex = 0;
+            g_carAfterLines = 0;
+        }
         if (g_idFrame) g_idMaterials.clear();
         beginHdr(g_device, rt);
     } else if (rt) {
+        // Where the game's other cameras go, for the perf log (perflog::otherCamera).
+        {
+            D3DSURFACE_DESC d{};
+            rt->GetDesc(&d);
+            IDirect3DCubeTexture9* cube = nullptr;
+            perflog::CameraKind kind = perflog::CameraKind::Other;
+            if (SUCCEEDED(rt->GetContainer(IID_IDirect3DCubeTexture9, reinterpret_cast<void**>(&cube))) && cube) {
+                cube->Release();
+                kind = perflog::CameraKind::Cube;
+            } else if (d.Width == d.Height) {
+                kind = perflog::CameraKind::Square;
+            }
+            perflog::otherCamera(g_device, true, kind);
+        }
         if (g_exporting) {
             D3DSURFACE_DESC exportDesc{};
             rt->GetDesc(&exportDesc);
@@ -3387,6 +5441,118 @@ void onCameraBegin(void* camera) {
     if (rt) rt->Release();
 }
 
+// WaterClarity in the game's draws: what lies under its water, and its sheet under the water.
+// (1) The game draws its water after the floor and the walls of a pool: just before its first water
+// draw of the main camera the depth and the image hold the floor. Both are copied then (once a frame
+// with water on screen: a copy of the image and one pass for the depth), and PS_ClearWater sees the
+// real floor (how much water lies in front of it, its colour) instead of guessing the depth from the
+// edges.
+// (2) Under the water the game draws one grey sheet over the whole screen at the near plane, with
+// depth writes (my capture 322: depth 0.2 m everywhere, one draw with the fake Identity1D texture):
+// the effects saw a wall right in front of the camera and nothing of the pool. With the camera below
+// the water's level that draw is left out (no colour, no depth); PS_Underwater draws the water.
+bool g_waterSheetOff = false;   // this draw is the sheet, its states put back in waterAfterDraw
+DWORD g_waterSheetSaved[2] = {};
+
+bool waterHooksWanted() {
+    return false; // only clear water used them (WaterLook Clear and Reflective, gone in 2.0)
+}
+
+// The game's sheet under the water: a material whose only texture is the engine's fake Identity1D.
+bool isUnderwaterSheet(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_known.clear();
+    }
+    const auto found = s_known.find(shader);
+    if (found != s_known.end()) return found->second;
+    wchar_t files[2048] = {};
+    const bool sheet = shader && engine::materialClass(shader) == engine::Material::Other && engine::materialTextures(shader, files, 2048) &&
+                       wcsstr(files, L"Identity1D") && !wcschr(files, L';');
+    s_known[shader] = sheet;
+    return sheet;
+}
+
+bool copyWaterFloor(IDirect3DDevice9* device) {
+    IDirect3DSurface9* rt = nullptr;
+    IDirect3DSurface9* ds = nullptr;
+    device->GetRenderTarget(0, &rt);
+    device->GetDepthStencilSurface(&ds);
+    IDirect3DTexture9* readable = depth::textureFor(g_msaa.active ? g_msaa.depth : ds);
+    bool ok = false;
+    D3DSURFACE_DESC rtDesc{}, depthDesc{};
+    if (rt) rt->GetDesc(&rtDesc);
+    if (readable) readable->GetLevelDesc(0, &depthDesc);
+    if (rt && readable && rtDesc.Width == depthDesc.Width && rtDesc.Height == depthDesc.Height &&
+        g_waterFloorColour.create(device, rtDesc.Width, rtDesc.Height, rtDesc.Format)) {
+        hook::InternalScope internal;
+        g_pipeline.beginStateSave(device);
+        IDirect3DSurface9* rt1 = nullptr;
+        device->GetRenderTarget(1, &rt1);
+        ok = SUCCEEDED(device->StretchRect(rt, nullptr, g_waterFloorColour.surface, nullptr, D3DTEXF_NONE));
+        device->SetDepthStencilSurface(nullptr);
+        if (rt1) device->SetRenderTarget(1, nullptr);
+        const RECT all = {0, 0, static_cast<LONG>(depthDesc.Width), static_cast<LONG>(depthDesc.Height)};
+        ok = ok && g_pipeline.copyDepthArea(device, readable, all, g_waterFloorDepth);
+        device->SetRenderTarget(0, rt);
+        if (rt1) {
+            device->SetRenderTarget(1, rt1);
+            rt1->Release();
+        }
+        device->SetDepthStencilSurface(ds);
+        g_pipeline.endStateSave(device);
+    }
+    static bool s_logged = false;
+    if (!s_logged) {
+        s_logged = true;
+        TMVS_LOG("water: the floor under the water %s (%ux%u, format %u%s)", ok ? "copied before the game's water" : "not copied", rtDesc.Width,
+                 rtDesc.Height, static_cast<unsigned>(rtDesc.Format), g_msaa.active ? ", MSAA" : "");
+    }
+    if (rt) rt->Release();
+    if (ds) ds->Release();
+    return ok;
+}
+
+void waterBeforeDraw(IDirect3DDevice9* device) {
+    g_waterSheetOff = false;
+    if (!g_scene.inMainCamera || !g_scene.haveView || hook::foreignDrawCaller() || g_rs.sceneScaled || !waterHooksWanted()) return;
+    float lo = 0.0f, hi = 0.0f;
+    if (!engine::waterHeights(lo, hi) || (lo < -1e29f && hi < -1e29f)) return;
+    DWORD zwrite = FALSE;
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    if (!zwrite) return;
+    if (engine::currentMaterial() == engine::Material::Water) {
+        if (!g_waterFloorTried) {
+            g_waterFloorTried = true;
+            g_waterFloorValid = copyWaterFloor(device);
+        }
+        return;
+    }
+    const float* V = g_scene.view;
+    const float camY = -(V[12] * V[4] + V[13] * V[5] + V[14] * V[6]);
+    const float level = camY < lo ? lo : hi;
+    if (camY > level - 0.02f || level - camY > 30.0f || !isUnderwaterSheet(engine::currentShader())) return;
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &g_waterSheetSaved[0]);
+    g_waterSheetSaved[1] = zwrite;
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_waterSheetOff = true;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("water: under the water (camera %.2f m, water %.2f m): the game's grey sheet left out", camY, level);
+    }
+}
+
+void waterAfterDraw(IDirect3DDevice9* device) {
+    if (!g_waterSheetOff) return;
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, g_waterSheetSaved[0]);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, g_waterSheetSaved[1]);
+    g_waterSheetOff = false;
+}
+
 // The game's materials: every draw of the main camera writes the class of its material
 // (engine::currentMaterial: light, car, glass, grass) into the stencil buffer, and the
 // pipeline turns that into a mask (lamps glow for real, white walls don't). Draws that don't
@@ -3394,17 +5560,21 @@ void onCameraBegin(void* camera) {
 // behind them: they marked whole blocks as lamps. If the game uses the stencil itself (shadow
 // volumes) the masks stay off.
 bool g_stencilTagged = false;
+bool stencilTagged() { return g_stencilTagged; }
 bool g_gameStencil = false;
 
 bool materialsWanted() {
     const Settings& s = Config::get().settings;
-    // The 2006 engine: no draw hooks, no material is ever known (the pixels are guessed from, as without the setting).
-    return s.enabled && s.gameMaterials && !g_gameStencil && !engine::legacy();
+    // The 2006 engine: its own setting (LegacyMaterials), and only once its draw hooks are in; grass, dirt,
+    // sand, snow and rock are told by their textures, everything else stays Other (as without it).
+    if (engine::legacy()) return s.enabled && s.legacyMaterials && !g_gameStencil && engine::legacyMaterialsActive();
+    return s.enabled && s.gameMaterials && !g_gameStencil;
 }
 
 // The stencil states the tagging changes, as the game had them (given back when it stops).
 constexpr D3DRENDERSTATETYPE kTagStates[] = {D3DRS_STENCILENABLE, D3DRS_TWOSIDEDSTENCILMODE, D3DRS_STENCILFUNC, D3DRS_STENCILPASS,
-                                             D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL, D3DRS_STENCILWRITEMASK, D3DRS_STENCILREF};
+                                             D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL, D3DRS_STENCILWRITEMASK, D3DRS_STENCILREF,
+                                             D3DRS_STENCILMASK};
 DWORD g_savedStencil[sizeof(kTagStates) / sizeof(kTagStates[0])] = {};
 
 void untagStencil(IDirect3DDevice9* device) {
@@ -3428,6 +5598,17 @@ void tagStencil(IDirect3DDevice9* device, DWORD value, DWORD mask) {
     g_stencilTagged = true;
 }
 
+// Something see-through drawn over the game's water without depth writes (the glass roofs of the
+// stands, my capture 339): where the class is water it becomes glass, so the water effects leave the
+// game's image there (they drew the pool over the roof, seen from above it). Stencil test equal to the
+// water class (5), bits 1 and 2 inverted: 5 -> 3 (glass); every other class stays.
+void tagOverWater(IDirect3DDevice9* device) {
+    tagStencil(device, static_cast<DWORD>(engine::Material::Water), 0x06);
+    device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    device->SetRenderState(D3DRS_STENCILMASK, 0x07);
+    device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_INVERT);
+}
+
 // F12's frame: the id of a material (1..254; 255 = the 255th and every one after it).
 DWORD materialId(const void* shader, bool depthWrite, bool additive) {
     for (size_t i = 0; i < g_idMaterials.size(); i++) {
@@ -3446,12 +5627,142 @@ DWORD materialId(const void* shader, bool depthWrite, bool additive) {
 
 // Every draw call (all four kinds: a draw without its own tag must not write the tag of the
 // draw before it, the stencil state stays set).
+// The see-through car (captures 276, 279-281, 295): the readable depth lacks the body although its draws are
+// copied with depth writes on ("msaa car: ... copied: z 1 write 1"). Per second, the opaque car draws of the
+// main camera: matched as your car (depth writes on / off) and car draws not matched (another item: a ghost,
+// a car at the start block, or your car under an item we don't know). Logged when the counts change, 40
+// lines at most. With F11 each car draw gets a line in the trace after its draw line (with the Clear and
+// SetDepthStencilSurface calls around it, the order shows what overwrites the body's depth).
+struct CarCounts {
+    unsigned mine = 0, mineNoWrite = 0, other = 0;
+} g_carCounts, g_carCountsLogged;
+DWORD g_carCountsSince = 0;
+// F12's frame: each car draw of the main camera, its states and what the depth copy did with it (one line each,
+// 64 a capture). Capture 295 showed the body shell (side pods, nose, wing) missing from the readable depth while
+// the fenders of the same skin shader were there, and the once-per-state lines never named the shell's draw.
+
+void countCarDraw(IDirect3DDevice9* device) {
+    g_carFrameLine[0] = 0;
+    if (!g_scene.inMainCamera) {
+        // F12's frame: a draw into the MSAA depth outside what we take for the main camera is never copied.
+        if (g_idFrame && g_msaa.active && g_carFrameLines < 400) {
+            IDirect3DSurface9* ds = nullptr;
+            device->GetDepthStencilSurface(&ds);
+            if (ds) ds->Release();
+            DWORD z = 0, zwrite = 0;
+            device->GetRenderState(D3DRS_ZENABLE, &z);
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+            if (ds && ds == msaa::targets().depth && z && zwrite) {
+                g_carFrameLines++;
+                wchar_t file[512] = {};
+                if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+                TMVS_LOG("capture: a draw into the MSAA depth outside the main camera (not copied): %ls", file);
+            }
+        }
+        return;
+    }
+    const bool foreign = hook::foreignDrawCaller() != nullptr;
+    DWORD blend = 0, zwrite = 0;
+    const uintptr_t player = engine::playerCarItem();
+    const bool mine = !foreign && player && engine::currentItem() == player;
+    // Your car's item under a shader outside Vehicles\ counts too (a skin of its own).
+    const bool car = !foreign && (engine::isVehicleDraw() || mine);
+    // Capture 302: a Details draw of your car wrote 7x more pixels into the readable depth than it drew into
+    // the game's target (137848 samples, 56798 pixels): something before it put depth into the MSAA buffer
+    // that the readable one never got, and it was no car draw. On F12's frame every draw of the main camera
+    // after the first car draw gets its line too (400 lines a capture).
+    if (car && g_idFrame) g_carSeenThisFrame = true;
+    // Every draw of the main camera is measured; the ones not of a car are logged only when the copy didn't match
+    // the game's draw (onDrawDone).
+    const bool frameLine = g_idFrame && g_carFrameLines < 400;
+    g_carFrameIsCar = car;
+    if (!car && !frameLine) return;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
+    if (car && tracer::tracing()) {
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        const wchar_t* name = wcsrchr(file, L'\\');
+        char narrowName[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
+        tracer::event("  car draw (the next one): %s, item %p (yours %p), blend %lu, z write %lu, MSAA %d", narrowName,
+                      reinterpret_cast<void*>(engine::currentItem()), reinterpret_cast<void*>(player), blend, zwrite, g_msaa.active ? 1 : 0);
+    }
+    g_carFrameLine[0] = 0;
+    if (frameLine) {
+        DWORD z = 0, func = 0, cw = 0, src = 0, dst = 0, alphaTest = 0, ref = 0, stencil = 0, sfunc = 0, smask = 0, cull = 0;
+        device->GetRenderState(D3DRS_ZENABLE, &z);
+        device->GetRenderState(D3DRS_ZFUNC, &func);
+        device->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
+        device->GetRenderState(D3DRS_SRCBLEND, &src);
+        device->GetRenderState(D3DRS_DESTBLEND, &dst);
+        device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+        device->GetRenderState(D3DRS_ALPHAREF, &ref);
+        device->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+        device->GetRenderState(D3DRS_STENCILFUNC, &sfunc);
+        device->GetRenderState(D3DRS_STENCILWRITEMASK, &smask);
+        device->GetRenderState(D3DRS_CULLMODE, &cull);
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        const char* depthName = !ds ? "none" : ds == msaa::targets().depth ? "msaa" : ds == g_msaa.depth ? "readable" : "other";
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        const wchar_t* name = wcsrchr(file, L'\\');
+        char narrowName[160] = {};
+        WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : file, -1, narrowName, sizeof(narrowName), nullptr, nullptr);
+        sprintf_s(g_carFrameLine, "capture %s: %s %s, z %lu write %lu func %lu, blend %lu (%lu/%lu), colour writes 0x%lx, alpha test %lu ref %lu, "
+                  "stencil %lu func %lu mask 0x%lx, cull %lu, depth buffer %s",
+                  car ? "car draw" : "draw (not a car)", narrowName, foreign ? "another mod's" : mine ? "yours" : "not yours", z, zwrite, func, blend,
+                  src, dst, cw, alphaTest, ref & 0xff, stencil, sfunc, smask & 0xff, cull, depthName);
+        g_copyResult = "not drawn again";
+        g_carFrameZWrite = z && zwrite;
+        describeDepthState(device, g_carFrameReal, sizeof(g_carFrameReal));
+        g_carFrameCopy[0] = 0;
+        snapState(device, g_carFrameEntry);
+        strcpy_s(g_carFrameLate, "copied after the call");
+        carQueryBegin(device, 0);
+    }
+    if (!car || blend) return;
+    if (!mine) g_carCounts.other++;
+    else if (zwrite) g_carCounts.mine++;
+    else g_carCounts.mineNoWrite++;
+    const DWORD now = GetTickCount();
+    if (!g_carCountsSince) g_carCountsSince = now;
+    if (now - g_carCountsSince < 1000) return;
+    static int s_lines = 0;
+    const bool changed = (g_carCounts.mineNoWrite > 0) != (g_carCountsLogged.mineNoWrite > 0) ||
+                         (g_carCounts.other > 0) != (g_carCountsLogged.other > 0) || (g_carCounts.mine > 0) != (g_carCountsLogged.mine > 0);
+    if (changed && s_lines < 40) {
+        s_lines++;
+        TMVS_LOG("car draws (last second, opaque, main camera): yours %u with depth writes, %u without; %u of a car not yours",
+                 g_carCounts.mine, g_carCounts.mineNoWrite, g_carCounts.other);
+        g_carCountsLogged = g_carCounts;
+    }
+    g_carCounts = CarCounts();
+    g_carCountsSince = now;
+}
+
 void onDraw(IDirect3DDevice9* device) {
+    countCarDraw(device);
     onDrawGBuffer(device); // first: an additive draw unbinds it before onDrawAdded switches the target
     onDrawAdded(device);
     onDrawScaled(device);
+    msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
+    ghostBeforeDraw(device);
+    anisoBeforeDraw(device);
+    sheenBeforeDraw(device);
+    waterCalmBeforeDraw(device);
+    waterBeforeDraw(device);
+    g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
         untagStencil(device);
+        return;
+    }
+    // Another mod's draw: only the overlay bit, the class of what lies below stays.
+    if (hook::foreignDrawCaller() && !g_idFrame) {
+        noteOverlayDraw(hook::foreignDrawCaller());
+        tagStencil(device, Pipeline::kOverlayBit, Pipeline::kOverlayBit);
         return;
     }
     DWORD stencil = FALSE;
@@ -3488,6 +5799,9 @@ void onDraw(IDirect3DDevice9* device) {
     // Light the game adds on top of a surface (headlight pools, glows: one-one blending,
     // no depth writes) only sets bit 3 and keeps the class of the surface below.
     if (blend && dest == D3DBLEND_ONE) tagStencil(device, Pipeline::kAddedLightBit, Pipeline::kAddedLightBit);
+    // tagOverWater is off: its stencil test EQUAL also decided whether the game's own see-through
+    // draw was drawn at all, so glass and the sky vanished everywhere but over water (my test of
+    // 2026-11-30). The roof tag needs a separate pass with colour writes off.
     else untagStencil(device);
 }
 
@@ -3496,10 +5810,11 @@ void onDraw(IDirect3DDevice9* device) {
 // rank among the blocks overlapping at its spot (1..7, placed later = higher); that draw gets a
 // small depth bias toward the camera, rank times one step, so the block placed last wins.
 //
-// Where: the game's own opaque draws of the main camera (depth test and depth writes on, no
-// blending). Not the shadow and reflection cameras (not the main camera, the shadows of a block
-// come from its geometry anyway), not the mod's passes (hook::InternalScope: casters.cpp, the
-// light passes, ImGui never reach these callbacks), not blended draws (glass, glows).
+// Where: every depth-tested draw of a ranked block in the main camera, its passes that only test
+// depth (blended or not) included, so they meet their own first pass's biased depth. Not the shadow
+// and reflection cameras (not the main camera, the shadows of a block come from its geometry
+// anyway), not the mod's passes (hook::InternalScope: casters.cpp, the light passes, ImGui never
+// reach these callbacks).
 //
 // The bias is in depth units (0..1) added to the depth the draw writes, so the step is a number
 // of depth buffer steps (ULP) at every distance. Two coplanar faces differ by about 1 to 2 ULP
@@ -3563,11 +5878,14 @@ void overlapBiasBegin(IDirect3DDevice9* device) {
     const int rank = overlapRank(device);
     if (rank <= 0) return;
     if (!overlapBiasSupported(device)) return;
-    DWORD z = FALSE, zwrite = FALSE, blend = FALSE;
+    // Every depth-tested draw of the block, its later passes too: a pass that only tests (depth writes
+    // off, LESSEQUAL or EQUAL against the first pass's depth, often blended: lightmap, detail, glow)
+    // without the bias lands r * 4 ULP behind its own first pass and fails in some pixels and not in
+    // others, so the block's look flickered where it overlaps (capture 240, TMUF Sonar). With the
+    // same bias on all its passes they meet their own depth again; the other block stays behind.
+    DWORD z = FALSE;
     device->GetRenderState(D3DRS_ZENABLE, &z);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
-    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!z || !zwrite || blend) return;
+    if (!z) return;
     device->GetRenderState(D3DRS_DEPTHBIAS, &g_overlapSavedBias);
     device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &g_overlapSavedSlope);
     const int r = rank > 7 ? 7 : rank;
@@ -3681,7 +5999,15 @@ void onDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UI
     if (alphaTest && !g_casterAlphaTest) return;
     const engine::Material material = engine::currentMaterial();
     if (material == engine::Material::Car || material == engine::Material::Glass || material == engine::Material::Water) return;
+    // Stadium's detail grass (alpha-tested Grass: blades a hand high, only around the camera): in the
+    // near map it shaded the grass under it in a dark, speckled patch; the flat ground is kept.
+    if (alphaTest && material == engine::Material::Grass && !engine::legacy()) return;
+    // The 2006 engine's car by its material (LegacyMaterials: its stencil class stays Other, the Car class
+    // comes from the table); the 4 m around the car (castersTick) stays for cars the table doesn't know.
+    if (engine::legacy() && engine::legacyCarDraw()) return;
+    const bool coverage = coverageHide(device); // the casters keep the game's texture: shadows as before
     casters::recordDraw(device, type, base, minIndex, vertices, start, count, g_scene.view, g_scene.projection, alphaTest != FALSE);
+    if (coverage) coverageShow(device);
 }
 
 // Once a frame: the kept meshes belong to the map that is open (the game's buffers are held
@@ -3698,6 +6024,11 @@ void castersTick() {
         if (engine::legacyCarPosition(car)) casters::excludeAround(car, 4.0f);
         else casters::excludeAround(nullptr, 0.0f);
     }
+    // The 2006 engine's maps sit in kilometres of backdrop: kept, it stretched the whole-track map over
+    // 10 x 3.7 km (Sunrise, 2.4 m a texel). 1500 m from the camera covers a map of 32 x 32 blocks of
+    // 32 m from any point of it (corner to corner 1448 m); Forever keeps every static mesh (its confirmed state).
+    casters::setFarLimit(engine::legacy() ? 1500.0f : 0.0f);
+    casters::setPhoto(photo::active());
     static int s_loads = -1, s_closes = -1, s_removed = -1;
     if (engine::mapLoads() != s_loads || engine::mapCloses() != s_closes) {
         s_loads = engine::mapLoads();
@@ -3725,6 +6056,25 @@ void castersTick() {
     if (wanted) s_wantedAt = GetTickCount();
     casters::pauseRecording(!wanted && GetTickCount() - s_wantedAt > 3000);
     casters::frameDone();
+    // Once per map: nothing kept after 1800 frames of a map (TrackMania Original 2026-11-22 had no
+    // "casters" line at all). Says whether the setting was on and a pipeline wanted the maps (long
+    // shadows or volumetric light with a known sun); casters.cpp's own line then says what the draws were.
+    static int s_frames = 0, s_wantedFrames = 0, s_map = -1;
+    static bool s_told = false;
+    if (engine::mapLoads() != s_map) {
+        s_map = engine::mapLoads();
+        s_frames = s_wantedFrames = 0;
+        s_told = false;
+    }
+    s_frames++;
+    if (wanted) s_wantedFrames++;
+    if (!s_told && s_frames >= 1800 && engine::mapLoads() > 0) {
+        s_told = true;
+        if (casters::keptMeshes() == 0)
+            TMVS_LOG("casters: nothing kept on this map after %d frames: CasterShadows %s, the maps wanted in %d of them (long shadows or "
+                     "volumetric light with a known sun)",
+                     s_frames, on ? "on" : "off (or no engine hooks)", s_wantedFrames);
+    }
 }
 
 void onCameraEnd(void* camera, const engine::CameraInfo&) {
@@ -3736,6 +6086,7 @@ void onCameraEnd(void* camera, const engine::CameraInfo&) {
             traceMatrix("scene proj", g_scene.projection);
         }
     }
+    if (!g_scene.inMainCamera && g_device) perflog::otherCamera(g_device, false, perflog::CameraKind::Other);
     if (g_scene.inMainCamera && g_device) {
         perflog::mark(g_device, perflog::Mark::GameEnd);
         endGBuffer(g_device);
@@ -3857,6 +6208,11 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    releaseFresnelCopy();
+    releaseCubeCopy();
+    if (g_device) coverageAfterDraw(g_device);
+    coverageRelease(); // video memory: made again after the Reset
+    releaseCarQueries();
     {
         // Who wanted the reset: a lost device (alt-tab, another window in front, a mode switch)
         // or the game on its own with the device fine. And how long since our last hotkey, so a
@@ -3878,6 +6234,9 @@ void onPreReset() {
     g_sceneCopy.destroy();
     g_partDepth.destroy();
     g_partOut.destroy();
+    g_waterFloorDepth.destroy();
+    g_waterFloorColour.destroy();
+    g_waterFloorValid = false;
     g_partHdr.destroy();
     g_partAdded.destroy();
     if (g_hdrGame) g_hdrGame->Release();
@@ -3892,6 +6251,14 @@ void onPreReset() {
     g_gbuf.destroy();
     g_gbufLightActive = g_gbufLightValid = false;
     g_gbufLight.destroy();
+    // MSAA's targets (D3DPOOL_DEFAULT surfaces, not gfx::Targets: tools/check_reset_release.py checks this call).
+    msaaAbandon(g_device); // a camera left open: its multisampled depth unbound first
+    msaa::releaseDevice();
+    {
+        const bool gameMrt = g_msaa.gameMrt;
+        g_msaa = MsaaCamera();
+        g_msaa.gameMrt = gameMrt;
+    }
     g_rs.active = g_rs.pending = g_rs.sceneScaled = false;
     g_rs.depth = nullptr;
     gfx::release(g_screenSaved.decl);
@@ -3919,7 +6286,19 @@ bool onCreateDepthStencil(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fo
 }
 
 IDirect3DSurface9* onSetDepthStencil(IDirect3DSurface9* surface) {
-    return depth::substitute(surface);
+    IDirect3DSurface9* const s = depth::substitute(surface);
+    // MSAA: the camera's depth follows render target 0 (msaaMatchDepth). The multisampled one handed
+    // back after the camera (the game asked for the depth during it) is the readable one again.
+    const msaa::Targets& t = msaa::targets();
+    if (!s || !t.depth || (s != t.depth && (!g_msaa.active || s != g_msaa.depth))) return s;
+    if (!g_msaa.active) return g_msaa.depth ? g_msaa.depth : depth::surface();
+    IDirect3DSurface9* rt = nullptr;
+    {
+        hook::InternalScope internal;
+        g_device->GetRenderTarget(0, &rt);
+    }
+    if (rt) rt->Release();
+    return multisampledTarget(rt) ? t.depth : g_msaa.depth;
 }
 
 void onSetTransform(D3DTRANSFORMSTATETYPE type, const D3DMATRIX* m) {
@@ -3938,6 +6317,17 @@ void onSetTransform(D3DTRANSFORMSTATETYPE type, const D3DMATRIX* m) {
 // Notes which game clears of this frame reached the top or bottom row of their target (the
 // viewport, or the rects inside it). Only for fillBars: those rows are the game's own then.
 void onClear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, D3DCOLOR color) {
+    if (g_idFrame && g_carCopiesThisFrame && g_carAfterLines < 24 && (flags & D3DCLEAR_ZBUFFER)) {
+        g_carAfterLines++;
+        IDirect3DSurface9* ds = nullptr;
+        device->GetDepthStencilSurface(&ds);
+        if (ds) ds->Release();
+        D3DVIEWPORT9 vp{};
+        device->GetViewport(&vp);
+        TMVS_LOG("capture after the car: Clear flags %lx, %lu rects, viewport %lu,%lu %lux%lu, depth buffer %s, main camera %d", flags, count, vp.X, vp.Y,
+                 vp.Width, vp.Height, !ds ? "none" : ds == msaa::targets().depth ? "msaa" : ds == g_msaa.depth ? "readable" : "other",
+                 g_scene.inMainCamera ? 1 : 0);
+    }
     unbindGBuffer(device); // a Clear would wipe the normals too
     if (!(flags & D3DCLEAR_TARGET)) return;
     IDirect3DSurface9* target = nullptr;
@@ -3978,8 +6368,53 @@ void onCreatePixelShader(IDirect3DPixelShader9* shader, const DWORD* code) {
     gameshaders::notePixelShader(shader, code);
 }
 
-void onSetLight(DWORD, const D3DLIGHT9* light) {
+// The directional lights the game sets, by index (the sun is one of them). Logged once per index and
+// direction (rounded), so a log tells whether a game sets more than one: the 2006 engine's draws may
+// set several, and "the last one set is the sun" would then jump between them from frame to frame
+// (the sky whitening and the haze coming and going on TMO, a guess to be settled by this log).
+struct DirectionalLight {
+    bool set = false;
+    float direction[3] = {};
+    float color[3] = {};
+};
+constexpr DWORD kTrackedLights = 8;
+DirectionalLight g_directional[kTrackedLights];
+
+void logDirectionalLight(DWORD index, const D3DLIGHT9* light) {
+    static int s_lines = 0;
+    static std::set<std::tuple<DWORD, int, int, int>> s_seen;
+    if (s_lines >= 40) return;
+    const auto key = std::make_tuple(index, static_cast<int>(lroundf(light->Direction.x * 20.0f)), static_cast<int>(lroundf(light->Direction.y * 20.0f)),
+                                     static_cast<int>(lroundf(light->Direction.z * 20.0f)));
+    if (!s_seen.insert(key).second) return;
+    s_lines++;
+    TMVS_LOG("light: directional light %lu, direction %.2f %.2f %.2f, colour %.2f %.2f %.2f%s", index, light->Direction.x, light->Direction.y,
+             light->Direction.z, light->Diffuse.r, light->Diffuse.g, light->Diffuse.b, s_lines == 40 ? " (no more of these lines)" : "");
+}
+
+void onSetLight(DWORD index, const D3DLIGHT9* light) {
     if (light->Type != D3DLIGHT_DIRECTIONAL) return;
+    logDirectionalLight(index, light);
+    // Lights of the menu or the last map don't count on a new map.
+    static int s_map = -1;
+    if (engine::mapLoads() != s_map) {
+        s_map = engine::mapLoads();
+        for (DirectionalLight& d : g_directional) d.set = false;
+    }
+    if (index < kTrackedLights) {
+        DirectionalLight& d = g_directional[index];
+        d.set = true;
+        d.direction[0] = light->Direction.x, d.direction[1] = light->Direction.y, d.direction[2] = light->Direction.z;
+        d.color[0] = light->Diffuse.r, d.color[1] = light->Diffuse.g, d.color[2] = light->Diffuse.b;
+        // The 2006 engine: the sun is the lowest index the game set a directional light at, whatever it
+        // set last; with one light (index 0) the same as before. Forever keeps "the last one set"
+        // (its confirmed state).
+        if (engine::legacy()) {
+            for (DWORD i = 0; i < index; i++) {
+                if (g_directional[i].set) return; // a lower index holds the sun
+            }
+        }
+    }
     g_scene.lightDirection[0] = light->Direction.x;
     g_scene.lightDirection[1] = light->Direction.y;
     g_scene.lightDirection[2] = light->Direction.z;
@@ -4026,6 +6461,19 @@ void logDeviceLost(HRESULT coop) {
 void onPresent(IDirect3DDevice9* device) {
     g_device = device;
     g_frame++;
+    // No camera of the game spans a Present. One whose end never came (a map load breaking off a
+    // frame) left inMainCamera set, and every later draw counted as the main camera's: the material
+    // tagging, the casters and the overlap bias took the loading screen and the host's interface in.
+    if (g_scene.inMainCamera) {
+        static int s_lines = 0;
+        if (s_lines < 5) {
+            s_lines++;
+            TMVS_LOG("scene: the main camera was still open at the Present (its end never came): closed");
+        }
+        untagStencil(device);
+        msaaAbandon(device);
+        g_scene.inMainCamera = false;
+    }
     // This frame's back buffer was read at the frame end (else everything reads it here, after
     // Horizon Host drew its interface on it).
     const bool frameEndRead = g_frameEndThisFrame;
@@ -4146,6 +6594,7 @@ void onPresent(IDirect3DDevice9* device) {
     overlay::Status status;
     status.pipeline = &g_pipeline;
     status.autoQuality = &g_autoQuality;
+    status.menuBackdrop = [](IDirect3DDevice9* d) { return g_pipeline.menuBackdrop(d); };
     // Watch only under a VR mod hands the game its depth buffer back on purpose (depth::restoreGameDepth):
     // that isn't the missing depth of an MSAA game (jiink's first start showed "restart with MSAA disabled").
     status.depthAvailable = depth::texture() != nullptr || hook::observeOnly();
@@ -4237,8 +6686,19 @@ void onPresent(IDirect3DDevice9* device) {
     // Hosted by Horizon (TMVS 2.0 modules): every capture reads before Horizon draws, so its interface is
     // never in one. Its capture flag still goes on for photo mode and the video export: its bar and the
     // windows set to "Hide in photos and videos" leave the screen while a photo or video is made.
+    // Our own menu open (standalone next to the host, or the hosted F8): Horizon draws its widgets after us and they
+    // covered the menu (its Records widget). The host is asked to hide them while it is open: the photo flag
+    // (host 0.3.4 / module ABI 1.10) and, for an older host next to us, the capture flag (it then draws nothing).
+    // Not while Horizon's own menu is open: ours gives way to it then, and it must stay visible.
+    const bool menuOpen = (modules::hosted() ? overlay::hostedMenuOpen() : Config::get().showOverlay) && !horizon::menuOpen();
     if (modules::hosted()) horizon::capture(presentCapture || photo::active() || g_exporting);
-    else horizon::capture(!frameEndRead && presentCapture);
+    else horizon::capture((!frameEndRead && presentCapture) || menuOpen);
+    // Photo mode and the video export: every Horizon widget, panel and toast leaves the screen (the game's HUD is off
+    // too), hosted or next to the host; the menu still opens. Captures read before Horizon draws, so this is what the
+    // player sees, not what is recorded.
+    // TMVS's own full menu inside Horizon (the hosted F8): Horizon draws its widgets after us, so they covered the
+    // menu (its Records widget at the edge). While it is open they leave the screen the way they do for photo mode.
+    horizon::photoMode(photo::active() || g_exporting || menuOpen);
 }
 
 } // namespace
@@ -4474,6 +6934,8 @@ void bootOnce() {
     deviceCallbacks.createPixelShader = onCreatePixelShader;
     deviceCallbacks.draw = onDraw;
     deviceCallbacks.drawDone = onDrawDone;
+    deviceCallbacks.redrawBegin = onRedrawBegin;
+    deviceCallbacks.redrawEnd = onRedrawEnd;
     deviceCallbacks.drawIndexed = onDrawIndexed;
     deviceCallbacks.skipDraw = onSkipDraw;
     deviceCallbacks.setViewport = onSetViewport;
@@ -4481,6 +6943,7 @@ void bootOnce() {
     deviceCallbacks.setScissorRect = onSetScissorRect;
     deviceCallbacks.getScissorRect = onGetScissorRect;
     deviceCallbacks.clearRects = onClearRects;
+    deviceCallbacks.lateDraw = onLateDraw;
     deviceCallbacks.stretchRects = onStretchRects;
     deviceCallbacks.otherModRenderTarget = onOtherModRenderTarget;
     g_deviceCallbacks = deviceCallbacks;
@@ -4502,6 +6965,7 @@ void bootOnce() {
     // device hook waited for (1.4.3 had none of it before the hook).
     clips::boot(clips::Host::Tmvs);
     clips::setInternalCalls(hook::beginInternal, hook::endInternal);
+    clips::setGpuMarks(perflog::clipsSpan);
 }
 
 } // namespace
@@ -4548,6 +7012,7 @@ void startClips() {
     s_started = true;
     clips::boot(clips::Host::Tmvs);
     clips::setInternalCalls(hook::beginInternal, hook::endInternal);
+    clips::setGpuMarks(perflog::clipsSpan);
 }
 
 bool active() {

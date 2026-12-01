@@ -1,8 +1,37 @@
-## TM Vibrant Shaders 1.6.1 and Horizon modules 2.0.1
+## TM Vibrant Shaders 2.0.0 and Horizon modules 2.1.0
 
-A fix release for 1.6.0 and the Horizon modules 2.0.0.
+A cleaner picture to race with: real anti-aliasing, a solid car, calm water and roads without light bands. And better light on the older games.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`; TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
+
+### Cleaner picture (Nations & United Forever)
+
+- **Real MSAA**: *Anti-aliasing* is one switch now, On by default: the game's 3D image is drawn with 4x MSAA (2x or 8x in *Image quality*), smooth at road edges, barriers and thin lines far away.
+- **Your car is solid**: no more road or grates showing through the car, also with CenterSpeed.
+- **Grates stay calm**: the perforated metal beside the road and on the start block no longer crawls, pops or turns solid far away.
+- **No light bands on the road**: *Road sheen fix* (on) takes the bright bands along the kerbs of curves and the glare far down the road against a low sun.
+- **Calm water**: the game's own water with its fine ripples smoothed (*Water look* Calm, the default).
+- **Calmer shadows**: no salt-and-pepper grass and no crawling dither in the long shadows, no grain around the car.
+- **Light shafts in the air**: full on the sky, faint close by, no grey veil over the road.
+- **Texture filtering** (16x): road, kerbs and walls stay sharp at flat angles.
+
+### More to set
+
+- **Block detail** (*Game integration*): far curves stay round. 1.5x keeps the smooth block meshes to 1.5 times the distance and roads to 3 times.
+- **View distance** (*Game integration*): more FPS on huge maps.
+- **Intensity** (*Shaders* page): *Low*, *Medium*, *High*, *Extreme* for the built-in presets. New installations start at *Medium*; if you update, you keep *High*. Your own presets are never touched. [More](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/settings.md#intensity)
+- **Night**: a new night preset, calm and starry.
+- **Photos and videos named after the map** (`A03-Race 2026-11-30 19-12-05.png`).
+
+### Nations ESWC, Sunrise, Original
+
+- Roads no longer mirror the sky: only a sheen of the track reflection (*Road gloss*, *Game integration*).
+- Grass, dirt, sand, snow and rock get no reflection or wet look (*Ground materials*): no more shiny rocks in Rally.
+- Snow stays white, and the scenery far around the track no longer stretches the long shadows.
+
+### Removed
+
+*Water look* Clear and Reflective (a saved one is read as Calm), and *Road shimmer fix*.
 
 ---
 
@@ -11,23 +40,9 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.0.1-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.1.0-horizon.zip` (four modules for Horizon's plugins folder) |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
-
-### Fixed
-
-- **Photo mode no longer switches itself on online.** On a server the game puts you into the free camera at the end of every round and while spectating, and *Auto photo mode* turned photo mode on each time. It now follows the free camera only offline (replay editor, solo race, map editor test drive, a replay from the menu). `F6` works everywhere as before.
-- **Fewer short stutters.** The sea level measurement on the water, the minimap's picture copy and the HDR numbers in the log read the GPU's picture back at once, which made the CPU wait for the whole frame. They are now read a frame or two later, without waiting.
-
-### Changed
-
-- **The game's Cpu/Gpu synchro is in the log, with advice.** All five Direct3D 9 games default to *Immediate*: the CPU waits for the GPU after every frame, so the effects' GPU time adds to the frame time in full. *1 Frame* in the game's launcher (Advanced) lets the two overlap; Horizon Client 0.3.2 can switch it in the game. Details: [docs/performance.md](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/performance.md#cpugpu-synchro-the-game-waits-for-the-gpu).
-- **The perf line in `tmvs.log` shows where the CPU's time goes**: the game's logic, its rendering, the mod's own time, Present and the wait for the GPU.
-
-Both fixes are covered by tests without the game; in the game they have only been tried in parts so far.
-
----
 
 ### Install (Nations & United Forever)
 

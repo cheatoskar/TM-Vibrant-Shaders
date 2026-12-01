@@ -7,13 +7,18 @@
 #include "config.h"
 #include "depth.h"
 #include "log.h"
+#include "gfx.h"
 #include "perfcpu.h"
+#include <string>
 #include <windows.h>
 #include <d3d9.h>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
+#include <cstddef>
 #include <cwchar>
 #include <intrin.h>
+#include "callerscan.h"
 #include <vector>
 
 #pragma comment(lib, "d3d9.lib")
@@ -24,6 +29,7 @@ namespace {
 
 // IDirect3DDevice9 vtable slots.
 enum Slot : int {
+    kTestCooperativeLevel = 3,
     kReset = 16,
     kPresent = 17,
     kCreateTexture = 23,
@@ -90,8 +96,18 @@ bool foreignDevice(IDirect3DDevice9* device) { return g_gameDevice && device != 
 // Present and Reset and calls the hosted* functions; Reset and Present are not hooked here.
 bool g_hosted = false;
 
-// A call of the game's own (not the plugin's, not another device's): the callbacks see it.
-bool gameCall(IDirect3DDevice9* device) { return g_internal == 0 && !foreignDevice(device); }
+// Between the host's pre_present (our Present) and its post_present the host draws its own interface
+// on the game's device. Those draws reached the callbacks as the game's: the material tagging, the
+// casters' recording, the overlap bias and the hidden car looked at Horizon's menu. Only armed when the
+// host calls post_present (g_hostPostPresent), else it would never be lowered again.
+bool g_hostPostPresent = false;
+bool g_hostDrawing = false;
+volatile long g_hostDraws = 0;
+
+// A call of the game's own (not the plugin's, not another device's, not the host's interface): the
+// callbacks see it.
+bool gameCall(IDirect3DDevice9* device) { return g_internal == 0 && !g_hostDrawing && !foreignDevice(device); }
+bool g_redrawForOtherMods = false;
 
 // What this device's call continues into: the trampoline of the method its table points to (when
 // one slot has more than one), else the game device's.
@@ -192,6 +208,7 @@ struct DrawStats {
 bool g_countDraws = true;
 
 void countDraw(IDirect3DDevice9* device, UINT primitives) {
+    if (g_hostDrawing && g_internal == 0) InterlockedIncrement(&g_hostDraws);
     if (!g_countDraws || !gameCall(device)) return;
     g_drawStats.draws++;
     g_drawStats.primitives += primitives;
@@ -212,12 +229,409 @@ Fn original(IDirect3DDevice9* device, Slot slot) {
     return reinterpret_cast<Fn>(originalFor(device, slot));
 }
 
+// Our own draws again (the MSAA depth copy, the ghost's colour) straight into d3d9's draw functions, past
+// every other mod's hook: CenterSpeed's hook behind ours handles the car's draws its own way, and in our
+// copy into the readable depth the car's shell went missing with it on (captures 295-364: the grate under the
+// car through the side pods and the wing; with CenterSpeed off the car was solid). The function's first
+// instructions as d3d9.dll has them on disk (they are overwritten by the hooks' jumps in memory), then a jump
+// on into the function. Only short, position-independent instructions (the usual mov edi,edi / push ebp /
+// mov ebp,esp); anything else: none, the copy goes through the hooks as before.
+void* g_bare[kSlotCount] = {};
+bool g_bareTried[kSlotCount] = {};
+bool g_bareRedraws = true;
+
+// `size` bytes of a module's file at an RVA (through its section table). False when the RVA lies in no section.
+bool readFileCode(const wchar_t* path, uintptr_t rva, unsigned char* out, size_t size, uintptr_t* imageBase = nullptr) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    auto readAt = [file](DWORD offset, void* to, DWORD bytes) {
+        OVERLAPPED at{};
+        at.Offset = offset;
+        DWORD got = 0;
+        return ReadFile(file, to, bytes, &got, &at) && got == bytes;
+    };
+    bool ok = false;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS32 nt{};
+    if (readAt(0, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE && readAt(static_cast<DWORD>(dos.e_lfanew), &nt, sizeof(nt)) &&
+        nt.Signature == IMAGE_NT_SIGNATURE) {
+        if (imageBase) *imageBase = nt.OptionalHeader.ImageBase;
+        const DWORD sections = static_cast<DWORD>(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
+        for (WORD i = 0; i < nt.FileHeader.NumberOfSections && !ok; i++) {
+            IMAGE_SECTION_HEADER section{};
+            if (!readAt(sections + i * sizeof(section), &section, sizeof(section))) break;
+            const DWORD extent = std::max(section.Misc.VirtualSize, section.SizeOfRawData);
+            if (rva >= section.VirtualAddress && rva + size <= section.VirtualAddress + extent)
+                ok = readAt(section.PointerToRawData + static_cast<DWORD>(rva - section.VirtualAddress), out, static_cast<DWORD>(size));
+        }
+    }
+    CloseHandle(file);
+    return ok;
+}
+
+void* bareTrampoline(void* function, char* why, size_t whySize) {
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) ||
+        !module) {
+        strcpy_s(why, whySize, "not in a module");
+        return nullptr;
+    }
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(module, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    if (_wcsicmp(name ? name + 1 : path, L"d3d9.dll") != 0) {
+        sprintf_s(why, whySize, "not d3d9.dll's code (%ls)", path);
+        return nullptr;
+    }
+    // The file itself, by its section table: LoadLibraryEx(... AS_IMAGE_RESOURCE) handed back the loaded module
+    // (my log 2026-11-30 20:25: "E9 AB 54 94 00", the hooks' jump, not d3d9's bytes).
+    const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
+    unsigned char code[16] = {};
+    if (!readFileCode(path, rva, code, sizeof(code))) {
+        sprintf_s(why, whySize, "%ls could not be read from disk", path);
+        return nullptr;
+    }
+    size_t covered = 0;
+    while (covered < 5) {
+        const unsigned char* at = code + covered;
+        const size_t length = inlinehook::instructionLength(at);
+        const unsigned char op = at[0];
+        const bool relative = op == 0xE8 || op == 0xE9 || op == 0xEB || (op >= 0x70 && op <= 0x7F) || op == 0xC2 || op == 0xC3 ||
+                              (op == 0x0F && at[1] >= 0x80 && at[1] <= 0x8F);
+        if (!length || length > 3 || relative) {
+            sprintf_s(why, whySize, "its first instructions on disk can't be moved (%02X %02X %02X %02X %02X)", code[0], code[1], code[2], code[3], code[4]);
+            return nullptr;
+        }
+        covered += length;
+    }
+    auto* trampoline = static_cast<unsigned char*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!trampoline) {
+        strcpy_s(why, whySize, "no memory");
+        return nullptr;
+    }
+    memcpy(trampoline, code, covered);
+    trampoline[covered] = 0xE9;
+    const int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(function) + static_cast<intptr_t>(covered) -
+                                             reinterpret_cast<intptr_t>(trampoline + covered + 5));
+    memcpy(trampoline + covered + 1, &rel, 4);
+    FlushInstructionCache(GetCurrentProcess(), trampoline, 32);
+    sprintf_s(why, whySize, "%ls+0x%llx, %zu bytes (%02X %02X %02X %02X %02X)", path, static_cast<unsigned long long>(rva), covered, code[0], code[1],
+              code[2], code[3], code[4]);
+    return trampoline;
+}
+
+// --- A second hook at d3d9 + 5 (DrawPrimitive, DrawIndexedPrimitive) --------------------------------------
+// Right after d3d9's hotpatch prologue (8B FF 55 8B EC; only where the file has it and the bytes after it are as
+// on disk, its own addresses moved by the load): every call reaches it, after every mod's hook. LateCopy (below)
+// makes the copy into the readable depth there. The entry scope tells the calls through our entry detour.
+thread_local int t_entryDepth = 0;
+thread_local bool t_bodyCopy = false;
+struct EntryScope {
+    EntryScope() { ++t_entryDepth; }
+    ~EntryScope() { --t_entryDepth; }
+};
+void* g_bodyResume[2] = {};
+bool g_bodyTried[2] = {};
+unsigned char* g_bodySite[2] = {};
+unsigned char g_bodySaved[2][16] = {};
+size_t g_bodySize[2] = {};
+
+template <typename Fn>
+Fn redrawTarget(IDirect3DDevice9* device, Slot slot);
+
+// --- The copy into the readable depth made at d3d9 + 5 ([Debug] LateCopy) -------------------------------
+// My session 2026-11-30 21:47 (car20): nothing reached d3d9 past our entry hook, yet the car stayed see-through
+// with CenterSpeed. Its hook runs after ours (behind our entry jump) and can change the device's state before
+// it calls d3d9; our copy, made after the whole chain returned, then draws with the state it left behind, not
+// the one the real draw had. With LateCopy the entry detour only notes the draw (its arguments); the second hook
+// at d3d9 + 5 makes the copy for the call with those arguments, with the state every mod set, just before d3d9's
+// own body runs. When no such call comes (no second hook, or the mod behind ours skipped the draw) the entry
+// detour copies as before.
+struct LatePending {
+    bool armed = false;
+    bool done = false;
+    int which = 0;
+    uintptr_t args[6] = {};
+};
+thread_local LatePending t_late;
+bool g_lateMode = true;
+unsigned g_lateCopies = 0, g_lateFallbacks = 0;
+
+class LateScope {
+public:
+    LateScope(bool want, int which, std::initializer_list<uintptr_t> args) : saved_(t_late) {
+        t_late = LatePending();
+        t_late.armed = want && g_lateMode && g_bodyResume[which] != nullptr;
+        t_late.which = which;
+        size_t i = 0;
+        for (uintptr_t a : args) t_late.args[i++] = a;
+    }
+    ~LateScope() { t_late = saved_; }
+    // True: the copy was made at d3d9 + 5 (none left to make here). Disarmed either way, so our own redraws
+    // below don't trigger it.
+    bool finish() {
+        const bool done = t_late.done;
+        if (t_late.armed && !done) g_lateFallbacks++;
+        t_late.armed = false;
+        static DWORD s_since = 0;
+        static int s_lines = 0;
+        const DWORD now = GetTickCount();
+        if (!s_since) s_since = now;
+        if (now - s_since >= 5000 && (g_lateCopies || g_lateFallbacks)) {
+            if (s_lines < 12) {
+                s_lines++;
+                TMVS_LOG("hook: LateCopy in 5 s: %u draws copied at d3d9 + 5, %u after the call (no matching d3d9 call reached)", g_lateCopies,
+                         g_lateFallbacks);
+            }
+            g_lateCopies = g_lateFallbacks = 0;
+            s_since = now;
+        }
+        return done;
+    }
+
+private:
+    LatePending saved_;
+};
+
+
+void redrawAt(IDirect3DDevice9* device, uintptr_t frame, int which) {
+    const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 8);
+    if (which == 1) {
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
+            device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<INT>(a[2]), static_cast<UINT>(a[3]), static_cast<UINT>(a[4]),
+            static_cast<UINT>(a[5]), static_cast<UINT>(a[6]));
+    } else {
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(
+            device, static_cast<D3DPRIMITIVETYPE>(a[1]), static_cast<UINT>(a[2]), static_cast<UINT>(a[3]));
+    }
+}
+
+extern "C" void __cdecl bodyNotice(uintptr_t frame, int which) {
+    if (t_bodyCopy) return;
+    IDirect3DDevice9* device = *reinterpret_cast<IDirect3DDevice9**>(frame + 8);
+    if (t_entryDepth > 0) {
+        // LateCopy: the call our entry detour noted, with the state as it reaches d3d9. Calls past our entry
+        // detour (none seen in my tests, CenterSpeed's included) are left alone.
+        if (!t_late.armed || t_late.done || t_late.which != which) return;
+        const uintptr_t* a = reinterpret_cast<const uintptr_t*>(frame + 12);
+        for (int i = 0; i < (which ? 6 : 3); i++) {
+            if (a[i] != t_late.args[i]) return;
+        }
+        t_late.done = true;
+        t_bodyCopy = true;
+        if (g_callbacks.lateDraw) g_callbacks.lateDraw(device, true);
+        for (int pass = 0; pass < 2 && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+            InternalScope internal;
+            redrawAt(device, frame, which);
+            g_callbacks.redrawEnd(device);
+        }
+        if (g_callbacks.lateDraw) g_callbacks.lateDraw(device, false);
+        t_bodyCopy = false;
+        g_lateCopies++;
+    }
+}
+
+__declspec(naked) void bodyStubDP() {
+    __asm {
+        pushad
+        pushfd
+        push 0
+        push ebp
+        call bodyNotice
+        add esp, 8
+        popfd
+        popad
+        jmp dword ptr [g_bodyResume]
+    }
+}
+
+__declspec(naked) void bodyStubDIP() {
+    __asm {
+        pushad
+        pushfd
+        push 1
+        push ebp
+        call bodyNotice
+        add esp, 8
+        popfd
+        popad
+        jmp dword ptr [g_bodyResume + 4]
+    }
+}
+
+// The hook at function + 5 (which: 0 DrawPrimitive, 1 DrawIndexedPrimitive). Logged either way.
+const unsigned char kHotpatchPrologue[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
+
+void installBodyHook(void* function, int which) {
+    if (g_bodyTried[which]) return;
+    g_bodyTried[which] = true;
+    char why[200] = "";
+    auto* entry = static_cast<unsigned char*>(function);
+    unsigned char disk[24] = {};
+    wchar_t path[MAX_PATH] = {};
+    HMODULE module = nullptr;
+    bool ok = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(function), &module) &&
+              module && GetModuleFileNameW(module, path, MAX_PATH);
+    const uintptr_t rva = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(module);
+    uintptr_t fileBase = 0;
+    if (ok) ok = readFileCode(path, rva, disk, sizeof(disk), &fileBase);
+    const char* name = which ? "DrawIndexedPrimitive" : "DrawPrimitive";
+    // The file's bytes as loaded: an absolute address in them (d3d9's own, e.g. its exception handler pushed in
+    // the prologue) is moved by the load address (ASLR). My test 2026-11-30 21:21: that alone made car19 refuse.
+    unsigned char loaded[24] = {};
+    memcpy(loaded, disk, sizeof(loaded));
+    const uint32_t delta = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(module) - fileBase);
+    int relocated = 0;
+    if (ok && delta) {
+        for (size_t i = 5; i + 4 <= sizeof(loaded); i++) {
+            uint32_t inFile = 0, inMemory = 0;
+            memcpy(&inFile, disk + i, 4);
+            memcpy(&inMemory, entry + i, 4);
+            if (inMemory != inFile && inMemory == inFile + delta) {
+                memcpy(loaded + i, entry + i, 4);
+                relocated++;
+                i += 3;
+            }
+        }
+    }
+    if (ok) {
+        char inMemory[80] = "", inFile[80] = "";
+        for (int i = 0; i < 21; i++) {
+            sprintf_s(inMemory + i * 3, 4, "%02X ", entry[i]);
+            sprintf_s(inFile + i * 3, 4, "%02X ", disk[i]);
+        }
+        char entryJump[160] = "no jump";
+        if (entry[0] == 0xE9) {
+            int32_t rel = 0;
+            memcpy(&rel, entry + 1, 4);
+            strcpy_s(entryJump, "a jump to ");
+            describeAddress(entry + 5 + rel, entryJump + strlen(entryJump), sizeof(entryJump) - strlen(entryJump));
+        }
+        TMVS_LOG("hook: %s +0..+20 in memory: %s(at +0 %s) | in %ls: %s| loaded 0x%p, file base 0x%08X, %d address(es) after +5 moved by the load", name,
+                 inMemory, entryJump, path, inFile, static_cast<void*>(module), static_cast<unsigned>(fileBase), relocated);
+    }
+    // Another hook's jump at function + 5 (E9 rel32 or FF 25 [address]): ours goes in front of it and goes on to
+    // where it went.
+    unsigned char* chainTo = nullptr;
+    size_t chainSize = 0;
+    if (ok && memcmp(disk, kHotpatchPrologue, 5) == 0) {
+        if (entry[5] == 0xE9 && disk[5] != 0xE9) {
+            int32_t rel = 0;
+            memcpy(&rel, entry + 6, 4);
+            chainTo = entry + 10 + rel;
+            chainSize = 5;
+        } else if (entry[5] == 0xFF && entry[6] == 0x25 && !(disk[5] == 0xFF && disk[6] == 0x25)) {
+            unsigned char** slot = nullptr;
+            memcpy(&slot, entry + 7, 4);
+            if (!IsBadReadPtr(slot, 4)) chainTo = *slot;
+            chainSize = 6;
+        }
+        if (chainTo) {
+            char where[160];
+            describeAddress(chainTo, where, sizeof(where));
+            TMVS_LOG("hook: %s+5 is another hook's jump to %s: ours goes in front of it", name, where);
+        }
+    }
+    if (!ok) strcpy_s(why, "the file could not be read");
+    else if (memcmp(disk, kHotpatchPrologue, 5) != 0) strcpy_s(why, "no hotpatch prologue in the file");
+    else if (!chainTo && memcmp(loaded + 5, entry + 5, sizeof(loaded) - 5) != 0) {
+        int first = 5;
+        while (first < static_cast<int>(sizeof(loaded)) && loaded[first] == entry[first]) first++;
+        sprintf_s(why, "the bytes after the prologue differ from the file from +%d on (%02X in memory, %02X in the file) and are no jump", first, entry[first],
+                  loaded[first]);
+    }
+    size_t covered = chainTo ? chainSize : 0;
+    if (!why[0] && !chainTo) {
+        while (covered < 5) {
+            const unsigned char* at = entry + 5 + covered;
+            const size_t length = inlinehook::instructionLength(at);
+            const unsigned char op = at[0];
+            const bool relative = op == 0xE8 || op == 0xE9 || op == 0xEB || (op >= 0x70 && op <= 0x7F) || op == 0xC2 || op == 0xC3 ||
+                                  (op == 0x0F && at[1] >= 0x80 && at[1] <= 0x8F);
+            if (!length || relative || covered + length > 15) {
+                sprintf_s(why, "the instructions after the prologue can't be moved (%02X %02X %02X)", at[0], at[1], at[2]);
+                break;
+            }
+            covered += length;
+        }
+    }
+    if (!why[0]) {
+        auto* resume = static_cast<unsigned char*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!resume) {
+            strcpy_s(why, "no memory");
+        } else {
+            // Chained: on to the other hook's target. Else d3d9's moved instructions, then back behind them.
+            const unsigned char* from = chainTo ? chainTo : entry + 5 + covered;
+            const size_t moved = chainTo ? 0 : covered;
+            memcpy(resume, entry + 5, moved);
+            resume[moved] = 0xE9;
+            const int32_t back = static_cast<int32_t>(reinterpret_cast<intptr_t>(from) - reinterpret_cast<intptr_t>(resume + moved + 5));
+            memcpy(resume + moved + 1, &back, 4);
+            FlushInstructionCache(GetCurrentProcess(), resume, 32);
+            g_bodyResume[which] = resume;
+            unsigned char patch[16];
+            memset(patch, 0x90, sizeof(patch));
+            patch[0] = 0xE9;
+            void* stub = which ? reinterpret_cast<void*>(&bodyStubDIP) : reinterpret_cast<void*>(&bodyStubDP);
+            const int32_t to = static_cast<int32_t>(reinterpret_cast<intptr_t>(stub) - reinterpret_cast<intptr_t>(entry + 5 + 5));
+            memcpy(patch + 1, &to, 4);
+            DWORD old = 0;
+            if (VirtualProtect(entry + 5, covered, PAGE_EXECUTE_READWRITE, &old)) {
+                memcpy(g_bodySaved[which], entry + 5, covered);
+                g_bodySite[which] = entry + 5;
+                g_bodySize[which] = covered;
+                memcpy(entry + 5, patch, covered);
+                VirtualProtect(entry + 5, covered, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), entry + 5, covered);
+            } else {
+                strcpy_s(why, "the code could not be written");
+                g_bodyResume[which] = nullptr;
+            }
+        }
+    }
+    if (why[0]) TMVS_LOG("hook: no second hook in %s (LateCopy): %s", which ? "DrawIndexedPrimitive" : "DrawPrimitive", why);
+    else TMVS_LOG("hook: second hook in %s at %ls+0x%llx (after its prologue, %s)", name, path, static_cast<unsigned long long>(rva + 5),
+                  chainTo ? "in front of the other hook's jump" : "d3d9's next instructions moved");
+}
+
+// What our redraws call: the bare function when known (and wanted), else the chain as the game's draw.
+template <typename Fn>
+Fn redrawTarget(IDirect3DDevice9* device, Slot slot) {
+    if (!g_bareTried[slot]) {
+        g_bareTried[slot] = true;
+        void** table = *reinterpret_cast<void***>(device);
+        void* function = nullptr;
+        for (int i = 0; i < g_slots[slot].count && !function; i++) function = g_slots[slot].hooks[i].function;
+        if (!function) function = g_tableOriginal[slot] ? g_tableOriginal[slot] : table[slot];
+        char why[400] = {};
+        g_bare[slot] = function ? bareTrampoline(function, why, sizeof(why)) : nullptr;
+        if (g_lateMode && function && (slot == kDrawPrimitive || slot == kDrawIndexedPrimitive))
+            installBodyHook(function, slot == kDrawIndexedPrimitive ? 1 : 0);
+        TMVS_LOG("hook: our redraws for slot %d %s: %s", static_cast<int>(slot),
+                 g_bare[slot] ? "go straight into d3d9, past other mods' hooks" : "go through the hooks as the game's draw", why);
+    }
+    if (g_bareRedraws && g_bare[slot]) return reinterpret_cast<Fn>(g_bare[slot]);
+    return original<Fn>(device, slot);
+}
+
+// Other hooks (the Horizon Client, dgVoodoo, overlays) write into the same method tables from their own threads and
+// put the page's protection back right after. Between our VirtualProtect and the write the page could turn
+// read-only again: a crash at the game's start (my TMUF test 2026-11-27, writePointer from the 50 ms factory
+// check). WriteProcessMemory makes the page writable itself and fails instead of crashing; the guarded write is
+// the fallback.
 bool writePointer(void** slot, void* value) {
+    SIZE_T written = 0;
+    if (WriteProcessMemory(GetCurrentProcess(), slot, &value, sizeof(value), &written) && written == sizeof(value)) return true;
     DWORD previous = 0;
     if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &previous)) return false;
-    *slot = value;
+    bool ok = true;
+    __try {
+        *slot = value;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
     VirtualProtect(slot, sizeof(void*), previous, &previous);
-    return true;
+    return ok;
 }
 
 bool tracingGame(IDirect3DDevice9* device) {
@@ -326,18 +740,100 @@ void logCreateFailure(IDirect3DDevice9* device, const char* what, HRESULT hr) {
              memory, n);
 }
 
+// After preReset every render target of ours is gone. One still alive (a release forgotten, as the
+// TAA overlay mask once was: every switch to fullscreen hung) would make the Reset fail: it is named
+// in the log (size, format, the code that made it) and freed here. Returns how many there were.
+size_t freeLeftoverTargets(const char* when) {
+    std::string report;
+    const size_t live = gfx::liveTargets(&report);
+    if (!live) return 0;
+    TMVS_LOG("Reset: %zu render target(s) of this mod still alive %s, freed now (a bug in this mod, please report): %s", live, when,
+             report.c_str());
+    gfx::releaseLiveTargets();
+    return live;
+}
+
+// A Reset that does not pass through our hook still needs our D3DPOOL_DEFAULT resources gone (2026-11-28: Windows'
+// compatibility shim apphelp.dll sat in the device's Reset slot, CenterSpeed's and our hooks went onto its entry,
+// and Horizon Host called d3d9's own Reset past all of them: every Reset failed with D3DERR_INVALIDCALL, the window
+// stayed 640x480). So whenever the device says it needs a Reset (TestCooperativeLevel D3DERR_DEVICENOTRESET, or
+// Present D3DERR_DEVICELOST), everything of ours is released ahead, whoever resets it; when it works again
+// (TestCooperativeLevel D3D_OK) without our Reset hook having seen it, postReset runs as after our own.
+bool g_releasedAhead = false;
+bool g_inAhead = false;
+
+void releaseAhead(const char* why) {
+    if (g_releasedAhead || g_inAhead || !g_callbacks.preReset) return;
+    g_inAhead = true;
+    g_internal++;
+    g_callbacks.preReset();
+    g_internal--;
+    const size_t left = freeLeftoverTargets("ahead of a Reset");
+    g_releasedAhead = true;
+    g_inAhead = false;
+    static int s_lines = 0;
+    if (s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("reset: the device needs a Reset (%s): this mod's resources released ahead (%zu render target(s) were still alive), "
+                 "so the Reset works even if it does not pass through this mod",
+                 why, left);
+    }
+}
+
+void recoverAhead(IDirect3DDevice9* device) {
+    if (!g_releasedAhead || g_inAhead) return;
+    g_releasedAhead = false;
+    static int s_lines = 0;
+    if (s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("reset: the device works again, reset past this mod's Reset hook (Horizon Host, a shim or another mod): set up again");
+    }
+    g_device = device;
+    if (g_callbacks.postReset) {
+        g_internal++;
+        g_callbacks.postReset(device);
+        g_internal--;
+    }
+}
+
 // --- Detours ---------------------------------------------------------------
+
+HRESULT APIENTRY testCooperativeLevelDetour(IDirect3DDevice9* device) {
+    const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*)>(device, kTestCooperativeLevel)(device);
+    if (foreignDevice(device) || g_inAhead) return hr;
+    if (hr == D3DERR_DEVICENOTRESET) releaseAhead("TestCooperativeLevel: not reset");
+    else if (hr == D3D_OK) recoverAhead(device);
+    return hr;
+}
 
 HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
     if (foreignDevice(device)) return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+    g_inAhead = true; // our own Reset: the release and set-up below, not the ones ahead
     if (g_callbacks.preReset) g_callbacks.preReset();
+    freeLeftoverTargets("before the Reset");
     if (params && g_callbacks.adjustPresentParams) g_callbacks.adjustPresentParams(params);
     // The call goes on through every hook on Reset: with CenterSpeed, ours then its (or the other
     // way round), each freeing its own D3DPOOL_DEFAULT resources before d3d9 resets. One left
     // alive (a hook the call went around) makes every Reset fail: the game keeps retrying, the
     // window stays white or black.
+    const D3DPRESENT_PARAMETERS asked = params ? *params : D3DPRESENT_PARAMETERS{};
     HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
     static unsigned s_failed = 0; // failed Resets in a row
+    if (FAILED(hr) && params && device->TestCooperativeLevel() == D3DERR_DEVICENOTRESET) {
+        // Once more after releasing everything of ours again, so the game is never stuck because
+        // of this mod. Still failing: something of another mod's (or the game's) lives on.
+        if (g_callbacks.preReset) g_callbacks.preReset();
+        const size_t freed = freeLeftoverTargets("after the failed Reset");
+        *params = asked; // d3d9 may have written the back buffer size into them
+        const HRESULT again = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+        if (!s_failed || SUCCEEDED(again)) {
+            TMVS_LOG("Reset: tried once more after releasing this mod's resources again (%zu left over) -> 0x%08lx%s", freed, again,
+                     SUCCEEDED(again) ? "" : "; not this mod's then: CenterSpeed, Horizon Host or another mod keeps one alive");
+        }
+        hr = again;
+    }
+    g_inAhead = false;
+    g_releasedAhead = FAILED(hr); // failed: everything of ours is released (the next one may go around us)
     if (FAILED(hr) && s_failed++ > 0) return hr; // logged at the first of the series
     TMVS_LOG("Reset -> 0x%08lx (%ux%u fmt=%s ms=%d autoDepth=%d %s windowed=%d)", hr, params->BackBufferWidth,
              params->BackBufferHeight, tracer::formatName(params->BackBufferFormat), params->MultiSampleType,
@@ -376,7 +872,8 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     }
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
-    if (g_callbacks.present) {
+    // Released ahead of a Reset: nothing of ours is made again before the device works (it would be alive at the Reset).
+    if (g_callbacks.present && !g_releasedAhead) {
         perfcpu::ModScope mod; // the mod's Present work (the perf line)
         g_internal++;
         g_callbacks.present(device);
@@ -390,6 +887,7 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
         device, src, dst, window, dirty);
     perfcpu::tracker().presentCall(static_cast<double>(perfcpu::now() - presentStart) * perfcpu::msPerTick());
+    if (hr == D3DERR_DEVICELOST) releaseAhead("Present: the device is lost");
     return hr;
 }
 
@@ -488,7 +986,7 @@ HRESULT APIENTRY createDepthStencilDetour(IDirect3DDevice9* device, UINT w, UINT
 HRESULT APIENTRY stretchRectDetour(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* srcRect, IDirect3DSurface9* dst,
                                    const RECT* dstRect, D3DTEXTUREFILTERTYPE filter) {
     if (tracingGame(device)) tracer::event("StretchRect %s -> %s", tracer::describe(src), tracer::describe(dst));
-    if (gameCall(device) && g_callbacks.stretchRects) g_callbacks.stretchRects(src, &srcRect, dst, &dstRect);
+    if (gameCall(device) && g_callbacks.stretchRects) g_callbacks.stretchRects(&src, &srcRect, dst, &dstRect);
     return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, IDirect3DSurface9*, const RECT*, IDirect3DSurface9*, const RECT*,
                                        D3DTEXTUREFILTERTYPE)>(device, kStretchRect)(device, src, srcRect, dst, dstRect, filter);
 }
@@ -539,7 +1037,7 @@ bool otherModCode(const void* address) {
     if (at < static_cast<LONG>(sizeof(s_ranges) / sizeof(s_ranges[0]))) {
         s_ranges[at] = {reinterpret_cast<uintptr_t>(module), reinterpret_cast<uintptr_t>(module) + nt->OptionalHeader.SizeOfImage, other};
         InterlockedExchange(&s_count, at + 1);
-        if (other) TMVS_LOG("hook: another mod (%ls) asks for the render target: while the game's camera draws into the float one, it is told the game's own", name);
+        if (other) TMVS_LOG("hook: another mod (%ls) calls the device: its draws in the camera are masked out of TAA's history, and if it asks for the render target while the game's camera draws into the float one, it is told the game's own", name);
     }
     ReleaseSRWLockExclusive(&s_lock);
     return other;
@@ -550,7 +1048,7 @@ HRESULT APIENTRY getRenderTargetDetour(IDirect3DDevice9* device, DWORD index, ID
     // Another mod asking during the camera finds the target the game bound, not the float one
     // standing in for it (CenterSpeed only recognises the car drawn into the back buffer). The
     // game and this plugin keep getting the real one.
-    if (SUCCEEDED(hr) && index == 0 && out && *out && g_callbacks.otherModRenderTarget && gameCall(device) &&
+    if (SUCCEEDED(hr) && index == 0 && out && *out && g_callbacks.otherModRenderTarget && (gameCall(device) || g_redrawForOtherMods) &&
         otherModCode(_ReturnAddress())) {
         IDirect3DSurface9* shown = g_callbacks.otherModRenderTarget(*out);
         if (shown && shown != *out) {
@@ -649,24 +1147,101 @@ HRESULT APIENTRY setTextureDetour(IDirect3DDevice9* device, DWORD stage, IDirect
     return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*)>(device, kSetTexture)(device, stage, texture);
 }
 
+const void* g_foreignCaller = nullptr;
+
+// Sets g_foreignCaller for the callbacks of one draw and puts the old value back afterwards (another mod's
+// draw hook may draw again from inside our original call).
+// The game's code (TmForever.exe's code section).
+bool gameCodeRange(uintptr_t& begin, uintptr_t& end) {
+    static uintptr_t s_begin = 0, s_end = 0;
+    if (!s_begin) {
+        const auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        s_end = reinterpret_cast<uintptr_t>(base) + nt->OptionalHeader.BaseOfCode + nt->OptionalHeader.SizeOfCode;
+        s_begin = reinterpret_cast<uintptr_t>(base) + nt->OptionalHeader.BaseOfCode;
+    }
+    begin = s_begin;
+    end = s_end;
+    return s_begin != 0;
+}
+
+// Another mod's code called our detour: only its hook in front of ours, passing the game's draw on (a return
+// address into the game's code within 40 words up the stack: a hook's frame is small), or a draw of its own
+// (callerscan.h). Each module once in the log, both ways.
+bool passedThroughFromGame(const void* caller, void* const* returnSlot) {
+    uintptr_t begin = 0, end = 0;
+    if (!gameCodeRange(begin, end)) return false;
+    const auto* words = reinterpret_cast<const uintptr_t*>(returnSlot) + 1;
+    const int at = callerscan::firstReturnInto(words, 40, begin, end,
+                                                [](uintptr_t v) { return callerscan::callBefore(reinterpret_cast<const unsigned char*>(v)); });
+    const bool game = at >= 0;
+    static std::pair<uintptr_t, bool> s_logged[16];
+    static int s_count = 0;
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(caller), &module);
+    bool seen = false;
+    for (int i = 0; i < s_count; i++) seen |= s_logged[i].first == reinterpret_cast<uintptr_t>(module) && s_logged[i].second == game;
+    if (!seen && s_count < 16) {
+        s_logged[s_count++] = {reinterpret_cast<uintptr_t>(module), game};
+        char where[160];
+        describeAddress(caller, where, sizeof(where));
+        TMVS_LOG("hook: a draw through %s: %s", where,
+                 game ? "the game's own, passed through by that mod's hook in front of ours (counted as the game's)"
+                      : "the mod's own draw (no game code just above it)");
+    }
+    return game;
+}
+
+struct ForeignScope {
+    const void* saved;
+    ForeignScope(const void* caller, void* const* returnSlot) : saved(g_foreignCaller) {
+        g_foreignCaller = otherModCode(caller) && !passedThroughFromGame(caller, returnSlot) ? caller : nullptr;
+    }
+    void leave() { g_foreignCaller = saved; }
+};
+
 HRESULT APIENTRY drawPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
+    EntryScope entry;
     if (tracingGame(device)) traceDrawState(device, "DP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
+    LateScope late(gameCall(device) && g_callbacks.redrawBegin, 0, {static_cast<uintptr_t>(type), start, count});
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+    const bool copiedLate = late.finish();
+    for (int pass = 0; pass < 2 && !copiedLate && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT)>(device, kDrawPrimitive)(device, type, start, count);
+        g_callbacks.redrawEnd(device);
+    }
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
 
 HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices,
                                             UINT start, UINT count) {
+    EntryScope entry;
     if (g_callbacks.skipDraw && gameCall(device) && g_callbacks.skipDraw(device, base, start, count)) return D3D_OK;
     if (tracingGame(device)) traceDrawState(device, "DIP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     if (gameCall(device) && g_callbacks.drawIndexed) g_callbacks.drawIndexed(device, type, base, minIndex, vertices, start, count);
+    LateScope late(gameCall(device) && g_callbacks.redrawBegin, 1,
+                   {static_cast<uintptr_t>(type), static_cast<uintptr_t>(base), minIndex, vertices, start, count});
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(
         device, type, base, minIndex, vertices, start, count);
+    const bool copiedLate = late.finish();
+    for (int pass = 0; pass < 2 && !copiedLate && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT)>(device, kDrawIndexedPrimitive)(device, type, base, minIndex, vertices, start, count);
+        g_callbacks.redrawEnd(device);
+    }
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -674,9 +1249,17 @@ HRESULT APIENTRY drawIndexedPrimitiveDetour(IDirect3DDevice9* device, D3DPRIMITI
 HRESULT APIENTRY drawPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DPUP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(
         device, type, count, data, stride);
+    for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT)>(device, kDrawPrimitiveUP)(device, type, count, data, stride);
+        g_callbacks.redrawEnd(device);
+    }
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -685,10 +1268,18 @@ HRESULT APIENTRY drawIndexedPrimitiveUPDetour(IDirect3DDevice9* device, D3DPRIMI
                                               UINT count, const void* indices, D3DFORMAT indexFormat, const void* data, UINT stride) {
     if (tracingGame(device)) traceDrawState(device, "DIPUP", count);
     countDraw(device, count);
+    ForeignScope foreign(_ReturnAddress(), static_cast<void* const*>(_AddressOfReturnAddress()));
     if (gameCall(device) && g_callbacks.draw) g_callbacks.draw(device);
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT,
                                                    const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count,
                                                                                                 indices, indexFormat, data, stride);
+    for (int pass = 0; pass < 2 && gameCall(device) && g_callbacks.redrawBegin && g_callbacks.redrawBegin(device); pass++) {
+        // Another mod's hook behind ours draws again inside this call: kept out of the callbacks.
+        InternalScope internal;
+        redrawTarget<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT)>(device, kDrawIndexedPrimitiveUP)(device, type, minIndex, vertices, count, indices, indexFormat, data, stride);
+        g_callbacks.redrawEnd(device);
+    }
+    foreign.leave();
     if (gameCall(device) && g_callbacks.drawDone) g_callbacks.drawDone(device);
     return hr;
 }
@@ -742,6 +1333,7 @@ struct Detour {
 };
 
 const Detour kDetours[] = {
+    {kTestCooperativeLevel, reinterpret_cast<void*>(&testCooperativeLevelDetour)},
     {kReset, reinterpret_cast<void*>(&resetDetour)},
     {kPresent, reinterpret_cast<void*>(&presentDetour)},
     {kCreateTexture, reinterpret_cast<void*>(&createTextureDetour)},
@@ -1144,6 +1736,8 @@ static void dropSubstitutions() {
     g_callbacks.setRenderTarget = nullptr;
     g_callbacks.draw = nullptr;
     g_callbacks.drawDone = nullptr;
+    g_callbacks.redrawBegin = nullptr;
+    g_callbacks.redrawEnd = nullptr;
     g_callbacks.drawIndexed = nullptr;
     g_callbacks.skipDraw = nullptr;
     g_callbacks.setTransform = nullptr;
@@ -1318,11 +1912,15 @@ void hostedAdjustPresentParams(D3DPRESENT_PARAMETERS* params) {
 
 void hostedBeforeReset(IDirect3DDevice9* device) {
     if (!g_hosted || foreignDevice(device)) return;
+    g_inAhead = true;
     if (g_callbacks.preReset) g_callbacks.preReset();
+    freeLeftoverTargets("before the Reset");
+    g_inAhead = false;
 }
 
 void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr) {
     if (!g_hosted || foreignDevice(device)) return;
+    g_releasedAhead = FAILED(hr); // failed: ours stay released until the device works again
     static unsigned s_failed = 0; // failed Resets in a row
     if (FAILED(hr) && s_failed++ > 0) return; // logged at the first of the series
     const D3DPRESENT_PARAMETERS& p = g_hostedParams;
@@ -1335,8 +1933,10 @@ void hostedAfterReset(IDirect3DDevice9* device, HRESULT hr) {
                  "mod's or another's); the next failures in a row are not logged",
                  hr, resultName(hr), coop);
         logMemory("after the failed reset");
+        g_hostDrawing = false;
         return;
     }
+    g_hostDrawing = false; // a Reset between our Present and post_present: the next frame is the game's
     if (s_failed) TMVS_LOG("Reset: worked again after %u failed in a row", s_failed);
     s_failed = 0;
     g_device = device;
@@ -1352,7 +1952,7 @@ void hostedPresent(IDirect3DDevice9* device) {
     if (!g_hosted || !device || foreignDevice(device)) return;
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
-    if (g_callbacks.present) {
+    if (g_callbacks.present && !g_releasedAhead) {
         perfcpu::ModScope mod; // the mod's Present work (the perf line); Horizon Host calls the driver's Present after
         g_internal++;
         g_callbacks.present(device);
@@ -1361,6 +1961,32 @@ void hostedPresent(IDirect3DDevice9* device) {
     if (tracingGame(device)) tracer::event("Present");
     tracer::onPresent(device);
     drawStatsFrame();
+    // What comes now until post_present is the host's interface.
+    if (g_hostPostPresent) g_hostDrawing = true;
+}
+
+void hostedPostPresent(IDirect3DDevice9* device) {
+    if (!g_hosted || foreignDevice(device)) return;
+    g_hostDrawing = false;
+    // Once, for the check that the fence holds: the host drew this much between the two calls.
+    static bool s_logged = false;
+    if (!s_logged && g_hostDraws > 0) {
+        s_logged = true;
+        TMVS_LOG("hook: the host's interface drew %ld draws between our Present and its post_present: left to it (no callback sees them)",
+                 g_hostDraws);
+    }
+}
+
+void setHostPostPresent(bool calls) {
+    if (calls == g_hostPostPresent) return;
+    g_hostPostPresent = calls;
+    if (!calls) g_hostDrawing = false;
+    TMVS_LOG("hook: the host %s post_present: %s", calls ? "calls" : "doesn't call",
+             calls ? "its interface's draws between our Present and it are not the game's" : "every draw counts as the game's (as before)");
+}
+
+long hostDrawsSkipped() {
+    return g_hostDraws;
 }
 
 bool hasGameDevice() {
@@ -1368,6 +1994,24 @@ bool hasGameDevice() {
 }
 
 void remove() {
+    // The second hooks (LateCopy) out again while they are still ours (their jump into this module).
+    for (int which = 0; which < 2; which++) {
+        unsigned char* site = g_bodySite[which];
+        if (!site) continue;
+        void* stub = which ? reinterpret_cast<void*>(&bodyStubDIP) : reinterpret_cast<void*>(&bodyStubDP);
+        int32_t to = 0;
+        memcpy(&to, site + 1, 4);
+        DWORD old = 0;
+        if (site[0] == 0xE9 && site + 5 + to == stub && VirtualProtect(site, g_bodySize[which], PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(site, g_bodySaved[which], g_bodySize[which]);
+            VirtualProtect(site, g_bodySize[which], old, &old);
+            FlushInstructionCache(GetCurrentProcess(), site, g_bodySize[which]);
+        } else {
+            TMVS_LOG("hook: another mod's hook sits on our second hook in slot %d: left in place", which ? 82 : 81);
+        }
+        g_bodySite[which] = nullptr;
+        g_bodyTried[which] = false;
+    }
     for (const Detour& d : kDetours) {
         SlotHooks& s = g_slots[d.slot];
         for (int i = 0; i < s.count; i++) {
@@ -1475,6 +2119,11 @@ void diagFrame() {
                  static_cast<long>(presents));
     }
 }
+
+const void* foreignDrawCaller() { return g_foreignCaller; }
+void setRedrawForOtherMods(bool on) { g_redrawForOtherMods = on; }
+void setBareRedraws(bool on) { g_bareRedraws = on; }
+void setLateCopy(bool on) { g_lateMode = on; }
 
 void beginInternal() {
     g_internal++;

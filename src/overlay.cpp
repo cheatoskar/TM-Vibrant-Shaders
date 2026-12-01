@@ -285,6 +285,9 @@ void hotkeyMessage(unsigned vk, keys::Action action, LPARAM lparam) {
              keys::info(action).name, posted ? " nobody pressed (done from the message)" : "", age, seen);
 }
 
+// TMVS as Horizon modules: our own full menu asked for (toggleHostedMenu).
+bool g_hostedFullMenu = false;
+
 // Once a frame (draw): the hotkeys polled, the menu, effects and photo ones done here; Capture,
 // Reload and Trace wait for plugin.cpp's take().
 void handleHotkeys() {
@@ -644,7 +647,11 @@ static bool legacySupports(const Field& f) {
         "GameNight", "EngineMoon", "GameSkyClouds", "DisableGameFX", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
         // no water in its Stadium (no water blocks, only the grass zone); without the game's materials
         // grey road was taken for water
-        "WaterSurfaces", "WaterClarity", "CleanWater", "WaterFarReflections", "WaterSplash"};
+        "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "CleanWater", "WaterFarReflections", "WaterSplash",
+        // no hook on its camera's far plane (CHmsCamera::ZClipCompute is the 2008 engine's)
+        "ViewDistance",
+        // the block mesh distance scale is only known in TMNF and TMUF
+        "BlockDetail"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
         if (!strcmp(f.key, key)) return false;
@@ -688,8 +695,39 @@ struct Timings : menu::PassTimings {
 } g_timings;
 
 // What the menu's pages get from this game (the F8 menu, and a page shown in Horizon's menu).
+// The game, for the Exchange theme's colour.
+static menu::GameColour gameColour() {
+    const char* name = engine::gameName();
+    if (strstr(name, "United")) return menu::GameColour::United;
+    if (strstr(name, "ESWC")) return menu::GameColour::Eswc;
+    if (strstr(name, "Sunrise")) return menu::GameColour::Sunrise;
+    if (strstr(name, "Original")) return menu::GameColour::Original;
+    return menu::GameColour::Nations;
+}
+
+// The Stadium theme's glass: the game behind the F8 menu, blurred. Horizon Host's own blur when it is there (the
+// same as behind its menu; host-owned, valid until its next call or a Reset), else the pipeline's (StretchRect
+// halvings). Null: the tint alone. Outside BeginScene/EndScene.
+typedef void*(__cdecl* BlurNowFn)(void* device, int* w, int* h);
+static ImTextureID menuBackdrop(IDirect3DDevice9* device) {
+    static BlurNowFn s_blurNow = nullptr;
+    if (!s_blurNow) {
+        for (const wchar_t* dll : {L"host.dll", L"HorizonHost.dll"}) {
+            if (HMODULE module = GetModuleHandleW(dll)) s_blurNow = reinterpret_cast<BlurNowFn>(GetProcAddress(module, "HorizonHost_BlurNow"));
+            if (s_blurNow) break;
+        }
+    }
+    int w = 0, h = 0;
+    if (void* blurred = s_blurNow ? s_blurNow(device, &w, &h) : nullptr) return static_cast<ImTextureID>(reinterpret_cast<intptr_t>(blurred));
+    IDirect3DTexture9* own = g_status.menuBackdrop ? g_status.menuBackdrop(device) : nullptr;
+    return static_cast<ImTextureID>(reinterpret_cast<intptr_t>(own));
+}
+
 void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     g_timings.p = g_status.pipeline;
+    // The F8 menu's theme (Settings; a page for Horizon's menu takes the host's instead, drawPageForHorizon).
+    host.themeChoice = true;
+    host.theme = menu::ownTheme(Config::get().menuTheme, gameColour());
     host.depthAvailable = g_status.depthAvailable;
     host.engineHooks = g_status.engineHooks;
     host.sunKnown = g_status.sunKnown;
@@ -715,7 +753,7 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     };
     host.supports = [](const Field& f) {
         if (!strncmp(f.key, "Vr", 2)) return hook::handedOver(); // only with the VR mod
-        return strcmp(f.key, "ToneCurve") != 0;                    // ManiaPlanet only
+        return strcmp(f.key, "ToneCurve") != 0 && strncmp(f.key, "Legacy", 6) != 0; // ManiaPlanet / the 2006-engine games only
     };
     g_packs.device = device;
     host.resourcePacks = &g_packs;
@@ -730,6 +768,22 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
 
 IDirect3DDevice9* g_drawDevice = nullptr; // the device draw() last ran on
 
+void toggleHostedMenu(const char* why) {
+    Config& config = Config::get();
+    g_hostedFullMenu = !(g_hostedFullMenu && config.showOverlay);
+    config.showOverlay = g_hostedFullMenu;
+    g_menuWhy = why;
+    static bool s_logged = false;
+    if (!s_logged) {
+        s_logged = true;
+        TMVS_LOG("menu: TMVS's own menu asked for inside Horizon (%s); it takes the mouse and keys while it is open", why);
+    }
+}
+
+bool hostedMenuOpen() {
+    return g_hostedFullMenu && Config::get().showOverlay;
+}
+
 // Before a page is drawn in Horizon's context: our font atlas (the title font the pages push) must be
 // built and on the GPU. Our own frames build it, but only once something of ours was on screen; a
 // page drawn before that pushed a font of an atlas never built (no ContainerAtlas: a crash in
@@ -741,12 +795,14 @@ bool readyForHorizon() {
     return ImGui::GetIO().Fonts->IsBuilt();
 }
 
-bool drawPageForHorizon(int page, ImFont* titleFont, float uiScale, float room) {
+bool drawPageForHorizon(int page, ImFont* titleFont, float uiScale, float room, const menu::Theme* theme, bool (*selectPage)(int)) {
     if (!g_initialized || !g_drawDevice) return false;
     menu::Host host;
     fillHost(host, g_drawDevice, false);
     host.uiScale = uiScale;
     host.uiRoom = room;
+    if (theme) host.theme = *theme;
+    if (selectPage) host.selectPage = selectPage;
     return menu::drawPageForHost(page, host, titleFont);
 }
 
@@ -775,8 +831,16 @@ void draw(IDirect3DDevice9* device) {
         g_horizonHides = hides;
     }
     handleHotkeys(); // also without the overlay (Capture, Reload and Trace)
-    // TMVS 2.0 as Horizon modules: the pages are Horizon's panels; the F8 menu and its windows never show.
-    if (modules::hosted()) Config::get().showOverlay = false;
+    // TMVS 2.0 as Horizon modules: the pages are Horizon's panels; the F8 menu and its windows show only when
+    // asked for (toggleHostedMenu: the "TMVS menu" hotkey, the module page's button). Closed (its button,
+    // Esc): back to the host.
+    if (modules::hosted()) {
+        if (!Config::get().showOverlay) g_hostedFullMenu = false;
+        else if (!g_hostedFullMenu) Config::get().showOverlay = false;
+    }
+    // A text field of ours (or the key capture) has the keyboard: the game reads none of it.
+    engine::blockGameKeyboard(g_initialized && Config::get().showOverlay && !g_horizonHides && ImGui::GetCurrentContext() &&
+                              (ImGui::GetIO().WantTextInput || keys::capturing()));
     if (!g_initialized) return;
     {
         // The menu opening and closing, for the log (my report: it closed by itself).
@@ -838,6 +902,7 @@ void draw(IDirect3DDevice9* device) {
     if (menu || pinned) {
         menu::Host host;
         fillHost(host, device, capturing);
+        if (menu && host.theme.kind == menu::Theme::Stadium) host.theme.blur = menuBackdrop(device);
         menu::draw(host);
     }
     if (*photoHint) {

@@ -23,12 +23,28 @@ enum class Preset : int {
     Storm,           // dark, overcast, pouring rain, soaked track, lightning
     Snowstorm,       // blizzard: driving snow, snow fields, white-out haze
     Horror,          // black night: every lamp and neon strip off, only the car's headlights light the road
+    Night,           // 2.0: a calm starry night to race in (the default night preset; no black hole)
     Custom,
     Count
 };
 
 const char* presetName(Preset preset);
 void applyPreset(Settings& settings, Preset preset);
+
+// Intensity (TMVS 2.0): how strong the built-in presets are. Players found the looks too strong to
+// race with, and not everyone wants the black hole. Low is the smallest visible step from the plain
+// game, Extreme the full look (each preset as tuned up to 1.7; the night presets a real night: very
+// dark, the car's headlights on). The space skies (black hole, Ring World, the planet) only at Extreme.
+// Your own presets, your changes (Custom) and the looks maps bring are never touched.
+enum class Intensity : int { Low = 0, Medium, High, Extreme, Count };
+const char* intensityName(Intensity level);
+// A built-in preset's values at this level (after applyPreset with the same preset): below Extreme every
+// effect toward neutral by one formula (k 0.2 / 0.5 / 0.78), then hand-set values per preset and level
+// (Vibrant, Realistic, the weather and the night presets); the night presets also at Extreme.
+void applyIntensity(Settings& settings, Preset preset, Intensity level);
+// On the 2006 engine (ESWC, Sunrise, Original) on top of applyIntensity: the grade, haze and glow
+// further from neutral per level (the light effects find little to work on there).
+void applyLegacyIntensity(Settings& settings, Preset preset, Intensity level);
 
 // Time of day of the loaded map, read from the colour of the game's sun light.
 enum class Mood : int { Unknown = -1, Day = 0, Dusk, Night, Count };
@@ -113,16 +129,20 @@ public:
     int menuSections = 0;      // F8 menu: one bit per open section (all collapsed at first)
     bool hoverPreview = true;  // F8 menu: pointing at a preset shows it in the game
     bool menuFull = false;     // F8 menu over the whole screen (else the game stays in view on the right)
+    // F8 menu's look, as Horizon Host's themes (HORIZON_THEME_*): 0 Stadium, 1 Exchange, 2 Classic (the menu before
+    // the themes, the default). Inside Horizon's menu the pages follow the host's theme instead.
+    int menuTheme = 2;
     bool checkUpdates = true;  // ask GitHub for a newer release when the game starts
     bool hideForHorizon = true; // F8 menu and its windows hidden while Horizon Host's menu is open
     // Photo mode (not in presets): on by itself with the free camera (cam 7), tiles per side
     // of a hi-res photo (2..4, ~0.84x the screen each), depth of field on the clicked point.
-    bool photoAuto = true;
+    bool photoAuto = false;
     bool photoHideHud = true;
     bool photoHideEditor = false; // photo mode hides the replay editor's panels (TMNF)
     bool photoHideCar = false; // photo mode leaves the cars out (TMNF)
     int photoTiles = 2;
     float photoDof = 0.5f;
+    bool mapFileNames = true; // photos and videos named after the map (else photo_001, video_...)
     bool splitPhotoLabels = true; // the compare split's names burnt into photos (TMNF)
     // Colour look-up table on top of every preset: a .cube file in TMVS\luts ("" = none)
     // and how much of it (0..1).
@@ -145,10 +165,22 @@ public:
     void (*saveExtra)(IniFile& ini) = nullptr;
     // Picking a preset also makes it the one for this kind of map (day / sunset / night).
     bool rememberMoodPick = false;
+    // [Debug] CopyGameTarget=0 (read only): during the MSAA depth copy another mod's hook behind ours (CenterSpeed)
+    // is told the render target it gets during the game's own draw, not the copy's colourless one. Off: as before.
+    bool copyGameTarget = true;
+    // [Debug] CopyPastMods=0 (read only): our MSAA depth copies go through other mods' hooks as the game's
+    // draws do (as before), instead of straight into d3d9.
+    bool copyPastMods = true;
+    // [Debug] LateCopy=0 (read only): the copy into the readable depth after the draw's call again (see hook.h).
+    bool lateCopy = true;
+    // [Debug] RoadHorizonDamp=0 (read only): RoadSheenFix leaves the road's reflection cube as it is.
+    bool roadHorizonDamp = true;
     // The preset the menu points at: shown in the game until the pointer leaves (not saved).
     std::string previewPreset;
     // The pointed-at preset's values into `s` (its machine settings stay); false = none.
     bool previewSettings(Settings& s) const { return !previewPreset.empty() && namedSettings(previewPreset, s); }
+    // The built-in preset shown (the pointed-at one, else the active one), -1 for yours, Custom or a map look.
+    int builtInLook() const;
     // Any preset's values (for the menu's cost estimate); false = unknown name.
     bool presetSettings(const std::string& name, Settings& s) const { return namedSettings(name, s); }
     // When your preset's file was last written (zero for a built-in one or no file): a cached
@@ -188,9 +220,17 @@ public:
     const Settings& baseline() const { return m_baseline; }
     const std::string& basePreset() const { return m_basePreset; }
 
-    // Automatic preset per map mood (day / sunrise + sunset / night). "" = keep current.
+    // How strong the built-in presets are ([General] Intensity). A new installation starts at Medium,
+    // a settings.ini written before 2.0 keeps High (its look as it was, without the space skies).
+    Intensity intensity = Intensity::Medium;
+    // From the menu: the built-in preset you use is applied again at the new level (your changes and a
+    // map's look stay as they are).
+    void setIntensity(Intensity level);
+
+    // Automatic preset per map mood (day / sunrise + sunset / night). "" = keep current. Night: the calm
+    // Night preset since 2.0 (Horizon, the black hole, until then; a settings.ini keeps its choice).
     bool autoMood = true;
-    std::string moodPreset[static_cast<int>(Mood::Count)] = {"Vibrant", "Golden Hour", "Horizon"};
+    std::string moodPreset[static_cast<int>(Mood::Count)] = {"Vibrant", "Golden Hour", "Night"};
     Mood mood = Mood::Unknown;
     // You picked a preset in the menu (with "Picked preset applies to all maps of this type"
     // off): it holds on every map, also on ones of another type, until you choose a preset for

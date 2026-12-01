@@ -73,6 +73,56 @@ private:
     std::unique_ptr<Impl> m;
 };
 
+// The encoder on the game's own Direct3D 9 device, for Instant replay (src/clips): the picture
+// goes in as a video memory surface (A8R8G8B8, the encoder converts it to NV12 itself), nothing is
+// read back to the CPU and no second device shares the card. H.264, real time: VBR at `bitrate`,
+// P4, no B-frames, no lookahead, no AQ, one pass (the clips' settings for the other encoders).
+//
+// Everything on the device's thread (collect() without waiting there). Frames come out in the
+// order they went in, numbered as encode() was told.
+class D3D9Session {
+public:
+    D3D9Session();
+    ~D3D9Session(); // no device calls (close() first; else the session is left behind)
+    D3D9Session(const D3D9Session&) = delete;
+    D3D9Session& operator=(const D3D9Session&) = delete;
+
+    // Device thread. `device`: an IDirect3DDevice9*. `slots`: surfaces in the pool.
+    bool open(void* device, int width, int height, double fps, double bitrate, double gopSeconds, int slots, std::string& error);
+    bool isOpen() const;
+    // A free surface of the pool to draw the next frame into (`out`: an IDirect3DSurface9*, render
+    // target): its slot, -1 when every one is on its way. Also takes back the surfaces collect() is
+    // done with.
+    int surface(void** out);
+    // The surface of a slot surface() gave and encode() hasn't taken yet, else null.
+    void* slotSurface(int slot);
+    // A slot from surface() not used after all.
+    void giveBack(int slot);
+    // The slot's surface encoded as frame `frame` (asynchronously; `key`: an IDR with SPS / PPS).
+    // Its drawing should be done on the card (an event query): the call waited for the card
+    // otherwise, a whole frame in my test (tools/clipsbench).
+    bool encode(int slot, int64_t frame, bool key, std::string& error);
+    // Everything released (before a device reset, or when the recording stops); frames on their way
+    // are dropped. Device thread.
+    void close();
+    // The device is gone: everything forgotten, nothing released.
+    void abandon();
+
+    // The oldest frame on its way, waited for up to `waitMs`, to `sink`. False only on an error;
+    // nothing finished in time is not one. On the device's thread: from another thread the game's
+    // device hung in my test (no D3DCREATE_MULTITHREADED there).
+    bool collect(unsigned waitMs, const PacketSink& sink, std::string& error);
+    int inFlight() const;
+
+    const std::vector<uint8_t>& sequenceHeader() const; // SPS / PPS, Annex B
+    const std::string& summary() const;                 // "VBR 12.0 Mbit/s, peak 18.0, P4, ..."
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> m;
+};
+
 } // namespace nvenc
 } // namespace venc
 } // namespace tmshaders

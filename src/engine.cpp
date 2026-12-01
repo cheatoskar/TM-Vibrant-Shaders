@@ -3,10 +3,12 @@
 #include "gbx.h"
 #include "hook.h"
 #include "inlinehook.h"
+#include "keys.h"
 #include "log.h"
 #include "perfcpu.h"
 #include "filehash.h"
 #include "legacygames.h"
+#include "legacymaterials.h"
 #include <windows.h>
 #include <cstring>
 #include <cmath>
@@ -166,6 +168,11 @@ struct LegacyEngine {
     // CConstructionChallenge's Decoration.
     LegacyCode drawTree, shadeVisual;
     size_t treeShader, folderName, challengeDecoration;
+    // The scene's lamps (census only, read, nothing called): the global of the viewport drawing now and
+    // its zone (CHmsZone) member, as ShadeVisualForCurrentPass reads them before it picks the two lights
+    // nearest to a visual (the zone read at ESWC 0x00804f87, Sunrise 0x006ece88, Original 0x006ec118).
+    uintptr_t currentViewport;
+    size_t viewportZone;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -241,7 +248,8 @@ constexpr LegacyEngine kEswcEngine = {
     0x12c, 0x00af5570, 0x4a8, 0x4b4, 0x00c961a8,
     {0x007d22e0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x007d2340, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x007d2650, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x007d2540, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x007d26a0, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x007d2770, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130};
+    {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130,
+    0x00cb1470, 0x30c};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -273,7 +281,8 @@ constexpr LegacyEngine kSunriseEngine = {
     0x11c, 0x00a4ff00, 0x4f4, 0x500, 0x00b8b4f8,
     {0x0075b9d0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075ba30, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x0075bd40, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075bc30, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x0075bd90, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075be60, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134};
+    {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134,
+    0x00ba9860, 0x328};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -295,7 +304,8 @@ constexpr LegacyEngine kOriginalEngine = {
     0x11c, 0x00a4bbc0, 0x4f4, 0x500, 0x00b86758,
     {0x0075a870, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075a8d0, {0x81, 0xc4, 0x00, 0xff, 0xff, 0xff}, 6}, {0x0075abe0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075aad0, {0x81, 0xc4, 0x34, 0xff, 0xff, 0xff}, 6}, {0x0075ac30, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075ad00, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
-    {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134};
+    {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134,
+    0x00ba4ab0, 0x328};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -690,17 +700,25 @@ FreeCamFn g_freeCamSet = nullptr;
 using ZClipFn = void(__fastcall*)(void*, void*, float, void*, void*);
 ZClipFn g_zclip = nullptr;
 bool g_fullViewDistance = false; // no adaptive view distance (photo mode)
+float g_viewDistance = 0.0f;     // ViewDistance in metres, 0 off
 using DrawShaderFn = void(__fastcall*)(void*, void*, void*, void*, void*, void*);
 using DrawPassFn = void(__fastcall*)(void*, void*, void*);
 DrawShaderFn g_drawShader = nullptr;
 DrawPassFn g_drawPass = nullptr;
 const void* g_currentShader = nullptr; // the material being drawn (null between draws)
+uintptr_t g_currentItem = 0;           // its corpus's scene item (CHmsCorpus +0x48), 0 between draws
 // dev.ini LegacyCensus as read (engine::legacyCensus, before install). The dev.ini is shared with
 // Forever's TMVS: the key takes effect only through installLegacy, which copies it into the flag below
 // once a 2006-engine game is recognised; every other game logs it as ignored.
 // tools/check_legacy_dev_keys.py (run with every build) fails on any other use.
 bool g_legacyCensusWanted = false;
 bool g_legacyCensus = false;           // in effect: the 2006 engine's draw census
+bool g_censusLogging = false;          // the census's draw hooks log (set by installLegacyCensus)
+// LegacyMaterials (settings, engine::legacyMaterials once a frame): the 2006 engine's draws tell their
+// material (materialOf). Its draw hooks are installed at the first frame it is wanted (or with the census).
+volatile bool g_legacyMaterialsWanted = false;
+volatile bool g_legacyWetDirtRoads = true; // LegacyWetDirtRoads: dirt roads Dirt (wet, puddles), else Grass
+bool g_legacyDrawHooksTried = false;
 bool g_shaderCensus = false;           // log every material once (dev: finding the lamp, glass, ... materials)
 using LensFlareFn = void(__fastcall*)(void*, void*, void*, const void*, float, int, float);
 LensFlareFn g_lensFlare = nullptr;
@@ -776,6 +794,14 @@ volatile LONG g_flares[3] = {}; // lens flares since the last read: other lights
 using ReadInputFn = int(__cdecl*)(void*, void*, unsigned long);
 ReadInputFn g_readInput = nullptr;
 volatile bool g_swallowEscape = false; // the menu or photo mode took this Esc press
+volatile bool g_blockKeyboard = false;  // blockGameKeyboard: a text field of ours has the keys
+volatile DWORD g_hostTypingAt = 0;      // hostTyping: when Horizon's menu last had a text field focused
+
+// The keyboard's state for the game emptied (a 256-byte DirectInput key array: the keyboard; the mouse
+// and pads have other sizes and stay).
+bool keyboardBlocked() {
+    return g_blockKeyboard || (g_hostTypingAt && GetTickCount() - g_hostTypingAt < 250);
+}
 using InterfaceSetFn = void(__fastcall*)(void*, void*, int);
 using MediaInterfaceFn = void(__fastcall*)(void*, void*, int);
 InterfaceSetFn g_interfaceSet = nullptr;
@@ -803,14 +829,45 @@ void* g_shooter = nullptr;      // the video shooter whose DoShoot ran last
 unsigned g_shootFrame = 0;      // and in which frame (g_engineFrames)
 
 uintptr_t rebase(uintptr_t linkAddress) {
-    return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) - kPreferredBase + linkAddress;
+    static const uintptr_t s_module = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); // the exe never moves
+    return s_module - kPreferredBase + linkAddress;
 }
 
+// readable(): each VirtualQuery is a system call, and the engine reads asked it thousands of times a frame
+// (the race's class walk byte by byte for auto photo mode: 17% of the game thread in my CPU profile, 2026-11-27,
+// TMUF with the effects off). A region found committed and readable is kept for the rest of the frame
+// (g_engineFrames), a few per thread; a page the game frees within that frame is still behind the reads' SEH.
+// Counted for the perf line (readableStats).
+struct ReadableRegion {
+    uintptr_t from = 0, to = 0;
+    unsigned frame = ~0u;
+};
+constexpr int kReadableRegions = 16;
+thread_local ReadableRegion t_regions[kReadableRegions];
+thread_local int t_nextRegion = 0;
+volatile LONG g_readableQueries = 0, g_readableHits = 0;
+
 bool readable(const void* p, size_t size) {
+    const uintptr_t from = reinterpret_cast<uintptr_t>(p), to = from + size;
+    if (to < from) return false;
+    const unsigned frame = g_engineFrames;
+    for (const ReadableRegion& r : t_regions) {
+        if (r.frame == frame && from >= r.from && to <= r.to) {
+            g_readableHits++;
+            return true;
+        }
+    }
+    g_readableQueries++;
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(p, &mbi, sizeof(mbi))) return false;
     if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return reinterpret_cast<const BYTE*>(p) + size <= reinterpret_cast<const BYTE*>(mbi.BaseAddress) + mbi.RegionSize;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = base + mbi.RegionSize;
+    ReadableRegion& slot = t_regions[t_nextRegion];
+    t_nextRegion = (t_nextRegion + 1) % kReadableRegions;
+    slot.from = base;
+    slot.to = end;
+    slot.frame = frame;
+    return to <= end;
 }
 
 void** vtable(const GameBuild& build) {
@@ -1269,8 +1326,47 @@ void patchFx(int which, void* detour) {
 
 // Full view distance: the adaptive cut is skipped for this camera and frame, and comes back
 // on its own afterwards (its state is untouched).
+// ViewDistance: the same function's cut, at a fixed distance. CHmsCamera::ZClipCompute (TMNF 0x0053fc80):
+// with +0x194 off it skips the adaptation; with +0x174 set it takes min(+0x178, the camera's far x 0.99)
+// as the far plane of the render frustum (GmFrustum::SetFarZ), which the zones and their blocks are
+// culled against. Only the main camera (reflections and shadow maps keep theirs); the game's own state is
+// put back after the call, so the launcher's ZClip keeps adapting as before.
+constexpr size_t kZClipFar = 0x178;
+constexpr size_t kCameraFarBase = 0x130;   // the camera's far (+0x124 added when +0x118 is set)
+
+void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect) {
+    BYTE* camera = static_cast<BYTE*>(self);
+    int* enabled = reinterpret_cast<int*>(camera + kZClipEnabled);
+    int* cuts = reinterpret_cast<int*>(camera + kZClipCuts);
+    float* farZ = reinterpret_cast<float*>(camera + kZClipFar);
+    const int wasEnabled = *enabled, wasCutting = *cuts;
+    const float wasFar = *farZ;
+    const float limit = wasCutting && wasFar > 0.0f ? std::min(wasFar, g_viewDistance) : g_viewDistance;
+    static int s_logged = 0;
+    static float s_last = -1.0f;
+    if (limit != s_last && s_logged < 10) {
+        s_logged++;
+        s_last = limit;
+        float own = *reinterpret_cast<const float*>(camera + kCameraFarBase);
+        if (*reinterpret_cast<const int*>(camera + 0x118)) own += *reinterpret_cast<const float*>(camera + 0x124);
+        TMVS_LOG("engine: view distance %.0f m (the game's own far plane %.0f m%s)", limit, own,
+                 own <= limit ? ": nothing to cut" : "");
+    }
+    *enabled = 0;
+    *cuts = 1;
+    *farZ = limit;
+    g_zclip(self, edx, speed, frustum, rect);
+    *enabled = wasEnabled;
+    *cuts = wasCutting;
+    *farZ = wasFar;
+}
+
 void __fastcall zclipDetour(void* self, void* edx, float speed, void* frustum, void* rect) {
     if (!g_fullViewDistance) {
+        if (g_viewDistance > 0.0f && self && self == g_mainCamera) {
+            zclipLimited(self, edx, speed, frustum, rect);
+            return;
+        }
         g_zclip(self, edx, speed, frustum, rect);
         return;
     }
@@ -1537,7 +1633,25 @@ const void* findDiffuse(const void* shader, wchar_t* file, size_t size) {
     return best;
 }
 
+Material legacyMaterialOf(const void* shader); // the 2006 engine (below, with its census)
+
+// Stadium's detail grass: blades a hand high around the camera, drawn alpha-tested with the shared
+// "VDep Fence" shader and StadiumGrassFenceD (my capture 311: 18% of the image, 110 draws). As grass:
+// the effects treat it as the ground it stands on (no ambient occlusion and sun shadows of blade on
+// blade: a dark octagon around the camera, captures 324/325) and it isn't kept for the caster maps.
+// Other fences drawn with that shader (not grass textures) stay Other.
+bool detailGrassMaterial(const wchar_t* path, const void* shader) {
+    const wchar_t* file = wcsrchr(path, L'\\');
+    file = file ? file + 1 : path;
+    if (_wcsnicmp(file, L"VDep", 4)) return false;
+    wchar_t textures[1024] = {};
+    if (!textureFiles(shader, textures, 1024)) return false;
+    for (wchar_t* c = textures; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
+    return wcsstr(textures, L"grassfence") != nullptr;
+}
+
 Material materialOf(const void* shader) {
+    if (g_legacy) return legacyMaterialOf(shader);
     static StampedCache<Material> cache;
     if (!shader) return Material::Other;
     const MaterialStamp stamp = materialStamp(shader);
@@ -1546,6 +1660,7 @@ Material materialOf(const void* shader) {
     const bool named = nodFilePath(shader, path, 512);
     Material m = named ? classify(path) : Material::Other;
     if (m == Material::Other && neonMaterial(shader)) m = Material::Neon;
+    if (m == Material::Other && named && detailGrassMaterial(path, shader)) m = Material::Grass;
     return cache.put(shader, stamp, m);
 }
 
@@ -1645,11 +1760,13 @@ int skipCarDraw(const void* shader, uintptr_t item) {
 
 void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* visual) {
     const void* previous = g_currentShader;
+    const uintptr_t previousItem = g_currentItem;
     g_currentShader = shader;
+    g_currentItem = corpusItem(corpus);
     if (g_shaderCensus) censusShader(shader);
     // The block this draw belongs to gives the device wrapper its depth bias rank (blockorder.h).
     const int previousRank = blockorder::beginDraw(corpus, false);
-    const int car = g_hideCars ? skipCarDraw(shader, corpusItem(corpus)) : 0;
+    const int car = g_hideCars ? skipCarDraw(shader, g_currentItem) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(shader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawShader(self, edx, shader, corpus, tree, visual);
@@ -1657,14 +1774,17 @@ void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corp
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
+    g_currentItem = previousItem;
 }
 
 void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     const void* previous = g_currentShader;
+    const uintptr_t previousItem = g_currentItem;
     g_currentShader = *reinterpret_cast<void* const*>(static_cast<const BYTE*>(delayed) + kDelayedRenderShader);
+    g_currentItem = delayedItem(delayed);
     if (g_shaderCensus) censusShader(g_currentShader);
     const int previousRank = blockorder::beginDraw(delayed, true);
-    const int car = g_hideCars ? skipCarDraw(g_currentShader, delayedItem(delayed)) : 0;
+    const int car = g_hideCars ? skipCarDraw(g_currentShader, g_currentItem) : 0;
     if (!(g_hideGameSky && isPaintedHorizon(g_currentShader)) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawPass(self, edx, delayed);
@@ -1672,6 +1792,7 @@ void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     }
     blockorder::endDraw(previousRank);
     g_currentShader = previous;
+    g_currentItem = previousItem;
 }
 
 bool isSunLight(const void* corpusLight) {
@@ -1702,8 +1823,57 @@ void __fastcall lensFlareDetour(void* self, void* edx, void* light, const void* 
     g_lensFlare(self, edx, light, position, size, testVisible, extra);
 }
 
+// The game's key presses come as DirectInput's buffered data too, not only its state: CInputPortDx8::
+// GatherLatestInputs (TMNF 0x008fbcc0) reads every device with GetDeviceData (IDirectInputDevice8 slot 10,
+// 32 DIDEVICEOBJECTDATA a call) and makes the game's input events of them (respawn, give up, enter). The
+// emptied state array above didn't stop those: Backspace in the menu's search box still respawned the
+// car while the log said "held back" (my run 2026-11-29 19:58:41, three respawns inside the hold).
+// While a text field has the keys, the keyboard's key-down events are dropped there; key-up events stay,
+// so a key held when the field took the keys is let go in the game as well.
+using GetDeviceDataFn = HRESULT(__stdcall*)(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags);
+GetDeviceDataFn g_getDeviceData = nullptr;
+void* volatile g_keyboardDevice = nullptr; // the keyboard's IDirectInputDevice8 (the 256-byte state read's)
+volatile LONG g_droppedKeyDowns = 0;
+
+
+HRESULT __stdcall getDeviceDataDetour(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags) {
+    const HRESULT hr = g_getDeviceData(self, objectSize, data, inOut, flags);
+    if (SUCCEEDED(hr) && self == g_keyboardDevice && keyboardBlocked() && inOut && data && !(flags & 1 /* DIGDD_PEEK */)) {
+        const DWORD before = *inOut;
+        *inOut = keys::keyEventsFilter(data, objectSize, before);
+        if (*inOut != before) InterlockedExchangeAdd(&g_droppedKeyDowns, static_cast<LONG>(before - *inOut));
+    }
+    return hr;
+}
+
+// Once, from the keyboard's first state read: its DirectInput device's GetDeviceData through ours. The
+// slot is shared by every device of dinput8's class (mouse, pads): the detour only touches the keyboard's.
+void hookKeyboardData(void* inputDevice) {
+    static bool s_tried = false;
+    if (s_tried || !inputDevice) return;
+    s_tried = true;
+    __try {
+        void* di = *reinterpret_cast<void**>(static_cast<BYTE*>(inputDevice) + 0x3c);
+        if (!di) return;
+        g_keyboardDevice = di;
+        void** vtable = *reinterpret_cast<void***>(di);
+        void** slot = &vtable[10];
+        if (*slot == reinterpret_cast<void*>(&getDeviceDataDetour)) return;
+        DWORD old = 0;
+        if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return;
+        g_getDeviceData = reinterpret_cast<GetDeviceDataFn>(*slot);
+        *slot = reinterpret_cast<void*>(&getDeviceDataDetour);
+        VirtualProtect(slot, sizeof(void*), old, &old);
+        TMVS_LOG("keys: the keyboard's buffered key events hooked too (menu text fields hold back Backspace, Enter, Delete)");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_keyboardDevice = nullptr;
+    }
+}
+
 int __cdecl readInputDetour(void* device, void* state, unsigned long size) {
+    if (size == 256 && !g_getDeviceData) hookKeyboardData(device);
     const int ok = g_readInput(device, state, size);
+    if (ok && state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
         if (GetAsyncKeyState(VK_ESCAPE) < 0) {
             if (ok && state && size == 256) static_cast<BYTE*>(state)[0x01] = 0; // DIK_ESCAPE
@@ -2527,6 +2697,21 @@ int __fastcall frameBeginDetour(void* self, void* edx) {
     }
     logDisplayConfig();
     g_engineFrames++;
+    {
+        // Once a minute: what the memory checks cost (a system call each, readable()).
+        static DWORD s_since = 0;
+        static unsigned s_frames = 0;
+        const DWORD now = GetTickCount();
+        if (!s_since) s_since = now;
+        s_frames++;
+        if (now - s_since >= 60000) {
+            const LONG queries = InterlockedExchange(&g_readableQueries, 0), hits = InterlockedExchange(&g_readableHits, 0);
+            TMVS_LOG("perf: engine memory checks %.1f system calls a frame (%.0f answered from the frame's cache)",
+                     static_cast<double>(queries) / s_frames, static_cast<double>(hits) / s_frames);
+            s_since = now;
+            s_frames = 0;
+        }
+    }
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
     return frameBeginTimed(self, edx);
 }
@@ -2788,7 +2973,9 @@ void __fastcall legacyProjectionDetour(void* self, void* edx, void* projection, 
 
 void legacyPoll();
 void legacyCensusMap(const void* challenge, const char* why);
+void legacyCensusLightsTick();
 void legacyCensusSummary();
+bool installLegacyDrawHooks(const LegacyEngine& e);
 
 const void* g_legacyViewport = nullptr; // the viewport whose frame runs (for the video flags)
 
@@ -2800,6 +2987,9 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     g_engineFrames++;
     legacyPoll(); // the race, its car and the map, before the plugin's frame begins
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
+    // LegacyMaterials (set by the plugin's frameBegin just now): the draw hooks, between two frames.
+    if (g_legacyMaterialsWanted && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
+    if (g_censusLogging) legacyCensusLightsTick();
     return frameBeginTimed(self, edx);
 }
 
@@ -2808,6 +2998,7 @@ ReadInputResultFn g_legacyReadInput = nullptr;
 
 int __cdecl legacyReadInputDetour(void* port, void* state, unsigned long size) {
     const int result = g_legacyReadInput(port, state, size);
+    if (state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
         if (GetAsyncKeyState(VK_ESCAPE) < 0) {
             if (state && size == 256) static_cast<BYTE*>(state)[0x01] = 0; // DIK_ESCAPE (filled or zeroed, either way)
@@ -2909,6 +3100,32 @@ const float* legacyLocation(const void* car) {
     return iso;
 }
 
+// The car's location, held over short gaps (2.0). On Sunrise the read failed every other few frames
+// while driving (tmvs-sunrise.log: "neon trail follows the car nowhere" and back, 30 times within a
+// second): the headlights of Horror went on and off, the trail broke. A read that fails for the same
+// car is answered with the last good one for up to 250 ms. Inside __try.
+const float* legacyLocationHeld(const void* car) {
+    static float s_iso[12] = {};
+    static const void* s_car = nullptr;
+    static DWORD s_tick = 0;
+    static unsigned s_held = 0;
+    static bool s_logged = false;
+    const float* iso = legacyLocation(car);
+    if (iso) {
+        memcpy(s_iso, iso, sizeof(s_iso));
+        s_car = car;
+        s_tick = GetTickCount() | 1;
+        return iso;
+    }
+    if (!car || car != s_car || !s_tick || GetTickCount() - s_tick > 250) return nullptr;
+    if (++s_held == 120 && !s_logged) {
+        s_logged = true;
+        TMVS_LOG("engine (%s): the car's location was not readable in 120 reads so far: the last one held over each gap (up to 250 ms)",
+                 g_legacy->tag);
+    }
+    return s_iso;
+}
+
 bool legacyRead(LegacyState& s) {
     s = LegacyState();
     const LegacyEngine& e = *g_legacy;
@@ -2950,7 +3167,7 @@ bool legacyRead(LegacyState& s) {
         if (!legacyIs(player, kLegacyPlayer) || legacyAt<void*>(player, e.playerInfo) != info) return true;
         s.player = player;
         void* car = legacyAt<void*>(player, e.playerMobil);
-        if (legacyIs(car, kLegacyCar) && legacyLocation(car)) s.car = car;
+        if (legacyIs(car, kLegacyCar) && legacyLocationHeld(car)) s.car = car;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         s = LegacyState();
@@ -2961,8 +3178,17 @@ bool legacyRead(LegacyState& s) {
 // The race's local car while the race runs (its clock moved within 300 ms: not in the menu, not
 // paused), else null.
 const void* legacyRunningCar() {
-    if (!g_legacyState.car || !g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
-    return g_legacyState.car;
+    // A poll that didn't find the car (its location not readable that frame, legacyLocationHeld) between
+    // two that did: the same car for up to 250 ms, so its lamps and trail don't blink (2.0).
+    static const void* s_last = nullptr;
+    static DWORD s_lastTick = 0;
+    if (!g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
+    if (g_legacyState.car) {
+        s_last = g_legacyState.car;
+        s_lastTick = GetTickCount() | 1;
+        return g_legacyState.car;
+    }
+    return s_last && g_legacyState.race && GetTickCount() - s_lastTick <= 250 ? s_last : nullptr;
 }
 
 // The cars of the race now: its players' and, in solo, the best and the current run's ghost.
@@ -3320,6 +3546,9 @@ constexpr unsigned kLegacyCensusLines = 600; // shader lines per map at most
 std::unordered_set<const void*> g_censusSeen;
 std::vector<std::pair<DWORD, unsigned>> g_censusDraws, g_censusShades; // class id, draws (this map)
 unsigned g_censusLines = 0;
+// ShadeVisualForCurrentPass calls (this map) whose +0x10 was not their tree's shader, and of those the ones
+// whose material was then told by the tree's (legacyShadeDetour).
+unsigned g_censusSwaps = 0, g_censusSwapsByTree = 0;
 
 void censusCount(std::vector<std::pair<DWORD, unsigned>>& counts, DWORD id) {
     for (auto& c : counts) {
@@ -3384,7 +3613,8 @@ struct LegacyCensusEntry {
     int textures = -1;     // a CPlugShaderApply's count, -1 another class, -2 its list unreadable
     DWORD badCount = 0;    // textures == -2: what was read
     const void* badList = nullptr;
-    wchar_t texture[6][128];
+    static constexpr int kTextures = 16;
+    wchar_t texture[kTextures][128];
 };
 
 // The shader this draw uses (the argument, else its tree's) and its class; false when unreadable.
@@ -3419,7 +3649,7 @@ bool legacyCensusRead(const void* shader, const void* tree, LegacyCensusEntry& o
                 return true;
             }
             out.textures = static_cast<int>(count);
-            for (int i = 0; i < out.textures && i < 6; i++) {
+            for (int i = 0; i < out.textures && i < LegacyCensusEntry::kTextures; i++) {
                 out.texture[i][0] = L'\0';
                 const BYTE* bitmap = list[i] ? legacyAt<const BYTE*>(list[i], kLegacySamplerBitmap) : nullptr;
                 if (!legacyNodPath(bitmap, out.texture[i], 128))
@@ -3432,12 +3662,18 @@ bool legacyCensusRead(const void* shader, const void* tree, LegacyCensusEntry& o
     }
 }
 
-void legacyCensusDraw(const void* shader, const void* tree) {
-    const void* used = nullptr;
-    DWORD id = 0;
-    bool fromTree = false;
-    if (!legacyDrawShader(shader, tree, used, id, fromTree)) return;
-    censusCount(g_censusDraws, id);
+// The table's answer for a shader whose textures were read (legacymaterials.cpp; textures without a file,
+// render targets and lightmaps, tell nothing).
+legacymaterials::Match legacyClassifyEntry(const LegacyCensusEntry& c) {
+    std::vector<std::string> keys;
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) {
+        if (c.texture[i][0] != L'(') keys.push_back(legacymaterials::textureKey(c.texture[i]));
+    }
+    return legacymaterials::classify(static_cast<int>(g_legacy->game), keys);
+}
+
+void legacyCensusDraw(const void* used, DWORD id, const void* tree, bool fromTree, bool delayed, bool count = true) {
+    if (count) censusCount(delayed ? g_censusShades : g_censusDraws, id);
     if (!used || g_censusLines >= kLegacyCensusLines || !g_censusSeen.insert(used).second) return;
     LegacyCensusEntry c;
     if (!legacyCensusRead(used, tree, c)) return;
@@ -3448,8 +3684,8 @@ void legacyCensusDraw(const void* shader, const void* tree) {
         known = name;
     }
     std::wstring textures;
-    for (int i = 0; i < c.textures && i < 6; i++) textures += (i ? L", " : L"") + std::wstring(c.texture[i]);
-    if (c.textures > 6) textures += L", ...";
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) textures += (i ? L", " : L"") + std::wstring(c.texture[i]);
+    if (c.textures > LegacyCensusEntry::kTextures) textures += L", ...";
     g_censusLines++;
     if (c.textures == -2) {
         static bool s_logged = false;
@@ -3459,30 +3695,175 @@ void legacyCensusDraw(const void* shader, const void* tree) {
         s_logged = true;
         c.textures = -1;
     }
+    // What LegacyMaterials makes of it (the table's material, or its class from the textures alone).
+    const legacymaterials::Match m = c.textures > 0 ? legacyClassifyEntry(c) : legacymaterials::Match{};
+    char verdict[160];
+    snprintf(verdict, sizeof(verdict), " -> %s%s%s%s%s", legacymaterials::className(m.cls), m.material ? " (" : "", m.material ? m.material : "",
+             m.material ? ")" : "", m.uncertain ? ", uncertain" : "");
+    const char* how = fromTree ? " (the tree's)" : (delayed ? " (delayed)" : "");
     if (c.textures >= 0)
-        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\" textures %d: %ls", used, known, fromTree ? " (the tree's)" : "", c.shader, c.tree, c.textures,
-                 textures.c_str());
+        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\" textures %d: %ls%s", used, known, how, c.shader, c.tree, c.textures, textures.c_str(), verdict);
     else
-        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\"", used, known, fromTree ? " (the tree's)" : "", c.shader, c.tree);
+        TMVS_LOG("census: shader %p %s%s \"%ls\" tree \"%ls\"", used, known, how, c.shader, c.tree);
     if (g_censusLines == kLegacyCensusLines) TMVS_LOG("census: %u shaders on this map, no more are logged", kLegacyCensusLines);
 }
 
-int __fastcall legacyDrawDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* keeper) {
-    legacyCensusDraw(shader, tree);
-    return g_legacyDraw(self, edx, shader, corpus, tree, keeper);
+// The shader a ShadeVisualForCurrentPass draws with (the delayed visual's +0x10), its tree (+0x04) and the
+// shader that tree holds (CPlugTree's Shader); null what is unreadable.
+//
+// Read from the code of all three games (static, 2026-11-13): CVisionViewportDx9::RenderVisual fills the
+// delayed visual with +0x10 = the very shader it hands UpdateAndRender for that tree (the tree's own, or
+// the viewport's replacement for it), +0x04 = the tree, +0x08 the keeper, +0x00 the corpus (ESWC
+// 0x007e5693 / UpdateAndRender 0x007e5513, Sunrise 0x006d06bd / 0x006d054a, Original 0x006cfa0d /
+// 0x006cf89a). So the delayed path draws the same per-material copy with its textures (+0xb0/+0xb4) as
+// the direct one; the sorted pass even reads its first texture from there (Sunrise 0x006ef6d5). Three of
+// the callers put a pass shader of the engine's into +0x10 for their call and the material's back after it
+// (Sunrise 0x006ccba8, 0x006dc7ae, 0x006ef7f3; ESWC 0x007f1a5e, Original 0x006dbb1e).
+constexpr size_t kLegacyDelayedTree = 0x04, kLegacyDelayedShader = 0x10;
+
+void legacyDelayedShaders(const void* delayed, const void*& shader, const void*& tree, const void*& treeShader) {
+    shader = tree = treeShader = nullptr;
+    __try {
+        if (!delayed) return;
+        shader = legacyAt<const void*>(delayed, kLegacyDelayedShader);
+        tree = legacyAt<const void*>(delayed, kLegacyDelayedTree);
+        treeShader = tree ? legacyAt<const void*>(tree, g_legacy->treeShader) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        tree = treeShader = nullptr;
+    }
 }
 
-DWORD legacyDelayedShaderClass(const void* delayed) {
+// Both draw hooks tell the plugin which material is drawn (engine::currentShader, materialOf: the stencil
+// class of LegacyMaterials), as the Forever hooks do; with the census they also log it. The game's draw
+// runs unchanged.
+int __fastcall legacyDrawDetour(void* self, void* edx, void* shader, void* corpus, void* tree, void* keeper) {
+    const void* used = shader;
+    DWORD id = 0;
+    bool fromTree = false;
+    if (g_censusLogging) {
+        if (legacyDrawShader(shader, tree, used, id, fromTree)) legacyCensusDraw(used, id, tree, fromTree, false);
+    } else if (!shader && tree) {
+        legacyDrawShader(shader, tree, used, id, fromTree);
+    }
+    const void* previous = g_currentShader;
+    g_currentShader = used;
+    const int result = g_legacyDraw(self, edx, shader, corpus, tree, keeper);
+    g_currentShader = previous;
+    return result;
+}
+
+DWORD legacyShaderClassId(const void* shader) {
     __try {
-        return delayed ? legacyClassId(legacyAt<const void*>(delayed, 0x10)) : 0;
+        return legacyClassId(shader);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 1; // unreadable
     }
 }
 
 int __fastcall legacyShadeDetour(void* self, void* edx, void* delayed) {
-    censusCount(g_censusShades, legacyDelayedShaderClass(delayed));
-    return g_legacyShade(self, edx, delayed);
+    const void* shader = nullptr;
+    const void* tree = nullptr;
+    const void* treeShader = nullptr;
+    legacyDelayedShaders(delayed, shader, tree, treeShader);
+    // A pass shader of the engine's in the material's place: the class is the tree's material's when the
+    // pass shader tells none (two cache lookups, only on those calls; nothing changes without
+    // LegacyMaterials, materialOf answers Other then).
+    const bool swapped = shader && treeShader && treeShader != shader;
+    const void* used = shader;
+    if (swapped && g_legacyMaterialsWanted &&
+        legacymaterials::useTreeShader(static_cast<unsigned char>(legacyMaterialOf(shader)), static_cast<unsigned char>(legacyMaterialOf(treeShader))))
+        used = treeShader;
+    if (g_censusLogging) {
+        legacyCensusDraw(shader, shader ? legacyShaderClassId(shader) : 0, tree, false, true);
+        if (swapped) {
+            g_censusSwaps++;
+            if (used != shader) g_censusSwapsByTree++;
+            legacyCensusDraw(treeShader, 0, tree, true, true, false);
+        }
+    }
+    const void* previous = g_currentShader;
+    g_currentShader = used;
+    const int result = g_legacyShade(self, edx, delayed);
+    g_currentShader = previous;
+    return result;
+}
+
+// --- LegacyMaterials: the stencil class of the material being drawn ------------------------------------
+// Once per shader and map: its textures' file names are read and looked up in the table
+// (legacymaterials.cpp); every later draw with it is a hash lookup of the pointer plus its stamp (its file
+// node +0x08 and its texture list +0xb4, two plain reads, nothing followed: a draw with another class of
+// shader, whose +0xb4 is something else, costs no exception). Each material the table names is logged once.
+bool legacyShaderStamp(const void* shader, legacymaterials::Stamp& stamp) {
+    __try {
+        stamp.fid = legacyAt<const void*>(shader, kLegacyNodFid);
+        stamp.bitmap = legacyAt<const void*>(shader, kLegacyApplyTextureList);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+legacymaterials::Match legacyClassifyShader(const void* shader) {
+    LegacyCensusEntry c;
+    if (!legacyCensusRead(shader, nullptr, c) || c.shaderClass != kLegacyShaderApply || c.textures <= 0) return {};
+    const legacymaterials::Match m = legacyClassifyEntry(c);
+    static std::unordered_set<std::string> s_logged;
+    static int s_unknown = 0;
+    if (m.cls != legacymaterials::LegacyClass::Unknown) {
+        const std::string what = m.material ? m.material : std::string("textures:") + legacymaterials::className(m.cls);
+        if (s_logged.size() < 400 && s_logged.insert(what).second)
+            TMVS_LOG("materials (%s): %s%s%s -> %s%s (shader %p \"%ls\", first texture \"%ls\")", g_legacy->tag, m.environment ? m.environment : "",
+                     m.environment ? " " : "", m.material ? m.material : "(by its textures)", legacymaterials::className(m.cls),
+                     legacymaterials::reflectionsOff(m.cls) ? ", no reflections" : "", shader, c.shader, c.texture[0]);
+    } else if (s_unknown < 40) {
+        s_unknown++;
+        TMVS_LOG("materials (%s): not in the table, as without LegacyMaterials: shader %p \"%ls\", %d textures, first \"%ls\"%s", g_legacy->tag, shader,
+                 c.shader, c.textures, c.texture[0], s_unknown == 40 ? " (no more of these are logged)" : "");
+    }
+    return m;
+}
+
+// The cache keeps the table's class; its stencil class follows LegacyWetDirtRoads live (a switch, no lookup).
+legacymaterials::LegacyClass legacyClassOf(const void* shader) {
+    static legacymaterials::ShaderCache<legacymaterials::LegacyClass> cache;
+    if (!shader || !g_legacyMaterialsWanted) return legacymaterials::LegacyClass::Unknown;
+    legacymaterials::Stamp stamp;
+    if (!legacyShaderStamp(shader, stamp)) return legacymaterials::LegacyClass::Unknown;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    const legacymaterials::LegacyClass* known = cache.find(shader, stamp, generation);
+    return known ? *known : cache.put(shader, stamp, legacyClassifyShader(shader).cls);
+}
+
+Material legacyMaterialOf(const void* shader) {
+    if (!shader || !g_legacyMaterialsWanted) return Material::Other;
+    return static_cast<Material>(legacymaterials::stencilClass(legacyClassOf(shader), g_legacyWetDirtRoads));
+}
+
+// The material's file and textures for F12's capture_NNN.mat (engine::materialFile, materialTextures).
+bool legacyMaterialFile(const void* shader, wchar_t* out, size_t size) {
+    __try {
+        return legacyNodPath(shader, out, size);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool legacyMaterialTextures(const void* shader, wchar_t* out, size_t size) {
+    LegacyCensusEntry c;
+    out[0] = L'\0';
+    if (!legacyCensusRead(shader, nullptr, c) || c.textures <= 0) return false;
+    size_t used = 0;
+    for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures; i++) {
+        const size_t length = wcslen(c.texture[i]);
+        if (used + length + 3 >= size) break;
+        if (used) {
+            wcscpy_s(out + used, size - used, L"; ");
+            used += 2;
+        }
+        wcscpy_s(out + used, size - used, c.texture[i]);
+        used += length;
+    }
+    return used > 0;
 }
 
 std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) {
@@ -3499,10 +3880,13 @@ std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) 
 
 // The map's end (or the census's next map): what the draws used, then everything starts over.
 void legacyCensusSummary() {
-    if (!g_legacyDraw && !g_legacyShade) return;
+    if (!g_censusLogging) return;
     if (!g_censusDraws.empty() || !g_censusShades.empty())
-        TMVS_LOG("census: draws by shader class: %s; ShadeVisualForCurrentPass by the class at delayed+0x10: %s; %u distinct shaders",
-                 censusCounts(g_censusDraws).c_str(), censusCounts(g_censusShades).c_str(), static_cast<unsigned>(g_censusSeen.size()));
+        TMVS_LOG("census: draws by shader class: %s; ShadeVisualForCurrentPass by the class at delayed+0x10: %s; %u distinct shaders; "
+                 "%u ShadeVisualForCurrentPass calls with another shader than their tree's (%u of them classed by the tree's)",
+                 censusCounts(g_censusDraws).c_str(), censusCounts(g_censusShades).c_str(), static_cast<unsigned>(g_censusSeen.size()), g_censusSwaps,
+                 g_censusSwapsByTree);
+    g_censusSwaps = g_censusSwapsByTree = 0;
     g_censusSeen.clear();
     g_censusDraws.clear();
     g_censusShades.clear();
@@ -3570,8 +3954,149 @@ void legacyCensusMap(const void* challenge, const char* why) {
     }
 }
 
-void installLegacyCensus(const LegacyEngine& e) {
-    if (!g_legacyCensus) return;
+// --- Census: the scene's lamps (read only, once per map) -------------------------------------------------
+// The 2006 engine lights a visual with up to two point lights of its own: ShadeVisualForCurrentPass takes
+// the zone the viewport draws (LegacyEngine::currentViewport, viewportZone), the zone's elements of kind 3
+// (CHmsZone +0x64: +0x04 a table of {first, count} per kind, +0x10 the elements; 0x006f3bc0(3, 1) in
+// Sunrise), keeps those whose GxLight is on, and enables the two nearest for the draw (D3D LightEnable, and
+// their colour, range and position for the shader: Sunrise 0x006ecee1..0x006ed2a3). Each element is a
+// CHmsCorpusLight (Location +0x18: the rotation, then the position at +0x3c; Light +0x48, a CHmsLight:
+// BitmapFlare +0x78, BitmapSprite +0x7c, BitmapProjector +0x80, ItemContainer +0x98, MainGxLight +0xa0;
+// reflection, the same in the three games). The GxLight has no reflection; read from that code: +0x20
+// bit 0 on, +0x30 its intensity (compared with a minimum), +0x34 its colour, +0x64 its range (the distance
+// is divided by it). The census logs them once per map: which lamps the game has, which belong to the car.
+constexpr size_t kZoneElements = 0x64, kElementsKinds = 0x04, kElementsList = 0x10, kKindCorpusLights = 3;
+constexpr size_t kCorpusLightLocation = 0x18, kCorpusLightLight = 0x48;
+constexpr size_t kHmsLightFlare = 0x78, kHmsLightSprite = 0x7c, kHmsLightProjector = 0x80, kHmsLightItem = 0x98, kHmsLightGx = 0xa0;
+constexpr size_t kGxLightFlags = 0x20, kGxLightIntensity = 0x30, kGxLightColor = 0x34, kGxLightRange = 0x64;
+constexpr DWORD kLegacyCorpusLight = 0x0600f000, kLegacyHmsLight = 0x0600c000;
+constexpr int kCensusLights = 48; // lamps logged per map at most
+
+struct LegacyCensusLight {
+    const void* corpus = nullptr;
+    DWORD corpusClass = 0, lightClass = 0, flags = 0;
+    uintptr_t gxTable = 0;
+    float intensity = 0.0f, color[3] = {}, range = 0.0f, position[3] = {}, axisZ[3] = {};
+    const void* item = nullptr;
+    bool projector = false, flare = false, sprite = false;
+};
+
+// The zone and its lamps (count: all of them, out: the first `max`); false when something was unreadable.
+bool legacyCensusLightsRead(const void*& zone, DWORD& count, LegacyCensusLight* out, int max, int& read) {
+    zone = nullptr;
+    count = 0;
+    read = 0;
+    __try {
+        const BYTE* viewport = *reinterpret_cast<const BYTE* const*>(rebase(g_legacy->currentViewport));
+        zone = viewport ? legacyAt<const void*>(viewport, g_legacy->viewportZone) : nullptr;
+        if (!zone) return true;
+        const BYTE* elements = static_cast<const BYTE*>(zone) + kZoneElements;
+        const BYTE* kinds = legacyAt<const BYTE*>(elements, kElementsKinds);
+        const BYTE* const* list = legacyAt<const BYTE* const*>(elements, kElementsList);
+        if (!kinds || !list) return true;
+        const DWORD first = legacyAt<DWORD>(kinds, kKindCorpusLights * 8);
+        count = legacyAt<DWORD>(kinds, kKindCorpusLights * 8 + 4);
+        if (count > 65536 || first > 1000000) return false;
+        for (DWORD i = 0; i < count && read < max; i++) {
+            const BYTE* corpus = list[first + i];
+            if (!corpus) continue;
+            LegacyCensusLight& l = out[read++];
+            l = LegacyCensusLight();
+            l.corpus = corpus;
+            l.corpusClass = legacyClassId(corpus);
+            const float* iso = reinterpret_cast<const float*>(corpus + kCorpusLightLocation);
+            for (int k = 0; k < 3; k++) {
+                l.position[k] = iso[9 + k];
+                l.axisZ[k] = iso[k * 3 + 2];
+            }
+            const BYTE* light = legacyAt<const BYTE*>(corpus, kCorpusLightLight);
+            if (!light) continue;
+            l.lightClass = legacyClassId(light);
+            l.item = legacyAt<const void*>(light, kHmsLightItem);
+            l.projector = legacyAt<const void*>(light, kHmsLightProjector) != nullptr;
+            l.flare = legacyAt<const void*>(light, kHmsLightFlare) != nullptr;
+            l.sprite = legacyAt<const void*>(light, kHmsLightSprite) != nullptr;
+            const BYTE* gx = legacyAt<const BYTE*>(light, kHmsLightGx);
+            if (!gx) continue;
+            l.gxTable = legacyAt<uintptr_t>(gx, 0);
+            l.flags = legacyAt<DWORD>(gx, kGxLightFlags);
+            l.intensity = legacyAt<float>(gx, kGxLightIntensity);
+            for (int k = 0; k < 3; k++) l.color[k] = legacyAt<float>(gx, kGxLightColor + 4 * k);
+            l.range = legacyAt<float>(gx, kGxLightRange);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The car's item (its lamps hang on it), null without a car.
+const void* legacyCensusCarItem() {
+    const void* car = legacyRunningCar();
+    __try {
+        return car ? legacyAt<const void*>(car, g_legacy->mobilItem) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// Once per map: when its car has run for two seconds (its lamps are in the zone then), or after twenty
+// seconds without one (the editor, a replay, the menu scene). A frame without a zone tries the next one.
+void legacyCensusLightsTick() {
+    static long s_generation = -1;
+    static unsigned s_frames = 0, s_carFrames = 0;
+    static bool s_done = false;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    if (generation != s_generation) {
+        s_generation = generation;
+        s_frames = s_carFrames = 0;
+        s_done = false;
+    }
+    if (s_done) return;
+    s_frames++;
+    const void* carItem = legacyCensusCarItem();
+    if (carItem) s_carFrames++;
+    if (s_carFrames < 120 && s_frames < 1200) return;
+    static LegacyCensusLight s_lights[kCensusLights];
+    const void* zone = nullptr;
+    DWORD count = 0;
+    int read = 0;
+    if (!legacyCensusLightsRead(zone, count, s_lights, kCensusLights, read)) {
+        s_done = true;
+        TMVS_LOG("census: lights: the zone's lamps were not readable (zone %p)", zone);
+        return;
+    }
+    if (!zone) {
+        if (s_frames >= 2400) {
+            s_done = true;
+            TMVS_LOG("census: lights: no zone in the viewport (%s +0x%x)", g_legacy->tag, static_cast<unsigned>(g_legacy->viewportZone));
+        }
+        return;
+    }
+    s_done = true;
+    int on = 0, ofCar = 0, projectors = 0;
+    for (int i = 0; i < read; i++) {
+        on += s_lights[i].flags & 1 ? 1 : 0;
+        ofCar += carItem && s_lights[i].item == carItem ? 1 : 0;
+        projectors += s_lights[i].projector ? 1 : 0;
+    }
+    TMVS_LOG("census: lights: zone %p holds %lu lamps (CHmsCorpusLight); of the first %d: %d on, %d with a projector, %d on the car (item %p)%s", zone,
+             static_cast<unsigned long>(count), read, on, projectors, ofCar, carItem, carItem ? "" : ", no car running");
+    for (int i = 0; i < read; i++) {
+        const LegacyCensusLight& l = s_lights[i];
+        TMVS_LOG("census:   lamp %d: %p %s/%s, gx vtable %08lx flags %08lx%s, intensity %.2f, colour %.2f %.2f %.2f, range %.1f, at %.1f %.1f %.1f, "
+                 "z axis %.2f %.2f %.2f, item %p%s%s%s%s",
+                 i, l.corpus, l.corpusClass == kLegacyCorpusLight ? "CHmsCorpusLight" : "(other class)", l.lightClass == kLegacyHmsLight ? "CHmsLight" : "(other)",
+                 static_cast<unsigned long>(l.gxTable), static_cast<unsigned long>(l.flags), l.flags & 1 ? " (on)" : " (off)", l.intensity, l.color[0], l.color[1],
+                 l.color[2], l.range, l.position[0], l.position[1], l.position[2], l.axisZ[0], l.axisZ[1], l.axisZ[2], l.item,
+                 carItem && l.item == carItem ? " (the car's)" : "", l.projector ? ", projector" : "", l.flare ? ", flare" : "", l.sprite ? ", sprite" : "");
+    }
+}
+
+// CDx9ShaderKeeper::UpdateAndRender and ShadeVisualForCurrentPass, once (the census, LegacyMaterials).
+bool installLegacyDrawHooks(const LegacyEngine& e) {
+    if (g_legacyDrawHooksTried) return g_legacyDraw || g_legacyShade;
+    g_legacyDrawHooksTried = true;
     static inlinehook::Hook s_draw, s_shade;
     const char* why = nullptr;
     if (legacyCodeMatches(e.drawTree) && inlinehook::install(reinterpret_cast<void*>(rebase(e.drawTree.address)), reinterpret_cast<void*>(&legacyDrawDetour), s_draw, &why))
@@ -3579,8 +4104,16 @@ void installLegacyCensus(const LegacyEngine& e) {
     if (legacyCodeMatches(e.shadeVisual) &&
         inlinehook::install(reinterpret_cast<void*>(rebase(e.shadeVisual.address)), reinterpret_cast<void*>(&legacyShadeDetour), s_shade, &why))
         g_legacyShade = reinterpret_cast<LegacyShadeFn>(s_shade.trampoline);
-    TMVS_LOG("engine (%s): census on (dev.ini LegacyCensus): UpdateAndRender %s, ShadeVisualForCurrentPass %s; logged once per map", e.tag,
-             g_legacyDraw ? "hooked" : "NOT hooked", g_legacyShade ? "hooked" : "NOT hooked");
+    TMVS_LOG("engine (%s): draw hooks (materials%s): UpdateAndRender %s, ShadeVisualForCurrentPass %s%s%s", e.tag, g_censusLogging ? ", census" : "",
+             g_legacyDraw ? "hooked" : "NOT hooked", g_legacyShade ? "hooked" : "NOT hooked", why ? ": " : "", why ? why : "");
+    return g_legacyDraw || g_legacyShade;
+}
+
+void installLegacyCensus(const LegacyEngine& e) {
+    if (!g_legacyCensus) return;
+    g_censusLogging = true;
+    installLegacyDrawHooks(e);
+    TMVS_LOG("engine (%s): census on (dev.ini LegacyCensus): each shader of UpdateAndRender and ShadeVisualForCurrentPass logged once per map", e.tag);
 }
 
 // The export's file writer (see LegacyEngine::aviOpen): TMNF's six AVI detours, so videofile.cpp writes the
@@ -4173,7 +4706,7 @@ bool legacyCarLocation(float position[3], float up[3]) {
     const void* car = legacyRunningCar();
     if (!car) return false;
     __try {
-        const float* iso = legacyLocation(car);
+        const float* iso = legacyLocationHeld(car);
         return iso && locationFromIso(iso, position, up);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -4200,6 +4733,18 @@ bool carLocation(float position[3], float up[3]) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_racePlayer = nullptr;
         return false;
+    }
+}
+
+uintptr_t playerCarItem() {
+    if (g_legacy || !g_racePlayer || GetTickCount() - g_racePlayerTick > 300) return 0;
+    __try {
+        const BYTE* gameMobil = *reinterpret_cast<BYTE* const*>(static_cast<const BYTE*>(g_racePlayer) + kPlayerMobil);
+        if (!gameMobil) return 0;
+        const BYTE* mobil = *reinterpret_cast<const BYTE* const*>(gameMobil + kGameMobilScene);
+        return mobil ? *reinterpret_cast<const uintptr_t*>(mobil + 0x28) : 0; // CSceneMobil +0x28: its CHmsItem (docs/ghosts.md)
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
     }
 }
 
@@ -4323,7 +4868,7 @@ bool carPose(CarPose& pose) {
     int which = -1;
     __try {
         if (g_legacy) {
-            iso = legacyLocation(legacyCar);
+            iso = legacyLocationHeld(legacyCar);
         } else {
             const BYTE* mobil = race ? *reinterpret_cast<const BYTE* const*>(static_cast<const BYTE*>(g_racePlayer) + kPlayerMobil)
                                      : clipCar(static_cast<const BYTE*>(g_clipPlayer), which);
@@ -4549,6 +5094,57 @@ bool raceGhostTimes(std::vector<int>& checkpoints, int& raceTime) {
     return true;
 }
 
+// CGameCtnGhost::StartReplay_Prepare (TMNF 0x005e1620, TMUF 0x005e16b0, the same code over 256 bytes)
+// creates the ghost's car through CGameApp::CreatePlayerMobilInstance, sets its item's dynamic type to 2
+// (CSceneMobil +0x28 -> CHmsItem::SetDynamicType) and wraps it in a new CGameMobil at ghost +0x90, whose
+// +0x14 is that CSceneMobil. Every corpus the car is drawn through carries this item (CHmsCorpus +0x48).
+constexpr size_t kSceneMobilItem = 0x28;
+
+int raceGhostItems(uintptr_t* out, int max) {
+    if (g_legacy || !g_build || !g_race || GetTickCount() - g_racePlayerTick > 300) return 0;
+    int n = 0;
+    __try {
+        const BYTE* race = static_cast<const BYTE*>(g_race);
+        const DWORD count = *reinterpret_cast<const DWORD*>(race + kRaceGhosts);
+        const BYTE* const* ghosts = *reinterpret_cast<const BYTE* const* const*>(race + kRaceGhosts + 4);
+        if (count > 64 || (count && !ghosts)) return 0;
+        for (DWORD i = 0; i < count && n < max; i++) {
+            if (!ghosts[i]) continue;
+            const BYTE* gameMobil = *reinterpret_cast<const BYTE* const*>(ghosts[i] + kGhostMobil);
+            if (!gameMobil) continue;
+            const BYTE* scene = *reinterpret_cast<const BYTE* const*>(gameMobil + kGameMobilScene);
+            if (!scene) continue;
+            const uintptr_t item = *reinterpret_cast<const uintptr_t*>(scene + kSceneMobilItem);
+            if (item) out[n++] = item;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return n;
+}
+
+int raceGhostPositions(float (*out)[3], int max) {
+    if (g_legacy || !g_build || !g_build->interpolatedLocation || !g_race || GetTickCount() - g_racePlayerTick > 300) return 0;
+    int n = 0;
+    __try {
+        const BYTE* race = static_cast<const BYTE*>(g_race);
+        const DWORD count = *reinterpret_cast<const DWORD*>(race + kRaceGhosts);
+        const BYTE* const* ghosts = *reinterpret_cast<const BYTE* const* const*>(race + kRaceGhosts + 4);
+        if (count > 64 || (count && !ghosts)) return 0;
+        for (DWORD i = 0; i < count && n < max; i++) {
+            if (!ghosts[i]) continue;
+            void* vehicle = nullptr;
+            const float* iso = drawnLocation(*reinterpret_cast<const BYTE* const*>(ghosts[i] + kGhostMobil), vehicle);
+            if (!iso) continue;
+            for (int k = 0; k < 3; k++) out[n][k] = iso[9 + k];
+            n++;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return n;
+}
+
 namespace {
 // The vehicle's async world speed (inside __try): only a CSceneVehicleCar of this build.
 bool vehicleSpeed(const BYTE* player, float& speed) {
@@ -4753,10 +5349,33 @@ RaceKind raceKind() {
         return s.otherRace ? RaceKind::Unknown : RaceKind::None;
     }
     if (!g_build || !g_app) return RaceKind::None;
+    // The class walk runs only when the race object or its class (vtable) changes: photo mode asks every
+    // frame, and the walk is dozens of memory checks.
+    static const void* s_race = nullptr;
+    static uintptr_t s_vtable = 0;
+    static RaceKind s_kind = RaceKind::None;
+    static const char* s_class = "";
     __try {
         const BYTE* app = static_cast<const BYTE*>(g_app);
         if (!readable(app + kAppRace, sizeof(void*))) return RaceKind::Unknown;
-        return kindOfRace(*reinterpret_cast<void* const*>(app + kAppRace));
+        void* race = *reinterpret_cast<void* const*>(app + kAppRace);
+        if (!race) {
+            s_race = nullptr;
+            return RaceKind::None;
+        }
+        if (!readable(race, sizeof(void*))) return RaceKind::Unknown;
+        const uintptr_t table = *static_cast<const uintptr_t*>(race);
+        if (race == s_race && table == s_vtable) {
+            g_raceClass = s_class;
+            return s_kind;
+        }
+        const RaceKind kind = kindOfRace(race);
+        if (kind == RaceKind::Unknown) return kind; // not readable this time: asked again next frame
+        s_race = race;
+        s_vtable = table;
+        s_kind = kind;
+        s_class = g_raceClass;
+        return kind;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return RaceKind::Unknown;
     }
@@ -4831,6 +5450,11 @@ const char* legacyName() {
     return g_legacy && g_legacyExe ? g_legacyExe->name : "";
 }
 
+const char* gameName() {
+    if (g_legacy && g_legacyExe) return g_legacyExe->name;
+    return g_build ? g_build->name : "";
+}
+
 bool exeRefused(const char** why) {
     if (why) *why = g_legacyRefusal;
     return g_legacyRefused;
@@ -4839,7 +5463,7 @@ bool exeRefused(const char** why) {
 bool legacyCarPosition(float position[3]) {
     if (!g_legacy || !g_legacyState.car) return false;
     __try {
-        const float* iso = legacyLocation(g_legacyState.car);
+        const float* iso = legacyLocationHeld(g_legacyState.car);
         if (!iso) return false;
         memcpy(position, iso + 9, 3 * sizeof(float));
         return true;
@@ -4999,6 +5623,22 @@ bool escapeSwallowed() {
     return g_swallowEscape;
 }
 
+void blockGameKeyboard(bool ours) {
+    if (ours != g_blockKeyboard) {
+        static int s_lines = 0;
+        if (s_lines < 20) {
+            s_lines++;
+            TMVS_LOG("keys: the game's keyboard %s (a text field of the menu %s)", ours ? "held back" : "back", ours ? "has the keys" : "let go");
+        }
+    }
+    g_blockKeyboard = ours;
+}
+
+void hostTyping() {
+    const DWORD now = GetTickCount();
+    g_hostTypingAt = now ? now : 1;
+}
+
 void hideGameSky(bool hide) {
     g_hideGameSky = hide;
 }
@@ -5015,8 +5655,28 @@ void legacyCensus(bool on) {
     g_legacyCensusWanted = on;
 }
 
+void legacyMaterials(bool on) {
+    g_legacyMaterialsWanted = on && g_legacy;
+}
+
+void legacyWetDirtRoads(bool on) {
+    g_legacyWetDirtRoads = on;
+}
+
+bool legacyMaterialsActive() {
+    return g_legacy && g_legacyMaterialsWanted && (g_legacyDraw || g_legacyShade);
+}
+
 const void* currentShader() {
     return g_currentShader;
+}
+
+uintptr_t currentItem() {
+    return g_currentItem;
+}
+
+bool isVehicleDraw() {
+    return isVehicle(g_currentShader);
 }
 
 Material currentMaterial() {
@@ -5027,11 +5687,17 @@ Material materialClass(const void* shader) {
     return materialOf(shader);
 }
 
+bool legacyCarDraw() {
+    return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Car;
+}
+
 bool materialFile(const void* shader, wchar_t* out, size_t size) {
+    if (g_legacy) return shader && size > 0 && legacyMaterialFile(shader, out, size);
     return shader && nodFilePath(shader, out, size);
 }
 
 bool materialTextures(const void* shader, wchar_t* out, size_t size) {
+    if (g_legacy) return shader && size > 0 && legacyMaterialTextures(shader, out, size);
     return shader && size > 0 && textureFiles(shader, out, size);
 }
 
@@ -5052,8 +5718,265 @@ bool neonMaterialsKnown() {
     return g_drawShader && g_drawPass && g_textureNames;
 }
 
+void viewDistanceLimit(float metres) {
+    g_viewDistance = metres > 0.0f ? metres : 0.0f;
+}
+
 void fullViewDistance(bool full) {
     g_fullViewDistance = full;
+}
+
+// BlockDetail. A block's visual is a CPlugTreeVisualMip: mesh levels from smooth to coarse, each up to a
+// far distance (SetLevelFarZ). Which one is drawn: CPlugTreeVisualMip::SetQualityFromMinZ (TMNF 0x00551dd0,
+// TMUF 0x00551c60) takes the block's distance times the global float CPlugTreeVisualMip::s_ScaleZ and picks
+// the level from that (0 or below the first level's start: the smooth level). Both callers go through it:
+// the tree's own RenderBefore (0x0086b110) and the packed static blocks, CHmsZoneVPacker::CellAreAllMipLow
+// (0x00551eb0: a whole cell drawn coarse when every tree in it is at its last level, also from the
+// distance times s_ScaleZ). s_ScaleZ is 1.0; CHmsViewport::ApplySystemConfig (0x0052ddc0) sets it from the
+// display config's GeomLodScaleZ (CSystemConfigDisplay +0x84, 1.0; 4.0 on GeForce 6100 / C51, Tweak_NVidia_C51)
+// and logs "[Hms] CPlugTreeVisualMip::s_ScaleZ = "; the viewport's TargetFps (off by default, CHmsViewport::Run)
+// would adapt it between 0.001 and 1. Its other readers: the viewport's MipScaleZ parameter and the bench's
+// result file. Nothing in the physics: drawing only. Smaller is finer: 0.25 draws the smooth levels to 4x the
+// distance, 0 always the smooth one.
+namespace {
+constexpr uintptr_t kMipScaleZ[] = {0x00d12c14, 0x00d14c84};     // per kBuilds entry: TMNF, TMUF
+constexpr uintptr_t kMipScaleZRead[] = {0x00551de1, 0x00551c71}; // SetQualityFromMinZ: fld dword ptr [s_ScaleZ]
+static_assert(sizeof(kMipScaleZ) / sizeof(kMipScaleZ[0]) == sizeof(kBuilds) / sizeof(kBuilds[0]), "one s_ScaleZ per build");
+constexpr size_t kDisplayGeomLodScaleZ = 0x84;
+float* g_mipScaleZ = nullptr;
+bool g_mipScaleZTried = false;
+int g_blockDetailLevel = 0;      // the level applied (0: the game's value untouched)
+float g_blockDetailWritten = 0.0f;
+unsigned g_blockDetailRewrites = 0;
+
+// The display config's GeomLodScaleZ (what ApplySystemConfig gives s_ScaleZ); 1 when not readable.
+float gameGeomLodScaleZ() {
+    __try {
+        const BYTE* config = *reinterpret_cast<const BYTE* const*>(rebase(g_build->systemConfig));
+        if (!config) return 1.0f;
+        const BYTE* display = *reinterpret_cast<const BYTE* const*>(config + (*reinterpret_cast<const int*>(config + 0x20) ? 0x28 : 0x24));
+        if (!display) return 1.0f;
+        const float value = *reinterpret_cast<const float*>(display + kDisplayGeomLodScaleZ);
+        return std::isfinite(value) && value > 0.0f && value <= 16.0f ? value : 1.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 1.0f;
+    }
+}
+
+// Roads further: at 1.5x, 2x and 4x the road blocks keep their smooth mesh to twice that (3x, 4x, 8x), the
+// rest of the map stays at the step. s_ScaleZ is global, so the road trees' distance is halved on its way
+// into SetQualityFromMinZ: both of its calls are pointed at roadQualityDetour (CellAreAllMipLow TMNF
+// 0x00551fe9 / TMUF 0x00551e79, RenderBefore 0x0086b187 / 0x0086b8c7).
+// A road tree: a CPlugTreeVisualMip whose first (smooth) level has a material whose colour map's file names
+// a road ("StadiumRoadD", "StadiumRoadBorderD", "StadiumLoopRoad...", the other environments' "...Road...").
+// The levels: CPlugTreeVisualMip +0xac, a CFastBuffer of CPlugTree* (count, data; GetChildToRenderMip);
+// a CPlugTree's children +0x28 (GetChild), its shader +0x94 (SetShader). One look per tree and map.
+// The packed cells: CHmsZoneVPacker::CellAreAllMipLow draws a whole cell coarse without asking its trees
+// when the cell's distance (times s_ScaleZ) reaches the cell's own threshold (CHmsVPackerCell +0x48), so for
+// a cell with a road tree (its trees: +0x4c, CFastBuffer of 32-byte STreeMipLocated, the mip at +4) that
+// threshold is doubled for the call (its caller CellCullAndRenderObjects TMNF 0x00552147 / TMUF 0x00551fd7
+// pointed at roadCellDetour) and put back after it: the cell asks its trees, the road ones answer smooth.
+constexpr uintptr_t kRoadQualityCalls[][2] = {{0x00551fe9, 0x0086b187}, {0x00551e79, 0x0086b8c7}};
+constexpr uintptr_t kSetQualityFromMinZ[] = {0x00551dd0, 0x00551c60};
+constexpr uintptr_t kRoadCellCall[] = {0x00552147, 0x00551fd7};
+constexpr uintptr_t kCellAreAllMipLow[] = {0x00551eb0, 0x00551d40};
+constexpr size_t kMipLevels = 0xac;
+constexpr size_t kTreeChildren = 0x28;
+constexpr size_t kTreeShader = 0x94;
+constexpr size_t kCellThreshold = 0x48;
+constexpr size_t kCellTrees = 0x4c;
+constexpr float kRoadFactor = 0.5f; // roads: twice the step's distance
+
+using SetQualityFn = unsigned(__fastcall*)(void*, void*, float);
+using CellMipLowFn = int(__fastcall*)(void*, void*, void*);
+SetQualityFn g_setQuality = nullptr;
+CellMipLowFn g_cellMipLow = nullptr;
+bool g_roadHooksTried = false;
+float g_roadFactor = 1.0f; // times the road trees' distance (1: off)
+std::unordered_map<const void*, bool> g_roadTrees;
+struct RoadCell {
+    unsigned trees;
+    bool road;
+};
+std::unordered_map<const void*, RoadCell> g_roadCells;
+LONG g_roadMap = -1;
+unsigned g_roadTreesFound = 0;
+
+// The shaders of a mip's first level and its subtree (at most `max`, 64 trees looked at).
+int mipShaders(const void* mip, const void** out, int max) {
+    int n = 0;
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + kMipLevels);
+        const void* const* level = *reinterpret_cast<const void* const* const*>(m + kMipLevels + 4);
+        if (!levels || levels > 32 || !level) return 0;
+        const void* stack[32] = {level[0]};
+        int top = 1, visited = 0;
+        while (top > 0 && visited < 64) {
+            const BYTE* tree = static_cast<const BYTE*>(stack[--top]);
+            visited++;
+            if (!tree) continue;
+            const void* shader = *reinterpret_cast<const void* const*>(tree + kTreeShader);
+            if (shader && n < max) out[n++] = shader;
+            const uint32_t count = *reinterpret_cast<const uint32_t*>(tree + kTreeChildren);
+            const void* const* children = *reinterpret_cast<const void* const* const*>(tree + kTreeChildren + 4);
+            if (count > 256 || (count && !children)) continue;
+            for (uint32_t i = 0; i < count && top < 32; i++) stack[top++] = children[i];
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+
+void roadForgetOtherMap() {
+    if (g_roadMap == g_mapLoads) return;
+    g_roadTrees.clear();
+    g_roadCells.clear();
+    g_roadMap = g_mapLoads;
+}
+
+bool roadTree(const void* mip) {
+    roadForgetOtherMap();
+    const auto known = g_roadTrees.find(mip);
+    if (known != g_roadTrees.end()) return known->second;
+    const void* shaders[16] = {};
+    const int n = mipShaders(mip, shaders, 16);
+    bool road = false;
+    wchar_t name[96] = {};
+    for (int i = 0; i < n && !road; i++) {
+        name[0] = L'\0';
+        if (!diffuseBitmap(shaders[i], name, 96)) continue;
+        for (wchar_t* c = name; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
+        road = wcsstr(name, L"road") != nullptr;
+    }
+    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, road);
+    if (road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, name);
+    return road;
+}
+
+// A cell's trees (at most `max`) and their count; false: not readable.
+bool cellTrees(const void* cell, const void** out, unsigned max, unsigned& count) {
+    count = 0;
+    __try {
+        const BYTE* c = static_cast<const BYTE*>(cell);
+        count = *reinterpret_cast<const uint32_t*>(c + kCellTrees);
+        const BYTE* list = *reinterpret_cast<const BYTE* const*>(c + kCellTrees + 4);
+        if (count > 4096 || (count && !list)) return false;
+        for (unsigned i = 0; i < count && i < max; i++) out[i] = *reinterpret_cast<const void* const*>(list + i * 32 + 4);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool roadCell(const void* cell) {
+    roadForgetOtherMap();
+    static const void* trees[512];
+    unsigned count = 0;
+    const auto known = g_roadCells.find(cell);
+    if (!cellTrees(cell, trees, 512, count)) return false;
+    if (known != g_roadCells.end() && known->second.trees == count) return known->second.road;
+    bool road = false;
+    for (unsigned i = 0; i < count && i < 512 && !road; i++) road = trees[i] && roadTree(trees[i]);
+    if (g_roadCells.size() < 65536) g_roadCells[cell] = RoadCell{count, road};
+    return road;
+}
+
+unsigned __fastcall roadQualityDetour(void* mip, void* edx, float minZ) {
+    if (g_roadFactor != 1.0f && roadTree(mip)) minZ *= g_roadFactor;
+    return g_setQuality(mip, edx, minZ);
+}
+
+float* cellThreshold(void* cell) {
+    __try {
+        float* threshold = reinterpret_cast<float*>(static_cast<BYTE*>(cell) + kCellThreshold);
+        return *threshold > 0.0f ? threshold : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+int __fastcall roadCellDetour(void* zone, void* edx, void* cell) {
+    float* threshold = g_roadFactor != 1.0f && roadCell(cell) ? cellThreshold(cell) : nullptr;
+    const float saved = threshold ? *threshold : 0.0f;
+    if (threshold) *threshold = saved / g_roadFactor;
+    const int low = g_cellMipLow(zone, edx, cell);
+    if (threshold) *threshold = saved;
+    return low;
+}
+
+// Both calls of SetQualityFromMinZ and the cell's, the first time a road step is chosen; all or none.
+void installRoadHooks() {
+    if (g_roadHooksTried) return;
+    g_roadHooksTried = true;
+    const size_t index = static_cast<size_t>(g_build - kBuilds);
+    BYTE* calls[3] = {reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][0])), reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][1])),
+                      reinterpret_cast<BYTE*>(rebase(kRoadCellCall[index]))};
+    const uintptr_t callees[3] = {rebase(kSetQualityFromMinZ[index]), rebase(kSetQualityFromMinZ[index]), rebase(kCellAreAllMipLow[index])};
+    for (int i = 0; i < 3; i++) {
+        if (!readable(calls[i], 5) || calls[i][0] != 0xE8 ||
+            reinterpret_cast<uintptr_t>(calls[i] + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(calls[i] + 1)) != callees[i]) {
+            TMVS_LOG("engine: block detail: the mesh level calls differ in this executable, roads like the rest");
+            return;
+        }
+    }
+    // the originals first: each call is live the moment it is patched
+    g_setQuality = reinterpret_cast<SetQualityFn>(callees[0]);
+    g_cellMipLow = reinterpret_cast<CellMipLowFn>(callees[2]);
+    patchCall(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CHmsZoneVPacker::CellAreAllMipLow's SetQualityFromMinZ");
+    patchCall(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CPlugTreeVisualMip::RenderBefore's SetQualityFromMinZ");
+    patchCall(kRoadCellCall[index], kCellAreAllMipLow[index], reinterpret_cast<void*>(&roadCellDetour), "CHmsZoneVPacker::CellCullAndRenderObjects' CellAreAllMipLow");
+    TMVS_LOG("engine: block detail: road hooks in (mesh level calls and the packed cells' check)");
+}
+} // namespace
+
+void blockDetail(int level) {
+    if (!g_build || g_legacy) return;
+    if (!g_mipScaleZTried) {
+        g_mipScaleZTried = true;
+        const size_t index = static_cast<size_t>(g_build - kBuilds);
+        const uintptr_t scale = rebase(kMipScaleZ[index]);
+        const BYTE* code = reinterpret_cast<const BYTE*>(rebase(kMipScaleZRead[index]));
+        __try {
+            if (code[0] == 0xd9 && code[1] == 0x05 && *reinterpret_cast<const uintptr_t*>(code + 2) == scale) g_mipScaleZ = reinterpret_cast<float*>(scale);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        if (g_mipScaleZ) TMVS_LOG("engine: block mesh distance scale (CPlugTreeVisualMip::s_ScaleZ) at %p, %.3f, the display config's GeomLodScaleZ %.3f", g_mipScaleZ, *g_mipScaleZ, gameGeomLodScaleZ());
+        else TMVS_LOG("engine: block mesh distance scale not found (SetQualityFromMinZ differs), BlockDetail off");
+    }
+    if (!g_mipScaleZ) return;
+    level = std::clamp(level, 0, 4);
+    // Roads twice as far at 1.5x, 2x and 4x (not at Game, nothing left to gain at Max).
+    if (level >= 1 && level <= 3) installRoadHooks();
+    g_roadFactor = level >= 1 && level <= 3 && g_setQuality ? kRoadFactor : 1.0f;
+    __try {
+        float& scale = *g_mipScaleZ;
+        if (level == 0) {
+            if (g_blockDetailLevel != 0) {
+                const float game = gameGeomLodScaleZ();
+                TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, game);
+                scale = game;
+                g_blockDetailLevel = 0;
+            }
+            return;
+        }
+        static const float kScale[] = {1.0f, 1.0f / 1.5f, 0.5f, 0.25f, 0.0f}; // distance x1.5, x2, x4, always
+        static const char* kName[] = {"Game", "1.5x", "2x", "4x", "Max"};
+        const float want = kScale[level] * gameGeomLodScaleZ();
+        if (level != g_blockDetailLevel) {
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[level], scale, want);
+            g_blockDetailLevel = level;
+        } else if (scale != g_blockDetailWritten && g_blockDetailRewrites < 8) {
+            // the game set it again (its display settings applied, or its TargetFps)
+            g_blockDetailRewrites++;
+            TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f, back to %.3f", scale, want);
+        }
+        scale = want;
+        g_blockDetailWritten = want;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_mipScaleZ = nullptr;
+        TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
+    }
 }
 
 void skipGameFx(bool skip) {

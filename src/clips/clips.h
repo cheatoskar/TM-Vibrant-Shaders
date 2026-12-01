@@ -51,6 +51,8 @@ void sceneDone(IDirect3DDevice9* device, IDirect3DSurface9* target);
 // The host's video export runs: no recording meanwhile.
 void setPaused(bool paused);
 void setInternalCalls(void (*begin)(), void (*end)());
+// Timestamps around the clips' GPU work (TM Vibrant Shaders' perf line).
+void setGpuMarks(void (*mark)(IDirect3DDevice9* device, bool begin));
 
 void preReset();
 void postReset();

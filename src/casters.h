@@ -57,6 +57,12 @@ void pauseRecording(bool paused);
 // `point` (the car) is not kept for now and looked at again later, so the car standing at the start
 // doesn't leave its shadow there. null: none. Set once a frame.
 void excludeAround(const float* point, float radius);
+// The 2006-engine games: meshes more than `metres` from the camera when they are kept, or wider than
+// that, are far scenery (the backdrop around the track): not kept, so the whole-track map covers the
+// track and not kilometres of it (Sunrise: 10 x 3.7 km, 2.4 m a texel). 0: no limit (Forever).
+void setFarLimit(float metres);
+// Photo mode: the near map twice as wide (its shadows reach the stands and arches), redrawn on a change.
+void setPhoto(bool photo);
 // CPU time of the recording and of drawing the maps since the start, ms (the perf log).
 double cpuMs();
 
@@ -64,6 +70,9 @@ double cpuMs();
 // light; camera: world position. False while neither map is complete (the height map's
 // shadows stay).
 bool update(IDirect3DDevice9* device, const float sunWorld[3], const float camera[3], Maps& out);
+// What the last update() gave the shaders (F12 writes the maps with their placement: capture_NNN.cst).
+// The textures stay the casters' own; empty before the first update.
+void lastMaps(Maps& out);
 
 // A new map, a block removed in the editor, or the setting went off: every remembered mesh is
 // let go (the game's buffers with it).

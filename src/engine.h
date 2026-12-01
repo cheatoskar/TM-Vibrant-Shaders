@@ -65,13 +65,15 @@ void* viewportDevice();
 // keyboard read; map loads (SetChallenge), the race's local car (position, axes, speed), its starts,
 // respawns and checkpoint times, the replay editor and Hide car read from the game's objects once a
 // frame (engine.cpp's LegacyEngine per game); the replay's "Shoot video" read from its shooter and the
-// viewport's flags (videoExport, no file hooks: the game writes its own AVI). Nothing of the materials or
-// the clip player.
+// viewport's flags (videoExport, no file hooks: the game writes its own AVI). The materials only with
+// LegacyMaterials (legacyMaterials below); nothing of the clip player.
 bool legacy();
 // Of those, TrackMania Nations ESWC (Stadium only, its maps' identifiers "eswc-...").
 bool eswc();
 // "TrackMania Sunrise" ("" not one of them), for the log and the menu.
 const char* legacyName();
+// The game: legacyName(), else the Forever build ("Nations Forever", "United Forever"; "" before install).
+const char* gameName();
 // The exe is one of those games but not the supported build (or its engine isn't where expected):
 // the mod stays off (plugin.cpp), `why` says so for the log.
 bool exeRefused(const char** why = nullptr);
@@ -157,14 +159,36 @@ void skipGameFx(bool skip);
 // No adaptive view distance (the launcher's "ZClip" cuts the far blocks when the frame rate
 // drops) while true: the photo mode wants the whole map.
 void fullViewDistance(bool full);
+// ViewDistance: the main camera draws nothing beyond `metres` (0: as far as the game does). The
+// game's own cut (ZClip) with a fixed distance: the render frustum's far plane, which its zones are
+// culled against, so far blocks are not drawn at all. fullViewDistance wins (photo mode).
+void viewDistanceLimit(float metres);
+// BlockDetail: 0 the game's own block meshes, 1/2/3 the smooth (high) mesh levels to 1.5x/2x/4x the distance
+// (road blocks twice that: their distance halved in SetQualityFromMinZ), 4 always
+// the smooth ones. The game's global mesh distance scale (CPlugTreeVisualMip::s_ScaleZ), written each
+// frame while 1 or 2 (the game sets it again when its display settings are applied); back to the game's
+// value at 0. Visual only: the physics never reads it. TMNF and TMUF only.
+void blockDetail(int level);
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
 const void* currentShader();
+// The draw being made is a car's own material (a Vehicles shader: body, glass, lights; not smoke or wheel marks).
+bool isVehicleDraw();
+// The scene item (CHmsItem) of the player's car in the race that runs now (CGamePlayer +0x28 -> CGameMobil +0x14 ->
+// CSceneMobil +0x28), 0 without one. A draw whose currentItem() is this is the player's car.
+uintptr_t playerCarItem();
 // The menu or photo mode used this Esc press: the game doesn't see it (it would pause) until
 // the key is released.
 void swallowEscape();
 bool escapeSwallowed();
+// While a TMVS text field (or the menu's key capture) has the keyboard, the game reads no key at all:
+// it reads the keyboard itself (DirectInput, CInputPortDx8::DeviceReadHardwareCurState), so keeping the
+// window messages from it was not enough (Backspace in the search box respawned the car). `ours`: our own
+// menu, set every frame; hostTyping: Horizon's menu has a text field focused while it draws our page
+// (it holds for 250 ms, the page is drawn every frame while it shows).
+void blockGameKeyboard(bool ours);
+void hostTyping();
 
 // A night sky replaces the sun: the game's halo around its sun (a lens flare drawn over the
 // geometry in front of the sun) fades out.
@@ -234,6 +258,18 @@ void shaderCensus(bool on);
 // shader, its textures and the map object once per map (tmvs-<game>.log "census: ..."). It only takes
 // effect when install recognises one of these games (the dev.ini is shared with Forever's TMVS).
 void legacyCensus(bool on);
+// LegacyMaterials (settings), once a frame: on the 2006 engine the draws tell their material from its
+// textures (src/legacymaterials.h), so materialOf / currentMaterial answer Grass for grass, dirt, sand,
+// snow and rock (no reflections there), Other for everything else. Its draw hooks are installed
+// at the first frame it is on. Ignored on every other game.
+void legacyMaterials(bool on);
+// LegacyWetDirtRoads (settings), once a frame: with LegacyMaterials, dirt roads answer Dirt (wet sheen and
+// puddles as on Forever's dirt, no dry mirror) instead of Grass (dry like the rest of the ground).
+void legacyWetDirtRoads(bool on);
+// It is on and its draw hooks are in (false: off, another game, or the game's code not where expected).
+bool legacyMaterialsActive();
+// The draw being made is a car's (the table's Car class, by its textures; false without LegacyMaterials).
+bool legacyCarDraw();
 
 // The free camera (cam 7 in replays, the editor's) is on. False without the hook.
 bool freeCamActive();
@@ -275,6 +311,16 @@ bool mapOpen();
 // up axis in the world (unit length), its roof's way: on a banked curve, a wall or in a loop
 // the road's up under the car.
 bool carLocation(float position[3], float up[3] = nullptr);
+// Where the race's opponent ghosts are drawn now (world positions; CTrackManiaRace +0x520, each
+// CGameCtnGhost's CGameMobil +0x90, its vehicle's GetInterpolatedLocation, checked as carLocation
+// checks it). The count, at most `max`; 0: none or not readable (and always on the 2006 engine).
+int raceGhostPositions(float (*out)[3], int max);
+// The scene items (CHmsItem) of the race's opponent ghosts: CGameCtnGhost +0x90 -> CGameMobil +0x14 ->
+// CSceneMobil +0x28, one item for the whole car, body and wheels (docs/ghosts.md). A game draw whose
+// currentItem() is one of them is a ghost's. The count, at most `max`; 0 on the 2006 engine or off a race.
+int raceGhostItems(uintptr_t* out, int max);
+// The scene item of the game draw being made (CHmsCorpus +0x48, set by CHmsCorpus::SetItem), 0 between draws.
+uintptr_t currentItem();
 // The car's whole pose, for the spray from its tyres: while a race runs the player's car (as
 // carLocation), in the replay editor, its video export and replays the car the clip's cameras
 // show. False otherwise.

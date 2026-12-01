@@ -25,6 +25,9 @@ struct Settings {
     int quality = 2;               // 0 low, 1 medium, 2 high (sample counts)
     bool readableGameDepth = true; // also hook the game's own depth buffers (menus, replay/video export)
     bool gameMaterials = true;     // lamps, cars, glass and grass from the game's own materials (not guessed from pixels)
+    bool legacyMaterials = true;   // ESWC, Sunrise, Original: grass, dirt, sand, snow and rock told by their textures get no reflections or wet look
+    bool legacyWetDirtRoads = true; // with it: dirt roads (Original's Rally) get the wet sheen and puddles as Forever's dirt (no dry mirror); off: dry like the grass
+    float legacyGloss = 0.25f;      // ESWC, Sunrise, Original and United's environments other than Stadium: share of the preset's dry reflection (Reflections) their roads get, a sheen instead of a mirror; 1 = as up to 1.7
     bool gameSkyClouds = false;    // night skies over sunset maps: the game's clouds and their mirror image in the sea stay (photos)
     bool gameNight = true;         // night skies over day maps: the game lights the map at midnight (map load), no baked sun
     int engineMoon = 1;            // night maps under the black hole: the game's moon 0 as it is, 1 shines from the black hole (lightmap, specular, car), 2 off (ambient and lamps stay)
@@ -42,6 +45,11 @@ struct Settings {
     bool vrEffects = false;        // the VR mod (TrackMania Forever OpenXR) handed over its device: shade each eye (else only the menu); read at the game's start
     bool shadeMenuBars = true;     // replay menu: the rows under its bars show the shaded image (mirrored); off = black (never leftovers of earlier frames)
     bool cleanWater = true;        // the game's water mirrors only what it can see, unblurred (no blotches of the ramps over it); off = as before
+    // Ghost cars (the game draws them see-through): a colour for their glass and how much of them shows.
+    // White and 0 = as the game draws them; a colour with visibility 0 shows them at 0.5.
+    bool ghostTint = false;        // Ghost colour On: the ghosts drawn in ghostColor; Off: exactly the game's ghost, nothing touched
+    float ghostColor[3] = {1.0f, 0.25f, 0.2f};
+    float ghostVisibility = 0.5f;  // with ghostTint: 0 faint .. 1 strong (0.5 about the game's brightness)
     bool overlapFix = true;        // TMUnlimiter maps: of blocks overlapping at the same height the one placed last wins (a depth bias in plugin.cpp), no flickering stripes
     bool waterFarReflections = true; // with CleanWater: the water's reflection is traced to the screen's edge (stands, masts and gates across a pool), not 40-120 m; off = as up to 1.4.0-preview
     bool gameGBuffer = false;      // the game's material shaders also write their normal (gbufpatch.cpp): AO, shadows, reflections and light on the real normal (needs GameHdr; patched from the start)
@@ -54,6 +62,31 @@ struct Settings {
     float trailDuration = 0.0f;    // s until a piece fades out, 0 = the whole run
     int trailKeepRuns = 0;         // earlier runs still drawn (dimmer) after a restart, 0 = only this one
     bool taaJitter = true;          // TAA samples a different sub-pixel spot every frame (sharper, smoother)
+    int antiAliasing = 1;           // Anti-aliasing: 0 off, 1 on (MSAA where it works, else SMAA); applyAntiAliasing() sets the switches below from it
+    // The samples of On's MSAA (2, 4 or 8 in the menu, Anti-aliasing quality; 0 or 1 in settings.ini = SMAA
+    // only; a machine setting, kept by presets; a change applies at the next frame) and alpha to coverage
+    // for alpha-tested draws (fences, grids, leaves) with it (not in the menu).
+    int msaaSamples = 4;
+    // Texture filtering: anisotropic filtering forced on the game's own textures in the main camera
+    // (0 off, 2, 4, 8, 16; capped at what the card can). Sharper road and kerbs at flat angles, less
+    // shimmer of their texture far away.
+    int anisotropy = 0; // off by default: sharper far road showed more streaks in my test (2026-11-29)
+    // Road sheen fix (0 off, 1 on): the light bands along the kerbs of curves that move with the view are the game's
+    // own sky reflection on the road at grazing angles; its Fresnel lookup is held there (plugin.cpp, sheenBeforeDraw).
+    int roadSheenFix = 1;
+    bool msaaAlphaToCoverage = true;
+    // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
+    // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.
+    int viewDistance = 0;
+    // BlockDetail: 0 the game's block meshes, 1/2/3 the smooth mesh to 1.5x/2x/4x the distance (road blocks
+    // twice that: 3x/4x/8x), 4 Max (always the
+    // smooth mesh). engine::blockDetail: the game's own mesh distance scale. A machine setting.
+    int blockDetail = 0;
+    bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
+    bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
+    float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
+    bool taaRawSamples = false;     // TAA reads the jittered frame as it is instead of shifting it back with a bilinear read (crisper)
+    float taaCrisp = 0.0f;          // 0..1: raises the least share of the current frame (0.04 up to 0.12): crisper, a little less calm
     bool cinematicOnlyInReplays = true; // motion blur and DOF only in replays, intros and the video export
     bool videoExportBest = true;   // the game's video export: full quality, effects on the video's clock, every supersample shaded
     int videoCodec = 1;            // the export's file: 0 the game's AVI (its codec dialog), 1 MP4 H.264, 2 MP4 HEVC, 3 MP4 AV1
@@ -87,6 +120,7 @@ struct Settings {
     float longShadows = 0.8f;       // world-space height map shadows (long, off-screen casters)
     float longShadowRange = 120.0f; // metres
     int longShadowQuality = 1;      // 0: traced in 24 steps (as before 2026-10-16), 1: every map cell along the ray (light grid)
+    int shadowFilter = 1;           // 0 Old: the sun shadows as in 1.6; 1 New: stable long shadows, grass as ground, strength before the blur
     float neonLight = 0.6f;         // coloured light sources light up their surroundings
     float sunLight = 0.6f;          // directional sun relighting (N.L)
     float ambientTint = 0.55f;      // sky-coloured fill in shadow
@@ -99,6 +133,7 @@ struct Settings {
     // Sky & atmosphere
     int skyMode = 0;               // 0 game, 1 clear sky, 2 starry night, 3 black hole, 4 aurora, 5 ring world
     float skyNight = -1.0f;        // scene darkening for night skies (< 0 = automatic)
+    float nightDepth = 0.25f;      // 2.0: how deep the automatic night darkening goes (0.25 = as up to 1.7: 0.35 on night maps, 0.95 on day maps; 1 = real night)
     float skyRotation = 0.0f;      // degrees: rotates galaxy / black hole / aurora
     float skyBrightness = 1.0f;
     float cloudAmount = 0.5f;
@@ -170,6 +205,14 @@ struct Settings {
     float puddles = 0.0f;          // standing water on flat ground
     float waterSurfaces = 1.0f;   // waves, reflections and refraction on the game's water (pools, sea)
     float waterSplash = 0.6f;      // the car's splash, wake and drips where it enters, drives through and leaves the game's water (pools, sea)
+    // The water's look with Water clarity (water10): 0 Game (the game's water with our waves and
+    // reflections, as up to 1.4), 1 Clear (clear water, the physical Fresnel: water9), 2 Reflective
+    // (the water mirrors almost always, the clear water only looking nearly straight down; the sky
+    // continued past the screen's top where nothing else is mirrored).
+    // 3 Calm (water11, the default): the game's own water (its planar mirror, no holes or edges,
+    // darker looking down), only its normal map calmed (WaterCalm); none of our water passes.
+    int waterLook = 3;
+    float waterCalm = 0.7f;        // Calm: how much the game's water normal map is softened (0 = its ripples, 1 = 4 mip levels softer)
     float waterClarity = 0.5f;     // the game's water clear: the bottom shows through, depth tints it, foam at the edges (0 = the game's own murk)
     float lightning = 0.0f;        // lightning flashes (how often)
     bool lensDrops = false;        // rain drops on the lens (only while it rains)
@@ -191,8 +234,28 @@ struct Settings {
     // Anti-aliasing & sharpening
     bool fxaa = true;
     bool smaa = true;              // with fxaa: SMAA 1x does the edge smoothing instead of FXAA
-    bool taa = true;               // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; jitter stays off)
+    bool taa = false;              // temporal anti-aliasing / stabilisation (smooths the long shadows' steps; off by default since 2.0: it smears moving things)
     float sharpen = 0.8f;
+    // Not a field (no menu row, no ini key): AO and shadows averaged over frames without TAA (PS_AOTemporal),
+    // the previewer's --noaotemporal turns it off for a comparison.
+    bool aoTemporal = true;
 };
+
+// The anti-aliasing choice as the switches the pipeline reads (they stay in the ini for old files; the
+// menu shows only the choice). Applied to the copy the frame renders with. On is MSAA where the game's
+// image could be drawn multisampled (plugin.cpp turns SMAA off for that camera), else SMAA: TAA with
+// jitter made the car shake behind CenterSpeed's digits and far cables flicker in my test, so the menu
+// offers no TAA any more (VR keeps its own switch, VrTaa, see the plugin).
+inline void applyAntiAliasing(Settings& s) {
+    s.taa = false;
+    s.taaJitter = false;
+    s.taaRawSamples = false;
+    s.taaNoFxaa = true;
+    s.taaOverlayFix = true;
+    s.taaSharpen = 0.5f;
+    s.taaCrisp = 0.0f;
+    s.fxaa = s.antiAliasing >= 1;
+    s.smaa = true;
+}
 
 } // namespace tmshaders

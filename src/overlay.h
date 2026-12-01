@@ -6,6 +6,9 @@ struct ImFont;
 namespace tmshaders {
 class Pipeline;
 class AutoQuality;
+namespace menu {
+struct Theme;
+}
 
 namespace overlay {
 
@@ -19,6 +22,8 @@ struct Status {
     const AutoQuality* autoQuality = nullptr;
     bool hideTools = false; // the Misc page's windows and the menus' status line stay away: the video
                             // export, photo mode, a frame capture or screenshot
+    // The F8 menu's glass in the Stadium theme: the back buffer blurred (Pipeline::menuBackdrop); null: the tint alone.
+    IDirect3DTexture9* (*menuBackdrop)(IDirect3DDevice9* device) = nullptr;
 };
 
 // Gives back the shared mouse property (TMMods.MouseOwner) if it is ours.
@@ -48,10 +53,18 @@ void pollHotkeys();                       // the hotkeys alone, for a frame the 
 bool readyForHorizon();
 // titleFont: the host's title font (HorizonStyle::font_title), null: its current font. uiScale, room:
 // Horizon's UI scale and the width of the container the page is drawn in (plugin ABI 1.4 ui_metrics;
-// 0: not given, our own scale and the content region).
-bool drawPageForHorizon(int page, ImFont* titleFont = nullptr, float uiScale = 0.0f, float room = 0.0f);
+// 0: not given, our own scale and the content region). theme: the host's look (ABI 1.8; null: ours).
+// selectPage: shows another of our pages in the host's menu (ABI 1.9 select_panel; null: none, Stadium's tabs
+// switch the page inside the host's tab).
+bool drawPageForHorizon(int page, ImFont* titleFont = nullptr, float uiScale = 0.0f, float room = 0.0f, const menu::Theme* theme = nullptr,
+                        bool (*selectPage)(int) = nullptr);
 // The host's crash guard stopped a page in the middle: the menu's state for that draw is put back.
 void abortPageForHorizon();
+// TMVS as Horizon modules: TMVS's own full menu over the game (its hotkey in the host's table, the button on
+// the module's page), opened or closed. While it is open it takes the mouse and keyboard as the standalone
+// menu does; its close button or Esc gives them back to the host. `why` for the log.
+void toggleHostedMenu(const char* why);
+bool hostedMenuOpen();
 // Set when the user asks for a shader reload from the menu; cleared by the caller.
 bool consumeReloadRequest();
 
