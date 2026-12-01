@@ -110,6 +110,16 @@ int main() {
         applyIntensity(b, Preset::Custom, Intensity::Low);
         CHECK(!memcmp(&a, &b, sizeof(Settings)));
     }
+    // Machine settings survive a preset (my 1.5x block detail was gone after every start, 2026-12-01).
+    {
+        Settings m;
+        m.blockDetail = 1;
+        m.viewDistance = 2;
+        m.roadSheenFix = 0;
+        m.msaaSamples = 8;
+        applyPreset(m, Preset::Realistic);
+        CHECK(m.blockDetail == 1 && m.viewDistance == 2 && m.roadSheenFix == 0 && m.msaaSamples == 8);
+    }
     printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

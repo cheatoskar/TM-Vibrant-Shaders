@@ -1701,6 +1701,10 @@ void applyPreset(Settings& s, Preset preset) {
     s.anisotropy = keepVideo.anisotropy;
     s.roadSheenFix = keepVideo.roadSheenFix;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
+    // View distance and block detail are machine settings too: without these two lines every start (the load
+    // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
+    s.viewDistance = keepVideo.viewDistance;
+    s.blockDetail = keepVideo.blockDetail;
     s.taaOverlayFix = keepTaaOverlayFix;
     s.taaNoFxaa = keepTaaNoFxaa;
     s.taaRawSamples = keepTaaRaw;
