@@ -3476,6 +3476,28 @@ int roadNormalStage(const void* shader) {
     return result;
 }
 
+// A Stadium block's material: its first texture (the diffuse map) is one of Stadium's own (StadiumPlatformD,
+// StadiumRoadD, StadiumWarp...), not the car's or another environment's.
+bool stadiumBlockMaterial(const void* shader) {
+    static std::unordered_map<const void*, bool> s_block;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_block.clear();
+    }
+    auto it = s_block.find(shader);
+    if (it != s_block.end()) return it->second;
+    wchar_t files[2048] = {};
+    bool result = false;
+    if (engine::materialTextures(shader, files, 2048)) {
+        const wchar_t* end = wcschr(files, L';');
+        const std::wstring first(files, end ? static_cast<size_t>(end - files) : wcslen(files));
+        result = first.find(L"Stadium") != std::wstring::npos;
+    }
+    if (s_block.size() < 4096) s_block[shader] = result;
+    return result;
+}
+
 bool roadShader(const void* shader) {
     return roadNormalStage(shader) >= -1;
 }
@@ -3878,9 +3900,12 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     const void* shader = engine::currentShader();
     if (!shader) return;
     const int normalStage = roadNormalStage(shader);
-    if (normalStage < 0) return;
-    dumpRoadShader(device, shader, normalStage);
+    if (normalStage >= 0) dumpRoadShader(device, shader, normalStage);
     if (!Config::get().settings.roadSheenFix) return;
+    // Not only the road: the platform blocks and the other Stadium blocks drawn with the same sky reflection
+    // took the same glare (my TMUF capture 386, A01's platforms 2026-12-01). Every Stadium block material
+    // with the FresnelSpec texture gets the damped copy; the car and the other environments keep theirs.
+    if (normalStage < -1 && !stadiumBlockMaterial(shader)) return;
     const int stage = roadFresnelStage(shader);
     if (stage < 0) return;
     hook::InternalScope internal;
