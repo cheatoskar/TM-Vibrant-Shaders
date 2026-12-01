@@ -18,7 +18,7 @@ A mod for Direct3D 9 (TrackMania Nations / United Forever, Nations ESWC, Sunrise
 
 **[Download the latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest)** · [Install](#install) · [Features](#features) · [Presets](#presets) · [Share a look](#your-own-presets-and-sharing-them) · [Author's Shader](#authors-shader) · [Controls](#controls) · [Known issues](#known-issues) · [Documentation](#documentation) · [TM Horizon family](#tm-horizon-family)
 
-**New in 1.6.0: TrackMania Sunrise and TrackMania Original, and TM Vibrant Shaders as Horizon modules (2.0.0).** The standalone mod now also runs in the Windows 10 repack of Sunrise and the Online Patch v2 of Original (experimental), and the three older games get clips and the MP4 video export. The same features come as four modules for [Horizon Client](https://github.com/cheatoskar/horizon-client)'s in-game menu, for the five Direct3D 9 games ([docs/horizon-modules.md](docs/horizon-modules.md)). TrackMania 2 stays standalone. Details in the [changelog](CHANGELOG.md).
+**New in 2.0: a cleaner picture to race with.** Real MSAA, a solid car (also with CenterSpeed), calm grates and water, no light bands on the road, calmer shadows, Block detail for round far curves, and Intensity levels for the presets. Also as four modules for [Horizon Client](https://github.com/cheatoskar/horizon-client)'s in-game menu, for the five Direct3D 9 games ([docs/horizon-modules.md](docs/horizon-modules.md)). TrackMania 2 stays standalone. Details in the [changelog](CHANGELOG.md).
 
 **New in 1.4.2: a new video export** (Nations / United). *Shoot video* in the replay editor renders its frames through the mod (every sample and motion blur sub-frame summed in float, then graded once), encodes them with NVENC directly on NVIDIA cards at a quality I measured with VMAF, can write HDR10, and records the game's own sound. Presets for YouTube, editing, Discord and HDR on the menu's *Video* page. Details in the [changelog](CHANGELOG.md).
 
@@ -76,7 +76,7 @@ The [TM Horizon](https://github.com/cheatoskar/tm-horizon) launcher installs and
 
 ### As Horizon modules
 
-With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.0.0-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
+With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.1.1-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
 
 ---
 
@@ -195,7 +195,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 
 ## Compatibility
 
-| Game | Standalone (1.6.1) | Horizon modules (2.0.1) |
+| Game | Standalone (2.0.1) | Horizon modules (2.1.1) |
 |---|---|---|
 | TrackMania Nations Forever | Yes, ModLoader product or `d3d9.dll` | Yes (Horizon Client through TMLoader) |
 | TrackMania United Forever | Yes (the mod detects the game build and the map's environment) | Yes (Horizon Client through TMLoader) |

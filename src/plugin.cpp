@@ -3476,6 +3476,28 @@ int roadNormalStage(const void* shader) {
     return result;
 }
 
+// A Stadium block's material: its first texture (the diffuse map) is one of Stadium's own (StadiumPlatformD,
+// StadiumRoadD, StadiumWarp...), not the car's or another environment's.
+bool stadiumBlockMaterial(const void* shader) {
+    static std::unordered_map<const void*, bool> s_block;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_block.clear();
+    }
+    auto it = s_block.find(shader);
+    if (it != s_block.end()) return it->second;
+    wchar_t files[2048] = {};
+    bool result = false;
+    if (engine::materialTextures(shader, files, 2048)) {
+        const wchar_t* end = wcschr(files, L';');
+        const std::wstring first(files, end ? static_cast<size_t>(end - files) : wcslen(files));
+        result = first.find(L"Stadium") != std::wstring::npos;
+    }
+    if (s_block.size() < 4096) s_block[shader] = result;
+    return result;
+}
+
 bool roadShader(const void* shader) {
     return roadNormalStage(shader) >= -1;
 }
@@ -3618,7 +3640,10 @@ struct FresnelCopy {
     gfx::Target damped;
     bool failed = false;
 };
-FresnelCopy g_fresnel;
+// One copy per game texture: on ESWC every material holds its own FresnelSpec (my log 2026-12-01: with one slot
+// the copy was made again on every draw).
+constexpr int kSheenSlots = 32;
+FresnelCopy g_fresnelSlots[kSheenSlots];
 IDirect3DBaseTexture9* g_sheenSaved = nullptr;
 int g_sheenStage = -1;
 
@@ -3653,8 +3678,10 @@ int roadFresnelStage(const void* shader) {
 }
 
 void releaseFresnelCopy() {
-    g_fresnel.damped.destroy();
-    g_fresnel = FresnelCopy();
+    for (FresnelCopy& c : g_fresnelSlots) {
+        c.damped.destroy();
+        c = FresnelCopy();
+    }
 }
 
 // The damped copy of the game's FresnelSpec, drawn on the GPU into our own A8R8G8B8 target of its size (any format
@@ -3665,12 +3692,22 @@ void releaseFresnelCopy() {
 // sun (my test 2026-12-01: less with the fix on, but still there in the distance). Null when it can't be made
 // (logged once).
 IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
-    if (g_fresnel.source == source && g_fresnel.damped.valid()) return g_fresnel.damped.texture;
-    if (g_fresnel.source == source && g_fresnel.failed) return nullptr;
+    FresnelCopy* slot = nullptr;
+    for (FresnelCopy& c : g_fresnelSlots) {
+        if (c.source == source) {
+            if (c.damped.valid()) return c.damped.texture;
+            if (c.failed) return nullptr;
+            slot = &c;
+            break;
+        }
+        if (!slot && !c.source) slot = &c;
+    }
+    if (!slot) return nullptr; // all slots taken: the game's own
+    FresnelCopy& g_fresnel = *slot;
     g_fresnel.damped.destroy();
     g_fresnel.source = source;
     g_fresnel.failed = false;
-    auto fail = [](const char* why) {
+    auto fail = [&g_fresnel](const char* why) {
         g_fresnel.failed = true;
         TMVS_LOG("road: RoadSheenFix can't copy the road's FresnelSpec (%s): left as the game draws it", why);
         return static_cast<IDirect3DTexture9*>(nullptr);
@@ -3735,7 +3772,8 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     if (savedDepth) savedDepth->Release();
     state->Apply();
     state->Release();
-    TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
+    static int s_fresnelLines = 0;
+    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
              "and faded to a tenth below dot 0.15 (the far road)",
              desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
     return g_fresnel.damped.texture;
@@ -3750,7 +3788,7 @@ struct CubeCopy {
     IDirect3DCubeTexture9* damped = nullptr;
     bool failed = false;
 };
-CubeCopy g_cubeCopy;
+CubeCopy g_cubeSlots[kSheenSlots]; // one per game cube, as the Fresnel copies
 IDirect3DBaseTexture9* g_cubeSaved = nullptr;
 int g_cubeStage = -1;
 
@@ -3785,16 +3823,29 @@ int roadTextureStage(const void* shader, const wchar_t* part) {
 }
 
 void releaseCubeCopy() {
-    gfx::release(g_cubeCopy.damped);
-    g_cubeCopy = CubeCopy();
+    for (CubeCopy& c : g_cubeSlots) {
+        gfx::release(c.damped);
+        c = CubeCopy();
+    }
 }
 
 IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
-    if (g_cubeCopy.source == source && g_cubeCopy.damped) return g_cubeCopy.damped;
-    if (g_cubeCopy.source == source && g_cubeCopy.failed) return nullptr;
-    releaseCubeCopy();
+    CubeCopy* slot = nullptr;
+    for (CubeCopy& c : g_cubeSlots) {
+        if (c.source == source) {
+            if (c.damped) return c.damped;
+            if (c.failed) return nullptr;
+            slot = &c;
+            break;
+        }
+        if (!slot && !c.source) slot = &c;
+    }
+    if (!slot) return nullptr; // all slots taken: the game's own
+    CubeCopy& g_cubeCopy = *slot;
+    gfx::release(g_cubeCopy.damped);
+    g_cubeCopy = CubeCopy();
     g_cubeCopy.source = source;
-    auto fail = [](const char* why) {
+    auto fail = [&g_cubeCopy](const char* why) {
         g_cubeCopy.failed = true;
         TMVS_LOG("road: RoadSheenFix can't copy the road's reflection cube (%s): left as the game draws it", why);
         return static_cast<IDirect3DCubeTexture9*>(nullptr);
@@ -3828,7 +3879,7 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
         return fail("no video memory");
     IDirect3DStateBlock9* state = nullptr;
     if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
-        releaseCubeCopy();
+        gfx::release(g_cubeCopy.damped);
         return fail("no state block");
     }
     IDirect3DSurface9* savedTarget = nullptr;
@@ -3867,7 +3918,8 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     if (savedDepth) savedDepth->Release();
     state->Apply();
     state->Release();
-    TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
+    static int s_cubeLines = 0;
+    if (s_cubeLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
              static_cast<unsigned>(desc.Format));
     return g_cubeCopy.damped;
 }
@@ -3878,9 +3930,15 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     const void* shader = engine::currentShader();
     if (!shader) return;
     const int normalStage = roadNormalStage(shader);
-    if (normalStage < 0) return;
-    dumpRoadShader(device, shader, normalStage);
+    if (normalStage >= 0) dumpRoadShader(device, shader, normalStage);
     if (!Config::get().settings.roadSheenFix) return;
+    // Forever only: on ESWC, Sunrise and Original it only made the road darker, the kerbs most (my ESWC test
+    // 2026-12-01); the bands it is for weren't seen there.
+    if (engine::legacy()) return;
+    // Not only the road: the platform blocks and the other Stadium blocks drawn with the same sky reflection
+    // took the same glare (my TMUF capture 386, A01's platforms 2026-12-01). Every Stadium block material
+    // with the FresnelSpec texture gets the damped copy; the car and the other environments keep theirs.
+    if (normalStage < -1 && !stadiumBlockMaterial(shader)) return;
     const int stage = roadFresnelStage(shader);
     if (stage < 0) return;
     hook::InternalScope internal;
