@@ -467,24 +467,19 @@ void applyLegacyIntensity(Settings& s, Preset preset, Intensity level) {
     // ESWC, Sunrise and Original (2.0, my TMO Rally sheet v3): the light effects find little there (no
     // game G-buffer, no materials, no lamp light): light shafts, sun glow, bounce light, the shadows'
     // tint and AO changed the picture by under 1 in 255 on my captures 166 and 167. What does reach it
-    // is the grade, the haze and the glow. So these move further from neutral, more with each level:
-    // the step a preset makes on Forever, times 1.4 (Low) to 3 (Extreme).
+    // is the haze, the glow and the sun's light. So these move further from neutral, more with each level:
+    // the step a preset makes on Forever, times 1.4 (Low) to 3 (Extreme). The colour grade (contrast,
+    // saturation, vibrance, white balance) stays as on Forever: a higher level means more light and
+    // effects, not louder colours (my ESWC test 2026-12-01: Vibrant Extreme far too colourful).
     const float m = i == 0 ? 1.4f : (i == 1 ? 2.0f : (i == 2 ? 2.6f : 3.0f));
     auto push = [m](float& v, float neutral, float lo, float hi) {
         v = std::clamp(neutral + m * (v - neutral), lo, hi);
     };
-    push(s.contrast, 1.0f, 0.8f, 1.3f);
-    push(s.saturation, 1.0f, 0.7f, 1.35f);
-    push(s.vibrance, 0.0f, -0.5f, 0.6f);
-    push(s.temperature, 0.0f, -0.35f, 0.35f);
-    push(s.tint, 0.0f, -0.25f, 0.25f);
-    push(s.lift, 0.0f, -0.03f, 0.03f);
     push(s.vignette, 0.0f, 0.0f, 0.55f);
     push(s.bloom, 0.0f, 0.0f, 0.35f);
     push(s.volumetricLight, 0.0f, 0.0f, 2.0f);
     push(s.fogDensity, 0.0f, 0.0f, 8.0f);
     push(s.sunLight, 0.0f, 0.0f, 1.5f);
-    push(s.ambientTint, 0.0f, 0.0f, 1.0f);
 }
 
 const char* presetName(Preset preset) {
