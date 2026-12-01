@@ -3640,7 +3640,9 @@ void releaseFresnelCopy() {
 // The damped copy of the game's FresnelSpec, drawn on the GPU into our own A8R8G8B8 target of its size (any format
 // or pool: the game's is DXT1 or not lockable, my log 2026-11-30 20:40). Its columns are dot(-eye, n): below 0.6
 // each texel is held at most at the column at 0.6 and cut towards grazing to a quarter of it (my RoadStage tests:
-// FresnelSpec black took the band nearly off, the cube reflection black fully). Null when it can't be made
+// FresnelSpec black took the band nearly off, the cube reflection black fully). Below dot 0.15 (the road from about
+// 15 m ahead of the chase camera on) it fades on to a tenth: the rest of the glare far down the road against a low
+// sun (my test 2026-12-01: less with the fix on, but still there in the distance). Null when it can't be made
 // (logged once).
 IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9* source) {
     if (g_fresnel.source == source && g_fresnel.damped.valid()) return g_fresnel.damped.texture;
@@ -3663,13 +3665,14 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
         s_tried = true;
         static const char* kSource =
             "sampler2D src : register(s0);\n"
-            "float4 p : register(c0); // x: the column held, y: the share left at grazing\n"
+            "float4 p : register(c0); // x: the column held, y: the share left at grazing, z: where the far fade starts, w: its share left\n"
             "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
             "    float4 v = tex2D(src, uv);\n"
             "    if (uv.x < p.x) {\n"
             "        float4 cap = tex2D(src, float2(p.x, uv.y));\n"
             "        v = min(v, cap) * lerp(p.y, 1.0, uv.x / p.x);\n"
             "    }\n"
+            "    v *= lerp(p.w, 1.0, smoothstep(0.0, p.z, uv.x));\n"
             "    return v;\n"
             "}\n";
         s_ps = gfx::compilePixelShader(device, kSource, "main", "FresnelDamp");
@@ -3703,7 +3706,7 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
     device->SetPixelShader(s_ps);
-    const float params[4] = {0.6f, 0.25f, 0.0f, 0.0f};
+    const float params[4] = {0.6f, 0.25f, 0.15f, 0.1f};
     device->SetPixelShaderConstantF(0, params, 1);
     s_quad.draw(device, desc.Width, desc.Height);
     device->SetRenderTarget(0, savedTarget);
@@ -3712,7 +3715,8 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     if (savedDepth) savedDepth->Release();
     state->Apply();
     state->Release();
-    TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6 and cut to a quarter at grazing",
+    TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
+             "and faded to a tenth below dot 0.15 (the far road)",
              desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
     return g_fresnel.damped.texture;
 }
