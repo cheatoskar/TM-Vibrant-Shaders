@@ -651,7 +651,9 @@ static bool legacySupports(const Field& f) {
         // no hook on its camera's far plane (CHmsCamera::ZClipCompute is the 2008 engine's)
         "ViewDistance",
         // the block mesh distance scale is only known in TMNF and TMUF
-        "BlockDetail"};
+        "BlockDetail",
+        // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
+        "RoadSheenFix"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
         if (!strcmp(f.key, key)) return false;

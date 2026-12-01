@@ -3932,6 +3932,9 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     const int normalStage = roadNormalStage(shader);
     if (normalStage >= 0) dumpRoadShader(device, shader, normalStage);
     if (!Config::get().settings.roadSheenFix) return;
+    // Forever only: on ESWC, Sunrise and Original it only made the road darker, the kerbs most (my ESWC test
+    // 2026-12-01); the bands it is for weren't seen there.
+    if (engine::legacy()) return;
     // Not only the road: the platform blocks and the other Stadium blocks drawn with the same sky reflection
     // took the same glare (my TMUF capture 386, A01's platforms 2026-12-01). Every Stadium block material
     // with the FresnelSpec texture gets the damped copy; the car and the other environments keep theirs.
