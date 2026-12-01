@@ -477,9 +477,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_luminance.destroy();
     for (auto& t : m_adapted) t.destroy();
     for (auto& t : m_waterLevel) t.destroy();
-    gfx::release(m_waterRead);
-    gfx::release(m_waterDone);
-    m_waterPending = -1;
+    m_waterRead.release();
     for (auto& t : m_focus) t.destroy();
     m_postTimeValid = false;
     m_heightFrame.destroy();
@@ -4440,27 +4438,18 @@ void Pipeline::finishRender(IDirect3DDevice9* device, const Inputs& in, BOOL sof
     if (softwareVP) device->SetSoftwareVertexProcessing(TRUE);
 }
 
-// Every 15 frames the water material on screen is summed up (PS_WaterLevel) and read back once
-// the GPU has got past it (an event query, asked without waiting). A flat sheet of it (within
-// 0.6 m) is the sea. GetRenderTargetData waits for everything queued before it: read two frames
-// later regardless, it stalled the CPU until the GPU had caught up (92 ms in the previewer, up
-// to the 3 frames the game lets the GPU fall behind in game, 4 times a second).
+// Every 15 frames (every 4th with the car near the water's height) the water material on screen is
+// summed up (PS_WaterLevel) and its 2x1 result copied to system memory right behind the pass
+// (AsyncReadback), read two frames later or once the copy is done, whichever is later. A flat sheet
+// of it (within 0.6 m) is the sea; the second pixel is the water around the car. Before, the copy
+// was queued only at the read, and its lock waited until the GPU had worked through everything
+// queued in that frame so far.
 void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
-    // Not there after 6 frames (the previewer, which queues frames without presenting them): read
-    // anyway, as before. Asked without D3DGETDATA_FLUSH: with it the call itself waited for the
-    // GPU (23 ms on my card, the export's plane copies showed it); the game's Present flushes.
-    const bool done = m_waterPending < 0 || !m_waterDone || m_waterDone->GetData(nullptr, 0, 0) == S_OK ||
-                      m_frame - m_waterDrawn >= 6;
-    if (m_waterPending >= 0 && m_frame - m_waterDrawn >= 2 && done) {
-        const gfx::Target& t = m_waterLevel[m_waterPending];
-        m_waterPending = -1;
-        if (!m_waterRead) device->CreateOffscreenPlainSurface(2, 1, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &m_waterRead, nullptr);
-        D3DLOCKED_RECT locked{};
-        if (m_waterRead && t.surface && SUCCEEDED(device->GetRenderTargetData(t.surface, m_waterRead)) &&
-            SUCCEEDED(m_waterRead->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-            float both[8];
-            memcpy(both, locked.pBits, sizeof(both));
-            m_waterRead->UnlockRect();
+    // Not done after 6 frames (the previewer, which queues frames without presenting them): read
+    // anyway (that waits).
+    if (m_waterRead.pending() && m_frame - m_waterDrawn >= 2 && (m_waterRead.ready() || m_frame - m_waterDrawn >= 6)) {
+        float both[8] = {};
+        if (m_waterRead.read([&](const AsyncReadback::Data& d) { memcpy(both, d.bits, sizeof(both)); })) {
             const float* v = both;
             // Water around the car: seen on the water material, or seen and all dry.
             m_carProbe[0] = both[4];
@@ -4491,7 +4480,7 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
     float level = 0.0f;
     const float bottom = in.carPosePosition[1] + in.carPoseUp[1] * in.carWheels[3];
     const bool carProbe = in.carPoseKnown && waterLevelOf(in, bottom, level) && fabsf(bottom - level) < 4.0f;
-    if (m_waterPending < 0 && m_frame % (carProbe ? 4 : 15) == 0) {
+    if (!m_waterRead.pending() && m_frame % (carProbe ? 4 : 15) == 0) {
         const int i = m_waterIndex ^= 1;
         if (m_waterLevel[i].create(device, 2, 1, D3DFMT_A32B32G32R32F)) {
             bind(device, 0, m_nd.texture, false);
@@ -4500,10 +4489,7 @@ void Pipeline::measureSeaLevel(IDirect3DDevice9* device, const Inputs& in) {
             device->SetPixelShaderConstantF(33, car, 1);
             m_carProbeTime = in.time;
             runPass(device, kWaterLevel, m_waterLevel[i]);
-            if (!m_waterDone) device->CreateQuery(D3DQUERYTYPE_EVENT, &m_waterDone);
-            if (m_waterDone) m_waterDone->Issue(D3DISSUE_END);
-            m_waterPending = i;
-            m_waterDrawn = m_frame;
+            if (m_waterRead.queue(device, m_waterLevel[i].surface)) m_waterDrawn = m_frame;
         }
     }
 }

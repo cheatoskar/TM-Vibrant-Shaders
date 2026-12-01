@@ -8,6 +8,7 @@
 #include "depth.h"
 #include "log.h"
 #include "gfx.h"
+#include "perfcpu.h"
 #include <string>
 #include <windows.h>
 #include <d3d9.h>
@@ -873,6 +874,7 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     g_device = device;
     // Released ahead of a Reset: nothing of ours is made again before the device works (it would be alive at the Reset).
     if (g_callbacks.present && !g_releasedAhead) {
+        perfcpu::ModScope mod; // the mod's Present work (the perf line)
         g_internal++;
         g_callbacks.present(device);
         g_internal--;
@@ -880,8 +882,11 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     if (tracingGame(device)) tracer::event("Present");
     tracer::onPresent(device);
     drawStatsFrame();
+    // The driver's Present on its own (the perf line): with the GPU three frames behind it waits here.
+    const int64_t presentStart = perfcpu::now();
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
         device, src, dst, window, dirty);
+    perfcpu::tracker().presentCall(static_cast<double>(perfcpu::now() - presentStart) * perfcpu::msPerTick());
     if (hr == D3DERR_DEVICELOST) releaseAhead("Present: the device is lost");
     return hr;
 }
@@ -1948,6 +1953,7 @@ void hostedPresent(IDirect3DDevice9* device) {
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
     if (g_callbacks.present && !g_releasedAhead) {
+        perfcpu::ModScope mod; // the mod's Present work (the perf line); Horizon Host calls the driver's Present after
         g_internal++;
         g_callbacks.present(device);
         g_internal--;
