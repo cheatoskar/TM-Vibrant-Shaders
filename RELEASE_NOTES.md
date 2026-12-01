@@ -1,22 +1,37 @@
-## TM Vibrant Shaders 2.0.0 and Horizon modules 2.1.0 (draft, not released)
+## TM Vibrant Shaders 2.0.0 and Horizon modules 2.1.0
 
-Calmer looks to race with, and better light on the older games.
+A cleaner picture to race with: real anti-aliasing, a solid car, calm water and roads without light bands. And better light on the older games.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`; TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
 
-### Intensity
+### Cleaner picture (Nations & United Forever)
 
-A new row on the *Shaders* page: *Low*, *Medium*, *High*, *Extreme*. It sets how strong the built-in presets are. *Medium* (new installations) tones down light shafts, haze, glow, reflections, auto exposure and the lens effects; *High* is the presets as before without the black hole; *Extreme* is everything as before, black hole and Ring World included. If you update, you keep *High*. Your own presets and your changes are never touched. [More](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/settings.md#intensity)
+- **Real MSAA**: *Anti-aliasing* is one switch now, On by default: the game's 3D image is drawn with 4x MSAA (2x or 8x in *Image quality*), smooth at road edges, barriers and thin lines far away.
+- **Your car is solid**: no more road or grates showing through the car, also with CenterSpeed.
+- **Grates stay calm**: the perforated metal beside the road and on the start block no longer crawls, pops or turns solid far away.
+- **No light bands on the road**: *Road sheen fix* (on) takes the bright bands along the kerbs of curves and the glare far down the road against a low sun.
+- **Calm water**: the game's own water with its fine ripples smoothed (*Water look* Calm, the default).
+- **Calmer shadows**: no salt-and-pepper grass and no crawling dither in the long shadows, no grain around the car.
+- **Light shafts in the air**: full on the sky, faint close by, no grey veil over the road.
+- **Texture filtering** (16x): road, kerbs and walls stay sharp at flat angles.
 
-### Night
+### More to set
 
-A new night preset, calm and starry, without the black hole. New installations use it on night maps.
+- **Block detail** (*Game integration*): far curves stay round. 1.5x keeps the smooth block meshes to 1.5 times the distance and roads to 3 times.
+- **View distance** (*Game integration*): more FPS on huge maps.
+- **Intensity** (*Shaders* page): *Low*, *Medium*, *High*, *Extreme* for the built-in presets. New installations start at *Medium*; if you update, you keep *High*. Your own presets are never touched. [More](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/settings.md#intensity)
+- **Night**: a new night preset, calm and starry.
+- **Photos and videos named after the map** (`A03-Race 2026-11-30 19-12-05.png`).
 
 ### Nations ESWC, Sunrise, Original
 
 - Roads no longer mirror the sky: only a sheen of the track reflection (*Road gloss*, *Game integration*).
 - Grass, dirt, sand, snow and rock get no reflection or wet look (*Ground materials*): no more shiny rocks in Rally.
-- Long shadows: the scenery far around the track no longer stretches the shadow map.
+- Snow stays white, and the scenery far around the track no longer stretches the long shadows.
+
+### Removed
+
+*Water look* Clear and Reflective (a saved one is read as Calm), and *Road shimmer fix*.
 
 ---
 
@@ -25,29 +40,9 @@ A new night preset, calm and starry, without the black hole. New installations u
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.0.0-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.1.0-horizon.zip` (four modules for Horizon's plugins folder) |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
-
-### TrackMania Sunrise and TrackMania Original (experimental)
-
-Only the Windows 10 repack of Sunrise (`TmSunrise.exe`) and the Online Patch v2 of Original (`TMORIGINAL.EXE`); other builds are refused cleanly. The game's own `d3d9.dll` (the repack's proxy, dgVoodoo) stays in use as `d3d9.chain.dll`; the setup does that for you. The look, photo mode, the car and the race (neon trail, headlights, spray, long mesh shadows, Hide car, split times), clips and the MP4 export. Not yet: water, the game's materials and light, resource packs, the minimap.
-
-### Nations ESWC, Sunrise, Original: clips and MP4 export
-
-- **Clips**: the *Clips* page, `F4`, `Ctrl+F4`, `Ctrl+Shift+F4` and *Save on finish*, as on Forever.
-- **Shoot video** writes an MP4 with the mod's encoder (H.264, HEVC or AV1) and the game's own sound (no more microphone in the video). *Game's AVI* on the *Video* page gives the game's file as before.
-
-### Horizon modules 2.0.0
-
-*TM Vibrant Shaders*, *TMVS Capture*, *TMVS Upscaling* and *TMVS Packs*: the same features as the standalone 1.6.0, each with its own page, switch and keys in Horizon's menu. For Horizon Client 0.3.1 (the pages follow Horizon's menu size and content scale); they also load in older Horizon versions. TrackMania 2 has no Horizon and keeps the standalone mod. [docs/horizon-modules.md](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/horizon-modules.md)
-
-### Also
-
-- **Instant replay is off for new players**: switch it on at the top of the *Clips* page for the background recording (`F4`, saved best runs). If you used clips in 1.5, nothing changes for you.
-- **Checkpoint clips** (*Clips* page, off by default): a clip of each checkpoint's sector.
-
----
 
 ### Install (Nations & United Forever)
 
