@@ -183,6 +183,11 @@ struct LegacyEngine {
     // such setting. The level choice (the mip's RenderBefore, ret 0x18) takes the block's distance times
     // s_ScaleZ into +0xc8 and picks the level from it, as Forever's SetQualityFromMinZ.
     uintptr_t mipScaleZ, mipScaleZRead;
+    // ViewDistance (2.1): CHmsCamera::ZClipCompute (thiscall speed, frustum, rect; ret 0xc), the same
+    // function as Forever's with its members 0x14..0x18 further on (zclipLayout); its first bytes read the
+    // core's tick (mov eax, [core]; mov eax, [eax+tick]). Callers: ESWC 0x0042e745 and 0x00826f3a,
+    // Sunrise 0x004344c5 and 0x0071186a, Original 0x00434605 and 0x00710bda.
+    LegacyCode zclip;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -260,7 +265,8 @@ constexpr LegacyEngine kEswcEngine = {
     {0x007d2540, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x007d26a0, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x007d2770, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130,
     0x00cb1470, 0x30c,
-    0x00bdfab8, 0x00500a72};
+    0x00bdfab8, 0x00500a72,
+    {0x00434b90, {0xa1, 0xa8, 0x61, 0xc9, 0x00, 0x8b, 0x80, 0xc8}, 8}};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -294,7 +300,8 @@ constexpr LegacyEngine kSunriseEngine = {
     {0x0075bc30, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x0075bd90, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075be60, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134,
     0x00ba9860, 0x328,
-    0x00acdc98, 0x004a5eb2};
+    0x00acdc98, 0x004a5eb2,
+    {0x004a4a20, {0xa1, 0xf8, 0xb4, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8}};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -318,7 +325,8 @@ constexpr LegacyEngine kOriginalEngine = {
     {0x0075aad0, {0x81, 0xc4, 0x34, 0xff, 0xff, 0xff}, 6}, {0x0075ac30, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075ad00, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134,
     0x00ba4ab0, 0x328,
-    0x00ac9970, 0x004a5ef2};
+    0x00ac9970, 0x004a5ef2,
+    {0x004a4a60, {0xa1, 0x58, 0x67, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8}};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -1347,11 +1355,22 @@ void patchFx(int which, void* detour) {
 constexpr size_t kZClipFar = 0x178;
 constexpr size_t kCameraFarBase = 0x130;   // the camera's far (+0x124 added when +0x118 is set)
 
+// The camera's members ZClipCompute uses: Forever's, or the 2006 engine's (the same code, ESWC 0x00434b90,
+// Sunrise 0x004a4a20, Original 0x004a4a60: adapt +0x1ac, cut +0x18c, cut distance +0x190, far +0x144 with
+// +0x138 added when +0x12c is set; the frustum copied from +0x12c, the cut applied at ESWC 0x00434d8d).
+struct ZClipLayout {
+    size_t enabled, cuts, farZ, farBase, rangeSet, rangeAdd;
+};
+constexpr ZClipLayout kForeverZClip = {kZClipEnabled, kZClipCuts, kZClipFar, kCameraFarBase, 0x118, 0x124};
+constexpr ZClipLayout kLegacyZClip = {0x1ac, 0x18c, 0x190, 0x144, 0x12c, 0x138};
+const ZClipLayout* g_zclipLayout = &kForeverZClip;
+
 void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect) {
+    const ZClipLayout& z = *g_zclipLayout;
     BYTE* camera = static_cast<BYTE*>(self);
-    int* enabled = reinterpret_cast<int*>(camera + kZClipEnabled);
-    int* cuts = reinterpret_cast<int*>(camera + kZClipCuts);
-    float* farZ = reinterpret_cast<float*>(camera + kZClipFar);
+    int* enabled = reinterpret_cast<int*>(camera + z.enabled);
+    int* cuts = reinterpret_cast<int*>(camera + z.cuts);
+    float* farZ = reinterpret_cast<float*>(camera + z.farZ);
     const int wasEnabled = *enabled, wasCutting = *cuts;
     const float wasFar = *farZ;
     const float limit = wasCutting && wasFar > 0.0f ? std::min(wasFar, g_viewDistance) : g_viewDistance;
@@ -1360,8 +1379,8 @@ void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect)
     if (limit != s_last && s_logged < 10) {
         s_logged++;
         s_last = limit;
-        float own = *reinterpret_cast<const float*>(camera + kCameraFarBase);
-        if (*reinterpret_cast<const int*>(camera + 0x118)) own += *reinterpret_cast<const float*>(camera + 0x124);
+        float own = *reinterpret_cast<const float*>(camera + z.farBase);
+        if (*reinterpret_cast<const int*>(camera + z.rangeSet)) own += *reinterpret_cast<const float*>(camera + z.rangeAdd);
         TMVS_LOG("engine: view distance %.0f m (the game's own far plane %.0f m%s)", limit, own,
                  own <= limit ? ": nothing to cut" : "");
     }
@@ -1383,8 +1402,9 @@ void __fastcall zclipDetour(void* self, void* edx, float speed, void* frustum, v
         g_zclip(self, edx, speed, frustum, rect);
         return;
     }
-    int* enabled = reinterpret_cast<int*>(static_cast<BYTE*>(self) + kZClipEnabled);
-    int* cuts = reinterpret_cast<int*>(static_cast<BYTE*>(self) + kZClipCuts);
+    const ZClipLayout& z = *g_zclipLayout;
+    int* enabled = reinterpret_cast<int*>(static_cast<BYTE*>(self) + z.enabled);
+    int* cuts = reinterpret_cast<int*>(static_cast<BYTE*>(self) + z.cuts);
     const int wasEnabled = *enabled, wasCutting = *cuts;
     *enabled = 0;
     *cuts = 0;
@@ -4171,6 +4191,24 @@ void installLegacyVideoFile(const LegacyEngine& e) {
     TMVS_LOG("engine (%s): the video export's file writer hooked (the MP4 export as on Forever)", e.tag);
 }
 
+// The 2006 engine: the same detour on its ZClipCompute, after its first bytes are checked (LegacyEngine::zclip).
+void installLegacyZClip(const LegacyEngine& e) {
+    static inlinehook::Hook s_hook;
+    const char* why = nullptr;
+    if (!legacyCodeMatches(e.zclip)) {
+        TMVS_LOG("engine (%s): the camera's far plane (CHmsCamera::ZClipCompute) does not match this executable: ViewDistance off", e.tag);
+        return;
+    }
+    if (!inlinehook::install(reinterpret_cast<void*>(rebase(e.zclip.address)), reinterpret_cast<void*>(&zclipDetour), s_hook, &why)) {
+        TMVS_LOG("engine (%s): the camera's far plane: hook failed (%s): ViewDistance off", e.tag, why ? why : "?");
+        return;
+    }
+    g_zclipLayout = &kLegacyZClip;
+    g_zclip = reinterpret_cast<ZClipFn>(s_hook.trampoline);
+    TMVS_LOG("engine (%s): the camera's far plane hooked (CHmsCamera::ZClipCompute at %p): ViewDistance on", e.tag,
+             reinterpret_cast<void*>(rebase(e.zclip.address)));
+}
+
 // One of the older games (identifyLegacy): the viewport's frame and camera hooks, the view and
 // projection, the keyboard read, the map loads and the race readers. False when the executable isn't
 // one of them, or its viewport isn't where expected (then nothing is hooked).
@@ -4220,6 +4258,7 @@ bool installLegacy() {
     installLegacyVideoFile(e);
     installLegacyCensus(e);
     legacyBlockDetailFound(); // logs whether BlockDetail can work here
+    installLegacyZClip(e);
     TMVS_LOG("engine (%s): race and car readers on (classes told by their ids), map loads %s, car shadow setters %s%s", e.tag,
              g_legacySetChallenge ? "hooked (SetChallenge)" : "NOT hooked", g_legacyShadowSetters ? "found" : "not found",
              e.gameClipViewer ? "" : "; no clip viewer in this game (a replay is its replay editor)");
@@ -5468,6 +5507,7 @@ LegacyFeatures legacyFeatures() {
     LegacyFeatures f;
     if (!g_legacy) return f;
     f.blockDetail = legacyBlockDetailFound();
+    f.viewDistance = g_zclip != nullptr && g_zclipLayout == &kLegacyZClip;
     return f;
 }
 
