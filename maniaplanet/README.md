@@ -390,6 +390,8 @@ python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/CarSkin_DefWrit
 build-mp/Release/mp_harness.exe ... --water fog.dxbc --car carskin.dxbc   # also: the splash; the game's b5 and b13 stay bound
 python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/Sea_DefWrite_p sea.dxbc
 build-mp/Release/mp_harness.exe ... --sea sea.dxbc   # also: Water look Calm (the normal map from mip 2.8, back after the draw)
+python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" FxBloom_Final.PHlsl bloom.dxbc
+build-mp/Release/mp_harness.exe ... --bloom bloom.dxbc   # also: Turn off game FX (the engine's bloom skipped with the HDR stage)
 ```
 
 It checks that:

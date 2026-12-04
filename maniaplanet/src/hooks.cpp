@@ -1086,6 +1086,21 @@ void freezeExposure(ID3D11DeviceContext* ctx) {
     if (g_frozenExposure.srv) ctx->PSSetShaderResources(1, 1, &g_frozenExposure.srv);
 }
 
+// DisableGameFX: the engine's bloom is left out while the mod's HDR stage does the look (effects on,
+// the normal view). Its change goes to the log.
+bool skipGameBloom() {
+    const Options& o = options::current();
+    const bool skip = tmshaders::Config::get().settings.disableGameFx && g_lookSettings.enabled && g_rendererReady && o.hdrStage &&
+                      o.view == View::Normal;
+    static int s_last = -1, s_lines = 0;
+    if ((skip ? 1 : 0) != s_last && s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("hooks: Turn off game FX: the engine's bloom (Effects/FxBloom_Final) %s", skip ? "skipped" : "drawn");
+    }
+    s_last = skip ? 1 : 0;
+    return skip;
+}
+
 // Before a draw of the game on the main context. True: skip the game's draw.
 bool onDraw(ID3D11DeviceContext* ctx) {
     Frame& f = g_frame;
@@ -1114,6 +1129,14 @@ bool onDraw(ID3D11DeviceContext* ctx) {
         takeCar(ctx);
     // Photo mode's Hide car: the cars' draws are skipped (after the car's place was taken above).
     if (photo::hideCars() && f.phase == Phase::Scene && hiddenCarDraw(ctx, f.ps.name)) return true;
+    // Turn off game FX (DisableGameFX): the engine's bloom and its streaks go into the HDR image in
+    // one additive draw (Effects/FxBloom_Final) before its tone map; skipped while the mod's HDR
+    // stage replaces the tone map (its own bloom), so nothing glows twice. Its auto exposure is
+    // measured right after, without it.
+    if (f.phase == Phase::Scene && f.ps.name && !strcmp(f.ps.name, "Effects/FxBloom_Final") && skipGameBloom()) {
+        if (capture::active()) capture::traceNote("skipped: Turn off game FX (the engine's bloom)");
+        return true;
+    }
 
     if (role == Role::ToneMap && f.rt && screenSized(f.rtW, f.rtH)) {
         if (capture::active() && !f.toneMapSeen) {

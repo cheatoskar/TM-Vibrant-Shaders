@@ -56,6 +56,8 @@ const char* const kSupported[] = {
     "SunColor", "GameSunColor", "SkyColor", "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter",
     "HazeDistance", "HighlightBoost", "Quality", "AutoQuality", "TargetFPS", "SunElevation", "SunAzimuth",
     "VolumetricLight", "GameNight", "EngineMoon", "NightDepth",
+    // the engine's bloom skipped while the HDR stage does the look (hooks.cpp, skipGameBloom)
+    "DisableGameFX",
     // the engine's light sources (all of them here: lamps, neon, screens), with 0 under a night sky
     // also the lamps' light in the light maps (the Horror preset)
     "Floodlights"};
