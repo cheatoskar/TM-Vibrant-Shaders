@@ -104,6 +104,7 @@ add_library(tmvs_mp_core STATIC
   src/hooks.cpp
   src/engine_frame.cpp
   src/engine_lights.cpp
+  src/engine_tweaks.cpp
   src/shaderdb.cpp
   src/renderer.cpp
   src/softshadow.cpp
@@ -115,6 +116,7 @@ add_library(tmvs_mp_core STATIC
   src/effects_headlights.cpp
   src/effects_water.cpp
   src/water11.cpp
+  src/watercalm11.cpp
   src/maplook.cpp
   src/game.cpp
   src/gamecamera.cpp

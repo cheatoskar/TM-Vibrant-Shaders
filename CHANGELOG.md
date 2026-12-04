@@ -10,6 +10,12 @@
 - **Turn off game FX** (`DisableGameFX`) on all three: skips their colour filter (`CSceneFxColors`); their engine has no bloom. Whether a map uses the filter at all, `tmvs-<game>.log` says once: `engine: the game's colour filter (CSceneFxColors) is on for a camera`; without that line the setting changes nothing there.
 - **Auto photo mode** on all three: photo mode follows their free camera as on Forever (replay editor, solo race, a replay watched; never online). `tmvs-<game>.log`: `engine (eswc): the free camera's switch hooked ...`, then `photo: free camera on` and `photo: mode on`.
 
+**TrackMania 2**
+- **Night depth** (`NightDepth`): the night skies darken as deep as on Forever (0.25 as before, 1 a real night); TrackMania 2 had the 0.25 fixed.
+- **View distance** (`ViewDistance`: Full, 1500, 1000, 700, 500 m) and **Block detail** (`BlockDetail`: Game, 1.5x, 2x, 4x, Max) on TrackMania 2: the main camera's own ZClip at a fixed distance, and the game's mesh distance scale (one for all blocks; roads get no double distance there). Both write into the game's memory only while chosen. [docs/settings.md](docs/settings.md)
+- **Water look Calm** (`WaterLook`, `WaterCalm`) on TrackMania 2: the game's water without its fine ripples, its normal map read from softer mip levels for the water's draw (on by default as in Forever: Calm, 0.7).
+- **Turn off game FX** (`DisableGameFX`, on) on TrackMania 2: the engine's bloom and light streaks are skipped while the mod's HDR stage does the look, so nothing glows twice (the mod's *Bloom* takes their place). Off brings them back.
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**

@@ -10,6 +10,7 @@
 #include "autoquality11.h"
 #include "capture.h"
 #include "engine_lights.h"
+#include "engine_tweaks.h"
 #include "engine_frame.h"
 #include "log.h"
 #include "overlay.h"
@@ -25,6 +26,7 @@
 #include "shaderdb.h"
 #include "softshadow.h"
 #include "water11.h"
+#include "watercalm11.h"
 #include <windows.h>
 #include <atomic>
 #include <dxgi1_2.h>
@@ -412,6 +414,8 @@ EngineShadow g_shadow;
 bool g_softShadowBound = false;
 // The engine's water fog draw goes into the mod's buffer (water::endFog after it).
 bool g_waterFogBound = false;
+// The water surface's normal map reads softer mips for this draw (watercalm::end after it).
+bool g_waterCalmSet = false;
 
 void releaseShadow() {
     if (g_shadow.constants) g_shadow.constants->Release();
@@ -1082,6 +1086,21 @@ void freezeExposure(ID3D11DeviceContext* ctx) {
     if (g_frozenExposure.srv) ctx->PSSetShaderResources(1, 1, &g_frozenExposure.srv);
 }
 
+// DisableGameFX: the engine's bloom is left out while the mod's HDR stage does the look (effects on,
+// the normal view). Its change goes to the log.
+bool skipGameBloom() {
+    const Options& o = options::current();
+    const bool skip = tmshaders::Config::get().settings.disableGameFx && g_lookSettings.enabled && g_rendererReady && o.hdrStage &&
+                      o.view == View::Normal;
+    static int s_last = -1, s_lines = 0;
+    if ((skip ? 1 : 0) != s_last && s_lines < 20) {
+        s_lines++;
+        TMVS_LOG("hooks: Turn off game FX: the engine's bloom (Effects/FxBloom_Final) %s", skip ? "skipped" : "drawn");
+    }
+    s_last = skip ? 1 : 0;
+    return skip;
+}
+
 // Before a draw of the game on the main context. True: skip the game's draw.
 bool onDraw(ID3D11DeviceContext* ctx) {
     Frame& f = g_frame;
@@ -1110,6 +1129,14 @@ bool onDraw(ID3D11DeviceContext* ctx) {
         takeCar(ctx);
     // Photo mode's Hide car: the cars' draws are skipped (after the car's place was taken above).
     if (photo::hideCars() && f.phase == Phase::Scene && hiddenCarDraw(ctx, f.ps.name)) return true;
+    // Turn off game FX (DisableGameFX): the engine's bloom and its streaks go into the HDR image in
+    // one additive draw (Effects/FxBloom_Final) before its tone map; skipped while the mod's HDR
+    // stage replaces the tone map (its own bloom), so nothing glows twice. Its auto exposure is
+    // measured right after, without it.
+    if (f.phase == Phase::Scene && f.ps.name && !strcmp(f.ps.name, "Effects/FxBloom_Final") && skipGameBloom()) {
+        if (capture::active()) capture::traceNote("skipped: Turn off game FX (the engine's bloom)");
+        return true;
+    }
 
     if (role == Role::ToneMap && f.rt && screenSized(f.rtW, f.rtH)) {
         if (capture::active() && !f.toneMapSeen) {
@@ -1201,6 +1228,12 @@ bool onDraw(ID3D11DeviceContext* ctx) {
             g_waterFogBound = water::beginFog(g_device, ctx, f.ps, wp);
             if (g_waterFogBound && capture::active()) capture::traceNote("water: drawn into the mod's fog buffer");
         }
+        // Water look Calm: the water surface's normal map read from softer mip levels (watercalm11.cpp).
+        if (role == Role::Scene && f.ps.waterNormalSlot != kNoSlot && g_lookSettings.enabled && g_lookSettings.waterLook == 3 &&
+            g_lookSettings.waterCalm > 0.0f) {
+            g_waterCalmSet = watercalm::begin(ctx, f.ps.waterNormalSlot, g_lookSettings.waterCalm);
+            if (g_waterCalmSet && capture::active()) capture::traceNote("water: calm (its normal map from a softer mip)");
+        }
         return false;
     }
     if (f.phase == Phase::Done) return hideInterfaceDraw(ctx);
@@ -1257,6 +1290,7 @@ HRESULT STDMETHODCALLTYPE createPixelShaderDetour(ID3D11Device* device, const vo
         if (info.role == Role::Scene) info.lightSlot = shaderdb::lightTextureSlot(code, size);
         if (info.name && !strcmp(info.name, "Tech3/DeferredShadowPssm_p")) softshadow::noteEngineShader(*out, code, size);
         if (water::isFogShader(info.name)) info.depthSlot = shaderdb::textureSlot(code, size, "TMapDepth");
+        if (watercalm::isSurfaceShader(info.name)) info.waterNormalSlot = shaderdb::textureSlot(code, size, "TMapNormal");
         {
             std::unique_lock<std::shared_mutex> lock(g_shaderLock);
             g_shaders[*out] = info;
@@ -1330,6 +1364,10 @@ void afterDraw(ID3D11DeviceContext* ctx) {
     if (g_waterFogBound) {
         g_waterFogBound = false;
         water::endFog(ctx);
+    }
+    if (g_waterCalmSet) {
+        g_waterCalmSet = false;
+        watercalm::end(ctx);
     }
     if (!g_softShadowBound) return;
     g_softShadowBound = false;
@@ -1805,6 +1843,8 @@ bool onPresent(IDXGISwapChain* sc) {
     game::tick();
     splits::tick();
     applyGameCamera();
+    // View distance and block detail (engine_tweaks.cpp): off in photo mode and the video export.
+    tweaks::tick(tmshaders::Config::get().settings, photo::active() || videoExporting());
     prepareLook();
 
     // Next frame. The bound targets stay as the game left them.

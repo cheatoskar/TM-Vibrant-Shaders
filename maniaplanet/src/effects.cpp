@@ -1,5 +1,6 @@
 #include "effects.h"
 #include "config.h"
+#include "engine_tweaks.h"
 #include "hooks.h"
 #include "log.h"
 #include "options.h"
@@ -54,7 +55,9 @@ const char* const kSupported[] = {
     "AOStrength", "AORadius", "ShadowStrength", "ShadowLength", "NeonLight", "GlobalIllumination", "SunLight", "AmbientTint",
     "SunColor", "GameSunColor", "SkyColor", "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter",
     "HazeDistance", "HighlightBoost", "Quality", "AutoQuality", "TargetFPS", "SunElevation", "SunAzimuth",
-    "VolumetricLight", "GameNight", "EngineMoon",
+    "VolumetricLight", "GameNight", "EngineMoon", "NightDepth",
+    // the engine's bloom skipped while the HDR stage does the look (hooks.cpp, skipGameBloom)
+    "DisableGameFX",
     // the engine's light sources (all of them here: lamps, neon, screens), with 0 under a night sky
     // also the lamps' light in the light maps (the Horror preset)
     "Floodlights"};
@@ -301,7 +304,7 @@ bool Effects::supports(const char* key) {
     for (const char* k : kSupported)
         if (!strcmp(k, key)) return true;
     return SkyStage::supports(key) || WeatherStage::supports(key) || CinemaStage::supports(key) || TrailStage::supports(key) ||
-           HeadlightStage::supports(key) || WaterStage::supports(key);
+           HeadlightStage::supports(key) || WaterStage::supports(key) || tweaks::supports(key);
 }
 
 bool Effects::ensureTargets(UINT w, UINT h) {
@@ -546,8 +549,13 @@ void Effects::buildConstants(const SceneFrame& frame, const tmshaders::Settings&
     c[19][3] = cam.eye[1];
 
     c[20][0] = static_cast<float>(s.skyMode);
+    // NightDepth (TMNF's formula): 0.25 gives the darkening as before (0.35 on a night map, 0.95 on a
+    // day map), 1 a real night; the black hole keeps its own light.
+    const float nightDepth = std::clamp(s.nightDepth, 0.0f, 1.0f);
+    const float nightOnNight = 0.15f + 0.8f * nightDepth, nightOnDay = std::min(0.9f + 0.2f * nightDepth, 1.0f);
     c[20][1] = s.skyNight >= 0.0f ? s.skyNight
-                                  : (nightSky ? (mapNight || blackHole ? 0.35f : 0.95f) : (ringWorld && !mapNight ? 0.35f : 0.0f));
+                                  : (nightSky ? (blackHole ? 0.35f : (mapNight ? nightOnNight : nightOnDay))
+                                              : (ringWorld && !mapNight ? 0.35f : 0.0f));
     c[20][2] = s.skyRotation * kPi / 180.0f;
     c[20][3] = s.skyBrightness;
     c[21][0] = s.cloudAmount;
