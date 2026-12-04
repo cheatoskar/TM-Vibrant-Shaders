@@ -23,7 +23,7 @@ template <typename T> void safeRelease(T*& p) {
 
 // hdr.hlsl ToneParams (b0)
 struct ToneConstants {
-    float tone0[4]; // has bloom, input already exposed
+    float tone0[4]; // has bloom, input already exposed, lamps as the game shows them (0 off, else Floodlights up to 1)
 };
 
 // mp.hlsl GradeParams (b0)
@@ -554,6 +554,19 @@ bool Renderer::toneMap(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     ToneConstants tc = {};
     tc.tone0[0] = bloom ? 1.0f : 0.0f;
     tc.tone0[1] = m_effectsRan ? 1.0f : 0.0f;
+    // The lamps (EngineLightDraws: what the engine drew as light) get the engine's own curve: the
+    // TMVS curve's long shoulder left their cores light grey instead of white (capture 036/037: 86%
+    // of the game's brightness, 16% of the lamp pixels near white against 99%).
+    ID3D11ShaderResourceView* lamps =
+        options::current().engineLightDraws && engine.tex ? textureView(kTexLights, engine.tex[kTexLights]) : nullptr;
+    tc.tone0[2] = lamps && s.toneCurve != 0 ? std::clamp(s.floodlights, 0.0f, 1.0f) : 0.0f;
+    const int lampState = tc.tone0[2] > 0.0f ? 1 : (lamps ? 2 : 0);
+    if (lampState != m_lampCurveLogged) {
+        m_lampCurveLogged = lampState;
+        TMVS_LOG("renderer: lamps %s", lampState == 1 ? "with the game's curve (the engine's light draws, tone curve not the game's)"
+                                       : lampState == 2 ? "as the tone curve makes them (the game's curve or Floodlights 0)"
+                                                        : "as the tone curve makes them (no light draws: Game light sources off)");
+    }
     ctx->UpdateSubresource(m_toneCb, 0, nullptr, &tc, 0, 0);
 
     ID3D11ShaderResourceView* bloomResult = nullptr;
@@ -577,9 +590,9 @@ bool Renderer::toneMap(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         bloomResult = m_bloomSrv[1][0];
         profiler.mark(ctx, kBloomUp);
     }
-    ID3D11ShaderResourceView* srvs[4] = {hdr, exposure, bloomResult, game};
+    ID3D11ShaderResourceView* srvs[5] = {hdr, exposure, bloomResult, game, lamps};
     clipToSide(ctx, look, w, h);
-    pass(ctx, m_toneMap, target, w, h, srvs, 4, 1.0f / hw, 1.0f / hh);
+    pass(ctx, m_toneMap, target, w, h, srvs, 5, 1.0f / hw, 1.0f / hh);
     profiler.mark(ctx, kFinal);
     profiler.end(ctx);
 

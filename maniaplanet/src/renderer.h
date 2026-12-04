@@ -184,6 +184,7 @@ private:
     Smaa m_smaa; // Anti-aliasing On (smaa11.cpp), in apply()
     bool m_smaaReady = false;
     bool m_effectsRan = false;
+    int m_lampCurveLogged = -1; // the lamps' curve in the HDR stage, as last logged (renderer.cpp toneMap)
 
     std::string m_lutName;
     std::string m_lutError;

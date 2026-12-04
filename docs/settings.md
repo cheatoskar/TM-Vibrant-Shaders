@@ -279,7 +279,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Split toning | `SplitToning` | 0 – 1 | Cool shadows, warm highlights. |
 | Highlight roll-off | `ToneKnee` | 0.3 - 0.9 (0.5) | The tone curve is linear up to this value, then rolls off softly. Higher: brighter highlights, more of the game's bright tones unchanged; lower: softer, greyer highlights. |
 | Floodlit surfaces | `NightSurfaces` | 0.4 - 1 (0.8) | Night maps: what the game drew nearly white keeps at least that brightness. Lamps and neon in full; large lit surfaces (stands, lit roads, white walls) only this part of it, so they keep some structure instead of burning out. 1 = all in full. |
-| Tone curve | `ToneCurve` | 0 – 2 (1) | TrackMania 2 only: how bright colours roll off to white. 0, *The game's*: the engine's own curve; 1, *TMVS (keeps hue)*: the mod's; 2, *ACES (film)*. |
+| Tone curve | `ToneCurve` | 0 – 2 (1) | TrackMania 2 only: how bright colours roll off to white. 0, *The game's*: the engine's own curve; 1, *TMVS (keeps hue)*: the mod's; 2, *ACES (film)*. With *Game light sources* (`EngineLightDraws`) the lamps, signs and neon and the few pixels of glow around them keep the game's curve with 1 and 2 too, so they burn white as in the game; the rest of the picture gets the chosen curve. |
 
 ### Weather and surfaces
 

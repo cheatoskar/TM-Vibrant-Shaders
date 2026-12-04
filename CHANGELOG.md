@@ -19,6 +19,9 @@
 - **Photos named after the map in TrackMania 2** (*Map names*, `MapFileNames`, on): `A03-Race 2026-12-04 19-12-05.png` instead of `photo_003.png`, as in TrackMania Nations/United; the switch was in the menu there already but did nothing. The map's $ codes and characters Windows refuses are left out. [docs/settings.md](docs/settings.md#photo-mode)
 - *Clean highlights* in TrackMania 2's menu (*Settings*, *Game integration*): it already worked there, on, without a switch to compare it with the old look.
 
+**Fixed (TrackMania 2)**
+- **Lamps as bright as in the game**: with the HDR stage the stadium floodlights, the start gantry's lights and the signs looked light grey and dull next to the plain game. Two causes: the build that skipped the engine's bloom (*Turn off game FX*) took their glow away (that skip is gone again), and the TMVS curve's long shoulder (*Tone curve* 1) kept their cores below white (the game's curve makes everything above about 8 x mid grey white, the TMVS curve only above about 50 x). With *Game light sources* (`EngineLightDraws`) the light the game draws as light and the few pixels of glow around it now get the game's own curve, never darker than before; the rest keeps the TMVS look. My captures 036/037 (start gantry, my Vibrant settings, the game's bloom in): the lamps' brightness 86% -> 93% of the game's (lamp pixels near white 16% -> 81%; the rest is my vignette), the glow around them 82% -> 108%. *Floodlights* below 1 takes this back with the lamps. `tmvs-mp.log`: `renderer: lamps with the game's curve (the engine's light draws, ...)`.
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**
