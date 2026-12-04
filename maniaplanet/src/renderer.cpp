@@ -563,9 +563,13 @@ bool Renderer::toneMap(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     const int lampState = tc.tone0[2] > 0.0f ? 1 : (lamps ? 2 : 0);
     if (lampState != m_lampCurveLogged) {
         m_lampCurveLogged = lampState;
-        TMVS_LOG("renderer: lamps %s", lampState == 1 ? "with the game's curve (the engine's light draws, tone curve not the game's)"
-                                       : lampState == 2 ? "as the tone curve makes them (the game's curve or Floodlights 0)"
-                                                        : "as the tone curve makes them (no light draws: Game light sources off)");
+        // At most 12 lines: the menu and the map can swap the light draws on and off.
+        static int changes = 0;
+        if (changes++ < 12) {
+            TMVS_LOG("renderer: lamps %s", lampState == 1 ? "with the game's curve (the engine's light draws, tone curve not the game's)"
+                                           : lampState == 2 ? "as the tone curve makes them (the game's curve or Floodlights 0)"
+                                                            : "as the tone curve makes them (no light draws: Game light sources off)");
+        }
     }
     ctx->UpdateSubresource(m_toneCb, 0, nullptr, &tc, 0, 0);
 
