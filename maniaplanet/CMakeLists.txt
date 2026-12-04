@@ -104,6 +104,7 @@ add_library(tmvs_mp_core STATIC
   src/hooks.cpp
   src/engine_frame.cpp
   src/engine_lights.cpp
+  src/engine_tweaks.cpp
   src/shaderdb.cpp
   src/renderer.cpp
   src/softshadow.cpp

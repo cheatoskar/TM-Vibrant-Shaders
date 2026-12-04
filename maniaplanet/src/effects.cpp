@@ -1,5 +1,6 @@
 #include "effects.h"
 #include "config.h"
+#include "engine_tweaks.h"
 #include "hooks.h"
 #include "log.h"
 #include "options.h"
@@ -301,7 +302,7 @@ bool Effects::supports(const char* key) {
     for (const char* k : kSupported)
         if (!strcmp(k, key)) return true;
     return SkyStage::supports(key) || WeatherStage::supports(key) || CinemaStage::supports(key) || TrailStage::supports(key) ||
-           HeadlightStage::supports(key) || WaterStage::supports(key);
+           HeadlightStage::supports(key) || WaterStage::supports(key) || tweaks::supports(key);
 }
 
 bool Effects::ensureTargets(UINT w, UINT h) {

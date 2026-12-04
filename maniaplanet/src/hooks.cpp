@@ -10,6 +10,7 @@
 #include "autoquality11.h"
 #include "capture.h"
 #include "engine_lights.h"
+#include "engine_tweaks.h"
 #include "engine_frame.h"
 #include "log.h"
 #include "overlay.h"
@@ -1805,6 +1806,8 @@ bool onPresent(IDXGISwapChain* sc) {
     game::tick();
     splits::tick();
     applyGameCamera();
+    // View distance and block detail (engine_tweaks.cpp): off in photo mode and the video export.
+    tweaks::tick(tmshaders::Config::get().settings, photo::active() || videoExporting());
     prepareLook();
 
     // Next frame. The bound targets stay as the game left them.

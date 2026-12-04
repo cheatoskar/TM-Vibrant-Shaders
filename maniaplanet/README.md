@@ -429,6 +429,7 @@ It checks that:
 | `src/softshadow.cpp`, `shaders/softshadow*.hlsl*` | Soft sun shadows: the engine's shadow variants, the swap at its draw, the PCSS shader |
 | `tools/shadowtest.cpp` | Offline test of the soft shadows against the engine's shadow shader |
 | `src/game.cpp` | ManiaPlanet's objects (app, class checks), the replay editor, your run, the map's name |
+| `src/engine_tweaks.cpp` | View distance (the main camera's ZClip) and Block detail (the block meshes' distance scale): TMNF's engine settings, written into the game's memory only while chosen |
 | `src/gamecamera.cpp` | Game camera: the main camera's FovRect (zoom, hi-res tiles, TAA jitter) and what the engine did with it |
 | `src/splits11.cpp` | Misc page: split times, Session panel, finish effects |
 | `src/overlay.cpp` | F8 menu (ImGui, DX11) |

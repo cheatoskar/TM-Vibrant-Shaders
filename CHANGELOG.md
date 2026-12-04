@@ -4,6 +4,7 @@
 
 **TrackMania 2**
 - **Night depth** (`NightDepth`): the night skies darken as deep as on Forever (0.25 as before, 1 a real night); TrackMania 2 had the 0.25 fixed.
+- **View distance** (`ViewDistance`: Full, 1500, 1000, 700, 500 m) and **Block detail** (`BlockDetail`: Game, 1.5x, 2x, 4x, Max) on TrackMania 2: the main camera's own ZClip at a fixed distance, and the game's mesh distance scale (one for all blocks; roads get no double distance there). Both write into the game's memory only while chosen. [docs/settings.md](docs/settings.md)
 
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
