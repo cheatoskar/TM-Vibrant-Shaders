@@ -380,7 +380,12 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.puddles, 0.2f, 0.35f, 0.45f);
             at(s.reflections, 0.6f, 0.9f, 1.2f);
             at(s.lightning, 0.2f, 0.45f, 0.7f);
+#ifdef TMVS_MANIAPLANET
+            // ManiaPlanet's Storm closes in more (5 at Extreme, applyPreset): the same steps toward it.
+            at(s.fogDensity, 2.3f, 3.4f, 4.1f);
+#else
             at(s.fogDensity, 1.0f, 1.5f, 1.8f);
+#endif
             at(s.skyNight, 0.2f, 0.3f, 0.38f);
             at(s.spray, 0.15f, 0.25f, 0.35f);
             at(s.wind, 0.5f, 0.7f, 0.8f);

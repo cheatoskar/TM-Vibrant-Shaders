@@ -61,6 +61,8 @@ Below Extreme one formula first moves the effects toward neutral (*neutral + f �
 
 Intensity changes only the built-in presets: your own presets, your unsaved changes (*Custom*) and the look a map brings ([Author's Shader](#authors-shader)) stay exactly as they are. Changing it applies the built-in preset you use again at once. A share code is compared with the presets at your level: a code of a preset at another level loads as that code's exact look (*Custom*). To see a look as it was up to 1.7, choose *Extreme*.
 
+TrackMania 2 has the same levels. Its night presets follow *Night depth* there too (up to 2.0.1 every level had the same night there), so Low is a little brighter than before and Extreme a real night. Its *Storm* is thicker at Extreme (haze 5 instead of 2.2), and the levels below lead up to it. Settings TrackMania 2 doesn't have (long shadows, neon strip glow, auto exposure, grass) do nothing there.
+
 ## Presets per map mood
 
 The mod reads the colour of the game's sun when a map loads and sorts the map into day, sunset (and sunrise) or night. With *Preset per map type* on, it switches to the preset you chose for that kind of map. The defaults are **Vibrant** for day, **Golden Hour** for sunset and **Night** for night (a calm starry night; **Horizon**, the black hole, until 2.0; a `settings.ini` keeps the night preset it names). Change them on the *Maps* page, With *Picked preset applies to all maps of this type* on (off by default), a preset picked on a map also becomes the preset for that kind of map. With it off, a preset you pick in the menu holds on every map, also on maps of another type (and real night follows it), until you choose a preset for a map type on the *Maps* page or press *Use the presets per map type again* there.
@@ -220,7 +222,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Sky enhancement | `SkyEnhance` | 0 – 1 | Richer colour gradient on the game's own sky. |
 | Sky brightness | `SkyBrightness` | 0.2 – 3 | Brightness of the custom skies. |
 | Night darkening | `SkyNight` | −1 – 1 | How much the scene darkens under a night sky. −1 = automatic (less on maps that are already night). |
-| Night depth | `NightDepth` | 0 – 1 | With *Night darkening* automatic: how deep it goes. 0.25 is the darkening up to 1.7 (0.35 on a night map, 0.95 on a day map); 1 is a real night, a night map as dark as a day map under the stars. The Intensity levels of the night presets set it. |
+| Night depth | `NightDepth` | 0 – 1 | With *Night darkening* automatic: how deep it goes. 0.25 is the darkening up to 1.7 (0.35 on a night map, 0.95 on a day map); 1 is a real night, a night map as dark as a day map under the stars. The Intensity levels of the night presets set it. TrackMania 2 too (the same darkening). |
 | Sky rotation | `SkyRotation` | 0 – 360 | Turns stars, black hole, planet and aurora around you. |
 | Sun glow | `SunGlow` | 0 – 2 | Glow and disc of the sun. |
 | Sky clouds | `CloudAmount` | 0 – 1 | The flat clouds of the clear sky. |

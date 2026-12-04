@@ -546,8 +546,14 @@ void Effects::buildConstants(const SceneFrame& frame, const tmshaders::Settings&
     c[19][3] = cam.eye[1];
 
     c[20][0] = static_cast<float>(s.skyMode);
+    // NightDepth (TMNF's, pipeline.cpp): how far the automatic darkening goes toward a real night,
+    // so the night presets' Intensity levels differ here too. 0.25 is the darkening as before (0.35
+    // on a night map, 0.95 on a day map); the black hole's own light stays.
+    const float depth = std::clamp(s.nightDepth, 0.0f, 1.0f);
+    const float nightOnNight = 0.15f + 0.8f * depth, nightOnDay = std::min(0.9f + 0.2f * depth, 1.0f);
     c[20][1] = s.skyNight >= 0.0f ? s.skyNight
-                                  : (nightSky ? (mapNight || blackHole ? 0.35f : 0.95f) : (ringWorld && !mapNight ? 0.35f : 0.0f));
+                                  : (nightSky ? (blackHole ? 0.35f : (mapNight ? nightOnNight : nightOnDay))
+                                              : (ringWorld && !mapNight ? 0.35f : 0.0f));
     c[20][2] = s.skyRotation * kPi / 180.0f;
     c[20][3] = s.skyBrightness;
     c[21][0] = s.cloudAmount;

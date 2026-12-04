@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**New (TrackMania 2)**
+- **Intensity for the night presets in TrackMania 2**: Night, Neon, Horizon and Aurora had the same night at every level there (TrackMania 2 ignored *Night depth*). Now Low is the game's night a notch darker, Extreme a real night, as in TrackMania Nations/United. *Storm*'s haze grows toward its thicker TrackMania 2 look (5 at Extreme) instead of dropping to TMNF's values below it. The *Night* preset has its TrackMania 2 picture in the gallery. [docs/settings.md](docs/settings.md#intensity)
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**

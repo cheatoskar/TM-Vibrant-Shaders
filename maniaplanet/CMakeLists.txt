@@ -208,6 +208,11 @@ add_executable(mp_sharetest ${TMVS_ROOT}/tools/sharetest.cpp)
 target_link_libraries(mp_sharetest PRIVATE tmvs_mp_core d3d11)
 target_compile_options(mp_sharetest PRIVATE /W4 /EHsc /permissive- /utf-8)
 
+# Intensity against ManiaPlanet's presets (the same test as tmvs_intensitytest, tools/intensitytest.cpp).
+add_executable(mp_intensitytest ${TMVS_ROOT}/tools/intensitytest.cpp)
+target_link_libraries(mp_intensitytest PRIVATE tmvs_mp_core d3d11)
+target_compile_options(mp_intensitytest PRIVATE /W4 /EHsc /permissive- /utf-8)
+
 # The settings.ini writer against WritePrivateProfileString (the same test as tmvs_initest, tools/initest.cpp).
 add_executable(mp_initest ${TMVS_ROOT}/tools/initest.cpp)
 target_link_libraries(mp_initest PRIVATE tmvs_mp_core d3d11)
