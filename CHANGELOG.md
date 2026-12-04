@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**TrackMania 2**
+- **Night depth** (`NightDepth`): the night skies darken as deep as on Forever (0.25 as before, 1 a real night); TrackMania 2 had the 0.25 fixed.
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**

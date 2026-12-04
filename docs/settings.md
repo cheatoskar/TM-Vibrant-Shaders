@@ -220,7 +220,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Sky enhancement | `SkyEnhance` | 0 – 1 | Richer colour gradient on the game's own sky. |
 | Sky brightness | `SkyBrightness` | 0.2 – 3 | Brightness of the custom skies. |
 | Night darkening | `SkyNight` | −1 – 1 | How much the scene darkens under a night sky. −1 = automatic (less on maps that are already night). |
-| Night depth | `NightDepth` | 0 – 1 | With *Night darkening* automatic: how deep it goes. 0.25 is the darkening up to 1.7 (0.35 on a night map, 0.95 on a day map); 1 is a real night, a night map as dark as a day map under the stars. The Intensity levels of the night presets set it. |
+| Night depth | `NightDepth` | 0 – 1 | With *Night darkening* automatic: how deep it goes. 0.25 is the darkening up to 1.7 (0.35 on a night map, 0.95 on a day map); 1 is a real night, a night map as dark as a day map under the stars. The Intensity levels of the night presets set it. TrackMania 2: the same (it had the 0.25 darkening fixed before). |
 | Sky rotation | `SkyRotation` | 0 – 360 | Turns stars, black hole, planet and aurora around you. |
 | Sun glow | `SunGlow` | 0 – 2 | Glow and disc of the sun. |
 | Sky clouds | `CloudAmount` | 0 – 1 | The flat clouds of the clear sky. |
