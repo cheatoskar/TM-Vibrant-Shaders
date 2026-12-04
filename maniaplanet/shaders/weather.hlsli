@@ -294,23 +294,27 @@ float3 weatherReflect(Surface s, float3 lit, float4 skyAvg)
         float NdotV = saturate(dot(nRefl, -s.rd));
         float smoothness = max(max(puddle, wet * 0.35), polish);
         float2 distort = worldToViewDir(float3(slope.x, 0.0, slope.y)).xy * float2(1, -1) * 0.04;
+        // PS_ReflectTemporal's result: colour x confidence, confidence (premultiplied), with mip
+        // levels for the blur.
         float4 ssr = u_Pass0.w > 0.5 ? t7_texL(s.uv + distort) : float4(0, 0, 0, 0);
         // Rough wet asphalt and the polished dry track blur the reflection; puddles stay sharp.
         // Reflection blur (u_Sky3.z): the dry track becomes a glossy sheen instead of a mirror.
+        // From the reflections' mip levels (smooth, no noise; the 8 taps turned by a noise that
+        // changed every frame shimmered without TAA): the level whose texels are about the radius,
+        // five taps across it.
         float blurDry = u_Sky3.z * dry;
-        float soften = max(max(polish, wet * (1.0 - puddle)), blurDry);
+        float soften = max(max(polish * 0.6, wet * (1.0 - puddle)), blurDry);
         if (soften > 0.0 && u_Pass0.w > 0.5)
         {
-            float radius = 3.0 + 22.0 * blurDry * blurDry;
-            float turn = ign(s.pixel) * 6.2831853;
-            float4 soft = ssr * 2.0;
-            [unroll] for (int k = 0; k < 8; k++)
-            {
-                float a = turn + k * 2.3999632;
-                float rr = radius * sqrt((k + 0.5) / 8.0);
-                soft += t7_texL(s.uv + float2(cos(a), sin(a)) * rr * u_Screen.zw);
-            }
-            ssr = lerp(ssr, soft / 10.0, soften);
+            float radius = 2.0 + 23.0 * blurDry * blurDry; // full-res pixels
+            float lod = log2(max(radius * 0.5, 1.0));      // the reflections are half res
+            float2 o = radius * 0.5 * u_Screen.zw;
+            float4 soft = g_in7.SampleLevel(g_linear, s.uv + distort, lod) * 0.4;
+            soft += g_in7.SampleLevel(g_linear, s.uv + distort + float2(o.x, o.y * 0.5), lod) * 0.15;
+            soft += g_in7.SampleLevel(g_linear, s.uv + distort + float2(-o.x, -o.y * 0.5), lod) * 0.15;
+            soft += g_in7.SampleLevel(g_linear, s.uv + distort + float2(-o.x * 0.5, o.y), lod) * 0.15;
+            soft += g_in7.SampleLevel(g_linear, s.uv + distort + float2(o.x * 0.5, -o.y), lod) * 0.15;
+            ssr = lerp(ssr, soft, soften);
         }
         // Standing water reads as a mirror even from above: strongly where it mirrors objects
         // and lights, gently where it only mirrors the sky.
@@ -334,7 +338,7 @@ float3 weatherReflect(Surface s, float3 lit, float4 skyAvg)
                 }
             }
         }
-        float3 refl = lerp(skyR, ssr.rgb, ssr.a);
+        float3 refl = skyR * (1.0 - saturate(ssr.a)) + ssr.rgb;
         lit = lerp(lit, refl, saturate(F * reflectivity * lerp(0.6, 1.0, smoothness)));
         // Sun glint (GGX): sharp on puddles, broad on wet asphalt.
         if (u_SunView.w > 0.5)

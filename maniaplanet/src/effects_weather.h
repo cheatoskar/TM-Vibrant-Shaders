@@ -26,8 +26,9 @@ public:
     void releaseTargets();
     static bool supports(const char* key);
 
-    // Before the lighting composite: screen-space reflections (half res: rgb, a = hit confidence)
-    // for wet roads, puddles, water and the polished track. Null: none this frame.
+    // Before the lighting composite: screen-space reflections (half res, averaged over frames:
+    // rgb x confidence, a = hit confidence; with mip levels for the blur) for wet roads, puddles,
+    // water and the polished track. Null: none this frame.
     ID3D11ShaderResourceView* reflections(ID3D11DeviceContext* ctx, Effects& fx, const SceneFrame& frame,
                                           const tmshaders::Settings& s);
     // After the composite: rain, snow, splashes and the spray into fx.currentRtv(); drops on the lens
@@ -42,6 +43,7 @@ private:
     float spray(const SceneFrame& frame, const tmshaders::Settings& s, float out[6][4]);
 
     ID3D11PixelShader* m_reflectPs = nullptr;
+    ID3D11PixelShader* m_reflectTemporalPs = nullptr;
     ID3D11VertexShader* m_dropVs = nullptr;
     ID3D11PixelShader* m_dropPs = nullptr;
     ID3D11VertexShader* m_splashVs = nullptr;
@@ -59,6 +61,17 @@ private:
     ID3D11Texture2D* m_reflectTex = nullptr;
     ID3D11RenderTargetView* m_reflectRtv = nullptr;
     ID3D11ShaderResourceView* m_reflectSrv = nullptr;
+    // This frame's hit distances (PS_Reflect's second target) and the history (two, with mip
+    // levels: the composite's blur reads them).
+    ID3D11Texture2D* m_reflectDistTex = nullptr;
+    ID3D11RenderTargetView* m_reflectDistRtv = nullptr;
+    ID3D11ShaderResourceView* m_reflectDistSrv = nullptr;
+    ID3D11Texture2D* m_reflectHistTex[2] = {};
+    ID3D11RenderTargetView* m_reflectHistRtv[2] = {};
+    ID3D11ShaderResourceView* m_reflectHistSrv[2] = {};
+    int m_reflectIndex = 0;
+    bool m_reflectHistoryValid = false;
+    bool m_reflectLogged = false;
     UINT m_reflectW = 0, m_reflectH = 0;
     bool m_ready = false;
 
