@@ -3051,10 +3051,100 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     return frameBeginTimed(self, edx);
 }
 
+// The older games read the keyboard's buffered key presses too, as TMNF does (getDeviceDataDetour): only
+// their state read was held back, so Backspace in a text field of the menu still restarted the race in
+// Nations ESWC (my test 2026-12-04). Their DirectInput device sits elsewhere in their input port, so the
+// hook goes on dinput8's device class itself: a keyboard of our own is made once, only to reach the
+// class's GetDeviceData (one table for the ANSI interface, one for the wide one, shared by every device
+// of the game), and released at once. Each device is asked once whether it is a keyboard.
+using DiCreateFn = HRESULT(WINAPI*)(HINSTANCE, DWORD, const GUID&, void**, void*);
+using DiCreateDeviceFn = HRESULT(__stdcall*)(void*, const GUID&, void**, void*);
+using DiCapsFn = HRESULT(__stdcall*)(void*, void*);
+using DiReleaseFn = ULONG(__stdcall*)(void*);
+GetDeviceDataFn g_legacyGetDeviceData[2] = {};
+void* volatile g_legacyKeyboard = nullptr;
+void* volatile g_legacyOtherDevices[8] = {};
+
+bool legacyIsKeyboard(void* device) {
+    if (device == g_legacyKeyboard) return true;
+    for (void* d : g_legacyOtherDevices)
+        if (d == device) return false;
+    DWORD caps[11] = {sizeof(caps)}; // DIDEVCAPS: dwSize, dwFlags, dwDevType, ...
+    const auto getCaps = reinterpret_cast<DiCapsFn>((*reinterpret_cast<void***>(device))[3]);
+    if (SUCCEEDED(getCaps(device, caps)) && (caps[2] & 0xff) == 0x13 /* DI8DEVTYPE_KEYBOARD */) {
+        g_legacyKeyboard = device;
+        return true;
+    }
+    for (auto& d : g_legacyOtherDevices) {
+        if (!d) {
+            d = device;
+            break;
+        }
+    }
+    return false;
+}
+
+template <int I>
+HRESULT __stdcall legacyGetDeviceDataDetour(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags) {
+    const HRESULT hr = g_legacyGetDeviceData[I](self, objectSize, data, inOut, flags);
+    if (SUCCEEDED(hr) && inOut && *inOut && data && !(flags & 1 /* DIGDD_PEEK */) && keyboardBlocked() && legacyIsKeyboard(self)) {
+        const DWORD before = *inOut;
+        *inOut = keys::keyEventsFilter(data, objectSize, before);
+        if (*inOut != before) InterlockedExchangeAdd(&g_droppedKeyDowns, static_cast<LONG>(before - *inOut));
+    }
+    return hr;
+}
+
+int hookLegacyKeyboardClass(DiCreateFn create) {
+    static const GUID kInterfaces[2] = {{0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}},  // IDirectInput8A
+                                        {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}}}; // IDirectInput8W
+    static const GUID kSysKeyboard = {0x6F1D2B61, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+    void* const detours[2] = {reinterpret_cast<void*>(&legacyGetDeviceDataDetour<0>), reinterpret_cast<void*>(&legacyGetDeviceDataDetour<1>)};
+    int hooked = 0;
+    __try {
+        for (int i = 0; i < 2; ++i) {
+            void* di = nullptr;
+            if (FAILED(create(GetModuleHandleW(nullptr), 0x0800, kInterfaces[i], &di, nullptr)) || !di) continue;
+            void* device = nullptr;
+            const auto createDevice = reinterpret_cast<DiCreateDeviceFn>((*reinterpret_cast<void***>(di))[3]);
+            if (SUCCEEDED(createDevice(di, kSysKeyboard, &device, nullptr)) && device) {
+                void** slot = &(*reinterpret_cast<void***>(device))[10];
+                DWORD old = 0;
+                if (*slot != detours[0] && *slot != detours[1] && VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
+                    g_legacyGetDeviceData[i] = reinterpret_cast<GetDeviceDataFn>(*slot);
+                    *slot = detours[i];
+                    VirtualProtect(slot, sizeof(void*), old, &old);
+                    hooked++;
+                }
+                reinterpret_cast<DiReleaseFn>((*reinterpret_cast<void***>(device))[2])(device);
+            }
+            reinterpret_cast<DiReleaseFn>((*reinterpret_cast<void***>(di))[2])(di);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return hooked;
+}
+
+// Once, from the game's first keyboard read (its thread, DirectInput up).
+void hookLegacyKeyboardData() {
+    static bool s_tried = false;
+    if (s_tried) return;
+    s_tried = true;
+    const HMODULE dinput = GetModuleHandleW(L"dinput8.dll");
+    const auto create = dinput ? reinterpret_cast<DiCreateFn>(GetProcAddress(dinput, "DirectInput8Create")) : nullptr;
+    const int hooked = create ? hookLegacyKeyboardClass(create) : -2;
+    if (hooked > 0)
+        TMVS_LOG("keys: the keyboard's buffered key events hooked too (menu text fields hold back Backspace, Enter, Delete)");
+    else
+        TMVS_LOG("keys: the keyboard's buffered key events not hooked (%d): Backspace in a menu text field may reach the game", hooked);
+}
+
 using ReadInputResultFn = int(__cdecl*)(void*, void*, unsigned long);
 ReadInputResultFn g_legacyReadInput = nullptr;
 
 int __cdecl legacyReadInputDetour(void* port, void* state, unsigned long size) {
+    if (size == 256) hookLegacyKeyboardData();
     const int result = g_legacyReadInput(port, state, size);
     if (state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
