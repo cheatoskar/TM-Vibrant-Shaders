@@ -499,6 +499,7 @@ void frame(ID3D11RenderTargetView* backBuffer) {
                       {"EngineMoon", "Night maps under a night sky (Starry night, Black hole, Aurora). Game's: the moon stays as it is. Black hole: the moon's light and blue glint are replaced by the black hole's warm light (brightness: Black hole light, ManiaPlanet panel); under other skies the moon stays. Off: the moon's light and glint go (with Real night on, the sky light dims too). Lamps and neon stay. Applies at once."},
                       {"Floodlights", "Brightness of the game's lamps, neon and screens. 0 turns them off."},
                       {"CinematicOnlyInReplays", "Motion blur and depth of field only in the replay editor, the video export and photo mode. Off: always."},
+                      {"CleanHighlights", "Night skies: no sun glare on metal and white surfaces. Off: the look of 1.4.0."},
                       {"MapFileNames", "Names photos after the map and the time. Off: photo_001."},
                       {"AntiAliasing", "Smooths jagged edges (SMAA). Off: only the game's own anti-aliasing."},
                       {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."}};

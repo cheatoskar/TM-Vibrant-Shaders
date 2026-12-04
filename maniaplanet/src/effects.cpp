@@ -55,7 +55,7 @@ const char* const kSupported[] = {
     "AOStrength", "AORadius", "ShadowStrength", "ShadowLength", "NeonLight", "GlobalIllumination", "SunLight", "AmbientTint",
     "SunColor", "GameSunColor", "SkyColor", "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter",
     "HazeDistance", "HighlightBoost", "Quality", "AutoQuality", "TargetFPS", "SunElevation", "SunAzimuth",
-    "VolumetricLight", "GameNight", "EngineMoon",
+    "VolumetricLight", "GameNight", "EngineMoon", "CleanHighlights",
     // the engine's light sources (all of them here: lamps, neon, screens), with 0 under a night sky
     // also the lamps' light in the light maps (the Horror preset)
     "Floodlights"};
