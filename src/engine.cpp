@@ -23,6 +23,8 @@
 
 namespace tmshaders {
 namespace engine {
+bool legacyBlockDetailFound(); // BlockDetail on the 2006 engine (below, with blockDetail)
+
 namespace {
 
 // TmForever.exe comes in two builds: Nations Forever and United Forever. Same code, shifted
@@ -173,6 +175,14 @@ struct LegacyEngine {
     // nearest to a visual (the zone read at ESWC 0x00804f87, Sunrise 0x006ece88, Original 0x006ec118).
     uintptr_t currentViewport;
     size_t viewportZone;
+    // BlockDetail (2.1): CPlugTreeVisualMip::s_ScaleZ, the block meshes' distance scale (a float global,
+    // 1.0), and where the mip's level choice multiplies by it (fmul dword ptr [s_ScaleZ], checked first).
+    // Found three ways in each exe: the viewport's MipScaleZ parameter hands out its address (mov [eax],
+    // s_ScaleZ), its setter puts 1.0 back, the TargetFps adaptation scales it; ESWC's ApplySystemConfig also
+    // copies the display config's GeomLodScaleZ (+0x78) into it (0x00431c23); Sunrise and Original have no
+    // such setting. The level choice (the mip's RenderBefore, ret 0x18) takes the block's distance times
+    // s_ScaleZ into +0xc8 and picks the level from it, as Forever's SetQualityFromMinZ.
+    uintptr_t mipScaleZ, mipScaleZRead;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -249,7 +259,8 @@ constexpr LegacyEngine kEswcEngine = {
     {0x007d22e0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x007d2340, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x007d2650, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x007d2540, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x007d26a0, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x007d2770, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130,
-    0x00cb1470, 0x30c};
+    0x00cb1470, 0x30c,
+    0x00bdfab8, 0x00500a72};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -282,7 +293,8 @@ constexpr LegacyEngine kSunriseEngine = {
     {0x0075b9d0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075ba30, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x0075bd40, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075bc30, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x0075bd90, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075be60, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134,
-    0x00ba9860, 0x328};
+    0x00ba9860, 0x328,
+    0x00acdc98, 0x004a5eb2};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -305,7 +317,8 @@ constexpr LegacyEngine kOriginalEngine = {
     {0x0075a870, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075a8d0, {0x81, 0xc4, 0x00, 0xff, 0xff, 0xff}, 6}, {0x0075abe0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075aad0, {0x81, 0xc4, 0x34, 0xff, 0xff, 0xff}, 6}, {0x0075ac30, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075ad00, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134,
-    0x00ba4ab0, 0x328};
+    0x00ba4ab0, 0x328,
+    0x00ac9970, 0x004a5ef2};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -4206,6 +4219,7 @@ bool installLegacy() {
     g_legacyCensus = g_legacyCensusWanted;
     installLegacyVideoFile(e);
     installLegacyCensus(e);
+    legacyBlockDetailFound(); // logs whether BlockDetail can work here
     TMVS_LOG("engine (%s): race and car readers on (classes told by their ids), map loads %s, car shadow setters %s%s", e.tag,
              g_legacySetChallenge ? "hooked (SetChallenge)" : "NOT hooked", g_legacyShadowSetters ? "found" : "not found",
              e.gameClipViewer ? "" : "; no clip viewer in this game (a replay is its replay editor)");
@@ -5452,6 +5466,8 @@ int legacyGame() {
 
 LegacyFeatures legacyFeatures() {
     LegacyFeatures f;
+    if (!g_legacy) return f;
+    f.blockDetail = legacyBlockDetailFound();
     return f;
 }
 
@@ -5939,8 +5955,83 @@ void installRoadHooks() {
 }
 } // namespace
 
+namespace {
+// The 2006 engine (LegacyEngine::mipScaleZ): one global, no road hooks (the level choice is inside the mip's
+// RenderBefore there, roads go like the rest). The game's own value is the one found before the first write,
+// or the one the game wrote since (its TargetFps, a display setting applied).
+float* g_legacyMipScaleZ = nullptr;
+bool g_legacyMipScaleZTried = false;
+float g_legacyGameScale = 1.0f;
+
+void findLegacyMipScaleZ() {
+    if (g_legacyMipScaleZTried || !g_legacy) return;
+    g_legacyMipScaleZTried = true;
+    const uintptr_t scale = rebase(g_legacy->mipScaleZ);
+    const BYTE* code = reinterpret_cast<const BYTE*>(rebase(g_legacy->mipScaleZRead));
+    __try {
+        if (g_legacy->mipScaleZ && code[0] == 0xd8 && code[1] == 0x0d && *reinterpret_cast<const uintptr_t*>(code + 2) == scale) {
+            const float value = *reinterpret_cast<const float*>(scale);
+            if (std::isfinite(value) && value >= 0.0f && value <= 16.0f) {
+                g_legacyMipScaleZ = reinterpret_cast<float*>(scale);
+                g_legacyGameScale = value;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (g_legacyMipScaleZ)
+        TMVS_LOG("engine (%s): block mesh distance scale (CPlugTreeVisualMip::s_ScaleZ) at %p, %.3f: BlockDetail on (roads like the rest)", g_legacy->tag,
+                 g_legacyMipScaleZ, g_legacyGameScale);
+    else
+        TMVS_LOG("engine (%s): block mesh distance scale not found (the mip's level choice differs in this exe): BlockDetail off", g_legacy->tag);
+}
+
+void legacyBlockDetail(int level) {
+    findLegacyMipScaleZ();
+    if (!g_legacyMipScaleZ) return;
+    level = std::clamp(level, 0, 4);
+    static const float kScale[] = {1.0f, 1.0f / 1.5f, 0.5f, 0.25f, 0.0f};
+    static const char* kName[] = {"Game", "1.5x", "2x", "4x", "Max"};
+    __try {
+        float& scale = *g_legacyMipScaleZ;
+        if (g_blockDetailLevel != 0 && scale != g_blockDetailWritten) {
+            // the game set it again: its new value is the game's
+            if (g_blockDetailRewrites++ < 8) TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f", scale);
+            if (std::isfinite(scale) && scale > 0.0f && scale <= 16.0f) g_legacyGameScale = scale;
+        } else if (g_blockDetailLevel == 0 && level == 0) {
+            g_legacyGameScale = scale; // untouched: whatever the game has
+            return;
+        }
+        if (level == 0) {
+            TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, g_legacyGameScale);
+            scale = g_legacyGameScale;
+            g_blockDetailLevel = 0;
+            return;
+        }
+        const float want = kScale[level] * g_legacyGameScale;
+        if (level != g_blockDetailLevel) {
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[level], scale, want);
+            g_blockDetailLevel = level;
+        }
+        scale = want;
+        g_blockDetailWritten = want;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_legacyMipScaleZ = nullptr;
+        TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
+    }
+}
+} // namespace
+
+bool legacyBlockDetailFound() {
+    findLegacyMipScaleZ();
+    return g_legacyMipScaleZ != nullptr;
+}
+
 void blockDetail(int level) {
-    if (!g_build || g_legacy) return;
+    if (g_legacy) {
+        legacyBlockDetail(level);
+        return;
+    }
+    if (!g_build) return;
     if (!g_mipScaleZTried) {
         g_mipScaleZTried = true;
         const size_t index = static_cast<size_t>(g_build - kBuilds);

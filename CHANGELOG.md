@@ -5,6 +5,7 @@
 **New (Nations ESWC, Sunrise, Original)**
 - **The video export renders its own frames there too**: *Blend samples in HDR*, *HDR10 video*, *Shutter angle*, *Lens depth of field* and *Video grain* (the *Video* page) work in *Shoot video* on the older games as on Forever. A frame the mod can't finish gets the game's image; `tmvs-<game>.log` at the export's end: `video export: the mod's own frames: N finished ...`.
 - **Water on Sunrise's and Original's sea**: *Water*, *Water look*, *Water calm*, *Water splash*, *Clean water* and *Far water reflections* are in the menu there (the sea was already known by its shader with *Ground materials*, but the settings were hidden). Not in Nations ESWC: its Stadium has no water.
+- **Block detail** (*Game integration*, `BlockDetail`) on all three: the same distance scale of the block meshes as on Forever (`CPlugTreeVisualMip::s_ScaleZ`, found in each exe), roads like the rest (Forever's road hooks have no counterpart there). `tmvs-<game>.log`: `engine (sunrise): block mesh distance scale ... BlockDetail on`, then `engine: block detail 2x: mesh distance scale 1.000 -> 0.500`.
 
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
