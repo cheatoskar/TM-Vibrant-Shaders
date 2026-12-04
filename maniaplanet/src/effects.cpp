@@ -50,6 +50,7 @@ const char* const kSupported[] = {
     // look and tone map
     "Exposure", "Contrast", "ToneKnee", "ToneCurve", "Saturation", "Vibrance", "Temperature", "Tint", "Lift", "Gamma", "Gain",
     "SplitToning", "Bloom", "BloomRadius", "Vignette", "FilmGrain", "ChromaticAberration", "Sharpen",
+    "AntiAliasing", // SMAA on the finished image (smaa11.cpp)
     // scene
     "AOStrength", "AORadius", "ShadowStrength", "ShadowLength", "NeonLight", "GlobalIllumination", "SunLight", "AmbientTint",
     "SunColor", "GameSunColor", "SkyColor", "SkyEnhance", "SunGlow", "FogDensity", "FogHeightFalloff", "FogSunScatter",

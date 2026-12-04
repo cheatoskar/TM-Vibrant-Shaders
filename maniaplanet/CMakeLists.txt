@@ -106,6 +106,7 @@ add_library(tmvs_mp_core STATIC
   src/engine_lights.cpp
   src/shaderdb.cpp
   src/renderer.cpp
+  src/smaa11.cpp
   src/softshadow.cpp
   src/effects.cpp
   src/effects_sky.cpp

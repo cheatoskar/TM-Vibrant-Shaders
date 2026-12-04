@@ -4,6 +4,7 @@
 
 **New (TrackMania 2)**
 - **Intensity for the night presets in TrackMania 2**: Night, Neon, Horizon and Aurora had the same night at every level there (TrackMania 2 ignored *Night depth*). Now Low is the game's night a notch darker, Extreme a real night, as in TrackMania Nations/United. *Storm*'s haze grows toward its thicker TrackMania 2 look (5 at Extreme) instead of dropping to TMNF's values below it. The *Night* preset has its TrackMania 2 picture in the gallery. [docs/settings.md](docs/settings.md#intensity)
+- **Anti-aliasing in TrackMania 2** (*Anti-aliasing*, Off / On, On): the one choice of TrackMania Nations/United, here SMAA at its highest quality on the finished image before the interface (the engine's G-buffer can't be drawn multisampled from the mod). TrackMania 2 had no anti-aliasing switch in the menu since 2.0: the TAA switch was hidden there, but a `TAA=1` from an older `settings.ini` (or an old share code) kept TAA running, smearing moving things, with no way to turn it off. TAA is off now; with it went *TAA jitter*, so *Game camera* no longer moves the camera every frame (it only zooms in photo mode and takes hi-res photos). `tmvs-mp.log`: `anti-aliasing: SMAA (ultra) on the finished image ...`, `anti-aliasing: SMAA costs ... ms ...`. [docs/settings.md](docs/settings.md#image-quality)
 
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
