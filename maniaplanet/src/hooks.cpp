@@ -1090,7 +1090,9 @@ void freezeExposure(ID3D11DeviceContext* ctx) {
 // the normal view). Its change goes to the log.
 bool skipGameBloom() {
     const Options& o = options::current();
-    const bool skip = tmshaders::Config::get().settings.disableGameFx && g_lookSettings.enabled && g_rendererReady && o.hdrStage &&
+    // Off in TrackMania 2 for now: without the engine's bloom its lamps lost their glow (my test 2026-12-04,
+    // capture_036). The setting is not in its menu (effects.cpp).
+    const bool skip = false && tmshaders::Config::get().settings.disableGameFx && g_lookSettings.enabled && g_rendererReady && o.hdrStage &&
                       o.view == View::Normal;
     static int s_last = -1, s_lines = 0;
     if ((skip ? 1 : 0) != s_last && s_lines < 20) {

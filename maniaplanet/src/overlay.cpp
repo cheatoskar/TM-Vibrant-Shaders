@@ -530,6 +530,11 @@ void frame(ID3D11RenderTargetView* backBuffer) {
             h.gamePanel = gamePanel;
             return h;
         }();
+        // The F8 menu's theme as in TrackMania Nations/United (Settings: Stadium, Exchange, Classic); TrackMania 2
+        // had none and always drew the Classic look. Exchange takes Nations' colour; the Stadium glass is the
+        // tint alone (no blurred game picture here yet).
+        host.themeChoice = true;
+        host.theme = tmshaders::menu::ownTheme(Config::get().menuTheme, tmshaders::menu::GameColour::Nations);
         tmshaders::menu::draw(host);
     }
     if (*photoLine) {
