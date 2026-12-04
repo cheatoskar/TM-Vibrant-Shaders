@@ -26,6 +26,7 @@
 #include "shaderdb.h"
 #include "softshadow.h"
 #include "water11.h"
+#include "watercalm11.h"
 #include <windows.h>
 #include <atomic>
 #include <dxgi1_2.h>
@@ -413,6 +414,8 @@ EngineShadow g_shadow;
 bool g_softShadowBound = false;
 // The engine's water fog draw goes into the mod's buffer (water::endFog after it).
 bool g_waterFogBound = false;
+// The water surface's normal map reads softer mips for this draw (watercalm::end after it).
+bool g_waterCalmSet = false;
 
 void releaseShadow() {
     if (g_shadow.constants) g_shadow.constants->Release();
@@ -1202,6 +1205,12 @@ bool onDraw(ID3D11DeviceContext* ctx) {
             g_waterFogBound = water::beginFog(g_device, ctx, f.ps, wp);
             if (g_waterFogBound && capture::active()) capture::traceNote("water: drawn into the mod's fog buffer");
         }
+        // Water look Calm: the water surface's normal map read from softer mip levels (watercalm11.cpp).
+        if (role == Role::Scene && f.ps.waterNormalSlot != kNoSlot && g_lookSettings.enabled && g_lookSettings.waterLook == 3 &&
+            g_lookSettings.waterCalm > 0.0f) {
+            g_waterCalmSet = watercalm::begin(ctx, f.ps.waterNormalSlot, g_lookSettings.waterCalm);
+            if (g_waterCalmSet && capture::active()) capture::traceNote("water: calm (its normal map from a softer mip)");
+        }
         return false;
     }
     if (f.phase == Phase::Done) return hideInterfaceDraw(ctx);
@@ -1258,6 +1267,7 @@ HRESULT STDMETHODCALLTYPE createPixelShaderDetour(ID3D11Device* device, const vo
         if (info.role == Role::Scene) info.lightSlot = shaderdb::lightTextureSlot(code, size);
         if (info.name && !strcmp(info.name, "Tech3/DeferredShadowPssm_p")) softshadow::noteEngineShader(*out, code, size);
         if (water::isFogShader(info.name)) info.depthSlot = shaderdb::textureSlot(code, size, "TMapDepth");
+        if (watercalm::isSurfaceShader(info.name)) info.waterNormalSlot = shaderdb::textureSlot(code, size, "TMapNormal");
         {
             std::unique_lock<std::shared_mutex> lock(g_shaderLock);
             g_shaders[*out] = info;
@@ -1331,6 +1341,10 @@ void afterDraw(ID3D11DeviceContext* ctx) {
     if (g_waterFogBound) {
         g_waterFogBound = false;
         water::endFog(ctx);
+    }
+    if (g_waterCalmSet) {
+        g_waterCalmSet = false;
+        watercalm::end(ctx);
     }
     if (!g_softShadowBound) return;
     g_softShadowBound = false;

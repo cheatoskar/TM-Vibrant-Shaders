@@ -112,7 +112,7 @@ void WaterStage::release() {
 }
 
 bool WaterStage::supports(const char* key) {
-    return !strcmp(key, "WaterClarity") || !strcmp(key, "WaterSplash");
+    return !strcmp(key, "WaterClarity") || !strcmp(key, "WaterSplash") || !strcmp(key, "WaterLook") || !strcmp(key, "WaterCalm");
 }
 
 bool WaterStage::wanted(const tmshaders::Settings& s) {

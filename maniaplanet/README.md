@@ -388,6 +388,8 @@ python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/DeferredWaterFo
 build-mp/Release/mp_harness.exe ... --water fog.dxbc   # also: clear water
 python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/CarSkin_DefWrite_p carskin.dxbc
 build-mp/Release/mp_harness.exe ... --water fog.dxbc --car carskin.dxbc   # also: the splash; the game's b5 and b13 stay bound
+python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/Sea_DefWrite_p sea.dxbc
+build-mp/Release/mp_harness.exe ... --sea sea.dxbc   # also: Water look Calm (the normal map from mip 2.8, back after the draw)
 ```
 
 It checks that:
@@ -425,6 +427,7 @@ It checks that:
 | `src/renderer.cpp`, `shaders/mp.hlsl` | The passes (luma blur for clarity, grade), state save/restore |
 | `src/effects_headlights.cpp`, `shaders/headlights.hlsl` | Car headlights: the lamps on the engine's car, their light on the G-buffer and in the haze |
 | `src/water11.cpp`, `shaders/water.hlsl` | Clear water: the engine's water fog drawn into the mod's buffer and put into the image |
+| `src/watercalm11.cpp` | Water look Calm: the water surface's normal map from softer mips for its draw |
 | `src/effects_water.cpp`, `shaders/weather.hlsl` | Water splash: the surface near the car, the splash |
 | `src/softshadow.cpp`, `shaders/softshadow*.hlsl*` | Soft sun shadows: the engine's shadow variants, the swap at its draw, the PCSS shader |
 | `tools/shadowtest.cpp` | Offline test of the soft shadows against the engine's shadow shader |

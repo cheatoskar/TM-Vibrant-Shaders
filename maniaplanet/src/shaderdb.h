@@ -28,6 +28,8 @@ struct ShaderInfo {
     uint8_t lightSlot = kNoSlot;
     // The water fog's linear depth (TMapDepth, Tech3/DeferredWaterFog_p: water11.cpp), kNoSlot if none.
     uint8_t depthSlot = kNoSlot;
+    // The water surface's normal map (TMapNormal, Tech3/Sea*: watercalm11.cpp), kNoSlot if none.
+    uint8_t waterNormalSlot = kNoSlot;
     bool reads(Slot s) const { return slots[s] != kNoSlot; }
 };
 
