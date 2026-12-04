@@ -5,6 +5,7 @@
 #include "keys.h"
 #include "log.h"
 #include "options.h"
+#include "photoname11.h"
 #include "settings.h"
 #include <atomic>
 #include <cmath>
@@ -87,12 +88,8 @@ DWORD WINAPI saveThread(LPVOID param) {
 void save(std::vector<unsigned char>&& rgb, int width, int height) {
     SaveJob* job = new SaveJob{L"", std::move(rgb), width, height};
     splitLabels(*job);
-    wchar_t name[64];
-    for (int n = 0;; n++) {
-        swprintf(name, 64, L"\\photo_%03d.png", n);
-        if (GetFileAttributesW((tmshaders::log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
-    }
-    job->path = tmshaders::log::dataDir() + name;
+    // Named after the map (MapFileNames), else photo_NNN.png.
+    job->path = photoname::photoPath(tmshaders::log::dataDir());
     setStatus("Saving photo...", 0);
     // A PNG of 2560x1440 takes a while: not on the game's render thread.
     HANDLE thread = CreateThread(nullptr, 0, saveThread, job, 0, nullptr);
