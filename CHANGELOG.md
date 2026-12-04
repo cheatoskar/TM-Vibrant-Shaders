@@ -8,6 +8,7 @@
 - **Block detail** (*Game integration*, `BlockDetail`) on all three: the same distance scale of the block meshes as on Forever (`CPlugTreeVisualMip::s_ScaleZ`, found in each exe), roads like the rest (Forever's road hooks have no counterpart there). `tmvs-<game>.log`: `engine (sunrise): block mesh distance scale ... BlockDetail on`, then `engine: block detail 2x: mesh distance scale 1.000 -> 0.500`.
 - **View distance** (*Game integration*, `ViewDistance`) on all three: the camera's far plane at a fixed distance as on Forever (their `CHmsCamera::ZClipCompute`, the same code with other member offsets). `tmvs-<game>.log`: `engine (original): the camera's far plane hooked ... ViewDistance on`, then `engine: view distance 1000 m (the game's own far plane N m)`.
 - **Turn off game FX** (`DisableGameFX`) on all three: skips their colour filter (`CSceneFxColors`); their engine has no bloom. Whether a map uses the filter at all, `tmvs-<game>.log` says once: `engine: the game's colour filter (CSceneFxColors) is on for a camera`; without that line the setting changes nothing there.
+- **Auto photo mode** on all three: photo mode follows their free camera as on Forever (replay editor, solo race, a replay watched; never online). `tmvs-<game>.log`: `engine (eswc): the free camera's switch hooked ...`, then `photo: free camera on` and `photo: mode on`.
 
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 

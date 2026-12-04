@@ -669,7 +669,7 @@ static void legacyHost(menu::Host& host) {
     host.vrState = nullptr;
     host.photoHideCar = true;     // the game's own visible bit of each car (engine.cpp, legacyHideCars)
     host.photoHideEditor = false; // no hook on the replay editor's panels
-    host.photoAutoMode = false;   // no hook on its free camera
+    host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
     host.miscMinimap = false;     // split times and finish effects only (misc.cpp)
     host.supports = legacySupports;

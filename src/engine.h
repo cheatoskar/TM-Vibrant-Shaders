@@ -77,6 +77,7 @@ struct LegacyFeatures {
     bool viewDistance = false; // CHmsCamera::ZClipCompute hooked (ViewDistance)
     bool blockDetail = false;  // CPlugTreeVisualMip::s_ScaleZ found (BlockDetail)
     bool gameFx = false;       // the game's bloom / colour FX CanActive patched (DisableGameFX)
+    bool freeCam = false;      // the free camera's switch hooked (auto photo mode)
 };
 LegacyFeatures legacyFeatures();
 // "TrackMania Sunrise" ("" not one of them), for the log and the menu.
