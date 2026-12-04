@@ -64,6 +64,7 @@ float4 u_Head2     : register(c66); // the right lamp (world), beam strength
 float4 u_Head3     : register(c67); // the lamps' aim (world, unit)
 float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their material (s13 g 0 on them, above 0.1 elsewhere; PS_NeonGlow), 0 = by their colour
                                     // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground off the road) gets no wet sheen either; their dirt road (g .30, LegacyWetDirtRoads) keeps it
+                                    // z: 1 = the 2006 engine: a neon strip must be a line (neonStripAt), not a blue banner
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
 float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, w pace (0 = 1); z: 1 = WaterClarity runs (clear water: physical Fresnel, the game's sky mirrored)
@@ -3046,6 +3047,28 @@ float neonBand(float3 c, float dist, float4 mat) {
     return smoothstep(0.25, 0.45, blue) * smoothstep(low, low + 0.4, peak) * (mat.g < 0.1 ? 1.0 : 0.0);
 }
 
+// The older games (u_Neon.z): their strips are known by their colour alone, and the blue banners at the
+// stadium's edge (Nations ESWC's "ESWORLDCUP.COM") are as blue and bright: they glowed like neon with Neon
+// strip glow (my test 2026-12-04, screen_390). A strip is a line: around a strip pixel at most the samples
+// along it are strip blue too, around a banner pixel nearly all of a ring are. Far strips stay lines; a
+// strip right in front of the camera, wider than the ring, may glow less.
+float neonLine(float2 uv, float dist, float4 mat) {
+    float hits = 0.0;
+    float2 r = float2(0.012 * u_Screen.y * u_Screen.z, 0.012);
+    [loop] for (int k = 0; k < 8; k++) {
+        float a = k * (PI / 4.0) + 0.39;
+        float3 sc = toLinear(tex2Dlod(s0, float4(uv + float2(cos(a), sin(a)) * r, 0, 0)).rgb);
+        hits += step(0.5, neonStrip(sc, dist, mat));
+    }
+    return 1.0 - smoothstep(2.5, 5.0, hits);
+}
+
+float neonStripAt(float2 uv, float3 c, float dist, float4 mat) {
+    float n = neonStrip(c, dist, mat);
+    [branch] if (u_Neon.z > 0.5 && n > 0.0) n *= neonLine(uv, dist, mat);
+    return n;
+}
+
 // GameLight: how much of a surface's light is the game's lamps, from the light the game's own
 // shader lit it with (s15: its debug view's diffuse light, baked lightmap and prelight plus
 // ambient; the car's sun and ambient), not from the image. In the image a white wall in the
@@ -3172,7 +3195,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // own strength (u_Engine.w, Neon strips glow). No reflection, wet sheen or grass on them.
     float3 glow = min(c, 1.0) * u_Rays.w * emissive;
     if (engine) {
-        float neon = neonStrip(c, dist, mat) * 0.75;
+        float neon = neonStripAt(uv, c, dist, mat) * 0.75;
         glow = min(c, 1.0) * u_Rays.w * max(emissive, neon * u_Engine.w);
         emissive = max(emissive, neon);
     }
@@ -3833,7 +3856,7 @@ float4 PS_SpillDownEngine(float2 uv : TEXCOORD0) : COLOR0 {
             float peak = max(c.r, max(c.g, c.b));
             // The lamp material's bright parts, the same ramp as its glow in the lighting pass.
             float lamp = mat.r * saturate(peak * u_Clean.z + u_Clean.w);
-            float neon = neonStrip(c, length(viewPosition(suv, nd.w)), mat) * u_Engine.w;
+            float neon = neonStripAt(suv, c, length(viewPosition(suv, nd.w)), mat) * u_Engine.w;
             // On the 0..1 range the guess had: the float image's 2..3 would burn the road white.
             // Floodlights (u_Water2.w): the lamps light their surroundings by their own strength.
             float3 light = max(min(added * u_Water2.w, 1.0), min(c, 1.0) * max(lamp, neon)) * (nd.w < SKY_Z ? 1.0 : 0.0);
@@ -3881,7 +3904,7 @@ float4 spillSourceEngine(float2 uv, uniform bool neonPass) {
     float4 mat = u_Mat.x > 0.5 ? tex2Dlod(s13, float4(uv, 0, 0)) : float4(0, 0, 0, 0);
     float peak = max(c.r, max(c.g, c.b));
     float lamp = mat.r * saturate(peak * u_Clean.z + u_Clean.w);
-    float neon = neonPass ? 0.0 : neonStrip(c, length(viewPosition(uv, z)), mat) * u_Engine.w;
+    float neon = neonPass ? 0.0 : neonStripAt(uv, c, length(viewPosition(uv, z)), mat) * u_Engine.w;
     float3 light = max(min(added * u_Water2.w, 1.0), min(c, 1.0) * max(lamp, neon));
     float3 strips = tex2Dlod(s2, float4(uv, 0, 0)).rgb;
     if (neonPass) light = max(light, strips * strips * u_Pass0.x);
