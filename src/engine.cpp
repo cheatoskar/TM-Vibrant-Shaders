@@ -5446,6 +5446,15 @@ bool eswc() {
     return g_legacy && g_legacy->game == legacy::Game::Eswc;
 }
 
+int legacyGame() {
+    return g_legacy ? static_cast<int>(g_legacy->game) : -1;
+}
+
+LegacyFeatures legacyFeatures() {
+    LegacyFeatures f;
+    return f;
+}
+
 const char* legacyName() {
     return g_legacy && g_legacyExe ? g_legacyExe->name : "";
 }

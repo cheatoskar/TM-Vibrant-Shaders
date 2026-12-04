@@ -70,6 +70,15 @@ void* viewportDevice();
 bool legacy();
 // Of those, TrackMania Nations ESWC (Stadium only, its maps' identifiers "eswc-...").
 bool eswc();
+// Which of them: legacy::Game's value (0 ESWC, 1 Sunrise, 2 Original), -1 not one of them.
+int legacyGame();
+// What the 2006 engine's hooks found in this exe (the menu shows a setting only where it does something).
+struct LegacyFeatures {
+    bool viewDistance = false; // CHmsCamera::ZClipCompute hooked (ViewDistance)
+    bool blockDetail = false;  // CPlugTreeVisualMip::s_ScaleZ found (BlockDetail)
+    bool gameFx = false;       // the game's bloom / colour FX CanActive patched (DisableGameFX)
+};
+LegacyFeatures legacyFeatures();
 // "TrackMania Sunrise" ("" not one of them), for the log and the menu.
 const char* legacyName();
 // The game: legacyName(), else the Forever build ("Nations Forever", "United Forever"; "" before install).
