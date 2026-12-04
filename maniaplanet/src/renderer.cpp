@@ -200,6 +200,7 @@ bool Renderer::init(ID3D11Device* device) {
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     ok &= SUCCEEDED(device->CreateBlendState(&bd, &m_blend));
     if (!ok) TMVS_LOG("renderer: creating shaders or states failed");
+    m_smaaReady = m_smaa.init(device); // without it the image stays as it is
     // Shader model 5 effects: feature level 11 (else the look and the tone map only).
     if (device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0) m_effectsReady = m_effects.init(device);
     else TMVS_LOG("renderer: feature level 0x%x, the scene effects need 11.0", device->GetFeatureLevel());
@@ -220,6 +221,7 @@ void Renderer::releaseTargets() {
     }
     m_bloomBaseW = m_bloomBaseH = 0;
     m_effects.releaseTargets();
+    m_smaa.releaseTargets();
     for (int i = 0; i < kTexCount; i++) {
         for (auto& v : m_tex[i]) {
             safeRelease(v.srv);
@@ -233,6 +235,8 @@ void Renderer::release() {
     releaseTargets();
     m_effects.release();
     m_effectsReady = false;
+    m_smaa.release();
+    m_smaaReady = false;
     safeRelease(m_lutSrv);
     m_lutName.clear();
     safeRelease(m_vs);
@@ -621,6 +625,12 @@ bool Renderer::apply(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, c
     for (int i = 0; i < kTexCount; i++) views[i] = textureView(i, engine.tex ? engine.tex[i] : nullptr);
 
     setCommonState(ctx);
+    // Anti-aliasing On: SMAA on the finished image first, the rest of the pass reads its result. Not
+    // under the check views (they show the engine's buffers).
+    ID3D11ShaderResourceView* source = m_copySrv;
+    if (m_smaaReady && look.settings->antiAliasing >= 1 && static_cast<int>(options.view) <= static_cast<int>(View::Split)) {
+        if (ID3D11ShaderResourceView* smooth = m_smaa.run(ctx, m_copy, m_copyViewFormat, look.split)) source = smooth;
+    }
     ID3D11Buffer* cbs[2] = {m_gradeCb, m_passCb};
     ctx->PSSetConstantBuffers(0, 2, cbs);
     uploadLook(ctx, look);
@@ -643,7 +653,7 @@ bool Renderer::apply(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, c
     c.has[1] = views[kTexMotion] ? 1.0f : 0.0f;
     c.has[2] = views[kTexDiffuse] ? 1.0f : 0.0f;
     ctx->UpdateSubresource(m_gradeCb, 0, nullptr, &c, 0, 0);
-    ID3D11ShaderResourceView* srvs[7] = {m_copySrv, nullptr, views[kTexDepth], nullptr, views[kTexNormal], views[kTexMotion],
+    ID3D11ShaderResourceView* srvs[7] = {source, nullptr, views[kTexDepth], nullptr, views[kTexNormal], views[kTexMotion],
                                          views[kTexDiffuse]};
     clipToSide(ctx, look, w, h);
     pass(ctx, m_grade, target, w, h, srvs, 7, 1.0f / w, 1.0f / h);

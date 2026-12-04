@@ -16,6 +16,12 @@
 - **Water look Calm** (`WaterLook`, `WaterCalm`) on TrackMania 2: the game's water without its fine ripples, its normal map read from softer mip levels for the water's draw (on by default as in Forever: Calm, 0.7).
 - **Turn off game FX** (`DisableGameFX`, on) on TrackMania 2: the engine's bloom and light streaks are skipped while the mod's HDR stage does the look, so nothing glows twice (the mod's *Bloom* takes their place). Off brings them back.
 
+**New (TrackMania 2)**
+- **Intensity for the night presets in TrackMania 2**: Night, Neon, Horizon and Aurora had the same night at every level there (TrackMania 2 ignored *Night depth*). Now Low is the game's night a notch darker, Extreme a real night, as in TrackMania Nations/United. *Storm*'s haze grows toward its thicker TrackMania 2 look (5 at Extreme) instead of dropping to TMNF's values below it. The *Night* preset has its TrackMania 2 picture in the gallery. [docs/settings.md](docs/settings.md#intensity)
+- **Anti-aliasing in TrackMania 2** (*Anti-aliasing*, Off / On, On): the one choice of TrackMania Nations/United, here SMAA at its highest quality on the finished image before the interface (the engine's G-buffer can't be drawn multisampled from the mod). TrackMania 2 had no anti-aliasing switch in the menu since 2.0: the TAA switch was hidden there, but a `TAA=1` from an older `settings.ini` (or an old share code) kept TAA running, smearing moving things, with no way to turn it off. TAA is off now; with it went *TAA jitter*, so *Game camera* no longer moves the camera every frame (it only zooms in photo mode and takes hi-res photos). `tmvs-mp.log`: `anti-aliasing: SMAA (ultra) on the finished image ...`, `anti-aliasing: SMAA costs ... ms ...`. [docs/settings.md](docs/settings.md#image-quality)
+- **Photos named after the map in TrackMania 2** (*Map names*, `MapFileNames`, on): `A03-Race 2026-12-04 19-12-05.png` instead of `photo_003.png`, as in TrackMania Nations/United; the switch was in the menu there already but did nothing. The map's $ codes and characters Windows refuses are left out. [docs/settings.md](docs/settings.md#photo-mode)
+- *Clean highlights* in TrackMania 2's menu (*Settings*, *Game integration*): it already worked there, on, without a switch to compare it with the old look.
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**

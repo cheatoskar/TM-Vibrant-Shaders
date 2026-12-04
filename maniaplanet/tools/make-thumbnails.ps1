@@ -3,14 +3,19 @@
 # preset's look. TMNF has its own set (tools/make-thumbnails.ps1, thumbnails/).
 #
 #   powershell -File maniaplanet/tools/make-thumbnails.ps1 -Capture <capture folder> [-Preview build-mp/Release/mp_preview.exe]
+#       [-Intensity Low|Medium|High|Extreme] [-Only 'Night','Neon']
 #
 # The pictures in the repo come from capture_034 of my 2026-10-17 session (Stadium by
 # day, behind the car at the start, the sky above the start arch in view, 2560x1440): the day
 # presets show the map as it is played; the black hole stands outside that view and the aurora
-# is faint over it (capture_029, at night, showed those two better).
+# is faint over it (capture_029, at night, showed those two better). Those 14 were made before
+# Intensity (2.0), so they show each preset's full look; Night (2.0) is from the same capture at
+# Medium, the level a new installation starts at (-Intensity Medium -Only Night).
 param(
     [Parameter(Mandatory = $true)][string]$Capture,
-    [string]$Preview = ''
+    [string]$Preview = '',
+    [string]$Intensity = 'Medium',
+    [string[]]$Only = @()
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 has no $PSScriptRoot in parameter defaults.
@@ -23,7 +28,8 @@ New-Item -ItemType Directory -Force $env:TMVS_MP_DATA | Out-Null
 
 # Same order as the Preset enum (src/config.h) and the ids in thumbnails.rc.
 $presets = @('Vibrant', 'Realistic', 'Golden Hour', 'Dreamy', 'Neon', 'Horizon', 'Aurora', 'Competition',
-             'Performance', 'Rainy', 'Replay Cinema', 'Storm', 'Snowstorm', 'Horror')
+             'Performance', 'Rainy', 'Replay Cinema', 'Storm', 'Snowstorm', 'Horror', 'Night')
+if ($Only.Count) { $presets = $presets | Where-Object { $Only -contains $_ } }
 # Horror's headlights need the car: where the capture's car.txt last saw it, facing away from the
 # camera (the chase camera behind it at the start), standing.
 $carArgs = @()
@@ -45,6 +51,6 @@ foreach ($p in $presets) {
         $extra = $carArgs
     }
     # The HDR stage as in the game, 16 frames for TAA, exposure and the weather's particles.
-    & $Preview $capturePath "$out\$file" --hdr --preset $p --frames 16 @extra | Select-Object -Last 1
+    & $Preview $capturePath "$out\$file" --hdr --preset $p --intensity $Intensity --frames 16 @extra | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw "mp_preview failed for $p" }
 }

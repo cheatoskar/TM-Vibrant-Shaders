@@ -2,6 +2,7 @@
 #include "effects.h"
 #include "engine_frame.h"
 #include "options.h"
+#include "smaa11.h"
 #include <d3d11.h>
 #include <string>
 
@@ -180,6 +181,8 @@ private:
 
     Effects m_effects;
     bool m_effectsReady = false;
+    Smaa m_smaa; // Anti-aliasing On (smaa11.cpp), in apply()
+    bool m_smaaReady = false;
     bool m_effectsRan = false;
 
     std::string m_lutName;

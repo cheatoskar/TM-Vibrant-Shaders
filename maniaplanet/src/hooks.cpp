@@ -1598,6 +1598,9 @@ void prepareLook() {
     tmshaders::Config& config = tmshaders::Config::get();
     g_lookSettings = config.settings;
     if (config.showOverlay && config.hoverPreview) config.previewSettings(g_lookSettings);
+    // The one Anti-aliasing choice (TMNF's): On is SMAA (renderer.cpp), TAA stays off whatever an old
+    // settings.ini or share code says.
+    tmshaders::applyAntiAliasing(g_lookSettings);
     // Photo mode and the video export are full quality: auto quality pauses (as in TMNF).
     if (!photo::active() && !videoExporting()) g_autoQuality.apply(g_lookSettings);
     photo::adjust(g_lookSettings);
@@ -1652,6 +1655,7 @@ void prepareLook() {
     tmshaders::Settings b = s_look;
     b.enabled = true; // with the shaders off (F5): the preset next to the game's image
     b.debugView = g_lookSettings.debugView;
+    tmshaders::applyAntiAliasing(b);
     photo::adjust(b);
     g_lookSettingsB = b;
     g_lookB = g_look;
