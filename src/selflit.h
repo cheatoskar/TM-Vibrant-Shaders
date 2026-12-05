@@ -42,5 +42,27 @@ inline bool isBoosterPad(const wchar_t* shaderPath, const wchar_t* textures) {
     return nameHasTurbo(fileName(first));
 }
 
+// A pad draw's render states, as Direct3D 9 numbers (no Direct3D header here).
+struct PadStates {
+    unsigned long zEnable = 0, zWrite = 0, zFunc = 0;   // D3DRS_ZENABLE, ZWRITEENABLE, ZFUNC
+    unsigned long blend = 0, srcBlend = 0, destBlend = 0; // ALPHABLENDENABLE, SRCBLEND, DESTBLEND
+    unsigned long colourWrite = 0;                      // COLORWRITEENABLE
+};
+
+// Does the pad's copy into the readable depth (MSAA) write its depth? TMUF's TurboRoulette pad is the road
+// surface itself and draws without depth writes (my captures 400 and 415: flags 12 in the .mat table, and
+// under it the readable depth held the sea 40 m below or a structure under the block). So the effects took
+// the pad for the sea: the water's reflection and haze on it, a lighter rectangle where the sea lies below
+// (screen 415), "looking into the water through the booster". The copy writes the pad's depth when its draw
+// tests depth (LESS, EQUAL or LESSEQUAL: 2, 3, 4), writes colour and is no added light: opaque, or blended
+// with SRCALPHA (5) and not onto ONE (2); such a draw gets the alpha test of padCopyAlphaTest, so its clear rim
+// stays out. Only the readable depth changes, the game's image and depth stay its own.
+inline bool padCopyWritesDepth(const PadStates& s) {
+    if (!s.zEnable || s.zWrite || !(s.colourWrite & 0x7)) return false;
+    if (s.zFunc != 2 && s.zFunc != 3 && s.zFunc != 4) return false;
+    if (!s.blend) return true;
+    return s.srcBlend == 5 && s.destBlend != 2;
+}
+
 } // namespace selflit
 } // namespace tmshaders

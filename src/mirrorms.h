@@ -50,5 +50,13 @@ inline void chainWithoutCreation(DWORD levelUsage, UINT width, D3DFORMAT format,
     *levels = 0;
 }
 
+// Water calm, the ripples' share kept in the copy of the water's normal map (plugin: calmNormalCopy):
+// 1 - 0.6 x calm (calm clamped to 0..1), a quarter less with the sharp mirror on (its picture shows every bend).
+inline float calmRippleShare(float calm, bool sharpMirror) {
+    const float c = calm < 0.0f ? 0.0f : (calm > 1.0f ? 1.0f : calm);
+    const float share = 1.0f - 0.6f * c;
+    return sharpMirror ? share * 0.75f : share;
+}
+
 } // namespace mirrorms
 } // namespace tmshaders

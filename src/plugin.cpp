@@ -31,6 +31,7 @@
 #include "perfcpu.h"
 #include "readback.h"
 #include "proxy.h"
+#include "selflit.h"
 #include "thumbnails.h"
 #include "tracer.h"
 #include "videofile.h"
@@ -253,6 +254,7 @@ struct MsaaCamera {
     // Opaque draws with their depth writes off (this camera): the player's car's, copied with depth
     // writes on (carForced), and every other one, counted only (opaqueNoWrite).
     unsigned carForced = 0, opaqueNoWrite = 0;
+    unsigned padForced = 0;             // booster pads without depth writes, copied with them on
     double copyCpuMs = 0.0;
     LARGE_INTEGER copyStart{};
     float clearZ = 1.0f;                // the game's last depth clear
@@ -1958,7 +1960,7 @@ void msaaBegin(IDirect3DDevice9* device, const Settings& s, UINT width, UINT hei
     g_msaa.active = false;
     g_msaa.resolved = false;
     g_msaa.draws = g_msaa.copies = g_msaa.atocDraws = g_msaa.resolvedCopies = 0;
-    g_msaa.carForced = g_msaa.opaqueNoWrite = 0;
+    g_msaa.carForced = g_msaa.opaqueNoWrite = g_msaa.padForced = 0;
     g_msaa.copyCpuMs = 0.0;
     D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
     const char* why = msaaWhyNot(device, s, width, height, scaled, &samples);
@@ -2029,7 +2031,8 @@ void msaaEnd(IDirect3DDevice9* device) {
                      static_cast<int>(t.samples), t.width, t.height, g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, g_msaa.atocDraws,
                      g_msaa.resolvedCopies, msaa::megabytes());
             TMVS_LOG("msaa (map): of them %u draws of your car drawn opaque without depth writes, copied with them on; %u other opaque draws without "
-                     "depth writes (not copied)", g_msaa.carForced, g_msaa.opaqueNoWrite);
+                     "depth writes (not copied); %u draws of booster pads without depth writes, copied with them on", g_msaa.carForced, g_msaa.opaqueNoWrite,
+                     g_msaa.padForced);
         }
     }
 }
@@ -2302,9 +2305,40 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
 bool g_padAlphaTest = false;
 DWORD g_padAlphaSaved[3] = {};
 
-void padCopyAlphaTest(IDirect3DDevice9* device) {
+// A booster pad's draw without depth writes of its own (selflit::padCopyWritesDepth); once a map its states in
+// tmvs.log.
+bool padWithoutDepthWrite(IDirect3DDevice9* device) {
+    if (!engine::currentSelfLit() || hook::foreignDrawCaller()) return false;
+    selflit::PadStates s;
+    device->GetRenderState(D3DRS_ZENABLE, &s.zEnable);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &s.zWrite);
+    device->GetRenderState(D3DRS_ZFUNC, &s.zFunc);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &s.blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &s.srcBlend);
+    device->GetRenderState(D3DRS_DESTBLEND, &s.destBlend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &s.colourWrite);
+    const bool write = selflit::padCopyWritesDepth(s);
+    static int s_map = -1;
+    static int s_lines = 0;
+    if (!s.zWrite && s_map != engine::mapLoads() && s_lines < 16) {
+        s_map = engine::mapLoads();
+        s_lines++;
+        DWORD test = 0, ref = 0;
+        device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+        device->GetRenderState(D3DRS_ALPHAREF, &ref);
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        TMVS_LOG("pads: a booster pad drawn without depth writes (%ls: z %lu func %lu, blend %lu (%lu/%lu), alpha test %lu ref %lu): %s", file,
+                 s.zEnable, s.zFunc, s.blend, s.srcBlend, s.destBlend, test, ref & 0xff,
+                 write ? "its copy into the readable depth writes its depth (the effects see the pad, not what lies under it)"
+                       : "left out of the readable depth (added light or no depth test)");
+    }
+    return write;
+}
+
+void padCopyAlphaTest(IDirect3DDevice9* device, bool depthWrite) {
     g_padAlphaTest = false;
-    if (!stencilTagged() || !engine::currentSelfLit()) return;
+    if ((!stencilTagged() && !depthWrite) || !engine::currentSelfLit()) return;
     DWORD blend = FALSE, src = 0, test = FALSE;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_SRCBLEND, &src);
@@ -2388,8 +2422,11 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     // The player's car drawn opaque without depth writes: copied with them on, so the effects see the body.
     // Glass and the other blended passes stay out (blended). Every other such draw is only counted.
     const bool opaqueNoWrite = opaqueWithoutDepthWrite(device);
-    const bool forced = playerCar && opaqueNoWrite;
-    if (opaqueNoWrite && !playerCar) g_msaa.opaqueNoWrite++;
+    // A booster pad drawn without depth writes (TMUF's TurboRoulette, the road surface itself): copied with
+    // them on, so the effects see the pad and not the sea below it (selflit::padCopyWritesDepth).
+    const bool padForced = !playerCar && padWithoutDepthWrite(device);
+    const bool forced = (playerCar && opaqueNoWrite) || padForced;
+    if (opaqueNoWrite && !playerCar && !padForced) g_msaa.opaqueNoWrite++;
     if (!forced && !msaa::writesDepthOrStencil(device)) {
         if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil");
         g_copyResult = opaqueNoWrite ? "not copied: opaque without depth writes, not your car" : "not copied: writes neither depth nor stencil";
@@ -2405,7 +2442,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
     hook::setLateCopy(Config::get().lateCopy);
-    g_copyResult = forced ? "copied, depth writes forced on" : "copied";
+    g_copyResult = padForced ? "copied, depth writes on (a booster pad)" : forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
         describeDepthState(device, g_carFrameCopy, sizeof(g_carFrameCopy));
@@ -2414,12 +2451,13 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     }
     // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
     g_carCopyTagged = false;
-    if (forced && materialsWanted() && !stencilTagged()) {
+    if (forced && !padForced && materialsWanted() && !stencilTagged()) {
         tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
         g_carCopyTagged = true;
     }
-    if (forced) g_msaa.carForced++;
-    padCopyAlphaTest(device);
+    if (forced && !padForced) g_msaa.carForced++;
+    if (padForced) g_msaa.padForced++;
+    padCopyAlphaTest(device, padForced);
     g_msaa.copies++;
     return true;
 }
@@ -3730,6 +3768,157 @@ int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
     return found >= 0 ? found : 0;
 }
 
+// Calm, part two: the ripples' strength. The game bends its mirror image (and its pool floor) by its normal map's
+// slopes, as far in the texture as at its own 512 (or 256) size: there a blurred picture, so the bend only
+// smeared it. With the sharp mirror the same bend breaks the picture into islands near the camera (my screen
+// 410: the stands' mirror in specks; the game's image of capture 410 has them, before any pass of ours). The
+// softer mip levels above make the ripples broader, not weaker. So the draw also gets a copy of the normal map
+// whose texels are drawn towards the map's own average (its smallest mip level) by
+// mirrorms::calmRippleShare: the mean slope, the water's plane, stays as the game has it, whatever the map's channels
+// hold. Drawn on the GPU into our own A8R8G8B8 target with an automatic mip chain (the softer levels above
+// need it; without one the game's map stays), one per game texture, made again when WaterCalm changes;
+// released before a Reset and at a map change. `water: calm: ... ripples at N %` in tmvs.log.
+struct CalmNormalCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    IDirect3DTexture9* copy = nullptr;
+    float share = 0.0f;
+    bool failed = false;
+};
+constexpr int kCalmSlots = 4;
+CalmNormalCopy g_calmCopies[kCalmSlots];
+int g_calmCopiesMap = -1;
+IDirect3DBaseTexture9* g_calmTextureSaved = nullptr; // the game's normal map while ours is bound (AddRef'd)
+
+void releaseCalmCopies() {
+    for (CalmNormalCopy& c : g_calmCopies) {
+        if (c.copy) c.copy->Release();
+        c = CalmNormalCopy();
+    }
+}
+
+IDirect3DTexture9* calmNormalCopy(IDirect3DDevice9* device, IDirect3DBaseTexture9* source, float share) {
+    if (g_calmCopiesMap != engine::mapLoads()) {
+        g_calmCopiesMap = engine::mapLoads();
+        releaseCalmCopies(); // a texture of the last map may come back at the same address
+    }
+    CalmNormalCopy* slot = nullptr;
+    for (CalmNormalCopy& c : g_calmCopies) {
+        if (c.source == source) {
+            if (c.failed) return nullptr;
+            if (c.copy && c.share == share) return c.copy;
+            slot = &c;
+            break;
+        }
+        if (!slot && !c.source) slot = &c;
+    }
+    if (!slot) return nullptr; // all slots taken: the game's own
+    if (slot->copy) slot->copy->Release();
+    *slot = CalmNormalCopy();
+    slot->source = source;
+    slot->share = share;
+    auto fail = [slot](const char* why) {
+        slot->failed = true;
+        TMVS_LOG("water: calm: no copy of the water's normal map (%s): its ripples as strong as the game draws them", why);
+        return static_cast<IDirect3DTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_TEXTURE) return fail("not a 2D texture");
+    const DWORD levels = source->GetLevelCount();
+    if (levels < 2) return fail("no mip levels");
+    D3DSURFACE_DESC desc{};
+    static_cast<IDirect3DTexture9*>(source)->GetLevelDesc(0, &desc);
+    bool mipped = false;
+    {
+        IDirect3D9* d3d = nullptr;
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        D3DDISPLAYMODE mode{};
+        if (SUCCEEDED(device->GetDirect3D(&d3d)) && d3d) {
+            mipped = SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
+                     d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP,
+                                            D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8) == D3D_OK;
+            d3d->Release();
+        }
+    }
+    if (!mipped) return fail("the card makes no mip chain for it");
+    static IDirect3DPixelShader9* s_ps = nullptr;
+    static gfx::Quad s_quad;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        static const char* kSource =
+            "sampler2D src : register(s0);\n"
+            "float4 p : register(c0); // x: the share of the ripples kept, y: the smallest mip level\n"
+            "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+            "    float4 v = tex2Dlod(src, float4(uv, 0, 0));\n"
+            "    float4 mean = tex2Dlod(src, float4(0.5, 0.5, 0, p.y));\n"
+            "    return lerp(mean, v, p.x);\n"
+            "}\n";
+        s_ps = gfx::compilePixelShader(device, kSource, "main", "CalmNormal");
+        if (!s_quad.init(device)) s_ps = nullptr;
+    }
+    if (!s_ps) return fail("its shader could not be made");
+    IDirect3DTexture9* copy = nullptr;
+    {
+        hook::InternalScope internal;
+        if (FAILED(device->CreateTexture(desc.Width, desc.Height, 0, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                         &copy, nullptr)) ||
+            !copy)
+            return fail("no video memory");
+    }
+    IDirect3DSurface9* level0 = nullptr;
+    copy->GetSurfaceLevel(0, &level0);
+    IDirect3DStateBlock9* state = nullptr;
+    if (!level0 || FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
+        if (level0) level0->Release();
+        copy->Release();
+        return fail("no state block");
+    }
+    hook::InternalScope internal;
+    IDirect3DSurface9* savedTarget = nullptr;
+    IDirect3DSurface9* savedDepth = nullptr;
+    device->GetRenderTarget(0, &savedTarget);
+    device->GetDepthStencilSurface(&savedDepth);
+    device->SetRenderTarget(0, level0);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device->SetTexture(0, source);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, 0);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetPixelShader(s_ps);
+    const float params[4] = {share, static_cast<float>(levels - 1), 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(0, params, 1);
+    s_quad.draw(device, desc.Width, desc.Height);
+    device->SetRenderTarget(0, savedTarget);
+    device->SetDepthStencilSurface(savedDepth);
+    if (savedTarget) savedTarget->Release();
+    if (savedDepth) savedDepth->Release();
+    level0->Release();
+    state->Apply();
+    state->Release();
+    copy->GenerateMipSubLevels();
+    slot->copy = copy;
+    static int s_lines = 0;
+    if (s_lines++ < 4)
+        TMVS_LOG("water: calm: the water's normal map (%ux%u, format %u, %lu mip levels) copied with its ripples at %.0f %% (towards its own average), "
+                 "the copy with its mip chain",
+                 desc.Width, desc.Height, static_cast<unsigned>(desc.Format), levels, share * 100.0f);
+    return copy;
+}
+
 void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     g_calmStage = -1;
     const Settings& s = Config::get().settings;
@@ -3763,6 +3952,20 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     const DWORD finest = std::min<DWORD>(levels > 0 ? levels - 1 : 0, static_cast<DWORD>(calm * 4.0f));
     if (finest > g_calmSaved[1]) device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, finest);
     g_calmStage = stage;
+    // The ripples' strength (calmNormalCopy): the game's map put back after the draw.
+    g_calmTextureSaved = nullptr;
+    {
+        IDirect3DBaseTexture9* normal = nullptr;
+        if (SUCCEEDED(device->GetTexture(stage, &normal)) && normal) {
+            if (IDirect3DTexture9* calmer = calmNormalCopy(device, normal, mirrorms::calmRippleShare(calm, s.sharpWaterMirror))) {
+                hook::InternalScope internal;
+                g_calmTextureSaved = normal; // keeps the reference until waterCalmAfterDraw
+                device->SetTexture(stage, calmer);
+            } else {
+                normal->Release();
+            }
+        }
+    }
     // Calm shows the game's own mirror image (SeaRenderReflection) and pool floor (SeaRenderRefraction):
     // render targets its own cameras draw ("into square targets" in the perf lines), smaller than the
     // screen. A point-sampled one gets bilinear filtering for this draw. Each such target once a map in
@@ -3813,6 +4016,12 @@ void waterCalmAfterDraw(IDirect3DDevice9* device) {
         device->SetSamplerState(i, D3DSAMP_MAGFILTER, g_calmFilterSaved[i][1]);
     }
     g_calmFiltered = 0;
+    if (g_calmTextureSaved) {
+        hook::InternalScope internal;
+        device->SetTexture(g_calmStage, g_calmTextureSaved);
+        g_calmTextureSaved->Release();
+        g_calmTextureSaved = nullptr;
+    }
     device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
     device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
     g_calmStage = -1;
@@ -6759,6 +6968,7 @@ void onPreReset() {
     g_mirror.swaps = 0;
     releaseFresnelCopy();
     releaseCubeCopy();
+    releaseCalmCopies();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();

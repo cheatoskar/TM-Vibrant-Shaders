@@ -66,6 +66,46 @@ int main() {
     CHECK(!isBoosterPad(kStadiumShader, L"Texture\\StadiumWarpStands2D.Texture.gbx"));
     CHECK(!isBoosterPad(kStadiumShader, L"Texture\\StadiumWarpSpotsD.Texture.gbx; Texture\\StadiumWarpAuventAlphaD.Texture.gbx"));
 
+    // The pad's copy into the readable depth (MSAA): its depth written where its own draw writes none.
+    {
+        using tmshaders::selflit::PadStates;
+        using tmshaders::selflit::padCopyWritesDepth;
+        PadStates opaque;
+        opaque.zEnable = 1;
+        opaque.zWrite = 0;
+        opaque.zFunc = 4; // LESSEQUAL
+        opaque.colourWrite = 0xF;
+        CHECK(padCopyWritesDepth(opaque)); // TurboRoulette as my captures 400/415 show it: no depth writes
+        PadStates writes = opaque;
+        writes.zWrite = 1;
+        CHECK(!padCopyWritesDepth(writes)); // writes its depth already: the copy as it is
+        PadStates noTest = opaque;
+        noTest.zEnable = 0;
+        CHECK(!padCopyWritesDepth(noTest)); // drawn over everything: no surface to keep
+        PadStates always = opaque;
+        always.zFunc = 8; // ALWAYS
+        CHECK(!padCopyWritesDepth(always));
+        PadStates greater = opaque;
+        greater.zFunc = 5; // GREATER
+        CHECK(!padCopyWritesDepth(greater));
+        PadStates decal = opaque;
+        decal.blend = 1;
+        decal.srcBlend = 5;  // SRCALPHA
+        decal.destBlend = 6; // INVSRCALPHA
+        CHECK(padCopyWritesDepth(decal)); // the decal over the road, alpha-tested in the copy
+        PadStates glow = decal;
+        glow.destBlend = 2; // ONE: light added on top
+        CHECK(!padCopyWritesDepth(glow));
+        PadStates additive = opaque;
+        additive.blend = 1;
+        additive.srcBlend = 2; // ONE
+        additive.destBlend = 2;
+        CHECK(!padCopyWritesDepth(additive));
+        PadStates noColour = opaque;
+        noColour.colourWrite = 0x8; // alpha only
+        CHECK(!padCopyWritesDepth(noColour));
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

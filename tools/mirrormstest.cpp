@@ -82,6 +82,16 @@ int main() {
         CHECK(levels == 1 && usage == D3DUSAGE_RENDERTARGET);
     }
 
+    // Water calm's ripple share: 0.58 at 0.7 (the default), 0.435 with the sharp mirror; 1 at calm 0, clamped.
+    {
+        auto about = [](float a, float b) { return a > b - 1e-4f && a < b + 1e-4f; };
+        CHECK(about(calmRippleShare(0.7f, false), 0.58f));
+        CHECK(about(calmRippleShare(0.7f, true), 0.435f));
+        CHECK(about(calmRippleShare(0.0f, false), 1.0f));
+        CHECK(about(calmRippleShare(2.0f, false), 0.4f));
+        CHECK(about(calmRippleShare(-1.0f, true), 0.75f));
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;
