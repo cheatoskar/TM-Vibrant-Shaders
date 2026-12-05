@@ -756,6 +756,14 @@ float4 lightingPass(VSOut i, bool blackHoleMoon)
     // the map at midnight. The engine's time of day can't be changed from here, so its sky light,
     // light maps, reflections and bounce come down to moonlight, cool; lamps and neon stay. The
     // night presets were made on that dark picture (they brighten it again with their exposure).
+    // On a night map the light maps' light is the lamps' (the night itself is dark there): what they
+    // light brightly (the floodlights' pools on the road, the lit stands) keeps most of its light
+    // under the night's darkening below, as on Forever (tmvs.hlsl: lamp). It went with everything
+    // else: at Night depth 1 (the night presets at Extreme) the floodlit track came down to a fifth,
+    // only the lamps themselves still shone. Taken before the lights-out below, so Floodlights under
+    // 1 still turns that light down with the lamps.
+    float lampLit = 0.0;
+    if (night > 0.0 && u_Light2.y < -0.5) lampLit = smoothstep(0.1, 0.45, luma(restLight * ao)) * 0.8;
     float realNight = saturate(u_SunOut.x) * u_Mat.y;
     ambient *= lerp(float3(1, 1, 1), float3(0.06, 0.075, 0.11), realNight);
     // Neon light: what the lamps and neon cast on their surroundings.
@@ -770,7 +778,7 @@ float4 lightingPass(VSOut i, bool blackHoleMoon)
 
     // Day-for-night: darker, cooler, less saturated - but lights keep glowing.
     float3 unlit = lit;
-    lit = lerp(lit, luma(lit) * float3(0.55, 0.72, 1.0), night * 0.55) * lerp(1.0, 0.16, night);
+    lit = lerp(lit, luma(lit) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lampLit)) * lerp(lerp(1.0, 0.16, night), 1.0, lampLit);
 
     // Aerial perspective: exponential height fog lit by the sky and the sun.
     float density = (u_Atmo.x * 0.0009 + u_Snow.x * 0.005) * u_Sky3.w;
