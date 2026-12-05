@@ -86,10 +86,30 @@ int main() {
     {
         auto about = [](float a, float b) { return a > b - 1e-4f && a < b + 1e-4f; };
         CHECK(about(calmRippleShare(0.7f, false), 0.58f));
-        CHECK(about(calmRippleShare(0.7f, true), 0.435f));
+        CHECK(about(calmRippleShare(0.7f, true), 0.29f));
         CHECK(about(calmRippleShare(0.0f, false), 1.0f));
         CHECK(about(calmRippleShare(2.0f, false), 0.4f));
-        CHECK(about(calmRippleShare(-1.0f, true), 0.75f));
+        CHECK(about(calmRippleShare(-1.0f, true), 0.5f));
+    }
+    {
+        // The signed normal map: negative slopes stay negative (the GPU copy into A8R8G8B8 cut them to 0).
+        unsigned bytes = 0;
+        CHECK(signedNormalFormat(D3DFMT_Q8W8V8U8, &bytes) && bytes == 4);
+        CHECK(signedNormalFormat(D3DFMT_V8U8, &bytes) && bytes == 2);
+        CHECK(!signedNormalFormat(D3DFMT_A8R8G8B8, &bytes) && bytes == 0);
+        CHECK(!signedNormalFormat(D3DFMT_DXT5, nullptr));
+        const signed char mean[4] = {0, 0, 127, 0};
+        const signed char src[8] = {-100, 100, 127, 0, -128, 127, 90, 10};
+        signed char dst[8] = {};
+        calmSignedTexels(src, dst, 8, 4, mean, 0.5f);
+        CHECK(dst[0] == -50 && dst[1] == 50); // both ways, half
+        CHECK(dst[2] == 127 && dst[3] == 0);  // at the mean: unchanged
+        CHECK(dst[4] == -64 && dst[5] == 64); // -128 * 0.5, 127 * 0.5 rounded away from 0
+        CHECK(dst[6] == 109 && dst[7] == 5);  // towards 127 from 90: 108.5 -> 109
+        calmSignedTexels(src, dst, 8, 4, mean, 1.0f);
+        for (int i = 0; i < 8; i++) CHECK(dst[i] == src[i]);
+        calmSignedTexels(src, dst, 8, 4, mean, 0.0f);
+        for (int i = 0; i < 8; i++) CHECK(dst[i] == mean[i % 4]);
     }
 
     if (g_failed) {

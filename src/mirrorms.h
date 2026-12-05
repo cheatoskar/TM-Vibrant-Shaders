@@ -51,11 +51,33 @@ inline void chainWithoutCreation(DWORD levelUsage, UINT width, D3DFORMAT format,
 }
 
 // Water calm, the ripples' share kept in the copy of the water's normal map (plugin: calmNormalCopy):
-// 1 - 0.6 x calm (calm clamped to 0..1), a quarter less with the sharp mirror on (its picture shows every bend).
+// 1 - 0.6 x calm (calm clamped to 0..1), half of it with the sharp mirror on: its picture is 4 times finer
+// than the game's 256 and shows every bend (my screen 421 at 44 %: the stands' mirror in specks).
 inline float calmRippleShare(float calm, bool sharpMirror) {
     const float c = calm < 0.0f ? 0.0f : (calm > 1.0f ? 1.0f : calm);
     const float share = 1.0f - 0.6f * c;
-    return sharpMirror ? share * 0.75f : share;
+    return sharpMirror ? share * 0.5f : share;
+}
+
+// The game's water normal map is signed (SeaSxSySzPC3: Q8W8V8U8, format 63, my log 2026-12-06): its
+// slopes go both ways around 0. A copy drawn into an 8-bit render target (unsigned) cut every negative
+// slope to 0, so the bend went one way only and broke off at the zero line: hard-edged islands in the
+// mirror. Such a map is copied on the CPU in its own format: each byte, signed, drawn towards the
+// map's average (`mean`, `channels` bytes a texel) by `share`.
+inline bool signedNormalFormat(D3DFORMAT format, unsigned* bytesPerTexel) {
+    const unsigned b = format == D3DFMT_Q8W8V8U8 ? 4u : (format == D3DFMT_V8U8 ? 2u : 0u);
+    if (bytesPerTexel) *bytesPerTexel = b;
+    return b != 0;
+}
+
+inline void calmSignedTexels(const signed char* src, signed char* dst, size_t bytes, unsigned channels, const signed char* mean, float share) {
+    for (size_t i = 0; i < bytes; i++) {
+        const float m = mean[i % channels];
+        const float v = m + (static_cast<float>(src[i]) - m) * share;
+        const float r = v < 0.0f ? v - 0.5f : v + 0.5f;
+        const int q = static_cast<int>(r);
+        dst[i] = static_cast<signed char>(q < -128 ? -128 : (q > 127 ? 127 : q));
+    }
 }
 
 } // namespace mirrorms
