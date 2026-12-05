@@ -3,7 +3,7 @@
 // writer writes is byte for byte what the code before it wrote on the game's thread (the .tmcap,
 // the half-float images, and with --device the screenshot BMP from a real D3D9 surface, read and
 // written the old way and the new way). Files go to a folder of their own (argument, default
-// agent-out\capwritertest). Exit code 0 = all passed.
+// testdata\capwritertest next to the exe, made with its parents). Exit code 0 = all passed.
 #include "capture.h"
 #include "capwriter.h"
 #include "framecap.h"
@@ -360,7 +360,7 @@ static void bench(const std::wstring& dir) {
 
 int main(int argc, char** argv) {
     log::setFileName(L"tmvs_capwritertest.log"); // never the game's log
-    std::wstring dir = L"agent-out\\capwritertest";
+    std::wstring dir; // empty: testdata\capwritertest next to the exe
     bool device = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--device")) device = true;
@@ -370,7 +370,22 @@ int main(int argc, char** argv) {
             dir = wide;
         }
     }
-    CreateDirectoryW(dir.c_str(), nullptr);
+    if (dir.empty()) {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        dir = exe;
+        dir.resize(dir.find_last_of(L"\\/") + 1);
+        dir += L"testdata\\capwritertest";
+    }
+    // The folder with its parents (a clean checkout has none of them).
+    for (size_t at = dir.find_first_of(L"\\/", 3); ; at = dir.find_first_of(L"\\/", at + 1)) {
+        CreateDirectoryW(dir.substr(0, at).c_str(), nullptr);
+        if (at == std::wstring::npos) break;
+    }
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        printf("can't make the folder %ls\n", dir.c_str());
+        return 1;
+    }
     testQueue();
     testWriteVia(dir);
     testFormats(dir);

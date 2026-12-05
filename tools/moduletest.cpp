@@ -530,6 +530,17 @@ int main(int argc, char** argv) {
         fflush(stdout);
         TerminateProcess(GetCurrentProcess(), (r == 0 && g_failures == 0) ? 0 : 1);
     }
+    {
+        // No graphics card (a build machine): nothing to load the modules into. 77 = skipped for CTest.
+        Device probe;
+        const bool ok = createDevice(probe, false);
+        if (probe.dev) probe.dev->Release();
+        if (probe.d3d) probe.d3d->Release();
+        if (!ok) {
+            printf("SKIP: no Direct3D 9 HAL device here (no graphics card)\n");
+            return 77;
+        }
+    }
     std::vector<std::string> scenarios;
     for (int i = 1; i < argc; i++) scenarios.push_back(argv[i]);
     if (scenarios.empty()) scenarios = {"load", "standalone-first", "modules-first"};

@@ -663,6 +663,32 @@ foreach(t ${TMVS_SANDBOXED_TESTS})
   target_sources(${t} PRIVATE tools/testenv.cpp)
 endforeach()
 
+# --- CTest: ctest --test-dir build -C Release  (CI: -LE gpu) -----------------------------------------------
+# Every test below runs from a clean checkout, without the game's files, and writes under its own folder.
+# A test that cannot run here says "SKIP: ..." and returns 77, which CTest shows as skipped, not passed:
+#   gbuftest   needs a folder with the game's shaders (tmvs_gbuftest <folder>)
+#   label gpu  needs a graphics card with a Direct3D 9 device: no card, skipped; CI leaves them out (-LE gpu)
+# Not registered: tools that need the player's own files (packtest: resource packs, replaytest: replays) and
+# the development tools that take arguments or hardware encoders (mp4test, encbench, loopbacktest, clipsbench, ...).
+enable_testing()
+function(tmvs_add_test name)
+  if(TARGET tmvs_${name})
+    add_test(NAME ${name} COMMAND tmvs_${name} ${ARGN}
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:tmvs_${name}>")
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  endif()
+endfunction()
+foreach(t selflittest maincameratest legacymaterialstest intensitytest photoautotest sharetest initest keystest
+          inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
+  tmvs_add_test(${t})
+endforeach()
+foreach(t msaatest planereadtest readbacktest topviewtest moduletest)
+  tmvs_add_test(${t})
+  if(TEST ${t})
+    set_tests_properties(${t} PROPERTIES LABELS gpu)
+  endif()
+endforeach()
+
 # Horizon menu preview: Horizon Host's own menu (its UI sources from a horizon-host checkout) with the four
 # modules' pages, rendered into PNGs (tools/hzpreview.cpp; development tool). Only with a checkout:
 # HORIZON_HOST_DIR, by default the tmvs-modules worktree (ABI 1.3: opens a page on a given tab) or horizon-host.
