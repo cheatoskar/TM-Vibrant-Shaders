@@ -25,6 +25,7 @@
 #include "autoquality.h"
 #include "blockorder.h"
 #include "maincamera.h"
+#include "mirrorms.h"
 #include "photo.h"
 #include "planeread.h"
 #include "perfcpu.h"
@@ -800,6 +801,8 @@ void traceMatrix(const char* label, const float* m) {
 maincamera::SizeHistory g_mainSizes;
 
 bool waterMirrorTarget(IDirect3DSurface9* rt); // SharpWaterMirror (below)
+UINT waterMirrorSwappedSide();                 // ... the bigger texture's side while it is in the game's slot, else 0
+void mirrorLogOnce(unsigned bit, const char* text);
 
 bool isMainTarget(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     if (!rt) return false;
@@ -1186,7 +1189,123 @@ bool onScaledTarget(IDirect3DDevice9* device) {
     return rt == g_hdrScene.surface;
 }
 
+// SharpWaterMirror with the game's own antialiasing on: the game then draws its mirror camera into a
+// multisampled target of its own with a depth buffer to match, both the size its mirror texture had
+// when it made them (my log 2026-12-05: CreateRenderTarget 256x256 ms=4, CreateDepthStencilSurface
+// 256x256 D24S8 ms=4), and resolves it into SeaRenderReflection with a StretchRect at the camera's end
+// (my trace_0: SetRenderTarget, SetDepthStencilSurface, SetViewport 0,0 256x256, Clear, the draws,
+// StretchRect -> the texture). The bigger texture alone only got that small picture stretched into it
+// without filtering: hard blocks of 4 x 4 texels, worse than the game's own (my screens 399/402). So
+// that target and its depth are swapped for ones of the bigger texture's side whenever the game binds
+// them, its viewport scaled to match, and the resolve copies from ours. The pair is found by the resolve
+// itself: the first StretchRect from a multisampled square surface into the bigger texture names it
+// (that frame still stretches; from the next one on the camera draws at the full side).
+struct MirrorMs {
+    IDirect3DSurface9* gameColour = nullptr; // the game's (only compared, never used)
+    IDirect3DSurface9* gameDepth = nullptr;
+    UINT gameSide = 0;
+    IDirect3DSurface9* colour = nullptr; // ours, `side` square
+    IDirect3DSurface9* depth = nullptr;
+    UINT side = 0;
+    D3DVIEWPORT9 logical{}, device{}; // the game's viewport in its numbers, and what was set
+    IDirect3DSurface9* failedFor = nullptr; // the game's target ours could not be made for
+    unsigned resolves = 0;                  // resolves taken from ours (the log, once)
+} g_mirrorMs;
+
+void releaseMirrorMs() {
+    if (g_mirrorMs.colour) g_mirrorMs.colour->Release();
+    if (g_mirrorMs.depth) g_mirrorMs.depth->Release();
+    g_mirrorMs = MirrorMs();
+}
+
+// The game's multisampled mirror target (or depth) as it binds it: ours while the swap is on, else null.
+bool mirrorMsGameSurface(IDirect3DSurface9* surface, IDirect3DSurface9* known) {
+    if (!surface || surface != known || !waterMirrorSwappedSide()) return false;
+    // A surface the game made anew at a freed one's address is not the mirror's.
+    D3DSURFACE_DESC d{};
+    return SUCCEEDED(surface->GetDesc(&d)) && d.Width == g_mirrorMs.gameSide && d.MultiSampleType != D3DMULTISAMPLE_NONE;
+}
+
+IDirect3DSurface9* mirrorMsTarget(IDirect3DSurface9* surface) {
+    if (!g_mirrorMs.colour || !g_mirrorMs.depth || g_mirrorMs.side != waterMirrorSwappedSide()) return nullptr;
+    return mirrorMsGameSurface(surface, g_mirrorMs.gameColour) ? g_mirrorMs.colour : nullptr;
+}
+
+IDirect3DSurface9* mirrorMsDepth(IDirect3DSurface9* surface) {
+    if (!g_mirrorMs.colour || !g_mirrorMs.depth || g_mirrorMs.side != waterMirrorSwappedSide()) return nullptr;
+    return mirrorMsGameSurface(surface, g_mirrorMs.gameDepth) ? g_mirrorMs.depth : nullptr;
+}
+
+bool onMirrorMsTarget(IDirect3DDevice9* device) {
+    if (!g_mirrorMs.colour) return false;
+    IDirect3DSurface9* rt = nullptr;
+    device->GetRenderTarget(0, &rt);
+    if (rt) rt->Release();
+    return rt == g_mirrorMs.colour;
+}
+
+// The game's resolve of its mirror camera into the mirror texture: from ours once there is a pair (true);
+// the first time it is seen, the pair is made for the next frames.
+bool mirrorMsResolve(IDirect3DSurface9** src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    const UINT side = waterMirrorSwappedSide();
+    if (!side || !*src || !dst || !waterMirrorTarget(dst)) return false;
+    MirrorMs& m = g_mirrorMs;
+    if (m.colour && m.side == side && (*src == m.colour || mirrorMsGameSurface(*src, m.gameColour))) {
+        *src = m.colour;
+        *srcRect = nullptr; // the whole of both: the game's rects are in its own size
+        *dstRect = nullptr;
+        if (m.resolves++ == 0) {
+            TMVS_LOG("water: sharp mirror: the game's mirror camera drew at %ux%u into the multisampled target that stands in for its %ux%u one",
+                     m.side, m.side, m.gameSide, m.gameSide);
+        }
+        return true;
+    }
+    D3DSURFACE_DESC d{};
+    if (FAILED((*src)->GetDesc(&d)) || !mirrorms::isGameMirrorResolve(d.Width, d.Height, d.MultiSampleType, side)) return false;
+    if (m.failedFor == *src) return false;
+    hook::InternalScope internal;
+    IDirect3DSurface9* ds = nullptr;
+    g_device->GetDepthStencilSurface(&ds);
+    D3DSURFACE_DESC dd{};
+    if (ds) {
+        ds->GetDesc(&dd);
+        ds->Release();
+    }
+    releaseMirrorMs();
+    m.failedFor = *src;
+    if (!ds || !mirrorms::depthFitsMirrorResolve(d.Width, d.Height, d.MultiSampleType, dd.Width, dd.Height, dd.MultiSampleType)) {
+        mirrorLogOnce(32, "the game resolves a multisampled mirror image without a depth buffer of its size bound: its camera stays at its own size");
+        return false;
+    }
+    HRESULT hr = g_device->CreateRenderTarget(side, side, d.Format, d.MultiSampleType, d.MultiSampleQuality, FALSE, &m.colour, nullptr);
+    if (SUCCEEDED(hr)) hr = g_device->CreateDepthStencilSurface(side, side, dd.Format, dd.MultiSampleType, dd.MultiSampleQuality, FALSE, &m.depth, nullptr);
+    if (FAILED(hr) || !m.colour || !m.depth) {
+        releaseMirrorMs();
+        m.failedFor = *src;
+        TMVS_LOG("water: sharp mirror: no %ux%u multisampled target for the game's mirror camera (0x%08lx): it stays at %ux%u", side, side,
+                 static_cast<unsigned long>(hr), d.Width, d.Height);
+        return false;
+    }
+    m.failedFor = nullptr;
+    m.gameColour = *src;
+    m.gameDepth = ds; // only compared
+    m.gameSide = d.Width;
+    m.side = side;
+    const double mb = side * side * 8.0 * static_cast<double>(d.MultiSampleType) / (1024.0 * 1024.0);
+    TMVS_LOG("water: sharp mirror: the game draws its mirror with its own antialiasing (%ux%u, %d samples, resolved into the mirror texture): "
+             "its target and depth buffer %ux%u from the next frame on (%.0f MB video memory)",
+             d.Width, d.Height, static_cast<int>(d.MultiSampleType), side, side, mb);
+    return false; // this frame: the game's copy as it asked
+}
+
 const D3DVIEWPORT9* onSetViewport(IDirect3DDevice9* device, const D3DVIEWPORT9* vp) {
+    if (onMirrorMsTarget(device)) {
+        // The game's numbers are for its own (smaller) target: scaled to ours, edges to edges.
+        MirrorMs& m = g_mirrorMs;
+        m.logical = *vp;
+        m.device = mirrorms::scaleViewport(*vp, m.gameSide, m.side);
+        return &m.device;
+    }
     if (!onScaledTarget(device)) return vp;
     g_rs.logical = *vp;
     // The scaled target's own size: the game sized it from the target it was handed (GetDesc).
@@ -1202,6 +1321,15 @@ const D3DVIEWPORT9* onSetViewport(IDirect3DDevice9* device, const D3DVIEWPORT9* 
 }
 
 void onGetViewport(IDirect3DDevice9* device, D3DVIEWPORT9* vp) {
+    if (onMirrorMsTarget(device)) {
+        const MirrorMs& m = g_mirrorMs;
+        if (sameViewport(*vp, m.device)) {
+            *vp = m.logical;
+            return;
+        }
+        *vp = mirrorms::unscaleViewport(*vp, m.gameSide, m.side); // set by the device (SetRenderTarget: the whole target)
+        return;
+    }
     if (!onScaledTarget(device)) return;
     g_rs.counts.readBacks++;
     if (sameViewport(*vp, g_rs.device)) {
@@ -1311,6 +1439,7 @@ const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT
 // A copy from or into the scaled target with rects in the game's numbers (a whole-surface copy
 // stretches by itself).
 void onStretchRects(IDirect3DSurface9** srcIn, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    if (mirrorMsResolve(srcIn, srcRect, dst, dstRect)) return; // SharpWaterMirror: the mirror camera's resolve from ours
     // MSAA: a copy out of the multisampled image during the camera (the water's refraction takes the
     // scene) can't stretch or convert from it: it copies from the image resolved into GameHdr's target.
     if (g_msaa.active && multisampledTarget(*srcIn)) {
@@ -2913,6 +3042,8 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
         TMVS_LOG("msaa: the game draws into a second target itself during the camera: MSAA off from the next frame");
     }
     if (index != 0 || !surface) return surface;
+    // SharpWaterMirror: the game's multisampled mirror target, ours of the bigger side in its place.
+    if (IDirect3DSurface9* mirror = mirrorMsTarget(surface)) return mirror;
     IDirect3DSurface9* out = surface;
     // The game binds its target again during the camera: the float one stays.
     if (g_hdrGame && surface == g_hdrGame) out = sceneTarget();
@@ -3718,6 +3849,10 @@ struct WaterMirror {
     unsigned logged = 0;                   // bits: log lines given once a session
 } g_mirror;
 
+UINT waterMirrorSwappedSide() {
+    return g_mirror.ours ? g_mirror.side : 0;
+}
+
 bool waterMirrorTarget(IDirect3DSurface9* rt) {
     if (!rt || !g_mirror.ours) return false;
     IDirect3DTexture9* container = nullptr;
@@ -3836,6 +3971,7 @@ void waterMirrorBeforeDraw(IDirect3DDevice9* device) {
         }
         game->Release(); // ours: the keeper's reference
         g_mirror.ours = nullptr;
+        releaseMirrorMs();
         TMVS_LOG("water: sharp mirror off: the game's mirror image back at %ux%u", g_mirror.gameSide, g_mirror.gameSide);
         return;
     }
@@ -3853,7 +3989,13 @@ void waterMirrorBeforeDraw(IDirect3DDevice9* device) {
     }
     UINT levels = texture->GetLevelCount();
     DWORD usage = D3DUSAGE_RENDERTARGET;
-    if (!hook::gameTargetCreation(game, &levels, &usage)) mirrorLogOnce(8, "the game's mirror texture was made before the hooks: its mip chain as the texture reports it");
+    if (!hook::gameTargetCreation(game, &levels, &usage)) {
+        // Not made through the hooks: before them, or ours (the game's size put back when the effects were off, F7).
+        // An automatic mip chain reports one level; it is kept (my log 2026-12-05: after F7 off and on the bigger
+        // mirror had lost it, "levels 1, usage 0x1").
+        mirrorms::chainWithoutCreation(d.Usage, d.Width, d.Format, g_mirror.gameSide, g_mirror.format, g_mirror.usage, &levels, &usage);
+        if (!(usage & D3DUSAGE_AUTOGENMIPMAP)) mirrorLogOnce(8, "the game's mirror texture was made before the hooks: its mip chain as the texture reports it");
+    }
     usage &= D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP;
     const UINT side = waterMirrorSide(device, d.Width);
     if (side <= d.Width) {
@@ -4077,9 +4219,9 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     state->Apply();
     state->Release();
     static int s_fresnelLines = 0;
-    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
+    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u, %lu mip levels; the copy 1) copied, held below dot 0.6, cut to a quarter at grazing "
              "and faded to a tenth below dot 0.15 (the far road)",
-             desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
+             desc.Width, desc.Height, static_cast<unsigned>(desc.Format), source->GetLevelCount());
     return g_fresnel.damped.texture;
 }
 
@@ -4178,8 +4320,31 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
         if (!s_quad.init(device)) s_ps = nullptr;
     }
     if (!s_ps) return fail("its shader could not be made");
-    if (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
-        !g_cubeCopy.damped)
+    // The copy keeps a mip chain when the game's cube has one: the road's shader reads it with plain texld, so on
+    // a bumpy normal map (the ribs of TurboRoulette, the turbo pads' waves) the game's cube is read from its
+    // smaller, softer levels. A copy of level 0 alone made those reflections sharp and grainy: wavy white streaks
+    // and dots on the pads (my screens 400/401). The chain is generated from the damped level 0.
+    const DWORD sourceLevels = source->GetLevelCount();
+    bool mipped = false;
+    if (sourceLevels > 1) {
+        IDirect3D9* d3d = nullptr;
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        D3DDISPLAYMODE mode{};
+        if (SUCCEEDED(device->GetDirect3D(&d3d)) && d3d) {
+            mipped = SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
+                     d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP,
+                                            D3DRTYPE_CUBETEXTURE, D3DFMT_A8R8G8B8) == D3D_OK;
+            d3d->Release();
+        }
+        if (mipped && (FAILED(device->CreateCubeTexture(desc.Width, 0, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                                        &g_cubeCopy.damped, nullptr)) || !g_cubeCopy.damped)) {
+            g_cubeCopy.damped = nullptr;
+            mipped = false;
+        }
+    }
+    if (!g_cubeCopy.damped &&
+        (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
+         !g_cubeCopy.damped))
         return fail("no video memory");
     IDirect3DStateBlock9* state = nullptr;
     if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
@@ -4222,9 +4387,10 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     if (savedDepth) savedDepth->Release();
     state->Apply();
     state->Release();
+    if (mipped) g_cubeCopy.damped->GenerateMipSubLevels();
     static int s_cubeLines = 0;
-    if (s_cubeLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
-             static_cast<unsigned>(desc.Format));
+    if (s_cubeLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u, %lu mip levels) copied, its horizon at 70 %%%s", desc.Width,
+             static_cast<unsigned>(desc.Format), sourceLevels, sourceLevels <= 1 ? "" : mipped ? ", the copy with its mip chain" : ", the copy without mip levels (the card can't make them)");
     return g_cubeCopy.damped;
 }
 
@@ -6588,6 +6754,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 
 void onPreReset() {
     g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
+    releaseMirrorMs();       // ... and its multisampled camera target (ours)
     g_mirror.slots.clear();
     g_mirror.swaps = 0;
     releaseFresnelCopy();
@@ -6668,6 +6835,7 @@ bool onCreateDepthStencil(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fo
 }
 
 IDirect3DSurface9* onSetDepthStencil(IDirect3DSurface9* surface) {
+    if (IDirect3DSurface9* mirror = mirrorMsDepth(surface)) return mirror; // SharpWaterMirror (mirrorMsResolve)
     IDirect3DSurface9* const s = depth::substitute(surface);
     // MSAA: the camera's depth follows render target 0 (msaaMatchDepth). The multisampled one handed
     // back after the camera (the game asked for the depth during it) is the readable one again.

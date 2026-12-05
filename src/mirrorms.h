@@ -1,0 +1,54 @@
+#pragma once
+#include <d3d9.h>
+
+// SharpWaterMirror (plugin.cpp): the rules that need neither the game nor a device, so that
+// tools/mirrormstest.cpp can check them.
+namespace tmshaders {
+namespace mirrorms {
+
+// The game's resolve of its mirror camera: a StretchRect from a multisampled square surface smaller
+// than the bigger mirror texture (side) into that texture. Its target and depth are then swapped for
+// ones of `side` (my log 2026-12-05: 256x256 with 4 samples, resolved into a 1024 texture).
+inline bool isGameMirrorResolve(UINT width, UINT height, D3DMULTISAMPLE_TYPE samples, UINT side) {
+    return samples != D3DMULTISAMPLE_NONE && width == height && width > 0 && width < side;
+}
+
+// ... only with a depth buffer of the same size and samples bound (the game's own for that camera).
+inline bool depthFitsMirrorResolve(UINT colourWidth, UINT colourHeight, D3DMULTISAMPLE_TYPE colourSamples, UINT depthWidth, UINT depthHeight,
+                                   D3DMULTISAMPLE_TYPE depthSamples) {
+    return depthWidth == colourWidth && depthHeight == colourHeight && depthSamples == colourSamples;
+}
+
+// The game's viewport (in its target's numbers, gameSide) in ours (side): edges to edges, never empty,
+// never past the target.
+inline D3DVIEWPORT9 scaleViewport(const D3DVIEWPORT9& game, UINT gameSide, UINT side) {
+    const double f = static_cast<double>(side) / gameSide;
+    const DWORD x0 = static_cast<DWORD>(game.X * f + 0.5), y0 = static_cast<DWORD>(game.Y * f + 0.5);
+    DWORD x1 = static_cast<DWORD>((game.X + game.Width) * f + 0.5), y1 = static_cast<DWORD>((game.Y + game.Height) * f + 0.5);
+    if (x1 > side) x1 = side;
+    if (y1 > side) y1 = side;
+    return {x0, y0, x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1, game.MinZ, game.MaxZ};
+}
+
+// Ours back in the game's numbers (a viewport the device set itself: SetRenderTarget, the whole target).
+inline D3DVIEWPORT9 unscaleViewport(const D3DVIEWPORT9& ours, UINT gameSide, UINT side) {
+    const double f = static_cast<double>(gameSide) / side;
+    return {static_cast<DWORD>(ours.X * f + 0.5), static_cast<DWORD>(ours.Y * f + 0.5), static_cast<DWORD>(ours.Width * f + 0.5),
+            static_cast<DWORD>(ours.Height * f + 0.5), ours.MinZ, ours.MaxZ};
+}
+
+// The mip chain of the bigger mirror texture when the game's own was not made through the hooks (made
+// before them, or the game's size put back by the mod with the effects off): an automatic chain reports
+// one level and must stay automatic (my log 2026-12-05: after F7 off and on, "levels 1, usage 0x1").
+// levelUsage: the texture's level 0 usage; remembered*: the texture the mod put back last (side 0: none).
+inline void chainWithoutCreation(DWORD levelUsage, UINT width, D3DFORMAT format, UINT rememberedSide, D3DFORMAT rememberedFormat,
+                                 DWORD rememberedUsage, UINT* levels, DWORD* usage) {
+    const bool autogen = (levelUsage & D3DUSAGE_AUTOGENMIPMAP) ||
+                         (rememberedSide == width && rememberedFormat == format && (rememberedUsage & D3DUSAGE_AUTOGENMIPMAP));
+    if (!autogen) return;
+    *usage |= D3DUSAGE_AUTOGENMIPMAP;
+    *levels = 0;
+}
+
+} // namespace mirrorms
+} // namespace tmshaders

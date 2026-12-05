@@ -550,6 +550,12 @@ add_executable(tmvs_selflittest tools/selflittest.cpp)
 target_include_directories(tmvs_selflittest PRIVATE src)
 target_compile_options(tmvs_selflittest PRIVATE ${TMVS_OPTIONS})
 
+# Sharp water mirror rules (src/mirrorms.h): which resolve is the game's multisampled mirror camera, its viewport in
+# the bigger target, the mirror's mip chain kept after F7 (development tool).
+add_executable(tmvs_mirrormstest tools/mirrormstest.cpp)
+target_include_directories(tmvs_mirrormstest PRIVATE src)
+target_compile_options(tmvs_mirrormstest PRIVATE ${TMVS_OPTIONS})
+
 # Auto photo mode test: never on a server, yes in the replay editor, a solo race and a replay (src/photoauto.h;
 # development tool).
 add_executable(tmvs_photoautotest tools/photoautotest.cpp)
@@ -678,7 +684,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest maincameratest legacymaterialstest intensitytest photoautotest sharetest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest sharetest initest keystest
           inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
   tmvs_add_test(${t})
 endforeach()
