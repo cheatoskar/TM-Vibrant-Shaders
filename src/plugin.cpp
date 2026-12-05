@@ -2193,6 +2193,36 @@ void padCopyAlphaTestEnd(IDirect3DDevice9* device) {
     g_padAlphaTest = false;
 }
 
+// The game's own draw of such a pad (all paths, with MSAA or without): the stencil bit is written wherever
+// the quad passes, even at alpha 0, so its clear rim lit up as a shadowless rectangle around the pad. The
+// draw gets the same alpha test (> 0x20), put back in onDrawDone: its colour only loses pixels that were
+// (nearly) clear anyway.
+bool g_padDrawAlphaTest = false;
+DWORD g_padDrawAlphaSaved[3] = {};
+
+void padDrawAlphaTest(IDirect3DDevice9* device) {
+    DWORD blend = FALSE, src = 0, test = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    if (!blend || src != D3DBLEND_SRCALPHA || test) return;
+    g_padDrawAlphaSaved[0] = test;
+    device->GetRenderState(D3DRS_ALPHAFUNC, &g_padDrawAlphaSaved[1]);
+    device->GetRenderState(D3DRS_ALPHAREF, &g_padDrawAlphaSaved[2]);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+    device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    device->SetRenderState(D3DRS_ALPHAREF, 0x20);
+    g_padDrawAlphaTest = true;
+}
+
+void padDrawAlphaTestEnd(IDirect3DDevice9* device) {
+    if (!g_padDrawAlphaTest) return;
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, g_padDrawAlphaSaved[0]);
+    device->SetRenderState(D3DRS_ALPHAFUNC, g_padDrawAlphaSaved[1]);
+    device->SetRenderState(D3DRS_ALPHAREF, g_padDrawAlphaSaved[2]);
+    g_padDrawAlphaTest = false;
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -3611,7 +3641,9 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
         const bool target = t->GetType() == D3DRTYPE_TEXTURE && SUCCEEDED(static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &d)) &&
                             (d.Usage & D3DUSAGE_RENDERTARGET) != 0;
         t->Release();
-        if (!target) continue;
+        // Only 8-bit colour (the mirror image, the pool floor): a float or depth/distance target must stay
+        // point-filtered (a float format is not even filterable on many cards).
+        if (!target || (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) continue;
         DWORD minF = 0, magF = 0;
         device->GetSamplerState(i, D3DSAMP_MINFILTER, &minF);
         device->GetSamplerState(i, D3DSAMP_MAGFILTER, &magF);
@@ -4061,6 +4093,7 @@ void sheenAfterDraw(IDirect3DDevice9* device) {
 void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet under the water put back (below)
 
 void onDrawDone(IDirect3DDevice9* device) {
+    padDrawAlphaTestEnd(device);
     if (g_carFrameLine[0]) {
         carQueryEnd(0);
         const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
@@ -5924,8 +5957,11 @@ void onDraw(IDirect3DDevice9* device) {
     // keep the road's class; the effects then shaded it as the road (the floodlight mast's shadow over
     // the glowing pad, the pad greyed by the night: my captures 392/393). One-one draws stay added light.
     const bool selfLit = !(blend && dest == D3DBLEND_ONE) && engine::currentSelfLit();
+    if (selfLit) padDrawAlphaTest(device);
     if (g_idFrame) {
         const DWORD id = materialId(engine::currentShader(), zwrite != FALSE, blend && dest == D3DBLEND_ONE);
+        // A pad's decal overwrites the road's id with its own: F12's material table then names the pad's shader
+        // (and its class) for those pixels. Debug only: the shading reads the class bits, not this id.
         if (zwrite || selfLit) tagStencil(device, id, 0xFF);
         else untagStencil(device);
         return;
