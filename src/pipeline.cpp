@@ -550,6 +550,18 @@ void Pipeline::runPass(IDirect3DDevice9* device, Pass pass, gfx::Target& target)
     runPass(device, pass, target.surface, target.width, target.height);
 }
 
+// A pass into the render target already bound, inside the scissor rect set after binding it. runPass binds the
+// target again, and SetRenderTarget resets the scissor rect to the whole target: the copy of a camera's image
+// back into the game's target then covered the whole screen, not the camera's viewport. TMUF's map editor draws a
+// second camera into a 480 x 258 corner (my trace_0 of 2026-12-06: viewport 2039,1082, cleared grey 918e93): its
+// copy painted our cleared target, black, over the first camera's image everywhere (screen 418: black, the corner
+// 145,142,147). tools/check_scissor_order.py keeps runPass and SetRenderTarget out of a scissored stretch.
+void Pipeline::drawInScissor(IDirect3DDevice9* device, Pass pass, UINT width, UINT height) {
+    device->SetPixelShader(m_shaders[pass]);
+    m_quad.draw(device, width, height);
+    profileMark(pass);
+}
+
 void Pipeline::runPass(IDirect3DDevice9* device, Pass pass, IDirect3DSurface9* target, UINT width, UINT height) {
     device->SetRenderTarget(0, target);
     device->SetPixelShader(m_shaders[pass]);
@@ -4627,7 +4639,7 @@ bool Pipeline::stretchScene(IDirect3DDevice9* device, IDirect3DTexture9* scene, 
     passConstants(device, ox, oy, sx, sy);
     const float mode[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // c33.x 0: cut to 0..1
     device->SetPixelShaderConstantF(33, mode, 1);
-    runPass(device, kResolve, target, desc.Width, desc.Height);
+    drawInScissor(device, kResolve, desc.Width, desc.Height);
     device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     device->SetTexture(0, nullptr);
     if (softwareVP) device->SetSoftwareVertexProcessing(TRUE);
@@ -4750,7 +4762,7 @@ bool Pipeline::copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, ID
     const float mode[4] = {add ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}; // c33.x: 1 = as it is (added), 0 = cut to 0..1
     device->SetPixelShaderConstantF(33, mode, 1);
     if (srgbWrite) device->SetRenderState(D3DRS_SRGBWRITEENABLE, TRUE);
-    runPass(device, kResolve, target, desc.Width, desc.Height);
+    drawInScissor(device, kResolve, desc.Width, desc.Height);
     if (srgbWrite) device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
     if (add) device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);

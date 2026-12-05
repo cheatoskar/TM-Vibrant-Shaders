@@ -247,6 +247,20 @@ if(Python3_Interpreter_FOUND)
     VERBATIM)
   add_custom_target(check_reset_release ALL DEPENDS "${TMVS_RESET_STAMP}")
   add_dependencies(tm_vibrant_shaders check_reset_release)
+  # A scissored pass never binds its target again (SetRenderTarget resets the rect): the copy of the map editor's
+  # corner camera covered the whole screen with black.
+  set(TMVS_SCISSOR_STAMP "${CMAKE_CURRENT_BINARY_DIR}/check_scissor_order.stamp")
+  add_custom_command(
+    OUTPUT "${TMVS_SCISSOR_STAMP}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TMVS_SCISSOR_STAMP}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
+    COMMENT "check_scissor_order"
+    VERBATIM)
+  add_custom_target(check_scissor_order ALL DEPENDS "${TMVS_SCISSOR_STAMP}")
+  add_dependencies(tm_vibrant_shaders check_scissor_order)
 else()
   message(WARNING "Python 3 not found: tools/check_legacy_dev_keys.py does not run with the build")
 endif()
@@ -656,6 +670,13 @@ endif()
 foreach(t ${TMVS_SANDBOXED_TESTS})
   target_sources(${t} PRIVATE tools/testenv.cpp)
 endforeach()
+
+# CTest (2.0.2): the scissor check only; the full list came after 2.0.1.
+enable_testing()
+if(Python3_FOUND)
+  add_test(NAME scissororder COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
+           "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
+endif()
 
 # Horizon menu preview: Horizon Host's own menu (its UI sources from a horizon-host checkout) with the four
 # modules' pages, rendered into PNGs (tools/hzpreview.cpp; development tool). Only with a checkout:

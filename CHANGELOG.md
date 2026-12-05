@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.2 (Unreleased)
+
+**Fixed (Forever)**
+- **The map editor's 3D view is no longer black** (TMUF, with *Game HDR*, also with the effects off and only MSAA on): the editor draws a second camera into a 480 x 258 corner after the main view. Copying that camera's image back into the game's target was meant to cover only its viewport, but the copy bound the target again after setting the scissor rect, which resets the rect to the whole target: our cleared, black image of the corner camera covered the main view (my trace: viewport 2039,1082 480x258, the screen black but that corner grey). 2.0.0 and 2.0.1 have the same copy. A build check (`tools/check_scissor_order.py`, also a CTest) keeps scissored passes from binding their target again.
+
 ## 2.0.1 and modules 2.1.1 (2026-12-01)
 
 **Fixed**
