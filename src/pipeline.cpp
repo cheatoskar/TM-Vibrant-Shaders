@@ -1,4 +1,5 @@
 #include "pipeline.h"
+#include "scenealpha.h"
 #include "weather.h"
 #include "log.h"
 #include "config.h"
@@ -553,7 +554,11 @@ void Pipeline::runPass(IDirect3DDevice9* device, Pass pass, gfx::Target& target)
 void Pipeline::runPass(IDirect3DDevice9* device, Pass pass, IDirect3DSurface9* target, UINT width, UINT height) {
     device->SetRenderTarget(0, target);
     device->SetPixelShader(m_shaders[pass]);
+    const DWORD writes = scenealpha::colourWrites(target, m_alphaKept);
+    const bool keepAlpha = writes != 0xF;
+    if (keepAlpha) device->SetRenderState(D3DRS_COLORWRITEENABLE, writes);
     m_quad.draw(device, width, height);
+    if (keepAlpha) device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
     profileMark(pass);
 }
 
@@ -3224,6 +3229,12 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // sharpened before EASU, its halos would be scaled up with the image.
     const bool upscale = in.outputWidth > 0 && in.outputHeight > 0 && (in.outputWidth != in.width || in.outputHeight != in.height);
     IDirect3DSurface9* const screen = output;
+    // The game's alpha in its target stays (resolveScene put it there): every pass into it writes colour only.
+    struct AlphaKept {
+        const void*& slot;
+        AlphaKept(const void*& s, const void* t) : slot(s) { slot = t; }
+        ~AlphaKept() { slot = nullptr; }
+    } alphaKept(m_alphaKept, screen);
     if (upscale) {
         if (!m_scaled.create(device, in.width, in.height, D3DFMT_A8R8G8B8)) return false;
         output = m_scaled.surface;
@@ -4592,8 +4603,8 @@ bool Pipeline::copyColorArea(IDirect3DDevice9* device, IDirect3DTexture9* source
     return true;
 }
 
-bool Pipeline::resolveScene(IDirect3DDevice9* device, IDirect3DTexture9* scene, IDirect3DSurface9* target, const RECT& area) {
-    return copyScene(device, scene, target, area, false);
+bool Pipeline::resolveScene(IDirect3DDevice9* device, IDirect3DTexture9* scene, IDirect3DSurface9* target, const RECT& area, bool keepAlpha) {
+    return copyScene(device, scene, target, area, false, false, keepAlpha);
 }
 
 bool Pipeline::showLinear(IDirect3DDevice9* device, IDirect3DTexture9* frame, IDirect3DSurface9* target, const RECT& area) {
@@ -4739,7 +4750,8 @@ bool Pipeline::fillBars(IDirect3DDevice9* device, IDirect3DTexture9* band, IDire
     return drew;
 }
 
-bool Pipeline::copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, IDirect3DSurface9* target, const RECT& area, bool add, bool srgbWrite) {
+bool Pipeline::copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, IDirect3DSurface9* target, const RECT& area, bool add, bool srgbWrite,
+                         bool keepAlpha) {
     if (!m_ready) return false;
     D3DSURFACE_DESC desc{};
     target->GetDesc(&desc);
@@ -4756,7 +4768,9 @@ bool Pipeline::copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, ID
     }
     bind(device, 0, source, false);
     passConstants(device, 0.0f, 0.0f, 1.0f, 1.0f);
-    const float mode[4] = {add ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}; // c33.x: 1 = as it is (added), 0 = cut to 0..1
+    // c33.x: 1 = as it is (added), 0 = cut to 0..1; c33.y: 1 = the source's alpha (keepAlpha), 0 = 1.
+    const scenealpha::ResolveMode m = scenealpha::resolveMode(add, keepAlpha);
+    const float mode[4] = {m.asIs, m.sourceAlpha, 0.0f, 0.0f};
     device->SetPixelShaderConstantF(33, mode, 1);
     if (srgbWrite) device->SetRenderState(D3DRS_SRGBWRITEENABLE, TRUE);
     runPass(device, kResolve, target, desc.Width, desc.Height);

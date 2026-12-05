@@ -3022,7 +3022,10 @@ void endHdr(IDirect3DDevice9* device) {
     // went wrong in the float target can't blow up into Bloom, the light shafts and the exposure.
     g_pipeline.capScene(device, g_hdrScene.surface, area);
     const bool scaled = g_rs.active;
-    g_hdrValid = scaled || g_pipeline.resolveScene(device, g_hdrScene.texture, g_hdrGame, area);
+    // With the game's alpha (keepAlpha): the map editor shadows its panels from the image's alpha after the camera
+    // (RenderOverlayZones: the image's alpha blurred, black drawn wherever it is above 0); at 1 the whole 3D view
+    // turned black (my trace_0 of 2026-12-06, TMUF's editor, released 2.0.0 too).
+    g_hdrValid = scaled || g_pipeline.resolveScene(device, g_hdrScene.texture, g_hdrGame, area, true);
     g_pipeline.endStateSave(device);
     device->SetRenderTarget(0, g_hdrGame);
     // RenderScale: the game's own viewport and scissor rect on its target again, the samplers' mip
