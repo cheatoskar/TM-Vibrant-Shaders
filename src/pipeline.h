@@ -318,10 +318,8 @@ public:
     bool copyColorArea(IDirect3DDevice9* device, IDirect3DTexture9* source, const RECT& area, gfx::Target& out);
     // The game's image from its float target (GameHdr) into `target` (the game's own render
     // target, same size), cut to 0..1 as that 8-bit target would have it. Only inside `area`
-    // (the camera's viewport): the rest of the game's target keeps what it had. keepAlpha: the scene's alpha too,
-    // as the game's draws left it (the 8-bit target cuts it to 0..1), else 1. The game reads its image's alpha
-    // after the camera: the map editor's panel shadows (RenderOverlayZones) are black wherever it is above 0.
-    bool resolveScene(IDirect3DDevice9* device, IDirect3DTexture9* scene, IDirect3DSurface9* target, const RECT& area, bool keepAlpha = false);
+    // (the camera's viewport): the rest of the game's target keeps what it had.
+    bool resolveScene(IDirect3DDevice9* device, IDirect3DTexture9* scene, IDirect3DSurface9* target, const RECT& area);
     // Adds `added` (the light the game's additive draws put into a target of their own) into
     // the float scene `target`, inside `area`, as it is.
     bool addScene(IDirect3DDevice9* device, IDirect3DTexture9* added, IDirect3DSurface9* target, const RECT& area);
@@ -553,11 +551,7 @@ private:
     bool profileResolve(ProfileFrame& frame, bool wait);
     void releaseProfile();
     // resolveScene (cut to 0..1) and addScene (added as it is, one-one blending).
-    bool copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, IDirect3DSurface9* target, const RECT& area, bool add, bool srgbWrite = false,
-                   bool keepAlpha = false);
-    // render()'s output (the game's target) while it runs: the passes into it write colour only, its alpha stays the
-    // game's (resolveScene with keepAlpha put it there).
-    const void* m_alphaKept = nullptr; // only compared (never released: not ours)
+    bool copyScene(IDirect3DDevice9* device, IDirect3DTexture9* source, IDirect3DSurface9* target, const RECT& area, bool add, bool srgbWrite = false);
 
     bool m_ready = false;
     std::wstring m_shaderDir;
