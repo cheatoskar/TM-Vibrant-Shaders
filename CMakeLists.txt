@@ -544,6 +544,12 @@ add_executable(tmvs_legacymaterialstest tools/legacymaterialstest.cpp src/legacy
 target_include_directories(tmvs_legacymaterialstest PRIVATE src)
 target_compile_options(tmvs_legacymaterialstest PRIVATE ${TMVS_OPTIONS})
 
+# Booster pad rule test (src/selflit.h): which materials keep the game's own light, from the names in my captures
+# (development tool).
+add_executable(tmvs_selflittest tools/selflittest.cpp)
+target_include_directories(tmvs_selflittest PRIVATE src)
+target_compile_options(tmvs_selflittest PRIVATE ${TMVS_OPTIONS})
+
 # Auto photo mode test: never on a server, yes in the replay editor, a solo race and a replay (src/photoauto.h;
 # development tool).
 add_executable(tmvs_photoautotest tools/photoautotest.cpp)

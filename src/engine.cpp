@@ -6,6 +6,7 @@
 #include "keys.h"
 #include "log.h"
 #include "perfcpu.h"
+#include "selflit.h"
 #include "filehash.h"
 #include "legacygames.h"
 #include "legacymaterials.h"
@@ -1727,15 +1728,8 @@ Material materialOf(const void* shader) {
 // StadiumRoadTurboRouletteD and StadiumRoadTurboN; TMUF's plain turbo pads are alpha-tested decals
 // (capture 237). The game draws them bright whatever lies on the road; the effects shaded them as
 // the road below (its stencil class): the floodlight mast's shadow over a glowing pad, the pad
-// greyed by the night. Told by "Turbo" in the shader's or a texture's file name (case ignored);
+// greyed by the night. Told by "Turbo" in the shader's or the diffuse texture's file name (case ignored);
 // the plugin tags their draws (Pipeline::kSelfLitBit; a decal without depth writes keeps the road's class).
-bool hasTurbo(const wchar_t* text) {
-    for (const wchar_t* c = text; *c; c++) {
-        if (!_wcsnicmp(c, L"turbo", 5)) return true;
-    }
-    return false;
-}
-
 bool selfLitOf(const void* shader) {
     if (g_legacy || !shader) return false;
     static StampedCache<bool> cache;
@@ -1743,20 +1737,12 @@ bool selfLitOf(const void* shader) {
     if (const bool* known = cache.find(shader, stamp)) return *known;
     wchar_t path[512] = {};
     bool pad = false;
-    if (nodFilePath(shader, path, 512) && !wcsstr(path, L"\\Menu")) {
-        const wchar_t* file = wcsrchr(path, L'\\');
-        pad = hasTurbo(file ? file + 1 : path);
+    if (nodFilePath(shader, path, 512)) {
+        // The shader's file name or the diffuse (first) texture's, not every texture's: the
+        // FreeWheeling blocks use the pad's normal map (src/selflit.h).
         wchar_t textures[2048] = {};
-        if (!pad && textureFiles(shader, textures, 2048)) {
-            // File names only (a folder named Turbo would not count).
-            for (wchar_t* name = textures; name && *name;) {
-                wchar_t* next = wcsstr(name, L"; ");
-                if (next) *next = L'\0';
-                const wchar_t* slash = wcsrchr(name, L'\\');
-                if (hasTurbo(slash ? slash + 1 : name)) pad = true;
-                name = next ? next + 2 : nullptr;
-            }
-        }
+        textureFiles(shader, textures, 2048);
+        pad = selflit::isBoosterPad(path, textures);
         static int s_logged = 0;
         if (pad && s_logged < 16) {
             s_logged++;
