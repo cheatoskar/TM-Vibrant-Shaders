@@ -3543,6 +3543,8 @@ bool roadShader(const void* shader) {
 // "normal", else stage 0 (the shader's MapNormal); tmvs.log says once a map what the draw had bound.
 int g_calmStage = -1;
 DWORD g_calmSaved[2] = {};
+unsigned g_calmFiltered = 0;        // stages whose point filtering became bilinear for this water draw
+DWORD g_calmFilterSaved[8][2] = {}; // their min and mag filters
 
 int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
     int found = -1, index = 0;
@@ -3595,6 +3597,37 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     const DWORD finest = std::min<DWORD>(levels > 0 ? levels - 1 : 0, static_cast<DWORD>(calm * 4.0f));
     if (finest > g_calmSaved[1]) device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, finest);
     g_calmStage = stage;
+    // Calm shows the game's own mirror image (SeaRenderReflection) and pool floor (SeaRenderRefraction):
+    // render targets its own cameras draw ("into square targets" in the perf lines), smaller than the
+    // screen. Point-sampled, their texels showed as blocks and stairs in the water (my screens 394/395):
+    // those stages get bilinear filtering for this draw. Each such target once a map in the log (its
+    // size tells how coarse the game's mirror is).
+    g_calmFiltered = 0;
+    static int s_targetLines = 0;
+    for (DWORD i = 0; i < 8; i++) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(device->GetTexture(i, &t)) || !t) continue;
+        D3DSURFACE_DESC d{};
+        const bool target = t->GetType() == D3DRTYPE_TEXTURE && SUCCEEDED(static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &d)) &&
+                            (d.Usage & D3DUSAGE_RENDERTARGET) != 0;
+        t->Release();
+        if (!target) continue;
+        DWORD minF = 0, magF = 0;
+        device->GetSamplerState(i, D3DSAMP_MINFILTER, &minF);
+        device->GetSamplerState(i, D3DSAMP_MAGFILTER, &magF);
+        const bool point = minF == D3DTEXF_POINT || magF == D3DTEXF_POINT;
+        if (first && s_targetLines < 24) {
+            s_targetLines++;
+            TMVS_LOG("water: calm: stage %lu of the water draw is the game's render target %ux%u (format %u), min filter %lu, mag filter %lu%s", i,
+                     d.Width, d.Height, static_cast<unsigned>(d.Format), minF, magF, point ? ": bilinear for the water" : "");
+        }
+        if (!point) continue;
+        g_calmFilterSaved[i][0] = minF;
+        g_calmFilterSaved[i][1] = magF;
+        device->SetSamplerState(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(i, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        g_calmFiltered |= 1u << i;
+    }
     if (first) {
         DWORD minFilter = 0, mipFilter = 0;
         device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
@@ -3606,6 +3639,12 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
 
 void waterCalmAfterDraw(IDirect3DDevice9* device) {
     if (g_calmStage < 0) return;
+    for (DWORD i = 0; i < 8; i++) {
+        if (!(g_calmFiltered & (1u << i))) continue;
+        device->SetSamplerState(i, D3DSAMP_MINFILTER, g_calmFilterSaved[i][0]);
+        device->SetSamplerState(i, D3DSAMP_MAGFILTER, g_calmFilterSaved[i][1]);
+    }
+    g_calmFiltered = 0;
     device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
     device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
     g_calmStage = -1;
