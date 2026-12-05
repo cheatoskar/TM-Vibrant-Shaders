@@ -252,6 +252,12 @@ bool materialTextures(const void* shader, wchar_t* out, size_t size);
 // Its colour map: the Direct3D texture the game binds for it (null: none known or not loaded),
 // with the file's name in `file` (the Real look picture of the minimap).
 IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t size);
+// Where the game keeps the Direct3D texture of a material's texture whose file name holds `name`
+// (case-insensitive): its CDx9TextureKeeper's texture slot (+0xc), the one the game binds and draws
+// into. Null when none, the keeper isn't made, or it keeps a system-memory copy (+0x8: the game
+// would upload that copy into the slot's texture). Forever only. SharpWaterMirror swaps the
+// sea's mirror texture there (plugin.cpp).
+IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name);
 // The game's code addresses (rebased to this process) the minimap's block reading compares its
 // reads against: never called, only compared (a mesh tree's class by its vtable's child functions,
 // a visual's geometry kind by its keeper's loader). False on an unknown build.

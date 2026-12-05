@@ -35,7 +35,7 @@ static bool isMachine(const Field& f) {
                                            "VideoBitrate", "VideoQuality", "Video10Bit", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
                                            "VideoShutter", "VideoLensDof", "VideoGrain", "VideoAspect", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
                                            "TAAJitter", "AntiAliasing", "TAAOverlayFix", "TAANoFXAA", "TAARawSamples", "TAASharpen", "TAACrisp", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
-                                           "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
+                                           "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "SharpWaterMirror", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
                                            "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss",
                                            // machine settings of 1.7 and 2.0 (the list was not kept up: the test failed since)
                                            "ShadowFilter", "MSAASamples", "TextureFiltering", "RoadSheenFix", "ViewDistance", "BlockDetail",

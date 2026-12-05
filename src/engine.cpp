@@ -5958,6 +5958,33 @@ IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t
     }
 }
 
+// A bitmap's keeper texture slot (materialTextureSlot); null without a keeper or with a system-memory copy.
+static IDirect3DBaseTexture9** keeperTextureSlot(const void* bitmap) {
+    __try {
+        BYTE* keeper = *reinterpret_cast<BYTE* const*>(static_cast<const BYTE*>(bitmap) + kBitmapKeeper);
+        if (!keeper || *reinterpret_cast<void* const*>(keeper + 0x8)) return nullptr;
+        return reinterpret_cast<IDirect3DBaseTexture9**>(keeper + kKeeperTexture);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name) {
+    if (g_legacy || !shader || !name || !*name) return nullptr;
+    wchar_t wanted[128] = {};
+    wcsncpy_s(wanted, name, _TRUNCATE);
+    _wcslwr_s(wanted);
+    const void* bitmaps[16] = {};
+    const int n = shaderBitmaps(shader, bitmaps, 16);
+    for (int i = 0; i < n; i++) {
+        wchar_t path[512] = {};
+        if (!nodFilePath(bitmaps[i], path, 512)) continue;
+        _wcslwr_s(path);
+        if (wcsstr(path, wanted)) return keeperTextureSlot(bitmaps[i]);
+    }
+    return nullptr;
+}
+
 bool neonMaterialsKnown() {
     return g_drawShader && g_drawPass && g_textureNames;
 }

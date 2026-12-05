@@ -646,6 +646,8 @@ static bool legacySupports(const Field& f) {
         "GameNight", "EngineMoon", "GameSkyClouds", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
         // Forever's clear water went with Water look Clear (2.0); TrackMania 2 only
         "WaterClarity",
+        // the sea's mirror texture is found through Forever's texture keeper
+        "SharpWaterMirror",
         // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
         "RoadSheenFix"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's

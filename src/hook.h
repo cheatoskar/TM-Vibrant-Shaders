@@ -87,6 +87,9 @@ bool attachDevice(IDirect3DDevice9* device, bool observeOnly);
 bool attachMissedDevice(IDirect3DDevice9* device, const char* where);
 // The game's device is hooked (created through our detour, handed over or found late).
 bool hasGameDevice();
+// How the game made one of its render-target textures (its last 64): the levels and usage it asked
+// for (D3DUSAGE_AUTOGENMIPMAP only shows here). False when not among them.
+bool gameTargetCreation(const IDirect3DBaseTexture9* texture, UINT* levels, DWORD* usage);
 // True when another mod handed over the device and TMVS only watches (no depth or target changes).
 bool observeOnly();
 // True when another mod (the VR mod) handed over the device.

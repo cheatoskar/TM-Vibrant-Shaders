@@ -45,6 +45,7 @@ struct Settings {
     bool vrEffects = false;        // the VR mod (TrackMania Forever OpenXR) handed over its device: shade each eye (else only the menu); read at the game's start
     bool shadeMenuBars = true;     // replay menu: the rows under its bars show the shaded image (mirrored); off = black (never leftovers of earlier frames)
     bool cleanWater = true;        // the game's water mirrors only what it can see, unblurred (no blotches of the ramps over it); off = as before
+    bool sharpWaterMirror = true;  // the game's own mirror image on its water (SeaRenderReflection, 512x512) drawn at up to 4x its size, at most the screen's height (plugin.cpp)
     // Ghost cars (the game draws them see-through): a colour for their glass and how much of them shows.
     // White and 0 = as the game draws them; a colour with visibility 0 shows them at 0.5.
     bool ghostTint = false;        // Ghost colour On: the ghosts drawn in ghostColor; Off: exactly the game's ghost, nothing touched

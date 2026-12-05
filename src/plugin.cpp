@@ -799,8 +799,13 @@ void traceMatrix(const char* label, const float* m) {
 // Forever keeps the rule as it was.
 maincamera::SizeHistory g_mainSizes;
 
+bool waterMirrorTarget(IDirect3DSurface9* rt); // SharpWaterMirror (below)
+
 bool isMainTarget(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     if (!rt) return false;
+    // The sea's mirror made bigger is square and may get a depth buffer of its own size from the game
+    // (a driver without depth buffers larger than the target): never the main camera.
+    if (waterMirrorTarget(rt)) return false;
     IDirect3DSurface9* ds = nullptr;
     device->GetDepthStencilSurface(&ds);
     IDirect3DTexture9* readable = depth::textureFor(ds);
@@ -3629,9 +3634,9 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     g_calmStage = stage;
     // Calm shows the game's own mirror image (SeaRenderReflection) and pool floor (SeaRenderRefraction):
     // render targets its own cameras draw ("into square targets" in the perf lines), smaller than the
-    // screen. Point-sampled, their texels showed as blocks and stairs in the water (my screens 394/395):
-    // those stages get bilinear filtering for this draw. Each such target once a map in the log (its
-    // size tells how coarse the game's mirror is).
+    // screen. A point-sampled one gets bilinear filtering for this draw. Each such target once a map in
+    // the log: in my log of 2026-12-05 both were 512x512 and already bilinear (min/mag filter 2), so the
+    // blocks and stairs in the water (my screens 397/398) are their size: SharpWaterMirror (below).
     g_calmFiltered = 0;
     static int s_targetLines = 0;
     for (DWORD i = 0; i < 8; i++) {
@@ -3680,6 +3685,201 @@ void waterCalmAfterDraw(IDirect3DDevice9* device) {
     device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
     device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
     g_calmStage = -1;
+}
+
+// SharpWaterMirror: the game's own mirror image on its water. The game draws it with a camera of its
+// own into a render target, SeaRenderReflection, 512 x 512 (A8R8G8B8 with an automatic mip chain, my
+// tmvs.log 2026-12-05) and already samples it bilinearly: stretched over the screen one of its texels
+// covers 5 x 2.7 pixels at 1440p, the stairs and blocks in the water (my screens 397/398). The bilinear
+// filtering above changed nothing there. So the texture is made bigger in its place: the material's
+// CDx9TextureKeeper holds it (+0xc, engine::materialTextureSlot) and everything the game does with it
+// reads it from there (Ghidra, TMNF): CVisionViewportDx9::RenderTargetSet (0x009b4e70) binds its level 0,
+// _RenderTargetSetDevice_ (0x009b46d0) takes the viewport from that surface's size (GetDesc) and keeps
+// the screen's depth buffer while that is at least as large (else it makes one of the target's size),
+// SetStageTexture binds it for the water's draw; CDx9TextureKeeper::OnDeviceLost (0x00963850) and
+// Release (0x00963770) release it. The swap, at the water's draw: a texture made as the game made its
+// own (levels, usage, format: hook::gameTargetCreation), its side the largest power of two up to 4x and
+// up to the screen's shorter side (the screen's depth buffer stays large enough), the game's picture
+// stretched into it, put into the slot. The keeper owns it from then on; the game's own texture is
+// released (the device still holds it while it is bound). A keeper made anew (device reset, next map)
+// has a 512 one again, swapped at its first water draw. Off (or effects off): the game's size put back
+// the same way. The refraction target (SeaRenderRefraction) stays: the game fills it with a copy of the
+// screen (StretchRect), maybe with rects in its own numbers. GPU cost: the perf line's "its other
+// cameras ... into square targets" (the mirror's camera).
+struct WaterMirror {
+    IDirect3DBaseTexture9* ours = nullptr; // the bigger texture in the game's slot (compared, never used)
+    UINT side = 0;                         // ... its side
+    UINT gameSide = 0, levels = 0;         // the game's own texture (to put it back)
+    DWORD usage = 0;
+    D3DFORMAT format = D3DFMT_UNKNOWN;
+    std::unordered_map<const void*, IDirect3DBaseTexture9**> slots; // per water material, this map
+    int map = -1;
+    int swaps = 0, lookups = 0;            // this map: swaps made, slots looked up
+    unsigned logged = 0;                   // bits: log lines given once a session
+} g_mirror;
+
+bool waterMirrorTarget(IDirect3DSurface9* rt) {
+    if (!rt || !g_mirror.ours) return false;
+    IDirect3DTexture9* container = nullptr;
+    if (FAILED(rt->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) || !container) return false;
+    container->Release();
+    return container == g_mirror.ours;
+}
+
+IDirect3DBaseTexture9* readMirrorSlot(IDirect3DBaseTexture9** slot) {
+    __try {
+        return *slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// Puts `next` into the slot if it still holds `expected`.
+bool writeMirrorSlot(IDirect3DBaseTexture9** slot, IDirect3DBaseTexture9* expected, IDirect3DBaseTexture9* next) {
+    __try {
+        if (*slot != expected) return false;
+        *slot = next;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void mirrorLogOnce(unsigned bit, const char* text) {
+    if (g_mirror.logged & bit) return;
+    g_mirror.logged |= bit;
+    TMVS_LOG("water: sharp mirror: %s", text);
+}
+
+// The mirror's side for a game texture of `gameSide`: up to 4x, a power of two, at most the screen's
+// shorter side (its depth buffer then serves the mirror's camera as it serves the game's 512).
+UINT waterMirrorSide(IDirect3DDevice9* device, UINT gameSide) {
+    IDirect3DSurface9* back = nullptr;
+    D3DSURFACE_DESC b{};
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return gameSide;
+    back->GetDesc(&b);
+    back->Release();
+    D3DCAPS9 caps{};
+    device->GetDeviceCaps(&caps);
+    const UINT limit = std::min({b.Width, b.Height, gameSide * 4, static_cast<UINT>(caps.MaxTextureWidth), static_cast<UINT>(caps.MaxTextureHeight)});
+    UINT side = gameSide;
+    while (side * 2 <= limit) side *= 2;
+    return side;
+}
+
+// A texture of `side` made like the game's, with the picture of `from` stretched into it.
+IDirect3DTexture9* makeMirrorTexture(IDirect3DDevice9* device, IDirect3DTexture9* from, UINT side, UINT levels, DWORD usage, D3DFORMAT format) {
+    hook::InternalScope internal;
+    IDirect3DTexture9* texture = nullptr;
+    const HRESULT hr = device->CreateTexture(side, side, levels, usage, format, D3DPOOL_DEFAULT, &texture, nullptr);
+    if (FAILED(hr) || !texture) {
+        TMVS_LOG("water: sharp mirror: no %ux%u texture (0x%08lx): the game's mirror stays", side, side, static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+    IDirect3DSurface9 *src = nullptr, *dst = nullptr;
+    from->GetSurfaceLevel(0, &src);
+    texture->GetSurfaceLevel(0, &dst);
+    if (src && dst && FAILED(device->StretchRect(src, nullptr, dst, nullptr, D3DTEXF_LINEAR))) device->ColorFill(dst, nullptr, 0);
+    if (src) src->Release();
+    if (dst) dst->Release();
+    if (usage & D3DUSAGE_AUTOGENMIPMAP) texture->GenerateMipSubLevels();
+    return texture;
+}
+
+void waterMirrorBeforeDraw(IDirect3DDevice9* device) {
+    if (engine::legacy() || engine::currentMaterial() != engine::Material::Water || hook::foreignDrawCaller()) return;
+    const Settings& s = Config::get().settings;
+    const bool want = s.enabled && s.sharpWaterMirror;
+    if (!want && !g_mirror.ours) return;
+    if (g_mirror.map != engine::mapLoads()) {
+        g_mirror.map = engine::mapLoads();
+        g_mirror.slots.clear();
+        g_mirror.swaps = g_mirror.lookups = 0;
+    }
+    const void* shader = engine::currentShader();
+    auto it = g_mirror.slots.find(shader);
+    if (it == g_mirror.slots.end()) {
+        // Each look reads the textures' file names through the game (a string each): a few a map.
+        if (g_mirror.lookups >= 16 || g_mirror.slots.size() >= 16) return;
+        g_mirror.lookups++;
+        it = g_mirror.slots.emplace(shader, engine::materialTextureSlot(shader, L"SeaRenderReflection")).first;
+        if (!it->second) mirrorLogOnce(1, "a water draw without the game's mirror texture (SeaRenderReflection) found: nothing to do there");
+    }
+    IDirect3DBaseTexture9** const slot = it->second;
+    if (!slot) return;
+    IDirect3DBaseTexture9* const game = readMirrorSlot(slot);
+    // The slot's texture must be bound for this very draw, else the slot is stale (looked up again).
+    bool bound = false;
+    for (DWORD i = 0; i < 8 && game && !bound; i++) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(device->GetTexture(i, &t)) || !t) continue;
+        bound = t == game;
+        t->Release();
+    }
+    if (!bound) {
+        g_mirror.slots.erase(it);
+        return;
+    }
+    if (game->GetType() != D3DRTYPE_TEXTURE) return;
+    IDirect3DTexture9* const texture = static_cast<IDirect3DTexture9*>(game);
+    D3DSURFACE_DESC d{};
+    if (FAILED(texture->GetLevelDesc(0, &d))) return;
+    const bool ours = game == g_mirror.ours && d.Width == g_mirror.side;
+    if (want == ours) return;
+    if (!want) {
+        // Back to the game's own size.
+        IDirect3DTexture9* back = makeMirrorTexture(device, texture, g_mirror.gameSide, g_mirror.levels, g_mirror.usage, g_mirror.format);
+        if (!back) return;
+        if (!writeMirrorSlot(slot, game, back)) {
+            back->Release();
+            return;
+        }
+        game->Release(); // ours: the keeper's reference
+        g_mirror.ours = nullptr;
+        TMVS_LOG("water: sharp mirror off: the game's mirror image back at %ux%u", g_mirror.gameSide, g_mirror.gameSide);
+        return;
+    }
+    if (g_mirror.swaps >= 4) {
+        mirrorLogOnce(2, "the game made its mirror texture anew 4 times on this map: left at its own size until the next map");
+        return;
+    }
+    if (!(d.Usage & D3DUSAGE_RENDERTARGET) || d.Pool != D3DPOOL_DEFAULT || d.Width != d.Height || d.MultiSampleType != D3DMULTISAMPLE_NONE ||
+        (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
+        char text[160];
+        sprintf_s(text, "the game's mirror texture is %ux%u (format %u, usage 0x%lx, pool %u), not a square 8-bit render target: left as it is", d.Width,
+                  d.Height, static_cast<unsigned>(d.Format), d.Usage, static_cast<unsigned>(d.Pool));
+        mirrorLogOnce(4, text);
+        return;
+    }
+    UINT levels = texture->GetLevelCount();
+    DWORD usage = D3DUSAGE_RENDERTARGET;
+    if (!hook::gameTargetCreation(game, &levels, &usage)) mirrorLogOnce(8, "the game's mirror texture was made before the hooks: its mip chain as the texture reports it");
+    usage &= D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP;
+    const UINT side = waterMirrorSide(device, d.Width);
+    if (side <= d.Width) {
+        char text[128];
+        sprintf_s(text, "the screen is too small for a bigger mirror than the game's %ux%u", d.Width, d.Height);
+        mirrorLogOnce(16, text);
+        return;
+    }
+    IDirect3DTexture9* big = makeMirrorTexture(device, texture, side, levels, usage, d.Format);
+    if (!big) return;
+    if (!writeMirrorSlot(slot, game, big)) {
+        big->Release();
+        return;
+    }
+    game->Release(); // the keeper's reference to the game's own (the device holds it while it is bound)
+    g_mirror.swaps++;
+    g_mirror.ours = big;
+    g_mirror.side = side;
+    g_mirror.gameSide = d.Width;
+    g_mirror.levels = levels;
+    g_mirror.usage = usage;
+    g_mirror.format = d.Format;
+    const double mb = side * side * 4.0 * ((usage & D3DUSAGE_AUTOGENMIPMAP) || levels != 1 ? 4.0 / 3.0 : 1.0) / (1024.0 * 1024.0);
+    TMVS_LOG("water: sharp mirror: the game's mirror image (SeaRenderReflection) %ux%u -> %ux%u (levels %u, usage 0x%lx, %.1f MB video memory); "
+             "its camera's GPU time: the perf line's other cameras into square targets",
+             d.Width, d.Height, side, side, levels, usage, mb);
 }
 
 
@@ -5921,6 +6121,7 @@ void onDraw(IDirect3DDevice9* device) {
     anisoBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
+    waterMirrorBeforeDraw(device);
     waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
@@ -6386,6 +6587,9 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
+    g_mirror.slots.clear();
+    g_mirror.swaps = 0;
     releaseFresnelCopy();
     releaseCubeCopy();
     if (g_device) coverageAfterDraw(g_device);
