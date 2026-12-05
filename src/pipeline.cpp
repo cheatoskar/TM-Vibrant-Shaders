@@ -1307,6 +1307,14 @@ bool Pipeline::buildMaterialMask(IDirect3DDevice9* device, const Inputs& in) {
     const float added[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     device->SetPixelShaderConstantF(32, added, 1);
     m_quad.draw(device, in.width, in.height);
+    // Booster pads (kSelfLitBit), with and without added light on top.
+    for (int withAdded = 0; withAdded < 2; withAdded++) {
+        const float selfLit[4] = {0.0f, 0.0f, 0.0f, withAdded ? kSelfLitAddedAlpha : kSelfLitAlpha};
+        device->SetPixelShaderConstantF(32, selfLit, 1);
+        device->SetRenderState(D3DRS_STENCILMASK, kSelfLitBit | kAddedLightBit);
+        device->SetRenderState(D3DRS_STENCILREF, kSelfLitBit | (withAdded ? kAddedLightBit : 0));
+        m_quad.draw(device, in.width, in.height);
+    }
     device->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
     device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
@@ -1363,10 +1371,11 @@ bool Pipeline::buildMaterialIds(IDirect3DDevice9* device, const Inputs& in) {
     if (SUCCEEDED(staging->LockRect(0, &locked, nullptr, 0))) {
         uint32_t* texels = static_cast<uint32_t*>(locked.pBits);
         for (int id = 0; id < 256; id++) {
-            const int c = in.materialClasses[id];
+            const int c = in.materialClasses[id] & 0x07;
             const uint32_t notNeon = in.neonMaterials && c != kNeonClass ? kNotNeonG : 0u;
             const uint32_t r = c == 1 ? 255u : 0u, g = classG(c, notNeon), b = c == 5 ? 255u : 0u;
-            texels[id] = (r << 16) | (g << 8) | b;
+            const uint32_t a = (in.materialClasses[id] & kSelfLitIdFlag) ? static_cast<uint32_t>(kSelfLitAlpha * 255.0f + 0.5f) : 0u;
+            texels[id] = (a << 24) | (r << 16) | (g << 8) | b;
         }
         staging->UnlockRect(0);
     }

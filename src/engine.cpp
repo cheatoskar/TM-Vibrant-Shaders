@@ -1722,6 +1722,50 @@ Material materialOf(const void* shader) {
     return cache.put(shader, stamp, m);
 }
 
+// Booster pads (my captures 392/393, "47 - Weooo 4 down" at night): the TurboRoulette pads are
+// TDiff_Spec_Nrm TLight CSpecSoft TurboRoulette, drawn over the road without depth writes, with
+// StadiumRoadTurboRouletteD and StadiumRoadTurboN; TMUF's plain turbo pads are alpha-tested decals
+// (capture 237). The game draws them bright whatever lies on the road; the effects shaded them as
+// the road below (its stencil class): the floodlight mast's shadow over a glowing pad, the pad
+// greyed by the night. Told by "Turbo" in the shader's or a texture's file name (case ignored);
+// the plugin tags their draws (Pipeline::kSelfLitBit; a decal without depth writes keeps the road's class).
+bool hasTurbo(const wchar_t* text) {
+    for (const wchar_t* c = text; *c; c++) {
+        if (!_wcsnicmp(c, L"turbo", 5)) return true;
+    }
+    return false;
+}
+
+bool selfLitOf(const void* shader) {
+    if (g_legacy || !shader) return false;
+    static StampedCache<bool> cache;
+    const MaterialStamp stamp = materialStamp(shader);
+    if (const bool* known = cache.find(shader, stamp)) return *known;
+    wchar_t path[512] = {};
+    bool pad = false;
+    if (nodFilePath(shader, path, 512) && !wcsstr(path, L"\\Menu")) {
+        const wchar_t* file = wcsrchr(path, L'\\');
+        pad = hasTurbo(file ? file + 1 : path);
+        wchar_t textures[2048] = {};
+        if (!pad && textureFiles(shader, textures, 2048)) {
+            // File names only (a folder named Turbo would not count).
+            for (wchar_t* name = textures; name && *name;) {
+                wchar_t* next = wcsstr(name, L"; ");
+                if (next) *next = L'\0';
+                const wchar_t* slash = wcsrchr(name, L'\\');
+                if (hasTurbo(slash ? slash + 1 : name)) pad = true;
+                name = next ? next + 2 : nullptr;
+            }
+        }
+        static int s_logged = 0;
+        if (pad && s_logged < 16) {
+            s_logged++;
+            TMVS_LOG("engine: booster pad material %ls: keeps the game's own light (no shadows, night or relighting on it)", path);
+        }
+    }
+    return cache.put(shader, stamp, pad);
+}
+
 // The environment's painted horizon: TMUF Island's IslandSkyPC1 is a ring around the map with
 // the sunset painted on (it writes depth, so the mod's sky can't replace it; the sea mirrors
 // it). Not Sky\SkyDay (the generic dome, at the sky's depth anyway).
@@ -5891,6 +5935,14 @@ Material currentMaterial() {
 
 Material materialClass(const void* shader) {
     return materialOf(shader);
+}
+
+bool selfLitDecal(const void* shader) {
+    return selfLitOf(shader);
+}
+
+bool currentSelfLit() {
+    return selfLitOf(g_currentShader);
 }
 
 bool legacyCarDraw() {

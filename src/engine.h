@@ -241,6 +241,11 @@ Material currentMaterial();
 // The class and shader file of a material (currentShader; false: no name). For F12's
 // material ids (capture_NNN.mat).
 Material materialClass(const void* shader);
+// A booster pad: Stadium's turbo pads and the cycling TurboRoulette, decals the game draws over
+// the road that light themselves (the shader's or one of its textures' file names has "Turbo"
+// in it). Forever only; one look per material and map. currentSelfLit: the material being drawn.
+bool selfLitDecal(const void* shader);
+bool currentSelfLit();
 bool materialFile(const void* shader, wchar_t* out, size_t size);
 // Its textures' files, "; " between them (false: none read).
 bool materialTextures(const void* shader, wchar_t* out, size_t size);

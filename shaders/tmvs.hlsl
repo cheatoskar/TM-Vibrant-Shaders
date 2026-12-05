@@ -97,7 +97,7 @@ sampler2D s10 : register(s10); // volumetric light (lighting pass)
 sampler2D s11 : register(s11); // global illumination (lighting pass)
 sampler3D s12 : register(s12); // colour look-up table (final pass)
 sampler2D s12w : register(s12); // the waves' slope (lighting, clear water: waterfx::buildWaves), wrapped, with mips
-sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top
+sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top (1; .5 a booster pad, .75 both)
 sampler2D s14 : register(s14); // the light the game's additive draws added, float (lighting pass, EngineLights)
 sampler2D s15 : register(s15); // GameLight: the light the game's shaders lit each surface with (rgb) and its distance from the eye (w, 0 = none) (lighting pass)
 
@@ -3431,6 +3431,20 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // game's image is the best albedo there is) times the light bounced onto it, less where it's
     // occluded. The game's image is already shaded (darker than the true albedo), hence the boost.
     float3 bounce = u_Volume.z > 0.0 ? albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r) : 0.0;
+    // A booster pad (the game's material a .5, or .75 with added light on top; added light alone is 1):
+    // the game draws it glowing whatever lies on the road. It keeps that colour: no shadow, AO, relighting,
+    // gloss or water here, and pass B leaves the night's darkening off it (shadow -1 tells it). It took the
+    // road's shading before: the floodlight mast's shadow over a glowing pad (my captures 392/393).
+    [branch] if (abs(mat.a - 0.625) < 0.2) {
+        c = albedo;
+        wet = 0.0;
+        slope = 0.0;
+        water = 0.0;
+        puddle = 0.0;
+        dry = 0.0;
+        bounce = 0.0;
+        shadow = -1.0;
+    }
     return surfaceOut(float4(c, wet), float4(slope, water, puddle), float4(glow, dry), float4(bounce, shadow));
 }
 
@@ -3532,7 +3546,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float water = l1.z, puddle = l1.w;
     float3 glow = l2.rgb;
     float dry = l2.a;
-    float shadow = l3.a;
+    float shadow = saturate(l3.a);
+    float selfLit = l3.a < -0.5 ? 1.0 : 0.0; // a booster pad (pass A): no night darkening
     float polish = saturate(u_Nature.w - 1.0);
     float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
     // A dry road by day is a soft sheen, not a mirror: at most half (the preset's Reflections 0.6 made
@@ -3745,6 +3760,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // night map or a map lit at midnight: no sun baked in to pass for a lamp).
     float lamp = 0.0;
     if (gameLight && night > 0.0 && u_Light2.y < -0.5) lamp = lampLight(uv, dist);
+    lamp = max(lamp, selfLit);
     // (No "lamp > 0" test: with lamp 0 the line below is the else line, and the test cost the
     // GameLight entry point the slots the glare tame's taps above needed.)
     if (gameLight) c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
@@ -3753,7 +3769,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // drew brightly lit is lamp light (the night itself is dark there): the lamps' cones and
         // pools on the road and the headlights' keep most of their light. The night darkened them
         // with everything else: no light pools on the road at night (my screens 231/232).
-        if (night > 0.0 && u_Light2.y < -0.5) lamp = smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8;
+        if (night > 0.0 && u_Light2.y < -0.5) lamp = max(smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8, selfLit);
         c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
     }
     // A little moonlight and sky light: under the night's darkening the islands were black shapes.
@@ -4713,7 +4729,7 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     srgb += grain * (grainAmount + (1.0 - u_Pass0.y) / 255.0);
     srgb = saturate(srgb);
     // Debug view 8: the game's materials over the image (lamps yellow, cars red, glass cyan,
-    // grass green, water blue, light added on top magenta).
+    // grass green, water blue, light added on top magenta, booster pads half magenta).
     if (debugView == 8 && u_Mat.x > 0.5) {
         float4 m = tex2D(s13, uv);
         float car = step(0.75, m.g), glass = step(0.375, m.g) * (1.0 - car), grassM = step(0.125, m.g) * (1.0 - car - glass);

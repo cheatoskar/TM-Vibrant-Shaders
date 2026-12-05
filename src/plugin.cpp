@@ -2162,6 +2162,37 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
     return true;
 }
 
+// A booster pad's decal blended over the road (SRCALPHA) without an alpha test: its copy into the
+// readable depth tags only what it draws visibly (alpha above 1/8), not the clear rim of its quad. The
+// game's own draw keeps its states (its look is unchanged). TMUF's turbo pads are alpha-tested already.
+bool g_padAlphaTest = false;
+DWORD g_padAlphaSaved[3] = {};
+
+void padCopyAlphaTest(IDirect3DDevice9* device) {
+    g_padAlphaTest = false;
+    if (!stencilTagged() || !engine::currentSelfLit()) return;
+    DWORD blend = FALSE, src = 0, test = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    if (!blend || src != D3DBLEND_SRCALPHA || test) return;
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &g_padAlphaSaved[0]);
+    device->GetRenderState(D3DRS_ALPHAFUNC, &g_padAlphaSaved[1]);
+    device->GetRenderState(D3DRS_ALPHAREF, &g_padAlphaSaved[2]);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+    device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    device->SetRenderState(D3DRS_ALPHAREF, 0x20);
+    g_padAlphaTest = true;
+}
+
+void padCopyAlphaTestEnd(IDirect3DDevice9* device) {
+    if (!g_padAlphaTest) return;
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, g_padAlphaSaved[0]);
+    device->SetRenderState(D3DRS_ALPHAFUNC, g_padAlphaSaved[1]);
+    device->SetRenderState(D3DRS_ALPHAREF, g_padAlphaSaved[2]);
+    g_padAlphaTest = false;
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -2224,6 +2255,7 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
         g_carCopyTagged = true;
     }
     if (forced) g_msaa.carForced++;
+    padCopyAlphaTest(device);
     g_msaa.copies++;
     return true;
 }
@@ -2236,6 +2268,7 @@ void onRedrawEnd(IDirect3DDevice9* device) {
         untagStencil(device); // the game's stencil states again, as onDraw left them
         g_carCopyTagged = false;
     }
+    padCopyAlphaTestEnd(device);
     if (g_carDepthPass.active) {
         msaa::endDepthOnly(device, g_carDepthPass);
         return;
@@ -4139,7 +4172,8 @@ void readMaterialCapture(IDirect3DDevice9* device, CaptureJob& job) {
         if (textures) wmemcpy(file + named, L" | ", 3);
         const int bytes = WideCharToMultiByte(CP_UTF8, 0, file, -1, utf8, sizeof(utf8), nullptr, nullptr);
         const uint8_t kind[2] = {static_cast<uint8_t>(engine::materialClass(m.shader)),
-                                 static_cast<uint8_t>((m.depthWrite ? 1 : 0) | (m.additive ? 2 : 0) | (textures ? 4 : 0))};
+                                 static_cast<uint8_t>((m.depthWrite ? 1 : 0) | (m.additive ? 2 : 0) | (textures ? 4 : 0) |
+                                                      (engine::selfLitDecal(m.shader) ? 8 : 0))}; // 8: a booster pad, tagged
         const uint32_t draws = static_cast<uint32_t>(m.draws);
         const uint16_t length = static_cast<uint16_t>(bytes > 0 ? bytes - 1 : 0);
         append(kind, sizeof(kind));
@@ -5037,7 +5071,11 @@ void processSceneOne(IDirect3DDevice9* device) {
     const bool idFrame = g_idFrame && inputs.materials && !part && !scaledPath;
     unsigned char idClasses[256] = {};
     if (idFrame) {
-        for (size_t i = 0; i < g_idMaterials.size(); i++) idClasses[i + 1] = static_cast<unsigned char>(engine::materialClass(g_idMaterials[i].shader));
+        for (size_t i = 0; i < g_idMaterials.size(); i++) {
+            const void* shader = g_idMaterials[i].shader;
+            idClasses[i + 1] = static_cast<unsigned char>(static_cast<unsigned>(engine::materialClass(shader)) |
+                                                          (engine::selfLitDecal(shader) ? Pipeline::kSelfLitIdFlag : 0u));
+        }
         inputs.materialClasses = idClasses;
     }
     if (g_idFrame && !idFrame) inputs.materials = false; // ids in the stencil, but no capture of them
@@ -5843,20 +5881,27 @@ void onDraw(IDirect3DDevice9* device) {
     DWORD blend = FALSE, dest = D3DBLEND_ZERO;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_DESTBLEND, &dest);
+    // A booster pad's decal (engine::selfLitDecal): drawn over the road without depth writes, it would
+    // keep the road's class; the effects then shaded it as the road (the floodlight mast's shadow over
+    // the glowing pad, the pad greyed by the night: my captures 392/393). One-one draws stay added light.
+    const bool selfLit = !(blend && dest == D3DBLEND_ONE) && engine::currentSelfLit();
     if (g_idFrame) {
         const DWORD id = materialId(engine::currentShader(), zwrite != FALSE, blend && dest == D3DBLEND_ONE);
-        if (zwrite) tagStencil(device, id, 0xFF);
+        if (zwrite || selfLit) tagStencil(device, id, 0xFF);
         else untagStencil(device);
         return;
     }
     if (zwrite) {
-        // Its class, in the low bits; clears the "added light" bit of what it covers.
-        tagStencil(device, static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        // Its class, in the low bits; clears the "added light" and booster pad bits of what it covers.
+        tagStencil(device, static_cast<DWORD>(engine::currentMaterial()) | (selfLit ? Pipeline::kSelfLitBit : 0), 0xFF);
         return;
     }
     // Light the game adds on top of a surface (headlight pools, glows: one-one blending,
     // no depth writes) only sets bit 3 and keeps the class of the surface below.
     if (blend && dest == D3DBLEND_ONE) tagStencil(device, Pipeline::kAddedLightBit, Pipeline::kAddedLightBit);
+    // A booster pad's decal only sets its bit, the class of the road below stays (no reflections or
+    // water on it either way: the shaders leave its colour as the game drew it).
+    else if (selfLit) tagStencil(device, Pipeline::kSelfLitBit, Pipeline::kSelfLitBit);
     // tagOverWater is off: its stencil test EQUAL also decided whether the game's own see-through
     // draw was drawn at all, so glass and the sky vanished everywhere but over water (my test of
     // 2026-11-30). The roof tag needs a separate pass with colour writes off.
