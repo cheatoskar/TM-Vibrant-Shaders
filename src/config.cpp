@@ -1724,9 +1724,11 @@ void applyPreset(Settings& s, Preset preset) {
     s.vrLensDrops = keepVideo.vrLensDrops;
     s.vrLensDistance = keepVideo.vrLensDistance;
 #ifdef TMVS_MANIAPLANET
-    // ManiaPlanet: clear water at 0.6 (my game test); the splash stays off by default.
+    // ManiaPlanet: clear water at 0.6 (my game test); the splash stays off by default. Water look Game
+    // (the game's water as it is): Calm is there to choose, off by default on TrackMania 2 (my pick for 2.1).
     s.waterClarity = 0.6f;
     s.waterSplash = 0.0f;
+    s.waterLook = 0;
 #endif
     switch (preset) {
         case Preset::Vibrant:
@@ -2274,7 +2276,12 @@ void Config::load() {
     settings.enabled = GetPrivateProfileIntW(L"General", L"Enabled", 1, ini) != 0;
     settings.disableGameMSAA = GetPrivateProfileIntW(L"Settings", L"DisableGameMSAA", 1, ini) != 0;
     settings.readableGameDepth = GetPrivateProfileIntW(L"Settings", L"ReadableGameDepth", 1, ini) != 0;
+#ifdef TMVS_MANIAPLANET
+    // TrackMania 2: off by default (the engine's bloom stays, its lamps need it; not in its menu).
+    settings.disableGameFx = GetPrivateProfileIntW(L"Settings", L"DisableGameFX", 0, ini) != 0;
+#else
     settings.disableGameFx = GetPrivateProfileIntW(L"Settings", L"DisableGameFX", 1, ini) != 0;
+#endif
     settings.gameMaterials = GetPrivateProfileIntW(L"Settings", L"GameMaterials", 1, ini) != 0;
     settings.legacyMaterials = GetPrivateProfileIntW(L"Settings", L"LegacyMaterials", 1, ini) != 0;
     settings.legacyWetDirtRoads = GetPrivateProfileIntW(L"Settings", L"LegacyWetDirtRoads", 1, ini) != 0;
