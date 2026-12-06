@@ -5076,9 +5076,17 @@ float4 lensSnow(float2 uv) {
     return result;
 }
 
+// Sharpen fades with distance: full up to 60 m, none from 250 m and on the sky (s2 = normal/depth, w = view z).
+// Far away a pixel holds a whole floodlight row or a roof's edge: sharpened, it stood out in single bright and
+// dark pixels, edgy like aliasing (my screen 049); the game's own image is softer there.
+static const float SHARPEN_NEAR = 60.0;
+static const float SHARPEN_FAR = 250.0;
+
 float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     float3 drop = lensDrops(uv);
     float4 flake = lensSnow(uv);
+    float viewZ = tex2Dlod(s2, float4(uv, 0, 0)).w;
+    float near = viewZ >= SKY_Z ? 0.0 : 1.0 - smoothstep(SHARPEN_NEAR, SHARPEN_FAR, viewZ);
     uv += drop.xy;
     float2 t = u_Pass0.xy;
     float3 b = tex2Dlod(s0, float4(uv + float2(0, -t.y), 0, 0)).rgb;
@@ -5107,8 +5115,12 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     // doesn't have (my screen 244: 158 such pixels in a 160 x 107 crop of a column, 19 now, 10 in the game's
     // image). Sharpening is left for the texture's detail and fine lines.
     float range = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
-    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range));
+    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range)) * near;
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
+    // No ringing: past the cross's darkest and brightest by at most a tenth of its contrast. A thin bright line
+    // was pushed above everything around it and stood out as a row of single bright pixels.
+    float3 overshoot = (mx - mn) * 0.1;
+    c = clamp(c, mn - overshoot, mx + overshoot);
     if (u_Post.y <= 0.001) c = e;
     if (u_Pass1.x > 0.001) {
         // TAA's history is a little blurred over a wider reach than the cross above sees: the 3x3

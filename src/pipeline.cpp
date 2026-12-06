@@ -3426,6 +3426,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const bool sharpen = s.sharpen > 0.001f && !upscale;
         bind(device, 0, current, false);
         bind(device, 1, nullptr, false);
+        bind(device, 2, m_nd.texture, false); // the distance: sharpening fades out far away (PS_Sharpen)
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
         const float noTaaSharpen[4] = {};
         device->SetPixelShaderConstantF(33, noTaaSharpen, 1); // no TAASharpen here (PS_Sharpen reads c33)
@@ -4425,6 +4426,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (current) {
         bind(device, 0, current, false);
         bind(device, 1, shelter ? m_shelter[m_shelterIndex].texture : nullptr, false);
+        bind(device, 2, m_nd.texture, false); // the distance: sharpening fades out far away (PS_Sharpen)
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
         const float sharpTuning[4] = {taaSharpen ? s.taaSharpen : 0.0f, 0.0f, 0.0f, 0.0f};
         device->SetPixelShaderConstantF(33, sharpTuning, 1);
