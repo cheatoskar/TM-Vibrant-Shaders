@@ -146,11 +146,11 @@ public:
         unsigned overlayDraws = 0; // draws of other mods' code in this frame's camera (stencil kOverlayBit)
         bool materials = false;
         // F12's frame: the stencil holds each material's own id (1..255) instead of its class,
-        // materialClasses[id] is that class (engine::Material). The mask is built from it and
+        // materialClasses[id] is that class (engine::Material; plus kSelfLitIdFlag: a booster pad). The mask is built from it and
         // readMaterialIds gives the ids (capture_NNN.mat).
         const unsigned char* materialClasses = nullptr;
         // The previewer: the mask itself (from capture_NNN.mat; r light, g car 1 / glass .5 /
-        // grass .25, b water), instead of the stencil. Needs `materials`.
+        // grass .25, b water, a .5 booster pad), instead of the stencil. Needs `materials`.
         IDirect3DTexture9* materialMask = nullptr;
         // The neon strips are known by their material (class kNeonClass, from its textures): with
         // `materials`, the mask's g is 0 on them and kNotNeonG on everything else that was 0 (no
@@ -182,6 +182,14 @@ public:
     static constexpr unsigned long kAddedLightBit = 0x08;
     // Where another mod's code drew (CenterSpeed's digits): TAA takes the current frame there.
     static constexpr unsigned long kOverlayBit = 0x10;
+    // A booster pad (engine::selfLitDecal: the turbo and TurboRoulette decals over the road): the game's
+    // own colour is kept there (no shadows, night darkening, relighting or reflections). Set by the decal's
+    // draw with the class of the road below kept, cleared by any depth-writing draw over it. The mask's
+    // alpha: kSelfLitAlpha (with added light on top: kSelfLitAddedAlpha; added light alone: 1).
+    static constexpr unsigned long kSelfLitBit = 0x20;
+    static constexpr unsigned char kSelfLitIdFlag = 0x80; // in Inputs::materialClasses
+    static constexpr float kSelfLitAlpha = 0.5f;
+    static constexpr float kSelfLitAddedAlpha = 0.75f;
     // The neon strips' class (engine::Material::Neon) and, with Inputs::neonMaterials, the mask's
     // g everywhere else that had none (28/255 = 0.11): the strip test's "no car, glass or grass"
     // (g < 0.1) is then "a neon material" at no cost in the lighting pass (at its slot limit),

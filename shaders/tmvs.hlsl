@@ -64,6 +64,7 @@ float4 u_Head2     : register(c66); // the right lamp (world), beam strength
 float4 u_Head3     : register(c67); // the lamps' aim (world, unit)
 float4 u_Neon      : register(c58); // x: 1 = the neon strips are known by their material (s13 g 0 on them, above 0.1 elsewhere; PS_NeonGlow), 0 = by their colour
                                     // y: 1 = the 2006 engine's ground materials (LegacyMaterials): the grass class (g .25, all their ground off the road) gets no wet sheen either; their dirt road (g .30, LegacyWetDirtRoads) keeps it
+                                    // z: 1 = the 2006 engine: a neon strip must be a line (neonStripAt), not a blue banner
 float4 u_Engine    : register(c46); // EngineLights: x s14 holds the added light; y its extra strength per highlight boost; z the reflections' boost of bright hits (1 as before, 0 off); w the neon strips' glow (BorderGlow)
 float4 u_Water2    : register(c51); // x: clean water, 1 = on and the water's height known (the reflection on the game's water mirrors only what it can see, and isn't blurred like the dry track); 0 = as before
 float4 u_Wave      : register(c59); // waves (waveSlope): x slope, y 1 / size, w pace (0 = 1); z: 1 = WaterClarity runs (clear water: physical Fresnel, the game's sky mirrored)
@@ -96,7 +97,7 @@ sampler2D s10 : register(s10); // volumetric light (lighting pass)
 sampler2D s11 : register(s11); // global illumination (lighting pass)
 sampler3D s12 : register(s12); // colour look-up table (final pass)
 sampler2D s12w : register(s12); // the waves' slope (lighting, clear water: waterfx::buildWaves), wrapped, with mips
-sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top
+sampler2D s13 : register(s13); // the game's materials: r lamp, g car 1 / glass .5 / dirt .3 / grass .25, b water, a light added on top (1; .5 a booster pad, .75 both)
 sampler2D s14 : register(s14); // the light the game's additive draws added, float (lighting pass, EngineLights)
 sampler2D s15 : register(s15); // GameLight: the light the game's shaders lit each surface with (rgb) and its distance from the eye (w, 0 = none) (lighting pass)
 
@@ -379,7 +380,7 @@ float longShadow(float3 pView, float3 nView, float noise, float2 jitter) {
 // map's texels: four taps around one point picked a different texel with every tenth of a pixel the camera
 // moved (aliasing, worst on distant grass and roofs seen flat). The taps then spread over the pixel (up to
 // 4 texels apart), with the bias grown to match.
-float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter, float3 nWorld, float slack, float foot) {
+float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, float4 w, float2 jitter, float3 nWorld, float slack, float3 footX, float3 footY) {
     float texelM = max(prm.y / max(length(ru.xyz), 1e-6), prm.z / max(length(rv.xyz), 1e-6));
     // How far one texel stretches over the receiving face: its width over the sine between the face and the
     // map's axis (flat ground under a 5 degree sun: 0.24 m / 0.084 = 2.9 m up the light; a wall the light
@@ -405,14 +406,21 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     float2 t = prm.yz;
     [branch] if (u_Temporal.x < 0.5 && filterNew) {
         float2 cellT = uv / t - 0.5;
-        float spread = clamp(foot / max(texelM, 1e-4), 1.0, 4.0);
+        // The half-res pixel's footprint in the map, per axis (texels; at least 1, at most 4): the
+        // surface's step for one pixel across and one down, each taken into the map. One size for both
+        // axes, from the footprint's long side seen at a flat angle, smeared the shadows on flat ground
+        // and water far away along the light, up to 2 m (my screens 394/395: "like 144p" on the water).
+        float2 ax = abs(float2(dot(footX, ru.xyz), dot(footX, rv.xyz)) / t);
+        float2 ay = abs(float2(dot(footY, ru.xyz), dot(footY, rv.xyz)) / t);
+        float2 spread2 = clamp(max(ax, ay), 1.0, 4.0);
+        float spread = max(spread2.x, spread2.y);
         [branch] if (spread > 1.01) {
             float dd = d - (spread - 1.0) * prm.w;
             float sumS = 0.0;
             [unroll] for (int j = 0; j < 4; j++) {
                 [unroll] for (int i = 0; i < 4; i++) {
                     float2 o = float2(i, j) - 1.5;
-                    float2 q = floor(cellT + o * spread) + 0.5;
+                    float2 q = floor(cellT + o * spread2) + 0.5;
                     float2 a = 2.0 - abs(o);
                     sumS += (tex2Dlod(map, float4(q * t, 0, 0)).r < dd ? 1.0 : 0.0) * a.x * a.y;
                 }
@@ -443,7 +451,7 @@ float casterTaps(sampler2D map, float4 ru, float4 rv, float4 rd, float4 prm, flo
     return lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y) * keep;
 }
 
-float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float grass, float foot) {
+float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float grass, float3 footX, float3 footY) {
     // Off the surface a little along its normal: grazing light must not find the surface itself.
     // And as far towards the light: the normal is rebuilt from the depth and tilts from pixel to
     // pixel on curved panels, and a low sun (A01 at sunset, 5 degrees) lit and shaded the Stadium
@@ -456,11 +464,11 @@ float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float g
     float ndl = saturate(dot(nWorld, u_SunWorld.xyz));
     float4 w = float4(worldPosition(pView) + nWorld * r * (2.0 - ndl) + u_SunWorld.xyz * (r * 2.0 + car * 1.5), 1.0);
     float slack = sqrt(saturate(1.0 - ndl * ndl));
-    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter, nWorld, slack, foot) : -1.0;
+    float s = u_Casters.x > 0.5 ? casterTaps(s3, u_CasterU, u_CasterV, u_CasterD, u_Casters, w, jitter, nWorld, slack, footX, footY) : -1.0;
     // The last 5% towards the near map's edge fade into the whole-track map: its bias and texels are
     // coarser, and a hard switch drew the near map's square around the camera.
     if (u_Far.x > 0.5 && u_ShadowFilter.x < 0.5) {
-        if (s < 0.0) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+        if (s < 0.0) s = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, footX, footY);
     } else if (u_Far.x > 0.5) {
         float fade = 0.0;
         if (s >= 0.0) {
@@ -469,7 +477,7 @@ float casterShadow(float3 pView, float3 nView, float2 jitter, float car, float g
             fade = saturate(min(e.x, e.y) * 20.0);
         }
         [branch] if (fade < 1.0) {
-            float f = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, foot);
+            float f = casterTaps(s4, u_FarU, u_FarV, u_FarD, u_Far, w, jitter, nWorld, slack, footX, footY);
             if (f >= 0.0) s = s >= 0.0 ? lerp(f, s, fade) : f;
         }
     }
@@ -758,9 +766,18 @@ float4 PS_OcclusionShadow(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
         float2 jitter = float2(noise2, frac(noise2 * 13.71 + noise));
         // CasterShadows: the map of the game's meshes where it reaches; beyond it the light grid
         // (LongShadowQuality 1) or the trace.
-        // The half-res pixel's size on the surface (m): its size at that distance over the cosine of the view.
-        float foot = p.z / max(abs(u_Proj.y) * 0.25 * u_Screen.y, 1.0) / max(abs(dot(nS, normalize(p))), 0.25);
-        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car, grass, foot) : -1.0;
+        // The half-res pixel's footprint on the surface (world, m): where the rays through the next pixel
+        // across and the next one down meet the surface's plane, from here. Seen at a flat angle the step
+        // down is long (up to 4 x, as the cosine's limit before), the step across stays a pixel wide.
+        float3 v0 = viewPosition(uv, 1.0);
+        float3 vx = viewPosition(uv + float2(u_Screen.z * 2.0, 0.0), 1.0) - v0;
+        float3 vy = viewPosition(uv + float2(0.0, u_Screen.w * 2.0), 1.0) - v0;
+        // (d/dv of v p.z (n.v0) / (n.v) at v0; n.v kept at a quarter of |v0| or more.)
+        float nv = dot(nS, v0);
+        nv = (nv < 0.0 ? -1.0 : 1.0) * max(abs(nv), 0.25 * length(v0));
+        float3 footX = viewToWorldDir((vx * nv - v0 * dot(nS, vx)) * (p.z / nv));
+        float3 footY = viewToWorldDir((vy * nv - v0 * dot(nS, vy)) * (p.z / nv));
+        float casters = u_Casters.x > 0.5 || u_Far.x > 0.5 ? casterShadow(p, n, jitter, car, grass, footX, footY) : -1.0;
         float occluded = casters >= 0.0 ? casters
                          : (u_LightGrid2.w > 0.5 ? longShadowGrid(p, nS) : longShadow(p, nS, frac(noise + 0.5), jitter));
         longVis = 1.0 - occluded * u_Temporal.w;
@@ -1865,6 +1882,66 @@ float2 skyCoverage(float2 uv, float3 rd) {
 // sampler reads 1 there).
 float2 skyEnvUV(float3 r) { return r.xz / (1.0 + abs(r.y)) * 0.5 + 0.5; }
 
+// The sky's edge with MSAA (my captures 425 and 430: the floodlight masts' cables, the flagpoles and flags):
+// the game's colour of a pixel at the edge of the sky holds the object and the game's sky behind it by their
+// share of the samples, the readable depth only one of them. The pass put its sky over every pixel whose depth
+// was the sky and none over the others: the object's share of a sky pixel went, and an object pixel kept the
+// game's sky in it (a night map's sky is far darker than ours: a dark fringe, on and off from row to row as
+// the depth said object or sky: stairs, "abgehackt"). Here, on either side of the edge: the game's sky G (the
+// sky pixels two out, else one out), the object's colour O (the object pixels two out, else one out: the least
+// mixed), the object's share a of this pixel's colour C along O - G. xyz = G, w = a; w < 0: no edge here (no
+// object or no sky around, or the object not told apart from the game's sky).
+// The k-th of the 16 taps (0..7 the neighbours, 8..15 the same two pixels out), in pixels.
+float2 skyEdgeTap(float k) {
+    float n = fmod(k, 8.0);
+    float dy = n < 2.5 ? -1.0 : (n < 4.5 ? 0.0 : 1.0);
+    float dx = n < 2.5 ? n - 1.0 : (n < 4.5 ? (n < 3.5 ? -1.0 : 1.0) : n - 6.0);
+    return float2(dx, dy) * (k < 7.5 ? 1.0 : 2.0);
+}
+
+float4 skyEdge(float2 uv) {
+    float2 px = u_Screen.zw;
+    float3 sky1 = 0, sky2 = 0, obj1 = 0, obj2 = 0;
+    float n1 = 0, n2 = 0, m1 = 0, m2 = 0;
+    // Depth only first: most pixels have no edge near them (every object pixel of the screen comes here).
+    float skyTaps = 0;
+    [loop] for (int t = 0; t < 16; t++) skyTaps += tex2Dlod(s0, float4(uv + skyEdgeTap(t) * px, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+    if (skyTaps < 0.5 || skyTaps > 15.5) return float4(0, 0, 0, -1);
+    // A loop, not unrolled: fxc hoisted every fetch and ran out of temp registers (X4505).
+    [loop] for (int k = 0; k < 16; k++) {
+        float2 q = uv + skyEdgeTap(k) * px;
+        float sky = tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+        float3 c = toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb);
+        if (k < 8) { sky1 += c * sky; n1 += sky; obj1 += c * (1.0 - sky); m1 += 1.0 - sky; }
+        else { sky2 += c * sky; n2 += sky; obj2 += c * (1.0 - sky); m2 += 1.0 - sky; }
+    }
+    if (m1 + m2 < 0.5 || n1 + n2 < 0.5) return float4(0, 0, 0, -1);
+    float3 g = n2 > 0.5 ? sky2 / n2 : sky1 / n1;
+    float3 o = m2 > 0.5 ? obj2 / m2 : obj1 / m1;
+    float3 d = o - g;
+    float dd = dot(d, d);
+    if (dd < 1e-3) return float4(0, 0, 0, -1);
+    float3 c = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+    float a = saturate(dot(c - g, d) / dd);
+    // An object pixel: its colour tells its share only on an even object (a pole, a cable). On a patterned one
+    // (a flag's letters and stripes) a darker texel read as more sky: light specks and outlines (my previewer
+    // test of capture 430). There the share fades to 1 (the game's pixel kept) as the object's colours leave
+    // the line from the game's sky to the object's colour (a mix of the two stays on it, a pattern does not).
+    if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) {
+        float off = 0;
+        [loop] for (int m = 0; m < 16; m++) {
+            float2 q = uv + skyEdgeTap(m) * px;
+            float3 e = toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb) - g;
+            float3 across = e - d * (dot(e, d) / dd);
+            off = max(off, dot(across, across) * (tex2Dlod(s0, float4(q, 0, 0)).w < SKY_Z ? 1.0 : 0.0));
+        }
+        float3 across = c - g - d * (dot(c - g, d) / dd);
+        off = max(off, dot(across, across));
+        a = lerp(a, 1.0, smoothstep(0.03, 0.12, off / dd));
+    }
+    return float4(g, a);
+}
+
 // Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
 // colour (the coverage test). alpha = how much of the pixel is sky. u_Pass1.x = 1: the environment.
 float4 skyPass(float2 uv, uniform int mode) {
@@ -1874,13 +1951,35 @@ float4 skyPass(float2 uv, uniform int mode) {
     q /= max(length(q), 1.0); // outside the circle: the horizon (bilinear taps at its edge)
     float q2 = dot(q, q);
     float3 rd = float3(2.0 * q.x, 1.0 - q2, 2.0 * q.y) / (1.0 + q2);
+    // Not the ring world (5): at its slot limit. The aurora's edge pixels go without its curtains.
+    float4 edge = float4(0, 0, 0, -1);
+    bool objectEdge = false;
     if (!env) {
-        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
+        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) {
+            // An object pixel at the sky's edge: the lighting pass lights it as an object, keeps the object's
+            // share of it and adds ours for the rest (alpha below -1 marks it; every other object pixel gets 0).
+            if (mode == 5) return 0;
+            edge = skyEdge(uv);
+            if (edge.w < 0.0) return 0;
+            objectEdge = true;
+        } else if (mode != 5) {
+            edge = skyEdge(uv);
+        }
         rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     }
     g_skyEnv = env;
     float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
     if (env) return float4(min(c, 12.0), 0);
+    if (mode != 5 && edge.w >= 0.0) {
+        float3 here = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+        float3 ours = (1.0 - edge.w) * min(c, 12.0);
+        // Object pixel: ours for the sky's share, and the part of the game's colour that was the object (k, by
+        // brightness) for the lighting pass to keep of its lit colour. Continuous: a = 1 keeps it as it was.
+        float k = saturate(luma(max(here - (1.0 - edge.w) * edge.xyz, 0.0)) / max(luma(here), 1e-4));
+        if (objectEdge) return float4(ours, -1.0 - k);
+        // Sky pixel: the object's share kept, this pixel's colour less the game's sky behind it, plus ours.
+        return float4(max(here - (1.0 - edge.w) * edge.xyz, 0.0) + ours, 1.0 - edge.w);
+    }
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
     // instruction slots left for it).
@@ -3046,6 +3145,28 @@ float neonBand(float3 c, float dist, float4 mat) {
     return smoothstep(0.25, 0.45, blue) * smoothstep(low, low + 0.4, peak) * (mat.g < 0.1 ? 1.0 : 0.0);
 }
 
+// The older games (u_Neon.z): their strips are known by their colour alone, and the blue banners at the
+// stadium's edge (Nations ESWC's "ESWORLDCUP.COM") are as blue and bright: they glowed like neon with Neon
+// strip glow (my test 2026-12-04, screen_390). A strip is a line: around a strip pixel at most the samples
+// along it are strip blue too, around a banner pixel nearly all of a ring are. Far strips stay lines; a
+// strip right in front of the camera, wider than the ring, may glow less.
+float neonLine(float2 uv, float dist, float4 mat) {
+    float hits = 0.0;
+    float2 r = float2(0.012 * u_Screen.y * u_Screen.z, 0.012);
+    [loop] for (int k = 0; k < 8; k++) {
+        float a = k * (PI / 4.0) + 0.39;
+        float3 sc = toLinear(tex2Dlod(s0, float4(uv + float2(cos(a), sin(a)) * r, 0, 0)).rgb);
+        hits += step(0.5, neonStrip(sc, dist, mat));
+    }
+    return 1.0 - smoothstep(2.5, 5.0, hits);
+}
+
+float neonStripAt(float2 uv, float3 c, float dist, float4 mat) {
+    float n = neonStrip(c, dist, mat);
+    [branch] if (u_Neon.z > 0.5 && n > 0.0) n *= neonLine(uv, dist, mat);
+    return n;
+}
+
 // GameLight: how much of a surface's light is the game's lamps, from the light the game's own
 // shader lit it with (s15: its debug view's diffuse light, baked lightmap and prelight plus
 // ambient; the car's sun and ambient), not from the image. In the image a white wall in the
@@ -3172,7 +3293,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // own strength (u_Engine.w, Neon strips glow). No reflection, wet sheen or grass on them.
     float3 glow = min(c, 1.0) * u_Rays.w * emissive;
     if (engine) {
-        float neon = neonStrip(c, dist, mat) * 0.75;
+        float neon = neonStripAt(uv, c, dist, mat) * 0.75;
         glow = min(c, 1.0) * u_Rays.w * max(emissive, neon * u_Engine.w);
         emissive = max(emissive, neon);
     }
@@ -3408,6 +3529,20 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // game's image is the best albedo there is) times the light bounced onto it, less where it's
     // occluded. The game's image is already shaded (darker than the true albedo), hence the boost.
     float3 bounce = u_Volume.z > 0.0 ? albedo * upsampleGI(uv, nd.w, n) * u_Volume.z * 2.5 * lerp(0.5, 1.0, occ.r) : 0.0;
+    // A booster pad (the game's material a .5, or .75 with added light on top; added light alone is 1):
+    // the game draws it glowing whatever lies on the road. It keeps that colour: no shadow, AO, relighting,
+    // gloss or water here, and pass B leaves the night's darkening off it (shadow -1 tells it). It took the
+    // road's shading before: the floodlight mast's shadow over a glowing pad (my captures 392/393).
+    [branch] if (abs(mat.a - 0.625) < 0.2) {
+        c = albedo;
+        wet = 0.0;
+        slope = 0.0;
+        water = 0.0;
+        puddle = 0.0;
+        dry = 0.0;
+        bounce = 0.0;
+        shadow = -1.0;
+    }
     return surfaceOut(float4(c, wet), float4(slope, water, puddle), float4(glow, dry), float4(bounce, shadow));
 }
 
@@ -3509,7 +3644,8 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     float water = l1.z, puddle = l1.w;
     float3 glow = l2.rgb;
     float dry = l2.a;
-    float shadow = l3.a;
+    float shadow = saturate(l3.a);
+    float selfLit = l3.a < -0.5 ? 1.0 : 0.0; // a booster pad (pass A): no night darkening
     float polish = saturate(u_Nature.w - 1.0);
     float reflectivity = max(max(wet * lerp(0.12, 0.55, flatness), puddle), water);
     // A dry road by day is a soft sheen, not a mirror: at most half (the preset's Reflections 0.6 made
@@ -3613,7 +3749,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
                     sky /= 3.0;
                     // Not on water: the waves moved the sky's sharp stars from pixel to pixel, a
                     // noise of flashing points (my screen 204); the water's stars are PS_ClearWater's glints.
-                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7 * (1.0 - water));
+                    skyR = lerp(skyR, sky.rgb, saturate(sky.a) * edge * 0.7 * (1.0 - water)); // < 0: an object's edge
                 }
             }
             // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
@@ -3722,6 +3858,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     // night map or a map lit at midnight: no sun baked in to pass for a lamp).
     float lamp = 0.0;
     if (gameLight && night > 0.0 && u_Light2.y < -0.5) lamp = lampLight(uv, dist);
+    lamp = max(lamp, selfLit);
     // (No "lamp > 0" test: with lamp 0 the line below is the else line, and the test cost the
     // GameLight entry point the slots the glare tame's taps above needed.)
     if (gameLight) c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
@@ -3730,7 +3867,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
         // drew brightly lit is lamp light (the night itself is dark there): the lamps' cones and
         // pools on the road and the headlights' keep most of their light. The night darkened them
         // with everything else: no light pools on the road at night (my screens 231/232).
-        if (night > 0.0 && u_Light2.y < -0.5) lamp = smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8;
+        if (night > 0.0 && u_Light2.y < -0.5) lamp = max(smoothstep(0.1, 0.45, luma(toLinear(cGame))) * 0.8, selfLit);
         c = lerp(c, luma(c) * float3(0.55, 0.72, 1.0), night * 0.55 * (1.0 - lamp)) * lerp(lerp(1.0, 0.16, night), 1.0, lamp);
     }
     // A little moonlight and sky light: under the night's darkening the islands were black shapes.
@@ -3767,6 +3904,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + u_SunColor.rgb * daylight * 0.15 + 0.03) * streaks;
     if (u_Snow.x > 0.0) c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
+    // An object pixel at our sky's edge (skyPass, skyEdge): the object's share of it kept, ours for the rest.
+    if (u_Sky.x > 0.5) {
+        float4 edgeSky = tex2Dlod(s5, float4(uv, 0, 0));
+        if (edgeSky.a < -0.5) c = c * (-1.0 - edgeSky.a) + edgeSky.rgb;
+    }
     return float4(c, 1);
 }
 
@@ -3833,7 +3975,7 @@ float4 PS_SpillDownEngine(float2 uv : TEXCOORD0) : COLOR0 {
             float peak = max(c.r, max(c.g, c.b));
             // The lamp material's bright parts, the same ramp as its glow in the lighting pass.
             float lamp = mat.r * saturate(peak * u_Clean.z + u_Clean.w);
-            float neon = neonStrip(c, length(viewPosition(suv, nd.w)), mat) * u_Engine.w;
+            float neon = neonStripAt(suv, c, length(viewPosition(suv, nd.w)), mat) * u_Engine.w;
             // On the 0..1 range the guess had: the float image's 2..3 would burn the road white.
             // Floodlights (u_Water2.w): the lamps light their surroundings by their own strength.
             float3 light = max(min(added * u_Water2.w, 1.0), min(c, 1.0) * max(lamp, neon)) * (nd.w < SKY_Z ? 1.0 : 0.0);
@@ -3881,7 +4023,7 @@ float4 spillSourceEngine(float2 uv, uniform bool neonPass) {
     float4 mat = u_Mat.x > 0.5 ? tex2Dlod(s13, float4(uv, 0, 0)) : float4(0, 0, 0, 0);
     float peak = max(c.r, max(c.g, c.b));
     float lamp = mat.r * saturate(peak * u_Clean.z + u_Clean.w);
-    float neon = neonPass ? 0.0 : neonStrip(c, length(viewPosition(uv, z)), mat) * u_Engine.w;
+    float neon = neonPass ? 0.0 : neonStripAt(uv, c, length(viewPosition(uv, z)), mat) * u_Engine.w;
     float3 light = max(min(added * u_Water2.w, 1.0), min(c, 1.0) * max(lamp, neon));
     float3 strips = tex2Dlod(s2, float4(uv, 0, 0)).rgb;
     if (neonPass) light = max(light, strips * strips * u_Pass0.x);
@@ -4690,7 +4832,7 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     srgb += grain * (grainAmount + (1.0 - u_Pass0.y) / 255.0);
     srgb = saturate(srgb);
     // Debug view 8: the game's materials over the image (lamps yellow, cars red, glass cyan,
-    // grass green, water blue, light added on top magenta).
+    // grass green, water blue, light added on top magenta, booster pads half magenta).
     if (debugView == 8 && u_Mat.x > 0.5) {
         float4 m = tex2D(s13, uv);
         float car = step(0.75, m.g), glass = step(0.375, m.g) * (1.0 - car), grassM = step(0.125, m.g) * (1.0 - car - glass);
@@ -4934,9 +5076,17 @@ float4 lensSnow(float2 uv) {
     return result;
 }
 
+// Sharpen fades with distance: full up to 60 m, none from 250 m and on the sky (s2 = normal/depth, w = view z).
+// Far away a pixel holds a whole floodlight row or a roof's edge: sharpened, it stood out in single bright and
+// dark pixels, edgy like aliasing (my screen 049); the game's own image is softer there.
+static const float SHARPEN_NEAR = 60.0;
+static const float SHARPEN_FAR = 250.0;
+
 float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     float3 drop = lensDrops(uv);
     float4 flake = lensSnow(uv);
+    float viewZ = tex2Dlod(s2, float4(uv, 0, 0)).w;
+    float near = viewZ >= SKY_Z ? 0.0 : 1.0 - smoothstep(SHARPEN_NEAR, SHARPEN_FAR, viewZ);
     uv += drop.xy;
     float2 t = u_Pass0.xy;
     float3 b = tex2Dlod(s0, float4(uv + float2(0, -t.y), 0, 0)).rgb;
@@ -4965,8 +5115,12 @@ float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR0 {
     // doesn't have (my screen 244: 158 such pixels in a 160 x 107 crop of a column, 19 now, 10 in the game's
     // image). Sharpening is left for the texture's detail and fine lines.
     float range = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
-    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range));
+    w *= smoothstep(24.0 / 255.0, 96.0 / 255.0, range) * (1.0 - smoothstep(64.0 / 255.0, 128.0 / 255.0, range)) * near;
     float3 c = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
+    // No ringing: past the cross's darkest and brightest by at most a tenth of its contrast. A thin bright line
+    // was pushed above everything around it and stood out as a row of single bright pixels.
+    float3 overshoot = (mx - mn) * 0.1;
+    c = clamp(c, mn - overshoot, mx + overshoot);
     if (u_Post.y <= 0.001) c = e;
     if (u_Pass1.x > 0.001) {
         // TAA's history is a little blurred over a wider reach than the cross above sees: the 3x3

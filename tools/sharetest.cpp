@@ -35,8 +35,12 @@ static bool isMachine(const Field& f) {
                                            "VideoBitrate", "VideoQuality", "Video10Bit", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
                                            "VideoShutter", "VideoLensDof", "VideoGrain", "VideoAspect", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
                                            "TAAJitter", "AntiAliasing", "TAAOverlayFix", "TAANoFXAA", "TAARawSamples", "TAASharpen", "TAACrisp", "GameNight", "EngineMoon", "GameSkyClouds", "CleanHighlights",
-                                           "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
-                                           "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss"};
+                                           "GameHdr", "EngineLights", "CasterShadows", "CasterAlphaTest", "CleanWater", "WaterFarReflections", "SharpWaterMirror", "OverlapFix", "GameGBuffer", "GameLight", "ShadeMenuBars",
+                                           "RenderScale", "FsrSharpness", "LegacyMaterials", "LegacyWetDirtRoads", "LegacyGloss",
+                                           // machine settings of 1.7 and 2.0 (the list was not kept up: the test failed since)
+                                           "ShadowFilter", "MSAASamples", "TextureFiltering", "RoadSheenFix", "ViewDistance", "BlockDetail",
+                                           "GhostTint", "GhostColor", "GhostVisibility", "VrEffects", "VrComfort", "VrQuality", "VrTaa",
+                                           "VrLensDrops", "VrLensDistance"};
     for (const char* key : kMachine) {
         if (!strcmp(key, f.key)) return true;
     }
@@ -49,7 +53,8 @@ static bool isMachine(const Field& f) {
 // changed default of an older field still fails the fingerprint below. (Version 1 ships with 1.4.1, so until
 // then the defaults of these may still change: LampGlare and LampHaze got theirs from my test.)
 static bool isAddedSinceV1(const Field& f) {
-    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam", "NightDepth"};
+    static const char* const kAdded[] = {"LampGlare", "LampHaze", "LampSkyHalos", "Floodlights", "DofAutofocus", "SMAA", "WaterSplash", "WaterClarity", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam", "NightDepth",
+                                         "WaterLook", "WaterCalm"};
     for (const char* key : kAdded) {
         if (!strcmp(key, f.key)) return true;
     }

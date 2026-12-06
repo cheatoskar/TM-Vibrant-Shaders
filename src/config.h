@@ -141,6 +141,7 @@ public:
     bool photoHideEditor = false; // photo mode hides the replay editor's panels (TMNF)
     bool photoHideCar = false; // photo mode leaves the cars out (TMNF)
     int photoTiles = 2;
+    int keepCaptures = 20; // F12: the raw files of the newest 20 captures kept (0: all), capwriter::pruneCaptures
     float photoDof = 0.5f;
     bool mapFileNames = true; // photos and videos named after the map (else photo_001, video_...)
     bool splitPhotoLabels = true; // the compare split's names burnt into photos (TMNF)

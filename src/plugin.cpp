@@ -25,11 +25,13 @@
 #include "autoquality.h"
 #include "blockorder.h"
 #include "maincamera.h"
+#include "mirrorms.h"
 #include "photo.h"
 #include "planeread.h"
 #include "perfcpu.h"
 #include "readback.h"
 #include "proxy.h"
+#include "selflit.h"
 #include "thumbnails.h"
 #include "tracer.h"
 #include "videofile.h"
@@ -252,6 +254,7 @@ struct MsaaCamera {
     // Opaque draws with their depth writes off (this camera): the player's car's, copied with depth
     // writes on (carForced), and every other one, counted only (opaqueNoWrite).
     unsigned carForced = 0, opaqueNoWrite = 0;
+    unsigned padForced = 0;             // booster pads without depth writes, copied with them on
     double copyCpuMs = 0.0;
     LARGE_INTEGER copyStart{};
     float clearZ = 1.0f;                // the game's last depth clear
@@ -799,8 +802,16 @@ void traceMatrix(const char* label, const float* m) {
 // Forever keeps the rule as it was.
 maincamera::SizeHistory g_mainSizes;
 
+bool waterMirrorTarget(IDirect3DSurface9* rt); // SharpWaterMirror (below)
+bool waterRefractionTarget(IDirect3DSurface9* rt); // ... the pool floor's
+UINT waterMirrorSwappedSide();                 // ... the bigger texture's side while it is in the game's slot, else 0
+void mirrorLogOnce(unsigned bit, const char* text);
+
 bool isMainTarget(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
     if (!rt) return false;
+    // The sea's mirror made bigger is square and may get a depth buffer of its own size from the game
+    // (a driver without depth buffers larger than the target): never the main camera.
+    if (waterMirrorTarget(rt) || waterRefractionTarget(rt)) return false;
     IDirect3DSurface9* ds = nullptr;
     device->GetDepthStencilSurface(&ds);
     IDirect3DTexture9* readable = depth::textureFor(ds);
@@ -1181,7 +1192,123 @@ bool onScaledTarget(IDirect3DDevice9* device) {
     return rt == g_hdrScene.surface;
 }
 
+// SharpWaterMirror with the game's own antialiasing on: the game then draws its mirror camera into a
+// multisampled target of its own with a depth buffer to match, both the size its mirror texture had
+// when it made them (my log 2026-12-05: CreateRenderTarget 256x256 ms=4, CreateDepthStencilSurface
+// 256x256 D24S8 ms=4), and resolves it into SeaRenderReflection with a StretchRect at the camera's end
+// (my trace_0: SetRenderTarget, SetDepthStencilSurface, SetViewport 0,0 256x256, Clear, the draws,
+// StretchRect -> the texture). The bigger texture alone only got that small picture stretched into it
+// without filtering: hard blocks of 4 x 4 texels, worse than the game's own (my screens 399/402). So
+// that target and its depth are swapped for ones of the bigger texture's side whenever the game binds
+// them, its viewport scaled to match, and the resolve copies from ours. The pair is found by the resolve
+// itself: the first StretchRect from a multisampled square surface into the bigger texture names it
+// (that frame still stretches; from the next one on the camera draws at the full side).
+struct MirrorMs {
+    IDirect3DSurface9* gameColour = nullptr; // the game's (only compared, never used)
+    IDirect3DSurface9* gameDepth = nullptr;
+    UINT gameSide = 0;
+    IDirect3DSurface9* colour = nullptr; // ours, `side` square
+    IDirect3DSurface9* depth = nullptr;
+    UINT side = 0;
+    D3DVIEWPORT9 logical{}, device{}; // the game's viewport in its numbers, and what was set
+    IDirect3DSurface9* failedFor = nullptr; // the game's target ours could not be made for
+    unsigned resolves = 0;                  // resolves taken from ours (the log, once)
+} g_mirrorMs;
+
+void releaseMirrorMs() {
+    if (g_mirrorMs.colour) g_mirrorMs.colour->Release();
+    if (g_mirrorMs.depth) g_mirrorMs.depth->Release();
+    g_mirrorMs = MirrorMs();
+}
+
+// The game's multisampled mirror target (or depth) as it binds it: ours while the swap is on, else null.
+bool mirrorMsGameSurface(IDirect3DSurface9* surface, IDirect3DSurface9* known) {
+    if (!surface || surface != known || !waterMirrorSwappedSide()) return false;
+    // A surface the game made anew at a freed one's address is not the mirror's.
+    D3DSURFACE_DESC d{};
+    return SUCCEEDED(surface->GetDesc(&d)) && d.Width == g_mirrorMs.gameSide && d.MultiSampleType != D3DMULTISAMPLE_NONE;
+}
+
+IDirect3DSurface9* mirrorMsTarget(IDirect3DSurface9* surface) {
+    if (!g_mirrorMs.colour || !g_mirrorMs.depth || g_mirrorMs.side != waterMirrorSwappedSide()) return nullptr;
+    return mirrorMsGameSurface(surface, g_mirrorMs.gameColour) ? g_mirrorMs.colour : nullptr;
+}
+
+IDirect3DSurface9* mirrorMsDepth(IDirect3DSurface9* surface) {
+    if (!g_mirrorMs.colour || !g_mirrorMs.depth || g_mirrorMs.side != waterMirrorSwappedSide()) return nullptr;
+    return mirrorMsGameSurface(surface, g_mirrorMs.gameDepth) ? g_mirrorMs.depth : nullptr;
+}
+
+bool onMirrorMsTarget(IDirect3DDevice9* device) {
+    if (!g_mirrorMs.colour) return false;
+    IDirect3DSurface9* rt = nullptr;
+    device->GetRenderTarget(0, &rt);
+    if (rt) rt->Release();
+    return rt == g_mirrorMs.colour;
+}
+
+// The game's resolve of its mirror camera into the mirror texture: from ours once there is a pair (true);
+// the first time it is seen, the pair is made for the next frames.
+bool mirrorMsResolve(IDirect3DSurface9** src, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    const UINT side = waterMirrorSwappedSide();
+    if (!side || !*src || !dst || !waterMirrorTarget(dst)) return false;
+    MirrorMs& m = g_mirrorMs;
+    if (m.colour && m.side == side && (*src == m.colour || mirrorMsGameSurface(*src, m.gameColour))) {
+        *src = m.colour;
+        *srcRect = nullptr; // the whole of both: the game's rects are in its own size
+        *dstRect = nullptr;
+        if (m.resolves++ == 0) {
+            TMVS_LOG("water: sharp mirror: the game's mirror camera drew at %ux%u into the multisampled target that stands in for its %ux%u one",
+                     m.side, m.side, m.gameSide, m.gameSide);
+        }
+        return true;
+    }
+    D3DSURFACE_DESC d{};
+    if (FAILED((*src)->GetDesc(&d)) || !mirrorms::isGameMirrorResolve(d.Width, d.Height, d.MultiSampleType, side)) return false;
+    if (m.failedFor == *src) return false;
+    hook::InternalScope internal;
+    IDirect3DSurface9* ds = nullptr;
+    g_device->GetDepthStencilSurface(&ds);
+    D3DSURFACE_DESC dd{};
+    if (ds) {
+        ds->GetDesc(&dd);
+        ds->Release();
+    }
+    releaseMirrorMs();
+    m.failedFor = *src;
+    if (!ds || !mirrorms::depthFitsMirrorResolve(d.Width, d.Height, d.MultiSampleType, dd.Width, dd.Height, dd.MultiSampleType)) {
+        mirrorLogOnce(32, "the game resolves a multisampled mirror image without a depth buffer of its size bound: its camera stays at its own size");
+        return false;
+    }
+    HRESULT hr = g_device->CreateRenderTarget(side, side, d.Format, d.MultiSampleType, d.MultiSampleQuality, FALSE, &m.colour, nullptr);
+    if (SUCCEEDED(hr)) hr = g_device->CreateDepthStencilSurface(side, side, dd.Format, dd.MultiSampleType, dd.MultiSampleQuality, FALSE, &m.depth, nullptr);
+    if (FAILED(hr) || !m.colour || !m.depth) {
+        releaseMirrorMs();
+        m.failedFor = *src;
+        TMVS_LOG("water: sharp mirror: no %ux%u multisampled target for the game's mirror camera (0x%08lx): it stays at %ux%u", side, side,
+                 static_cast<unsigned long>(hr), d.Width, d.Height);
+        return false;
+    }
+    m.failedFor = nullptr;
+    m.gameColour = *src;
+    m.gameDepth = ds; // only compared
+    m.gameSide = d.Width;
+    m.side = side;
+    const double mb = side * side * 8.0 * static_cast<double>(d.MultiSampleType) / (1024.0 * 1024.0);
+    TMVS_LOG("water: sharp mirror: the game draws its mirror with its own antialiasing (%ux%u, %d samples, resolved into the mirror texture): "
+             "its target and depth buffer %ux%u from the next frame on (%.0f MB video memory)",
+             d.Width, d.Height, static_cast<int>(d.MultiSampleType), side, side, mb);
+    return false; // this frame: the game's copy as it asked
+}
+
 const D3DVIEWPORT9* onSetViewport(IDirect3DDevice9* device, const D3DVIEWPORT9* vp) {
+    if (onMirrorMsTarget(device)) {
+        // The game's numbers are for its own (smaller) target: scaled to ours, edges to edges.
+        MirrorMs& m = g_mirrorMs;
+        m.logical = *vp;
+        m.device = mirrorms::scaleViewport(*vp, m.gameSide, m.side);
+        return &m.device;
+    }
     if (!onScaledTarget(device)) return vp;
     g_rs.logical = *vp;
     // The scaled target's own size: the game sized it from the target it was handed (GetDesc).
@@ -1197,6 +1324,15 @@ const D3DVIEWPORT9* onSetViewport(IDirect3DDevice9* device, const D3DVIEWPORT9* 
 }
 
 void onGetViewport(IDirect3DDevice9* device, D3DVIEWPORT9* vp) {
+    if (onMirrorMsTarget(device)) {
+        const MirrorMs& m = g_mirrorMs;
+        if (sameViewport(*vp, m.device)) {
+            *vp = m.logical;
+            return;
+        }
+        *vp = mirrorms::unscaleViewport(*vp, m.gameSide, m.side); // set by the device (SetRenderTarget: the whole target)
+        return;
+    }
     if (!onScaledTarget(device)) return;
     g_rs.counts.readBacks++;
     if (sameViewport(*vp, g_rs.device)) {
@@ -1306,6 +1442,7 @@ const D3DRECT* onClearRects(IDirect3DDevice9* device, DWORD count, const D3DRECT
 // A copy from or into the scaled target with rects in the game's numbers (a whole-surface copy
 // stretches by itself).
 void onStretchRects(IDirect3DSurface9** srcIn, const RECT** srcRect, IDirect3DSurface9* dst, const RECT** dstRect) {
+    if (mirrorMsResolve(srcIn, srcRect, dst, dstRect)) return; // SharpWaterMirror: the mirror camera's resolve from ours
     // MSAA: a copy out of the multisampled image during the camera (the water's refraction takes the
     // scene) can't stretch or convert from it: it copies from the image resolved into GameHdr's target.
     if (g_msaa.active && multisampledTarget(*srcIn)) {
@@ -1824,7 +1961,7 @@ void msaaBegin(IDirect3DDevice9* device, const Settings& s, UINT width, UINT hei
     g_msaa.active = false;
     g_msaa.resolved = false;
     g_msaa.draws = g_msaa.copies = g_msaa.atocDraws = g_msaa.resolvedCopies = 0;
-    g_msaa.carForced = g_msaa.opaqueNoWrite = 0;
+    g_msaa.carForced = g_msaa.opaqueNoWrite = g_msaa.padForced = 0;
     g_msaa.copyCpuMs = 0.0;
     D3DMULTISAMPLE_TYPE samples = D3DMULTISAMPLE_NONE;
     const char* why = msaaWhyNot(device, s, width, height, scaled, &samples);
@@ -1895,7 +2032,8 @@ void msaaEnd(IDirect3DDevice9* device) {
                      static_cast<int>(t.samples), t.width, t.height, g_msaa.copies, g_msaa.draws, g_msaa.copyCpuMs, g_msaa.atocDraws,
                      g_msaa.resolvedCopies, msaa::megabytes());
             TMVS_LOG("msaa (map): of them %u draws of your car drawn opaque without depth writes, copied with them on; %u other opaque draws without "
-                     "depth writes (not copied)", g_msaa.carForced, g_msaa.opaqueNoWrite);
+                     "depth writes (not copied); %u draws of booster pads without depth writes, copied with them on", g_msaa.carForced, g_msaa.opaqueNoWrite,
+                     g_msaa.padForced);
         }
     }
 }
@@ -2162,6 +2300,143 @@ bool carDepthPassBegin(IDirect3DDevice9* device) {
     return true;
 }
 
+// A booster pad's decal blended over the road (SRCALPHA) without an alpha test: its copy into the
+// readable depth tags only what it draws visibly (alpha above 1/8), not the clear rim of its quad. The
+// game's own draw keeps its states (its look is unchanged). TMUF's turbo pads are alpha-tested already.
+bool g_padAlphaTest = false;
+DWORD g_padAlphaSaved[3] = {};
+
+// A booster pad's draw without depth writes of its own (selflit::padCopyWritesDepth); once a map its states in
+// tmvs.log. Scenery glass the same way (engine::currentSceneryGlass: the roof panels over the sky).
+bool padWithoutDepthWrite(IDirect3DDevice9* device) {
+    if (!(engine::currentSelfLit() || engine::currentSceneryGlass()) || hook::foreignDrawCaller()) return false;
+    selflit::PadStates s;
+    device->GetRenderState(D3DRS_ZENABLE, &s.zEnable);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &s.zWrite);
+    device->GetRenderState(D3DRS_ZFUNC, &s.zFunc);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &s.blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &s.srcBlend);
+    device->GetRenderState(D3DRS_DESTBLEND, &s.destBlend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &s.colourWrite);
+    const bool write = selflit::padCopyWritesDepth(s);
+    const int kind = engine::currentSelfLit() ? 0 : 1; // a pad, scenery glass: each once a map
+    static int s_map[2] = {-1, -1};
+    static int s_lines[2] = {};
+    if (!s.zWrite && s_map[kind] != engine::mapLoads() && s_lines[kind] < 16) {
+        s_map[kind] = engine::mapLoads();
+        s_lines[kind]++;
+        DWORD test = 0, ref = 0;
+        device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+        device->GetRenderState(D3DRS_ALPHAREF, &ref);
+        wchar_t file[512] = {};
+        if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
+        TMVS_LOG("pads: %s drawn without depth writes (%ls: z %lu func %lu, blend %lu (%lu/%lu), alpha test %lu ref %lu): %s",
+                 kind ? "scenery glass" : "a booster pad", file,
+                 s.zEnable, s.zFunc, s.blend, s.srcBlend, s.destBlend, test, ref & 0xff,
+                 write ? "its copy into the readable depth writes its depth (the effects see it, not what lies behind it)"
+                       : "left out of the readable depth (added light or no depth test)");
+    }
+    return write;
+}
+
+void padCopyAlphaTest(IDirect3DDevice9* device, bool depthWrite) {
+    g_padAlphaTest = false;
+    if ((!stencilTagged() && !depthWrite) || !(engine::currentSelfLit() || engine::currentSceneryGlass())) return;
+    DWORD blend = FALSE, src = 0, test = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    if (!blend || src != D3DBLEND_SRCALPHA || test) return;
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &g_padAlphaSaved[0]);
+    device->GetRenderState(D3DRS_ALPHAFUNC, &g_padAlphaSaved[1]);
+    device->GetRenderState(D3DRS_ALPHAREF, &g_padAlphaSaved[2]);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+    device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    device->SetRenderState(D3DRS_ALPHAREF, 0x20);
+    g_padAlphaTest = true;
+}
+
+void padCopyAlphaTestEnd(IDirect3DDevice9* device) {
+    if (!g_padAlphaTest) return;
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, g_padAlphaSaved[0]);
+    device->SetRenderState(D3DRS_ALPHAFUNC, g_padAlphaSaved[1]);
+    device->SetRenderState(D3DRS_ALPHAREF, g_padAlphaSaved[2]);
+    g_padAlphaTest = false;
+}
+
+// The game's own draw of such a pad (all paths, with MSAA or without): the stencil bit is written wherever
+// the quad passes, even at alpha 0, so its clear rim lit up as a shadowless rectangle around the pad. The
+// draw gets the same alpha test (> 0x20), put back in onDrawDone: its colour only loses pixels that were
+// (nearly) clear anyway.
+bool g_padDrawAlphaTest = false;
+DWORD g_padDrawAlphaSaved[3] = {};
+
+void padDrawAlphaTest(IDirect3DDevice9* device) {
+    DWORD blend = FALSE, src = 0, test = FALSE;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &src);
+    device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    if (!blend || src != D3DBLEND_SRCALPHA || test) return;
+    g_padDrawAlphaSaved[0] = test;
+    device->GetRenderState(D3DRS_ALPHAFUNC, &g_padDrawAlphaSaved[1]);
+    device->GetRenderState(D3DRS_ALPHAREF, &g_padDrawAlphaSaved[2]);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+    device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    device->SetRenderState(D3DRS_ALPHAREF, 0x20);
+    g_padDrawAlphaTest = true;
+}
+
+void padDrawAlphaTestEnd(IDirect3DDevice9* device) {
+    if (!g_padDrawAlphaTest) return;
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, g_padDrawAlphaSaved[0]);
+    device->SetRenderState(D3DRS_ALPHAFUNC, g_padDrawAlphaSaved[1]);
+    device->SetRenderState(D3DRS_ALPHAREF, g_padDrawAlphaSaved[2]);
+    g_padDrawAlphaTest = false;
+}
+
+// The road-surface pad (selflit::padIsRoadSurface): its own draw writes depth while the effects are on, so the
+// floodlight glows drawn after it and below it stay hidden (my capture 429). Its states otherwise as the game
+// set them (selflit::padCopyWritesDepth: depth test on, colour written, not added light). Put back in
+// onDrawDone. Once a map in tmvs.log.
+bool g_padDrawDepth = false;
+
+void padDrawWritesDepth(IDirect3DDevice9* device) {
+    g_padDrawDepth = false;
+    if (!g_scene.inMainCamera || !engine::currentSelfLit() || hook::foreignDrawCaller() || !Config::get().settings.enabled) return;
+    const void* shader = engine::currentShader();
+    static std::unordered_map<const void*, bool> s_road;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_road.clear();
+    }
+    auto it = s_road.find(shader);
+    if (it == s_road.end()) {
+        wchar_t file[512] = {};
+        const bool road = engine::materialFile(shader, file, 512) && selflit::padIsRoadSurface(file);
+        if (road) TMVS_LOG("pads: %ls is the road surface itself: its draw writes depth (the floodlight glows behind it stay hidden)", file);
+        it = s_road.emplace(shader, road).first;
+    }
+    if (!it->second) return;
+    selflit::PadStates s;
+    device->GetRenderState(D3DRS_ZENABLE, &s.zEnable);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &s.zWrite);
+    device->GetRenderState(D3DRS_ZFUNC, &s.zFunc);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &s.blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &s.srcBlend);
+    device->GetRenderState(D3DRS_DESTBLEND, &s.destBlend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &s.colourWrite);
+    if (!selflit::padCopyWritesDepth(s)) return;
+    device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    g_padDrawDepth = true;
+}
+
+void padDrawWritesDepthEnd(IDirect3DDevice9* device) {
+    if (!g_padDrawDepth) return;
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_padDrawDepth = false;
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -2193,8 +2468,11 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     // The player's car drawn opaque without depth writes: copied with them on, so the effects see the body.
     // Glass and the other blended passes stay out (blended). Every other such draw is only counted.
     const bool opaqueNoWrite = opaqueWithoutDepthWrite(device);
-    const bool forced = playerCar && opaqueNoWrite;
-    if (opaqueNoWrite && !playerCar) g_msaa.opaqueNoWrite++;
+    // A booster pad drawn without depth writes (TMUF's TurboRoulette, the road surface itself): copied with
+    // them on, so the effects see the pad and not the sea below it (selflit::padCopyWritesDepth).
+    const bool padForced = !playerCar && padWithoutDepthWrite(device);
+    const bool forced = (playerCar && opaqueNoWrite) || padForced;
+    if (opaqueNoWrite && !playerCar && !padForced) g_msaa.opaqueNoWrite++;
     if (!forced && !msaa::writesDepthOrStencil(device)) {
         if (playerCar) logPlayerCarCopy(device, "not copied: writes neither depth nor stencil");
         g_copyResult = opaqueNoWrite ? "not copied: opaque without depth writes, not your car" : "not copied: writes neither depth nor stencil";
@@ -2210,7 +2488,8 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
     hook::setLateCopy(Config::get().lateCopy);
-    g_copyResult = forced ? "copied, depth writes forced on" : "copied";
+    g_copyResult = padForced ? (engine::currentSelfLit() ? "copied, depth writes on (a booster pad)" : "copied, depth writes on (scenery glass)")
+                   : forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
         describeDepthState(device, g_carFrameCopy, sizeof(g_carFrameCopy));
@@ -2219,11 +2498,13 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     }
     // Its material id as a draw with depth writes gets it (onDraw tagged nothing: no depth writes).
     g_carCopyTagged = false;
-    if (forced && materialsWanted() && !stencilTagged()) {
+    if (forced && !padForced && materialsWanted() && !stencilTagged()) {
         tagStencil(device, g_idFrame ? materialId(engine::currentShader(), true, false) : static_cast<DWORD>(engine::currentMaterial()), 0xFF);
         g_carCopyTagged = true;
     }
-    if (forced) g_msaa.carForced++;
+    if (forced && !padForced) g_msaa.carForced++;
+    if (padForced) g_msaa.padForced++;
+    padCopyAlphaTest(device, padForced);
     g_msaa.copies++;
     return true;
 }
@@ -2236,6 +2517,7 @@ void onRedrawEnd(IDirect3DDevice9* device) {
         untagStencil(device); // the game's stencil states again, as onDraw left them
         g_carCopyTagged = false;
     }
+    padCopyAlphaTestEnd(device);
     if (g_carDepthPass.active) {
         msaa::endDepthOnly(device, g_carDepthPass);
         return;
@@ -2845,6 +3127,8 @@ IDirect3DSurface9* onSetRenderTarget(DWORD index, IDirect3DSurface9* surface) {
         TMVS_LOG("msaa: the game draws into a second target itself during the camera: MSAA off from the next frame");
     }
     if (index != 0 || !surface) return surface;
+    // SharpWaterMirror: the game's multisampled mirror target, ours of the bigger side in its place.
+    if (IDirect3DSurface9* mirror = mirrorMsTarget(surface)) return mirror;
     IDirect3DSurface9* out = surface;
     // The game binds its target again during the camera: the float one stays.
     if (g_hdrGame && surface == g_hdrGame) out = sceneTarget();
@@ -3510,6 +3794,8 @@ bool roadShader(const void* shader) {
 // "normal", else stage 0 (the shader's MapNormal); tmvs.log says once a map what the draw had bound.
 int g_calmStage = -1;
 DWORD g_calmSaved[2] = {};
+unsigned g_calmFiltered = 0;        // stages whose point filtering became bilinear for this water draw
+DWORD g_calmFilterSaved[8][2] = {}; // their min and mag filters
 
 int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
     int found = -1, index = 0;
@@ -3528,6 +3814,205 @@ int waterNormalStage(const void* shader, wchar_t* files, size_t size) {
     }
     return found >= 0 ? found : 0;
 }
+
+// Calm, part two: the ripples' strength. The game bends its mirror image (and its pool floor) by its normal map's
+// slopes, as far in the texture as at its own 512 (or 256) size: there a blurred picture, so the bend only
+// smeared it. With the sharp mirror the same bend breaks the picture into islands near the camera (my screen
+// 410: the stands' mirror in specks; the game's image of capture 410 has them, before any pass of ours). The
+// softer mip levels above make the ripples broader, not weaker. So the draw also gets a copy of the normal map
+// whose texels are drawn towards the map's own average (its smallest mip level) by
+// mirrorms::calmRippleShare: the mean slope, the water's plane, stays as the game has it, whatever the map's channels
+// hold. A signed map (the sea's, Q8W8V8U8) on the CPU in its own format (mirrorms::calmSignedTexels: the GPU copy
+// cut its negative slopes to 0); any other drawn on the GPU into our own A8R8G8B8 target with an automatic mip chain (the softer levels above
+// need it; without one the game's map stays), one per game texture, made again when WaterCalm changes;
+// released before a Reset and at a map change. `water: calm: ... ripples at N %` in tmvs.log.
+struct CalmNormalCopy {
+    IDirect3DBaseTexture9* source = nullptr; // the game's (not AddRef'd: only compared)
+    IDirect3DTexture9* copy = nullptr;
+    float share = 0.0f;
+    bool failed = false;
+};
+constexpr int kCalmSlots = 4;
+CalmNormalCopy g_calmCopies[kCalmSlots];
+int g_calmCopiesMap = -1;
+IDirect3DBaseTexture9* g_calmTextureSaved = nullptr; // the game's normal map while ours is bound (AddRef'd)
+
+void releaseCalmCopies() {
+    for (CalmNormalCopy& c : g_calmCopies) {
+        if (c.copy) c.copy->Release();
+        c = CalmNormalCopy();
+    }
+}
+
+IDirect3DTexture9* calmNormalCopy(IDirect3DDevice9* device, IDirect3DBaseTexture9* source, float share) {
+    if (g_calmCopiesMap != engine::mapLoads()) {
+        g_calmCopiesMap = engine::mapLoads();
+        releaseCalmCopies(); // a texture of the last map may come back at the same address
+    }
+    CalmNormalCopy* slot = nullptr;
+    for (CalmNormalCopy& c : g_calmCopies) {
+        if (c.source == source) {
+            if (c.failed) return nullptr;
+            if (c.copy && c.share == share) return c.copy;
+            slot = &c;
+            break;
+        }
+        if (!slot && !c.source) slot = &c;
+    }
+    if (!slot) return nullptr; // all slots taken: the game's own
+    if (slot->copy) slot->copy->Release();
+    *slot = CalmNormalCopy();
+    slot->source = source;
+    slot->share = share;
+    auto fail = [slot](const char* why) {
+        slot->failed = true;
+        TMVS_LOG("water: calm: no copy of the water's normal map (%s): its ripples as strong as the game draws them", why);
+        return static_cast<IDirect3DTexture9*>(nullptr);
+    };
+    if (!source || source->GetType() != D3DRTYPE_TEXTURE) return fail("not a 2D texture");
+    const DWORD levels = source->GetLevelCount();
+    if (levels < 2) return fail("no mip levels");
+    D3DSURFACE_DESC desc{};
+    static_cast<IDirect3DTexture9*>(source)->GetLevelDesc(0, &desc);
+    unsigned texelBytes = 0;
+    const bool signedMap = mirrorms::signedNormalFormat(desc.Format, &texelBytes);
+    if (signedMap && (desc.Pool == D3DPOOL_MANAGED || desc.Pool == D3DPOOL_SYSTEMMEM)) {
+        // Signed (mirrorms::calmSignedTexels): on the CPU, in its own format, every level of its own.
+        IDirect3DTexture9* const src = static_cast<IDirect3DTexture9*>(source);
+        hook::InternalScope internal;
+        signed char mean[4] = {};
+        D3DLOCKED_RECT r{};
+        if (FAILED(src->LockRect(levels - 1, &r, nullptr, D3DLOCK_READONLY))) return fail("its smallest level could not be read");
+        memcpy(mean, r.pBits, texelBytes);
+        src->UnlockRect(levels - 1);
+        IDirect3DTexture9* copy = nullptr;
+        if (FAILED(device->CreateTexture(desc.Width, desc.Height, levels, 0, desc.Format, D3DPOOL_MANAGED, &copy, nullptr)) || !copy)
+            return fail("no texture of its format");
+        for (DWORD level = 0; level < levels; level++) {
+            D3DSURFACE_DESC ld{};
+            src->GetLevelDesc(level, &ld);
+            D3DLOCKED_RECT from{}, to{};
+            if (FAILED(src->LockRect(level, &from, nullptr, D3DLOCK_READONLY))) {
+                copy->Release();
+                return fail("a level could not be read");
+            }
+            if (FAILED(copy->LockRect(level, &to, nullptr, 0))) {
+                src->UnlockRect(level);
+                copy->Release();
+                return fail("a level of the copy could not be written");
+            }
+            for (UINT y = 0; y < ld.Height; y++)
+                mirrorms::calmSignedTexels(static_cast<const signed char*>(from.pBits) + static_cast<size_t>(y) * from.Pitch,
+                                           static_cast<signed char*>(to.pBits) + static_cast<size_t>(y) * to.Pitch,
+                                           static_cast<size_t>(ld.Width) * texelBytes, texelBytes, mean, share);
+            copy->UnlockRect(level);
+            src->UnlockRect(level);
+        }
+        slot->copy = copy;
+        static int s_signedLines = 0;
+        if (s_signedLines++ < 4)
+            TMVS_LOG("water: calm: the water's normal map (%ux%u, format %u, signed, %lu mip levels) copied on the CPU with its ripples at %.0f %% "
+                     "(towards its own average %d %d %d %d)",
+                     desc.Width, desc.Height, static_cast<unsigned>(desc.Format), levels, share * 100.0f, mean[0], mean[1],
+                     texelBytes > 2 ? mean[2] : 0, texelBytes > 3 ? mean[3] : 0);
+        return copy;
+    }
+    // A signed map only the card holds: a float copy keeps its negative slopes.
+    const D3DFORMAT copyFormat = signedMap ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
+    bool mipped = false;
+    {
+        IDirect3D9* d3d = nullptr;
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        D3DDISPLAYMODE mode{};
+        if (SUCCEEDED(device->GetDirect3D(&d3d)) && d3d) {
+            mipped = SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
+                     d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP,
+                                            D3DRTYPE_TEXTURE, copyFormat) == D3D_OK;
+            d3d->Release();
+        }
+    }
+    if (!mipped) return fail("the card makes no mip chain for it");
+    static IDirect3DPixelShader9* s_ps = nullptr;
+    static gfx::Quad s_quad;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        static const char* kSource =
+            "sampler2D src : register(s0);\n"
+            "float4 p : register(c0); // x: the share of the ripples kept, y: the smallest mip level\n"
+            "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+            "    float4 v = tex2Dlod(src, float4(uv, 0, 0));\n"
+            "    float4 mean = tex2Dlod(src, float4(0.5, 0.5, 0, p.y));\n"
+            "    return lerp(mean, v, p.x);\n"
+            "}\n";
+        s_ps = gfx::compilePixelShader(device, kSource, "main", "CalmNormal");
+        if (!s_quad.init(device)) s_ps = nullptr;
+    }
+    if (!s_ps) return fail("its shader could not be made");
+    IDirect3DTexture9* copy = nullptr;
+    {
+        hook::InternalScope internal;
+        if (FAILED(device->CreateTexture(desc.Width, desc.Height, 0, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP, copyFormat, D3DPOOL_DEFAULT,
+                                         &copy, nullptr)) ||
+            !copy)
+            return fail("no video memory");
+    }
+    IDirect3DSurface9* level0 = nullptr;
+    copy->GetSurfaceLevel(0, &level0);
+    IDirect3DStateBlock9* state = nullptr;
+    if (!level0 || FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
+        if (level0) level0->Release();
+        copy->Release();
+        return fail("no state block");
+    }
+    hook::InternalScope internal;
+    IDirect3DSurface9* savedTarget = nullptr;
+    IDirect3DSurface9* savedDepth = nullptr;
+    device->GetRenderTarget(0, &savedTarget);
+    device->GetDepthStencilSurface(&savedDepth);
+    device->SetRenderTarget(0, level0);
+    device->SetDepthStencilSurface(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device->SetTexture(0, source);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT);
+    device->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, 0);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetPixelShader(s_ps);
+    const float params[4] = {share, static_cast<float>(levels - 1), 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(0, params, 1);
+    s_quad.draw(device, desc.Width, desc.Height);
+    device->SetRenderTarget(0, savedTarget);
+    device->SetDepthStencilSurface(savedDepth);
+    if (savedTarget) savedTarget->Release();
+    if (savedDepth) savedDepth->Release();
+    level0->Release();
+    state->Apply();
+    state->Release();
+    copy->GenerateMipSubLevels();
+    slot->copy = copy;
+    static int s_lines = 0;
+    if (s_lines++ < 4)
+        TMVS_LOG("water: calm: the water's normal map (%ux%u, format %u, %lu mip levels) copied with its ripples at %.0f %% (towards its own average), "
+                 "the copy with its mip chain",
+                 desc.Width, desc.Height, static_cast<unsigned>(desc.Format), levels, share * 100.0f);
+    return copy;
+}
+
+void dumpDrawShaders(IDirect3DDevice9* device, const void* shader, int normalStage, const wchar_t* name, bool& done); // below
 
 void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     g_calmStage = -1;
@@ -3562,7 +4047,56 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
     const DWORD finest = std::min<DWORD>(levels > 0 ? levels - 1 : 0, static_cast<DWORD>(calm * 4.0f));
     if (finest > g_calmSaved[1]) device->SetSamplerState(stage, D3DSAMP_MAXMIPLEVEL, finest);
     g_calmStage = stage;
+    // The ripples' strength (calmNormalCopy): the game's map put back after the draw.
+    g_calmTextureSaved = nullptr;
+    {
+        IDirect3DBaseTexture9* normal = nullptr;
+        if (SUCCEEDED(device->GetTexture(stage, &normal)) && normal) {
+            if (IDirect3DTexture9* calmer = calmNormalCopy(device, normal, mirrorms::calmRippleShare(calm, s.sharpWaterMirror))) {
+                hook::InternalScope internal;
+                g_calmTextureSaved = normal; // keeps the reference until waterCalmAfterDraw
+                device->SetTexture(stage, calmer);
+            } else {
+                normal->Release();
+            }
+        }
+    }
+    // Calm shows the game's own mirror image (SeaRenderReflection) and pool floor (SeaRenderRefraction):
+    // render targets its own cameras draw ("into square targets" in the perf lines), smaller than the
+    // screen. A point-sampled one gets bilinear filtering for this draw. Each such target once a map in
+    // the log: in my log of 2026-12-05 both were 512x512 and already bilinear (min/mag filter 2), so the
+    // blocks and stairs in the water (my screens 397/398) are their size: SharpWaterMirror (below).
+    g_calmFiltered = 0;
+    static int s_targetLines = 0;
+    for (DWORD i = 0; i < 8; i++) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(device->GetTexture(i, &t)) || !t) continue;
+        D3DSURFACE_DESC d{};
+        const bool target = t->GetType() == D3DRTYPE_TEXTURE && SUCCEEDED(static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &d)) &&
+                            (d.Usage & D3DUSAGE_RENDERTARGET) != 0;
+        t->Release();
+        // Only 8-bit colour (the mirror image, the pool floor): a float or depth/distance target must stay
+        // point-filtered (a float format is not even filterable on many cards).
+        if (!target || (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) continue;
+        DWORD minF = 0, magF = 0;
+        device->GetSamplerState(i, D3DSAMP_MINFILTER, &minF);
+        device->GetSamplerState(i, D3DSAMP_MAGFILTER, &magF);
+        const bool point = minF == D3DTEXF_POINT || magF == D3DTEXF_POINT;
+        if (first && s_targetLines < 24) {
+            s_targetLines++;
+            TMVS_LOG("water: calm: stage %lu of the water draw is the game's render target %ux%u (format %u), min filter %lu, mag filter %lu%s", i,
+                     d.Width, d.Height, static_cast<unsigned>(d.Format), minF, magF, point ? ": bilinear for the water" : "");
+        }
+        if (!point) continue;
+        g_calmFilterSaved[i][0] = minF;
+        g_calmFilterSaved[i][1] = magF;
+        device->SetSamplerState(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(i, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        g_calmFiltered |= 1u << i;
+    }
     if (first) {
+        static bool s_waterDumped = false;
+        dumpDrawShaders(device, shader, stage, L"water_shader.txt", s_waterDumped);
         DWORD minFilter = 0, mipFilter = 0;
         device->GetSamplerState(stage, D3DSAMP_MINFILTER, &minFilter);
         device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
@@ -3573,19 +4107,262 @@ void waterCalmBeforeDraw(IDirect3DDevice9* device) {
 
 void waterCalmAfterDraw(IDirect3DDevice9* device) {
     if (g_calmStage < 0) return;
+    for (DWORD i = 0; i < 8; i++) {
+        if (!(g_calmFiltered & (1u << i))) continue;
+        device->SetSamplerState(i, D3DSAMP_MINFILTER, g_calmFilterSaved[i][0]);
+        device->SetSamplerState(i, D3DSAMP_MAGFILTER, g_calmFilterSaved[i][1]);
+    }
+    g_calmFiltered = 0;
+    if (g_calmTextureSaved) {
+        hook::InternalScope internal;
+        device->SetTexture(g_calmStage, g_calmTextureSaved);
+        g_calmTextureSaved->Release();
+        g_calmTextureSaved = nullptr;
+    }
     device->SetSamplerState(g_calmStage, D3DSAMP_MIPMAPLODBIAS, g_calmSaved[0]);
     device->SetSamplerState(g_calmStage, D3DSAMP_MAXMIPLEVEL, g_calmSaved[1]);
     g_calmStage = -1;
 }
 
+// SharpWaterMirror: the game's own mirror image on its water. The game draws it with a camera of its
+// own into a render target, SeaRenderReflection, 512 x 512 (A8R8G8B8 with an automatic mip chain, my
+// tmvs.log 2026-12-05) and already samples it bilinearly: stretched over the screen one of its texels
+// covers 5 x 2.7 pixels at 1440p, the stairs and blocks in the water (my screens 397/398). The bilinear
+// filtering above changed nothing there. So the texture is made bigger in its place: the material's
+// CDx9TextureKeeper holds it (+0xc, engine::materialTextureSlot) and everything the game does with it
+// reads it from there (Ghidra, TMNF): CVisionViewportDx9::RenderTargetSet (0x009b4e70) binds its level 0,
+// _RenderTargetSetDevice_ (0x009b46d0) takes the viewport from that surface's size (GetDesc) and keeps
+// the screen's depth buffer while that is at least as large (else it makes one of the target's size),
+// SetStageTexture binds it for the water's draw; CDx9TextureKeeper::OnDeviceLost (0x00963850) and
+// Release (0x00963770) release it. The swap, at the water's draw: a texture made as the game made its
+// own (levels, usage, format: hook::gameTargetCreation), its side the largest power of two up to 4x and
+// up to the screen's shorter side (the screen's depth buffer stays large enough), the game's picture
+// stretched into it, put into the slot. The keeper owns it from then on; the game's own texture is
+// released (the device still holds it while it is bound). A keeper made anew (device reset, next map)
+// has a 512 one again, swapped at its first water draw. Off (or effects off): the game's size put back
+// the same way. GPU cost: the perf line's "its other cameras ... into square targets" (the mirror's camera).
+// The pool floor (SeaRenderRefraction) the same way since 2026-12-06: the game draws it with a camera of
+// its own too, no copy of the screen (my trace_1: RenderCamera into the 512 texture itself, no
+// multisampling, the screen's depth buffer, cleared fd313334), and the water samples it at the screen
+// position. At 256 (my log 2026-12-06) one texel is 10 x 5 pixels: the stairs about 20 px wide along the
+// pool walls (my screen 422). Only the mirror has a multisampled camera target (MirrorMs above).
+struct WaterMirror {
+    const wchar_t* texture;                // the material's texture name
+    const char* label;                     // the log's words
+    IDirect3DBaseTexture9* ours = nullptr; // the bigger texture in the game's slot (compared, never used)
+    UINT side = 0;                         // ... its side
+    UINT gameSide = 0, levels = 0;         // the game's own texture (to put it back)
+    DWORD usage = 0;
+    D3DFORMAT format = D3DFMT_UNKNOWN;
+    std::unordered_map<const void*, IDirect3DBaseTexture9**> slots; // per water material, this map
+    int map = -1;
+    int swaps = 0, lookups = 0;            // this map: swaps made, slots looked up
+    unsigned logged = 0;                   // bits: log lines given once a session
+};
+WaterMirror g_mirror{L"SeaRenderReflection", "sharp mirror"};
+WaterMirror g_refraction{L"SeaRenderRefraction", "sharp pool floor"};
 
-// Once a session: the road shader's pixel and vertex shader as the device runs them (disassembly), into
-// road_shader.txt next to tmvs.log, to read how the normal map feeds its specular.
-void dumpRoadShader(IDirect3DDevice9* device, const void* shader, int normalStage) {
-    static bool s_done = false;
-    if (s_done) return;
-    s_done = true;
-    const std::wstring path = log::dataDir() + L"\\road_shader.txt";
+bool waterRefractionTarget(IDirect3DSurface9* rt) {
+    if (!rt || !g_refraction.ours) return false;
+    IDirect3DTexture9* container = nullptr;
+    if (FAILED(rt->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) || !container) return false;
+    container->Release();
+    return container == g_refraction.ours;
+}
+
+UINT waterMirrorSwappedSide() {
+    return g_mirror.ours ? g_mirror.side : 0;
+}
+
+bool waterMirrorTarget(IDirect3DSurface9* rt) {
+    if (!rt || !g_mirror.ours) return false;
+    IDirect3DTexture9* container = nullptr;
+    if (FAILED(rt->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) || !container) return false;
+    container->Release();
+    return container == g_mirror.ours;
+}
+
+IDirect3DBaseTexture9* readMirrorSlot(IDirect3DBaseTexture9** slot) {
+    __try {
+        return *slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// Puts `next` into the slot if it still holds `expected`.
+bool writeMirrorSlot(IDirect3DBaseTexture9** slot, IDirect3DBaseTexture9* expected, IDirect3DBaseTexture9* next) {
+    __try {
+        if (*slot != expected) return false;
+        *slot = next;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void waterTargetLogOnce(WaterMirror& m, unsigned bit, const char* text) {
+    if (m.logged & bit) return;
+    m.logged |= bit;
+    TMVS_LOG("water: %s: %s", m.label, text);
+}
+
+void mirrorLogOnce(unsigned bit, const char* text) {
+    waterTargetLogOnce(g_mirror, bit, text);
+}
+
+// The mirror's side for a game texture of `gameSide`: up to 4x, a power of two, at most the screen's
+// shorter side (its depth buffer then serves the mirror's camera as it serves the game's 512).
+UINT waterMirrorSide(IDirect3DDevice9* device, UINT gameSide) {
+    IDirect3DSurface9* back = nullptr;
+    D3DSURFACE_DESC b{};
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return gameSide;
+    back->GetDesc(&b);
+    back->Release();
+    D3DCAPS9 caps{};
+    device->GetDeviceCaps(&caps);
+    const UINT limit = std::min({b.Width, b.Height, gameSide * 4, static_cast<UINT>(caps.MaxTextureWidth), static_cast<UINT>(caps.MaxTextureHeight)});
+    UINT side = gameSide;
+    while (side * 2 <= limit) side *= 2;
+    return side;
+}
+
+// A texture of `side` made like the game's, with the picture of `from` stretched into it.
+IDirect3DTexture9* makeMirrorTexture(IDirect3DDevice9* device, IDirect3DTexture9* from, UINT side, UINT levels, DWORD usage, D3DFORMAT format) {
+    hook::InternalScope internal;
+    IDirect3DTexture9* texture = nullptr;
+    const HRESULT hr = device->CreateTexture(side, side, levels, usage, format, D3DPOOL_DEFAULT, &texture, nullptr);
+    if (FAILED(hr) || !texture) {
+        TMVS_LOG("water: sharp mirror: no %ux%u texture (0x%08lx): the game's mirror stays", side, side, static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+    IDirect3DSurface9 *src = nullptr, *dst = nullptr;
+    from->GetSurfaceLevel(0, &src);
+    texture->GetSurfaceLevel(0, &dst);
+    if (src && dst && FAILED(device->StretchRect(src, nullptr, dst, nullptr, D3DTEXF_LINEAR))) device->ColorFill(dst, nullptr, 0);
+    if (src) src->Release();
+    if (dst) dst->Release();
+    if (usage & D3DUSAGE_AUTOGENMIPMAP) texture->GenerateMipSubLevels();
+    return texture;
+}
+
+void waterTargetBeforeDraw(IDirect3DDevice9* device, WaterMirror& t, bool want) {
+    if (!want && !t.ours) return;
+    if (t.map != engine::mapLoads()) {
+        t.map = engine::mapLoads();
+        t.slots.clear();
+        t.swaps = t.lookups = 0;
+    }
+    const void* shader = engine::currentShader();
+    auto it = t.slots.find(shader);
+    if (it == t.slots.end()) {
+        // Each look reads the textures' file names through the game (a string each): a few a map.
+        if (t.lookups >= 16 || t.slots.size() >= 16) return;
+        t.lookups++;
+        it = t.slots.emplace(shader, engine::materialTextureSlot(shader, t.texture)).first;
+        if (!it->second) waterTargetLogOnce(t, 1, "a water draw without the game's texture found: nothing to do there");
+    }
+    IDirect3DBaseTexture9** const slot = it->second;
+    if (!slot) return;
+    IDirect3DBaseTexture9* const game = readMirrorSlot(slot);
+    // The slot's texture must be bound for this very draw, else the slot is stale (looked up again).
+    bool bound = false;
+    for (DWORD i = 0; i < 8 && game && !bound; i++) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(device->GetTexture(i, &t)) || !t) continue;
+        bound = t == game;
+        t->Release();
+    }
+    if (!bound) {
+        t.slots.erase(it);
+        return;
+    }
+    if (game->GetType() != D3DRTYPE_TEXTURE) return;
+    IDirect3DTexture9* const texture = static_cast<IDirect3DTexture9*>(game);
+    D3DSURFACE_DESC d{};
+    if (FAILED(texture->GetLevelDesc(0, &d))) return;
+    const bool ours = game == t.ours && d.Width == t.side;
+    if (want == ours) return;
+    if (!want) {
+        // Back to the game's own size.
+        IDirect3DTexture9* back = makeMirrorTexture(device, texture, t.gameSide, t.levels, t.usage, t.format);
+        if (!back) return;
+        if (!writeMirrorSlot(slot, game, back)) {
+            back->Release();
+            return;
+        }
+        game->Release(); // ours: the keeper's reference
+        t.ours = nullptr;
+        if (&t != &g_refraction) releaseMirrorMs();
+        TMVS_LOG("water: %s off: the game's image back at %ux%u", t.label, t.gameSide, t.gameSide);
+        return;
+    }
+    if (t.swaps >= 4) {
+        waterTargetLogOnce(t, 2, "the game made its texture anew 4 times on this map: left at its own size until the next map");
+        return;
+    }
+    if (!(d.Usage & D3DUSAGE_RENDERTARGET) || d.Pool != D3DPOOL_DEFAULT || d.Width != d.Height || d.MultiSampleType != D3DMULTISAMPLE_NONE ||
+        (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
+        char text[160];
+        sprintf_s(text, "the game's texture is %ux%u (format %u, usage 0x%lx, pool %u), not a square 8-bit render target: left as it is", d.Width,
+                  d.Height, static_cast<unsigned>(d.Format), d.Usage, static_cast<unsigned>(d.Pool));
+        waterTargetLogOnce(t, 4, text);
+        return;
+    }
+    UINT levels = texture->GetLevelCount();
+    DWORD usage = D3DUSAGE_RENDERTARGET;
+    if (!hook::gameTargetCreation(game, &levels, &usage)) {
+        // Not made through the hooks: before them, or ours (the game's size put back when the effects were off, F7).
+        // An automatic mip chain reports one level; it is kept (my log 2026-12-05: after F7 off and on the bigger
+        // mirror had lost it, "levels 1, usage 0x1").
+        mirrorms::chainWithoutCreation(d.Usage, d.Width, d.Format, t.gameSide, t.format, t.usage, &levels, &usage);
+        if (!(usage & D3DUSAGE_AUTOGENMIPMAP)) waterTargetLogOnce(t, 8, "the game's texture was made before the hooks: its mip chain as the texture reports it");
+    }
+    usage &= D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP;
+    const UINT side = waterMirrorSide(device, d.Width);
+    if (side <= d.Width) {
+        char text[128];
+        sprintf_s(text, "the screen is too small for a bigger one than the game's %ux%u", d.Width, d.Height);
+        waterTargetLogOnce(t, 16, text);
+        return;
+    }
+    IDirect3DTexture9* big = makeMirrorTexture(device, texture, side, levels, usage, d.Format);
+    if (!big) return;
+    if (!writeMirrorSlot(slot, game, big)) {
+        big->Release();
+        return;
+    }
+    game->Release(); // the keeper's reference to the game's own (the device holds it while it is bound)
+    t.swaps++;
+    t.ours = big;
+    t.side = side;
+    t.gameSide = d.Width;
+    t.levels = levels;
+    t.usage = usage;
+    t.format = d.Format;
+    const double mb = side * side * 4.0 * ((usage & D3DUSAGE_AUTOGENMIPMAP) || levels != 1 ? 4.0 / 3.0 : 1.0) / (1024.0 * 1024.0);
+    TMVS_LOG("water: %s: the game's image (%ls) %ux%u -> %ux%u (levels %u, usage 0x%lx, %.1f MB video memory); "
+             "its camera's GPU time: the perf line's other cameras into square targets",
+             t.label, t.texture, d.Width, d.Height, side, side, levels, usage, mb);
+}
+
+// The mirror and the pool floor, both with SharpWaterMirror.
+void waterMirrorBeforeDraw(IDirect3DDevice9* device) {
+    if (engine::legacy() || engine::currentMaterial() != engine::Material::Water || hook::foreignDrawCaller()) return;
+    const Settings& s = Config::get().settings;
+    const bool want = s.enabled && s.sharpWaterMirror;
+    waterTargetBeforeDraw(device, g_mirror, want);
+    waterTargetBeforeDraw(device, g_refraction, want);
+}
+
+
+// Once a session: a draw's pixel and vertex shader as the device runs them (disassembly), into a text file
+// next to tmvs.log (road_shader.txt: how the normal map feeds the road's specular; water_shader.txt: how
+// far the sea's normal map bends its mirror and pool floor), with its stages and constants.
+void dumpDrawShaders(IDirect3DDevice9* device, const void* shader, int normalStage, const wchar_t* name, bool& done) {
+    if (done) return;
+    done = true;
+    const std::wstring path = log::dataDir() + L"\\" + name;
     FILE* f = _wfopen(path.c_str(), L"wb");
     if (!f) return;
     wchar_t file[512] = {}, files[2048] = {};
@@ -3620,10 +4397,38 @@ void dumpRoadShader(IDirect3DDevice9* device, const void* shader, int normalStag
         fprintf(f, "\n// ==== pixel shader constants c0..c15 at the draw\n");
         for (int i = 0; i < 16; i++) fprintf(f, "// c%d = %g %g %g %g\n", i, constants[i * 4], constants[i * 4 + 1], constants[i * 4 + 2], constants[i * 4 + 3]);
     }
+    float vsConstants[32 * 4] = {};
+    if (SUCCEEDED(device->GetVertexShaderConstantF(0, vsConstants, 32))) {
+        fprintf(f, "\n// ==== vertex shader constants c0..c31 at the draw\n");
+        for (int i = 0; i < 32; i++)
+            fprintf(f, "// c%d = %g %g %g %g\n", i, vsConstants[i * 4], vsConstants[i * 4 + 1], vsConstants[i * 4 + 2], vsConstants[i * 4 + 3]);
+    }
+    fprintf(f, "\n// ==== stages at the draw (the mod's own copies already bound where it swaps them)\n");
+    for (DWORD i = 0; i < 8; i++) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(device->GetTexture(i, &t)) || !t) continue;
+        D3DSURFACE_DESC d{};
+        if (t->GetType() == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &d);
+        const DWORD levels = t->GetLevelCount();
+        t->Release();
+        DWORD minF = 0, magF = 0, mipF = 0, addrU = 0, addrV = 0, bias = 0, maxMip = 0;
+        device->GetSamplerState(i, D3DSAMP_MINFILTER, &minF);
+        device->GetSamplerState(i, D3DSAMP_MAGFILTER, &magF);
+        device->GetSamplerState(i, D3DSAMP_MIPFILTER, &mipF);
+        device->GetSamplerState(i, D3DSAMP_ADDRESSU, &addrU);
+        device->GetSamplerState(i, D3DSAMP_ADDRESSV, &addrV);
+        device->GetSamplerState(i, D3DSAMP_MIPMAPLODBIAS, &bias);
+        device->GetSamplerState(i, D3DSAMP_MAXMIPLEVEL, &maxMip);
+        float lodBias = 0.0f;
+        memcpy(&lodBias, &bias, sizeof(lodBias));
+        fprintf(f, "// s%lu: %ux%u format %u, %lu levels, usage 0x%lx, pool %u; filters min %lu mag %lu mip %lu, address %lu/%lu, lod bias %.2f, max mip %lu\n",
+                i, d.Width, d.Height, static_cast<unsigned>(d.Format), levels, d.Usage, static_cast<unsigned>(d.Pool), minF, magF, mipF, addrU, addrV,
+                lodBias, maxMip);
+    }
     if (ps) ps->Release();
     if (vs) vs->Release();
     fclose(f);
-    TMVS_LOG("road: its shaders written to %ls (%ls)", path.c_str(), file);
+    TMVS_LOG("shaders of the draw written to %ls (%ls)", path.c_str(), file);
 }
 
 // RoadSheenFix: the light bands along the kerbs of curves that move with the view. The road's pixel shader
@@ -3773,9 +4578,9 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     state->Apply();
     state->Release();
     static int s_fresnelLines = 0;
-    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u) copied, held below dot 0.6, cut to a quarter at grazing "
+    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u, %lu mip levels; the copy 1) copied, held below dot 0.6, cut to a quarter at grazing "
              "and faded to a tenth below dot 0.15 (the far road)",
-             desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
+             desc.Width, desc.Height, static_cast<unsigned>(desc.Format), source->GetLevelCount());
     return g_fresnel.damped.texture;
 }
 
@@ -3874,8 +4679,31 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
         if (!s_quad.init(device)) s_ps = nullptr;
     }
     if (!s_ps) return fail("its shader could not be made");
-    if (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
-        !g_cubeCopy.damped)
+    // The copy keeps a mip chain when the game's cube has one: the road's shader reads it with plain texld, so on
+    // a bumpy normal map (the ribs of TurboRoulette, the turbo pads' waves) the game's cube is read from its
+    // smaller, softer levels. A copy of level 0 alone made those reflections sharp and grainy: wavy white streaks
+    // and dots on the pads (my screens 400/401). The chain is generated from the damped level 0.
+    const DWORD sourceLevels = source->GetLevelCount();
+    bool mipped = false;
+    if (sourceLevels > 1) {
+        IDirect3D9* d3d = nullptr;
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        D3DDISPLAYMODE mode{};
+        if (SUCCEEDED(device->GetDirect3D(&d3d)) && d3d) {
+            mipped = SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
+                     d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP,
+                                            D3DRTYPE_CUBETEXTURE, D3DFMT_A8R8G8B8) == D3D_OK;
+            d3d->Release();
+        }
+        if (mipped && (FAILED(device->CreateCubeTexture(desc.Width, 0, D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                                        &g_cubeCopy.damped, nullptr)) || !g_cubeCopy.damped)) {
+            g_cubeCopy.damped = nullptr;
+            mipped = false;
+        }
+    }
+    if (!g_cubeCopy.damped &&
+        (FAILED(device->CreateCubeTexture(desc.Width, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_cubeCopy.damped, nullptr)) ||
+         !g_cubeCopy.damped))
         return fail("no video memory");
     IDirect3DStateBlock9* state = nullptr;
     if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
@@ -3918,9 +4746,10 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     if (savedDepth) savedDepth->Release();
     state->Apply();
     state->Release();
+    if (mipped) g_cubeCopy.damped->GenerateMipSubLevels();
     static int s_cubeLines = 0;
-    if (s_cubeLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u) copied, its horizon at 70 %%", desc.Width,
-             static_cast<unsigned>(desc.Format));
+    if (s_cubeLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's reflection cube (%u per face, format %u, %lu mip levels) copied, its horizon at 70 %%%s", desc.Width,
+             static_cast<unsigned>(desc.Format), sourceLevels, sourceLevels <= 1 ? "" : mipped ? ", the copy with its mip chain" : ", the copy without mip levels (the card can't make them)");
     return g_cubeCopy.damped;
 }
 
@@ -3930,7 +4759,8 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     const void* shader = engine::currentShader();
     if (!shader) return;
     const int normalStage = roadNormalStage(shader);
-    if (normalStage >= 0) dumpRoadShader(device, shader, normalStage);
+    static bool s_roadDumped = false;
+    if (normalStage >= 0) dumpDrawShaders(device, shader, normalStage, L"road_shader.txt", s_roadDumped);
     if (!Config::get().settings.roadSheenFix) return;
     // Forever only: on ESWC, Sunrise and Original it only made the road darker, the kerbs most (my ESWC test
     // 2026-12-01); the bands it is for weren't seen there.
@@ -3989,6 +4819,8 @@ void sheenAfterDraw(IDirect3DDevice9* device) {
 void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet under the water put back (below)
 
 void onDrawDone(IDirect3DDevice9* device) {
+    padDrawAlphaTestEnd(device);
+    padDrawWritesDepthEnd(device);
     if (g_carFrameLine[0]) {
         carQueryEnd(0);
         const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
@@ -4079,6 +4911,7 @@ struct CaptureJob {
         std::vector<uint16_t> pixels; // RGBA half floats, rows top-down (empty: not captured)
     };
     std::wstring base; // dataDir\capture_NNN, the extensions are added
+    int keepCaptures = 20; // Config::keepCaptures when F12 was pressed
     FrameCapture frame;
     Half hdr, added, normals, light;
     // WaterClarity's floor under the water (capture_NNN.flc16, .flz: the image in the game's float format
@@ -4139,7 +4972,8 @@ void readMaterialCapture(IDirect3DDevice9* device, CaptureJob& job) {
         if (textures) wmemcpy(file + named, L" | ", 3);
         const int bytes = WideCharToMultiByte(CP_UTF8, 0, file, -1, utf8, sizeof(utf8), nullptr, nullptr);
         const uint8_t kind[2] = {static_cast<uint8_t>(engine::materialClass(m.shader)),
-                                 static_cast<uint8_t>((m.depthWrite ? 1 : 0) | (m.additive ? 2 : 0) | (textures ? 4 : 0))};
+                                 static_cast<uint8_t>((m.depthWrite ? 1 : 0) | (m.additive ? 2 : 0) | (textures ? 4 : 0) |
+                                                      (engine::selfLitDecal(m.shader) ? 8 : 0))}; // 8: a booster pad, tagged
         const uint32_t draws = static_cast<uint32_t>(m.draws);
         const uint16_t length = static_cast<uint16_t>(bytes > 0 ? bytes - 1 : 0);
         append(kind, sizeof(kind));
@@ -4240,6 +5074,14 @@ void writeCaptureFiles(CaptureJob& job) {
     QueryPerformanceCounter(&end);
     TMVS_LOG("capture: %ls done, %.0f MB written in %.0f ms on the writer thread (the game's thread spent %.0f ms reading it back)", name.c_str(),
              megabytes, static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart), job.readMs);
+    // KeepCaptures: the raw files of older captures go (this one counts as the newest); screenshots stay.
+    int files = 0;
+    unsigned long long bytes = 0;
+    const int pruned = capwriter::pruneCaptures(log::dataDir(), job.keepCaptures, &files, &bytes);
+    if (pruned) {
+        TMVS_LOG("capture: removed the raw files of %d older captures (%d files, %.0f MB; KeepCaptures=%d keeps the newest, screenshots stay)", pruned,
+                 files, static_cast<double>(bytes) / (1024.0 * 1024.0), job.keepCaptures);
+    }
 }
 
 // The screenshot that goes with a capture (screen_NNN.bmp, effects and HUD) is read at the
@@ -4317,12 +5159,20 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
     job->draws = g_gbufDraws;
     wchar_t name[64];
     // The next free number: captures of earlier sessions are kept. The counter is past every
-    // capture of this session, also one the writer has not finished yet.
+    // capture of this session, also one the writer has not finished yet. A number whose screenshot
+    // is still there is taken too: the raw files of old captures go (KeepCaptures), their
+    // screen_NNN.bmp stays and must not be written over by a new capture of the same number.
     for (;;) {
+        wchar_t screen[64];
         swprintf(name, 64, L"\\capture_%03d.tmcap", g_capturesWritten);
-        if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
+        swprintf(screen, 64, L"\\screen_%03d.bmp", g_capturesWritten);
+        if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((log::dataDir() + screen).c_str()) == INVALID_FILE_ATTRIBUTES) {
+            break;
+        }
         g_capturesWritten++;
     }
+    job->keepCaptures = Config::get().keepCaptures;
     g_screenshotNumber = g_capturesWritten;
     g_capturesWritten++;
     job->base = log::dataDir() + name;
@@ -5037,7 +5887,11 @@ void processSceneOne(IDirect3DDevice9* device) {
     const bool idFrame = g_idFrame && inputs.materials && !part && !scaledPath;
     unsigned char idClasses[256] = {};
     if (idFrame) {
-        for (size_t i = 0; i < g_idMaterials.size(); i++) idClasses[i + 1] = static_cast<unsigned char>(engine::materialClass(g_idMaterials[i].shader));
+        for (size_t i = 0; i < g_idMaterials.size(); i++) {
+            const void* shader = g_idMaterials[i].shader;
+            idClasses[i + 1] = static_cast<unsigned char>(static_cast<unsigned>(engine::materialClass(shader)) |
+                                                          (engine::selfLitDecal(shader) ? Pipeline::kSelfLitIdFlag : 0u));
+        }
         inputs.materialClasses = idClasses;
     }
     if (g_idFrame && !idFrame) inputs.materials = false; // ids in the stencil, but no capture of them
@@ -5811,6 +6665,8 @@ void onDraw(IDirect3DDevice9* device) {
     anisoBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
+    waterMirrorBeforeDraw(device);
+    padDrawWritesDepth(device);
     waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {
@@ -5843,20 +6699,30 @@ void onDraw(IDirect3DDevice9* device) {
     DWORD blend = FALSE, dest = D3DBLEND_ZERO;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_DESTBLEND, &dest);
+    // A booster pad's decal (engine::selfLitDecal): drawn over the road without depth writes, it would
+    // keep the road's class; the effects then shaded it as the road (the floodlight mast's shadow over
+    // the glowing pad, the pad greyed by the night: my captures 392/393). One-one draws stay added light.
+    const bool selfLit = !(blend && dest == D3DBLEND_ONE) && engine::currentSelfLit();
+    if (selfLit) padDrawAlphaTest(device);
     if (g_idFrame) {
         const DWORD id = materialId(engine::currentShader(), zwrite != FALSE, blend && dest == D3DBLEND_ONE);
-        if (zwrite) tagStencil(device, id, 0xFF);
+        // A pad's decal overwrites the road's id with its own: F12's material table then names the pad's shader
+        // (and its class) for those pixels. Debug only: the shading reads the class bits, not this id.
+        if (zwrite || selfLit) tagStencil(device, id, 0xFF);
         else untagStencil(device);
         return;
     }
     if (zwrite) {
-        // Its class, in the low bits; clears the "added light" bit of what it covers.
-        tagStencil(device, static_cast<DWORD>(engine::currentMaterial()), 0xFF);
+        // Its class, in the low bits; clears the "added light" and booster pad bits of what it covers.
+        tagStencil(device, static_cast<DWORD>(engine::currentMaterial()) | (selfLit ? Pipeline::kSelfLitBit : 0), 0xFF);
         return;
     }
     // Light the game adds on top of a surface (headlight pools, glows: one-one blending,
     // no depth writes) only sets bit 3 and keeps the class of the surface below.
     if (blend && dest == D3DBLEND_ONE) tagStencil(device, Pipeline::kAddedLightBit, Pipeline::kAddedLightBit);
+    // A booster pad's decal only sets its bit, the class of the road below stays (no reflections or
+    // water on it either way: the shaders leave its colour as the game drew it).
+    else if (selfLit) tagStencil(device, Pipeline::kSelfLitBit, Pipeline::kSelfLitBit);
     // tagOverWater is off: its stencil test EQUAL also decided whether the game's own see-through
     // draw was drawn at all, so glass and the sky vanished everywhere but over water (my test of
     // 2026-11-30). The roof tag needs a separate pass with colour writes off.
@@ -6266,8 +7132,16 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
+    releaseMirrorMs();       // ... and its multisampled camera target (ours)
+    g_mirror.slots.clear();
+    g_mirror.swaps = 0;
+    g_refraction.ours = nullptr;
+    g_refraction.slots.clear();
+    g_refraction.swaps = 0;
     releaseFresnelCopy();
     releaseCubeCopy();
+    releaseCalmCopies();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();
@@ -6344,6 +7218,7 @@ bool onCreateDepthStencil(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT fo
 }
 
 IDirect3DSurface9* onSetDepthStencil(IDirect3DSurface9* surface) {
+    if (IDirect3DSurface9* mirror = mirrorMsDepth(surface)) return mirror; // SharpWaterMirror (mirrorMsResolve)
     IDirect3DSurface9* const s = depth::substitute(surface);
     // MSAA: the camera's depth follows render target 0 (msaaMatchDepth). The multisampled one handed
     // back after the camera (the game asked for the depth during it) is the readable one again.

@@ -558,6 +558,18 @@ add_executable(tmvs_legacymaterialstest tools/legacymaterialstest.cpp src/legacy
 target_include_directories(tmvs_legacymaterialstest PRIVATE src)
 target_compile_options(tmvs_legacymaterialstest PRIVATE ${TMVS_OPTIONS})
 
+# Booster pad rule test (src/selflit.h): which materials keep the game's own light, from the names in my captures
+# (development tool).
+add_executable(tmvs_selflittest tools/selflittest.cpp)
+target_include_directories(tmvs_selflittest PRIVATE src)
+target_compile_options(tmvs_selflittest PRIVATE ${TMVS_OPTIONS})
+
+# Sharp water mirror rules (src/mirrorms.h): which resolve is the game's multisampled mirror camera, its viewport in
+# the bigger target, the mirror's mip chain kept after F7 (development tool).
+add_executable(tmvs_mirrormstest tools/mirrormstest.cpp)
+target_include_directories(tmvs_mirrormstest PRIVATE src)
+target_compile_options(tmvs_mirrormstest PRIVATE ${TMVS_OPTIONS})
+
 # Auto photo mode test: never on a server, yes in the replay editor, a solo race and a replay (src/photoauto.h;
 # development tool).
 add_executable(tmvs_photoautotest tools/photoautotest.cpp)
@@ -671,12 +683,35 @@ foreach(t ${TMVS_SANDBOXED_TESTS})
   target_sources(${t} PRIVATE tools/testenv.cpp)
 endforeach()
 
-# CTest (2.0.2): the scissor check only; the full list came after 2.0.1.
+# --- CTest: ctest --test-dir build -C Release  (CI: -LE gpu) -----------------------------------------------
+# Every test below runs from a clean checkout, without the game's files, and writes under its own folder.
+# A test that cannot run here says "SKIP: ..." and returns 77, which CTest shows as skipped, not passed:
+#   gbuftest   needs a folder with the game's shaders (tmvs_gbuftest <folder>)
+#   label gpu  needs a graphics card with a Direct3D 9 device: no card, skipped; CI leaves them out (-LE gpu)
+# Not registered: tools that need the player's own files (packtest: resource packs, replaytest: replays) and
+# the development tools that take arguments or hardware encoders (mp4test, encbench, loopbacktest, clipsbench, ...).
 enable_testing()
+function(tmvs_add_test name)
+  if(TARGET tmvs_${name})
+    add_test(NAME ${name} COMMAND tmvs_${name} ${ARGN}
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:tmvs_${name}>")
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  endif()
+endfunction()
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest sharetest initest keystest
+          inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
+  tmvs_add_test(${t})
+endforeach()
 if(Python3_FOUND)
   add_test(NAME scissororder COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
            "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
 endif()
+foreach(t msaatest planereadtest readbacktest topviewtest moduletest)
+  tmvs_add_test(${t})
+  if(TEST ${t})
+    set_tests_properties(${t} PROPERTIES LABELS gpu)
+  endif()
+endforeach()
 
 # Horizon menu preview: Horizon Host's own menu (its UI sources from a horizon-host checkout) with the four
 # modules' pages, rendered into PNGs (tools/hzpreview.cpp; development tool). Only with a checkout:

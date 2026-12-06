@@ -1319,6 +1319,14 @@ bool Pipeline::buildMaterialMask(IDirect3DDevice9* device, const Inputs& in) {
     const float added[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     device->SetPixelShaderConstantF(32, added, 1);
     m_quad.draw(device, in.width, in.height);
+    // Booster pads (kSelfLitBit), with and without added light on top.
+    for (int withAdded = 0; withAdded < 2; withAdded++) {
+        const float selfLit[4] = {0.0f, 0.0f, 0.0f, withAdded ? kSelfLitAddedAlpha : kSelfLitAlpha};
+        device->SetPixelShaderConstantF(32, selfLit, 1);
+        device->SetRenderState(D3DRS_STENCILMASK, kSelfLitBit | kAddedLightBit);
+        device->SetRenderState(D3DRS_STENCILREF, kSelfLitBit | (withAdded ? kAddedLightBit : 0));
+        m_quad.draw(device, in.width, in.height);
+    }
     device->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
     device->SetRenderState(D3DRS_STENCILMASK, 0xFF);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
@@ -1375,10 +1383,11 @@ bool Pipeline::buildMaterialIds(IDirect3DDevice9* device, const Inputs& in) {
     if (SUCCEEDED(staging->LockRect(0, &locked, nullptr, 0))) {
         uint32_t* texels = static_cast<uint32_t*>(locked.pBits);
         for (int id = 0; id < 256; id++) {
-            const int c = in.materialClasses[id];
+            const int c = in.materialClasses[id] & 0x07;
             const uint32_t notNeon = in.neonMaterials && c != kNeonClass ? kNotNeonG : 0u;
             const uint32_t r = c == 1 ? 255u : 0u, g = classG(c, notNeon), b = c == 5 ? 255u : 0u;
-            texels[id] = (r << 16) | (g << 8) | b;
+            const uint32_t a = (in.materialClasses[id] & kSelfLitIdFlag) ? static_cast<uint32_t>(kSelfLitAlpha * 255.0f + 0.5f) : 0u;
+            texels[id] = (a << 24) | (r << 16) | (g << 8) | b;
         }
         staging->UnlockRect(0);
     }
@@ -3277,8 +3286,8 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     // 122). Without the materials (an unknown build, no draw hooks) each pixel's colour decides
     // in the lighting pass, as before the pass.
     const bool neonByMaterial = materials && in.neonMaterials;
-    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, materials && in.legacyMaterials ? 1.0f : 0.0f, 0.0f, 0.0f};
-    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon; y: the 2006 engine's ground materials stay dry
+    const float neonConstants[4] = {neonByMaterial ? 1.0f : 0.0f, materials && in.legacyMaterials ? 1.0f : 0.0f, in.legacy ? 1.0f : 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(58, neonConstants, 1); // c58 x: u_Neon; y: the 2006 engine's ground materials stay dry; z: the 2006 engine (neon by its line shape)
     const bool neonPass = engineLights && neonByMaterial && s.borderGlow > 0.0f && s.quality >= 2 &&
                           (m_neon.valid() || m_neon.create(device, m_width, m_height, D3DFMT_A8R8G8B8));
     // Its strength: the blended edges of wide strips count now, x 0.8 keeps A01's near strips and
@@ -3417,6 +3426,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const bool sharpen = s.sharpen > 0.001f && !upscale;
         bind(device, 0, current, false);
         bind(device, 1, nullptr, false);
+        bind(device, 2, m_nd.texture, false); // the distance: sharpening fades out far away (PS_Sharpen)
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
         const float noTaaSharpen[4] = {};
         device->SetPixelShaderConstantF(33, noTaaSharpen, 1); // no TAASharpen here (PS_Sharpen reads c33)
@@ -4416,6 +4426,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     if (current) {
         bind(device, 0, current, false);
         bind(device, 1, shelter ? m_shelter[m_shelterIndex].texture : nullptr, false);
+        bind(device, 2, m_nd.texture, false); // the distance: sharpening fades out far away (PS_Sharpen)
         passConstants(device, 1.0f / in.width, 1.0f / in.height);
         const float sharpTuning[4] = {taaSharpen ? s.taaSharpen : 0.0f, 0.0f, 0.0f, 0.0f};
         device->SetPixelShaderConstantF(33, sharpTuning, 1);

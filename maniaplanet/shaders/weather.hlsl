@@ -1,13 +1,14 @@
 // TM Vibrant Shaders for ManiaPlanet: the weather stage's passes (shader model 5), ported from the
 // TMNF mod (shaders/tmvs.hlsl, src/pipeline.cpp kRainVS):
-//   PS_Reflect: screen-space reflections (half res) for wet roads, puddles and the polished track
+//   PS_Reflect: screen-space reflections (half res) for wet roads, puddles and the polished track,
+//   PS_ReflectTemporal: averaged over frames
 //   VS/PS_RainDrop, VS/PS_RainSplash, VS/PS_Spray, VS/PS_SnowFlake: particles drawn into the HDR image
 //   PS_LensDrops: drops and flakes on the lens
 //   PS_WaterLevel, VS/PS_WaterSplash: the water near the car and what the car throws up in it
 //   (WaterSplash, effects_water.cpp; TMNF: PS_WaterSplash, kRainVS waterVS)
 // Particles have no vertex buffer: every particle is 6 vertices (two triangles), its seed is a
 // hash of its index (SV_VertexID / 6), its corner SV_VertexID % 6.
-// entries: PS_Reflect:ps_5_0 VS_RainDrop:vs_5_0 PS_RainDrop:ps_5_0 VS_RainSplash:vs_5_0 PS_RainSplash:ps_5_0 VS_Spray:vs_5_0 PS_Spray:ps_5_0 VS_SnowFlake:vs_5_0 PS_SnowFlake:ps_5_0 PS_LensDrops:ps_5_0 PS_WaterLevel:ps_5_0 VS_WaterSplash:vs_5_0 PS_WaterSplash:ps_5_0
+// entries: PS_Reflect:ps_5_0 PS_ReflectTemporal:ps_5_0 VS_RainDrop:vs_5_0 PS_RainDrop:ps_5_0 VS_RainSplash:vs_5_0 PS_RainSplash:ps_5_0 VS_Spray:vs_5_0 PS_Spray:ps_5_0 VS_SnowFlake:vs_5_0 PS_SnowFlake:ps_5_0 PS_LensDrops:ps_5_0 PS_WaterLevel:ps_5_0 VS_WaterSplash:vs_5_0 PS_WaterSplash:ps_5_0
 #include "common.hlsli"
 
 // The particles' own constants (effects_weather.cpp), vertex and pixel shaders.
@@ -32,25 +33,80 @@ cbuffer WeatherParams : register(b4)
 // ---------------------------------------------------------------------------------
 // Screen-space reflections (half res).
 //   t0 = half normal/depth. Full-res depth and colour are the engine's (t8, t14).
-//   out.rgb = reflected colour (display linear), out.a = hit confidence
+//   out0.rgb = reflected colour (display linear), out0.a = hit confidence; out1 = the hit's
+//   distance along the reflected ray (m, 0 = none), for PS_ReflectTemporal's reprojection
+// The start of the steps moves every frame (ign turns with the frame): PS_ReflectTemporal
+// averages that over frames. Without it (TAA gone from TrackMania 2) the reflections shimmered.
 // ---------------------------------------------------------------------------------
-float4 PS_Reflect(VSOut i) : SV_Target
+struct ReflectOut
+{
+    float4 colour : SV_Target0;
+    float dist : SV_Target1;
+};
+
+ReflectOut reflectResult(float4 colour, float dist)
+{
+    ReflectOut o;
+    o.colour = colour;
+    o.dist = dist;
+    return o;
+}
+
+ReflectOut PS_Reflect(VSOut i)
 {
     float2 uv = i.uv;
     float4 nd = t0_tex(uv);
-    if (nd.w >= SKY_Z) return 0;
+    if (nd.w >= SKY_Z) return reflectResult(0, 0);
     float3 nWorld = viewToWorldDir(nd.xyz);
     bool glossy = (u_Weather.x > 0.0 || u_Nature.w > 0.0) && nWorld.y > 0.5;
-    if (!glossy) return 0;
+    if (!glossy) return reflectResult(0, 0);
 
-    float3 p = viewPosition(uv, nd.w);
+    // The ray starts on the full-res pixel the half-res depth took (the nearest of the 2 x 2), at
+    // its own position: the half-res pixel's centre with that pixel's depth lay off the surface.
+    float2 o = u_Screen.zw * 0.5;
+    float2 uvF = uv;
+    float zF = SKY_Z;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        float2 suv = uv + float2(k & 1 ? o.x : -o.x, k & 2 ? o.y : -o.y);
+        float z = engineZ(suv);
+        if (z < zF)
+        {
+            zF = z;
+            uvF = suv;
+        }
+    }
+    float3 p = viewPosition(uvF, zF);
+    // The G-buffer's normals have 8 bits a channel: steps of about half a degree, which a mirror
+    // doubles. Along a curve the normal jumps from step to step, and the reflection of a neon
+    // strip far down the road came apart into rows of dots that crawled as the camera moved
+    // (capture 038). Averaged with the surface around it (16 taps 4 to 32 pixels away, only the
+    // same surface: same plane, normal within 10 degrees) the steps become a slope. The normals
+    // from the depth are exact but show the road's flat facets: the curve's reflection broke
+    // into bands.
     float3 n = nd.xyz;
+    {
+        float3 sum = n;
+        [unroll] for (int k = 0; k < 16; k++)
+        {
+            float2 dir = (k & 3) == 0 ? float2(1, 0) : ((k & 3) == 1 ? float2(-1, 0) : ((k & 3) == 2 ? float2(0, 1) : float2(0, -1)));
+            float2 suv = uv + dir * exp2((float)(k >> 2)) * u_Screen.zw * 4.0;
+            float4 s = t0_tex(suv);
+            float3 ps = viewPosition(suv, s.w);
+            float w = step(0.985, dot(s.xyz, nd.xyz)) * step(abs(dot(ps - p, nd.xyz)), 0.02 + 0.01 * length(ps - p)) *
+                      step(s.w, SKY_Z - 1.0);
+            sum += s.xyz * w;
+        }
+        n = normalize(sum);
+    }
     float3 r = reflect(normalize(p), n);
     float maxDist = min(120.0 * u_Water.w, p.z * 1.5 + 25.0);
-    // Photo mode (u_Water.w 3): twice the steps and little noise (a still image shows the gaps
-    // between coarse steps as dashed lines).
+    // Photo mode (u_Water.w 3): twice the steps. The start moves by up to a whole step from frame
+    // to frame (it was half a step): thin things (the neon strips, cables) fall between the steps
+    // in one frame and are hit in the next, and the average over frames draws them as lines
+    // instead of the dotted rows a fixed step pattern leaves.
     bool photo = u_Water.w > 1.5;
-    float noise = ign(i.pos.xy) * (photo ? 0.25 : 0.5);
+    float noise = ign(i.pos.xy);
     float tPrev = 0.05;
     float steps = (u_Nature.w > 1.0 ? 48.0 : 32.0) * (photo ? 2.0 : 1.0);
     [loop] for (int k = 1; k <= (int)steps; k++)
@@ -80,11 +136,82 @@ float4 PS_Reflect(VSOut i) : SV_Target
             // The engine's image is HDR already: lamps and neon stay bright in the reflection.
             // (Limited, so a reflected sun glint doesn't turn into a white blot.)
             float3 hit = min(engineColour(quv), 32.0);
-            return float4(hit, confidence);
+            return reflectResult(float4(hit, confidence), b);
         }
         tPrev = t;
     }
-    return 0;
+    return reflectResult(0, 0);
+}
+
+// ---------------------------------------------------------------------------------
+// The reflections over frames (half res, what the composite reads: TMNF's PS_ReflectFilter did
+// it in space, a 3 x 3 tent, here it is time as for the bounce light and the neon spill).
+//   t0 = PS_Reflect's colour (rgb, a = confidence), t1 = its hit distance, t2 = the history
+//   (rgb x confidence, confidence), t3 = half normal/depth; u_Pass0.x = history valid,
+//   u_Pass0.y = this frame's weight
+//   out = rgb x confidence (premultiplied: averages and mip levels stay right where hits and
+//   misses mix), confidence
+// The history follows the mirror image: the point the reflection shows lies behind the mirror,
+// as far behind it as the hit is in front (exact for the flat track), and that point is
+// reprojected. Misses follow the surface. It is held to the range this frame shows around the
+// pixel (mean +- spread, on light compressed as x / (1 + x) so a glint can't drag it along).
+// ---------------------------------------------------------------------------------
+float4 reflSquash(float4 c) { return float4(c.rgb / (1.0 + luma(c.rgb)), c.a); }
+float4 reflUnsquash(float4 c) { return float4(c.rgb / max(1.0 - luma(c.rgb), 1e-3), c.a); }
+
+float4 PS_ReflectTemporal(VSOut i) : SV_Target
+{
+    float2 uv = i.uv;
+    float4 nd = t3_tex(uv);
+    float4 raw = t0_tex(uv);
+    float4 current = float4(raw.rgb * raw.a, raw.a);
+    if (nd.w >= SKY_Z || u_Pass0.x < 0.5) return current;
+
+    float2 texel = u_Pass0.zw;
+    float4 m1 = 0, m2 = 0;
+    [unroll] for (int y = -1; y <= 1; y++)
+    {
+        [unroll] for (int x = -1; x <= 1; x++)
+        {
+            float4 s = t0_tex(uv + float2(x, y) * texel);
+            float4 q = reflSquash(float4(s.rgb * s.a, s.a));
+            m1 += q;
+            m2 += q * q;
+        }
+    }
+    m1 /= 9.0;
+    float4 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+
+    float3 p = viewPosition(uv, nd.w);
+    float dist = t1_tex(uv).r;
+    float3 seen = dist > 0.0 ? p + normalize(p) * dist : p;
+    float prevZ;
+    float2 prevUV = reproject(worldPosition(seen), prevZ);
+    // What moves with the camera (the car and its glossy panels): the engine's motion vectors of
+    // the surface, as PS_GITemporal, and more of this frame.
+    float fresh = 0.0;
+    if (u_Engine.w > 0.5)
+    {
+        float2 carried = uv - t_motion.SampleLevel(g_point, uv, 0).xy;
+        float surfZ;
+        float2 surfUV = reproject(worldPosition(p), surfZ);
+        if (distance(carried, surfUV) * u_Screen.y > 2.0)
+        {
+            prevUV = carried;
+            prevZ = nd.w;
+            fresh = 0.3;
+        }
+    }
+    if (any(prevUV < 0.0) || any(prevUV > 1.0) || prevZ <= 0.0) return current;
+
+    float4 history = reflSquash(t2_texL(prevUV));
+    // Wider where this frame's samples spread (the noisy steps), so the history can average them.
+    history = clamp(history, m1 - sigma * 1.5 - 0.002, m1 + sigma * 1.5 + 0.002);
+    float4 now = reflSquash(current);
+    // Moved far since the last frame (fast turns): more of this frame, less smear.
+    float moved = length((prevUV - uv) * u_Screen.xy);
+    float weight = max(lerp(u_Pass0.y, 0.5, saturate(moved / 60.0)), fresh);
+    return reflUnsquash(lerp(history, now, weight));
 }
 
 // ---------------------------------------------------------------------------------

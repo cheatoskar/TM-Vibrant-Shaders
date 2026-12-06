@@ -94,6 +94,10 @@ int main() {
         CHECK(at(Preset::Snowstorm, Intensity::Low).snow < at(Preset::Snowstorm, Intensity::High).snow &&
               at(Preset::Snowstorm, Intensity::High).snow < at(Preset::Snowstorm, Intensity::Extreme).snow);
         CHECK(at(Preset::Storm, Intensity::Low).lightning < at(Preset::Storm, Intensity::Extreme).lightning);
+        // The storm's haze too (ManiaPlanet's Storm is thicker at Extreme: its levels lead up to it).
+        CHECK(at(Preset::Storm, Intensity::Low).fogDensity < at(Preset::Storm, Intensity::Medium).fogDensity &&
+              at(Preset::Storm, Intensity::Medium).fogDensity < at(Preset::Storm, Intensity::High).fogDensity &&
+              at(Preset::Storm, Intensity::High).fogDensity < at(Preset::Storm, Intensity::Extreme).fogDensity);
         CHECK(at(Preset::Aurora, Intensity::Low).skyEffectSize < at(Preset::Aurora, Intensity::Medium).skyEffectSize &&
               at(Preset::Aurora, Intensity::High).skyEffectSize < at(Preset::Aurora, Intensity::Extreme).skyEffectSize);
     }

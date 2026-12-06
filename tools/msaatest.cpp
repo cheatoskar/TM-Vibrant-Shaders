@@ -794,8 +794,8 @@ int main(int argc, char** argv) {
     alphaChecks();
     Device d;
     if (!createDevice(d)) {
-        printf("msaatest: no Direct3D 9 device\n");
-        return 2;
+        printf("SKIP: msaatest: no Direct3D 9 device (no graphics card here)\n");
+        return 77; // CTest: skipped
     }
     IDirect3DDevice9* device = d.device;
     if (gratesDir) return gratesDemo(device, gratesDir, argc > 3 ? static_cast<float>(atof(argv[3])) : 3.0f);

@@ -804,7 +804,8 @@ bool createDevice() {
 int main(int argc, char** argv) {
     if (argc < 2) {
         printf("usage: tmvs_gbuftest <gameshaders folder> [--device] [--list] [--light] [--bench]\n");
-        return 2;
+        printf("SKIP: no folder with the game's shaders given (needs the game's files)\n");
+        return 77; // CTest: skipped
     }
     const std::string dir = argv[1];
     bool device = false, list = false, light = false, bench = false;

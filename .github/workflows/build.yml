@@ -43,6 +43,11 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
+      # The test tools (tools/*test.cpp): all of them run without the game's files; the ones that need a graphics
+      # card (label gpu) are left out here, the build machine has none. Skipped tests say why (exit code 77).
+      - name: Test
+        run: ctest --test-dir build -C Release -LE gpu --output-on-failure --no-tests=error
+
       # TrackMania 2 (ManiaPlanet): a separate 64-bit D3D11 project. Its d3d11.dll goes into the
       # same zip (the setup installs either game), so it is built before the package.
       - name: Configure ManiaPlanet

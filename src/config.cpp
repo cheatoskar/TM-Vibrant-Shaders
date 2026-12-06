@@ -179,6 +179,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("CasterAlphaTest", "Fence shadows", "Game integration", Bool, casterAlphaTest, 0.0f, 1.0f),
         TMVS_FIELD("CleanWater", "Clean water", "Game integration", Bool, cleanWater, 0.0f, 1.0f),
         TMVS_FIELD("WaterFarReflections", "Far water reflections", "Game integration", Bool, waterFarReflections, 0.0f, 1.0f),
+        TMVS_FIELD("SharpWaterMirror", "Sharp mirror", "Game integration", Bool, sharpWaterMirror, 0.0f, 1.0f),
         TMVS_FIELD("OverlapFix", "Overlapping blocks: last placed on top", "Game integration", Bool, overlapFix, 0.0f, 1.0f),
         TMVS_FIELD("GhostTint", "Ghost colour", "Game integration", Bool, ghostTint, 0.0f, 1.0f),
         TMVS_FIELD("GhostColor", "Colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
@@ -380,7 +381,12 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.puddles, 0.2f, 0.35f, 0.45f);
             at(s.reflections, 0.6f, 0.9f, 1.2f);
             at(s.lightning, 0.2f, 0.45f, 0.7f);
+#ifdef TMVS_MANIAPLANET
+            // ManiaPlanet's Storm closes in more (5 at Extreme, applyPreset): the same steps toward it.
+            at(s.fogDensity, 2.3f, 3.4f, 4.1f);
+#else
             at(s.fogDensity, 1.0f, 1.5f, 1.8f);
+#endif
             at(s.skyNight, 0.2f, 0.3f, 0.38f);
             at(s.spray, 0.15f, 0.25f, 0.35f);
             at(s.wind, 0.5f, 0.7f, 0.8f);
@@ -588,7 +594,7 @@ bool isSystemField(const Field& f) {
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
            !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
-           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
+           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
            !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }
@@ -1614,6 +1620,7 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepClean = s.cleanHighlights;
     const bool keepCleanWater = s.cleanWater;
     const bool keepWaterFar = s.waterFarReflections;
+    const bool keepSharpMirror = s.sharpWaterMirror;
     const bool keepOverlapFix = s.overlapFix;
     const bool keepGBuffer = s.gameGBuffer;
     const bool keepGameLight = s.gameLight;
@@ -1659,6 +1666,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.cleanHighlights = keepClean;
     s.cleanWater = keepCleanWater;
     s.waterFarReflections = keepWaterFar;
+    s.sharpWaterMirror = keepSharpMirror;
     s.overlapFix = keepOverlapFix;
     s.gameGBuffer = keepGBuffer;
     s.gameLight = keepGameLight;
@@ -2214,6 +2222,7 @@ void Config::load() {
     photoHideCar = GetPrivateProfileIntW(L"General", L"PhotoHideCar", 0, ini) != 0;
     photoTiles = static_cast<int>(GetPrivateProfileIntW(L"General", L"PhotoTiles", 2, ini));
     photoTiles = photoTiles < 2 ? 2 : (photoTiles > 4 ? 4 : photoTiles);
+    keepCaptures = std::max(0, static_cast<int>(GetPrivateProfileIntW(L"General", L"KeepCaptures", 20, ini)));
     photoDof = 0.5f;
     if (GetPrivateProfileStringW(L"General", L"PhotoDof", L"", text, 128, ini)) photoDof = static_cast<float>(_wtof(text));
     photoDof = photoDof < 0.0f ? 0.0f : (photoDof > 1.0f ? 1.0f : photoDof);
@@ -2282,6 +2291,7 @@ void Config::load() {
     settings.cleanHighlights = GetPrivateProfileIntW(L"Settings", L"CleanHighlights", 1, ini) != 0;
     settings.cleanWater = GetPrivateProfileIntW(L"Settings", L"CleanWater", 1, ini) != 0;
     settings.waterFarReflections = GetPrivateProfileIntW(L"Settings", L"WaterFarReflections", 1, ini) != 0;
+    settings.sharpWaterMirror = GetPrivateProfileIntW(L"Settings", L"SharpWaterMirror", 1, ini) != 0;
     settings.overlapFix = GetPrivateProfileIntW(L"Settings", L"OverlapFix", 1, ini) != 0;
     settings.gameGBuffer = GetPrivateProfileIntW(L"Settings", L"GameGBuffer", 0, ini) != 0;
     settings.gameLight = GetPrivateProfileIntW(L"Settings", L"GameLight", 0, ini) != 0;
@@ -2457,6 +2467,8 @@ void Config::save() {
     ini.set(L"General", L"PhotoTiles", photo);
     swprintf(photo, 32, L"%.2f", photoDof);
     ini.set(L"General", L"PhotoDof", photo);
+    swprintf(photo, 32, L"%d", keepCaptures);
+    ini.set(L"General", L"KeepCaptures", photo);
     ini.set(L"General", L"SplitPhotoLabels", splitPhotoLabels ? L"1" : L"0");
     ini.set(L"General", L"MapFileNames", mapFileNames ? L"1" : L"0");
     ini.set(L"General", L"Lut", widen(lutFile).c_str());

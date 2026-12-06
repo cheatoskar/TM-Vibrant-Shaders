@@ -64,7 +64,7 @@ Dieselbe ZIP enthält eine `d3d11.dll` für ManiaPlanets Direct3D-11-Renderer (n
 Dieselbe DLL läuft auch in drei älteren Spielen, jeweils nur in einer Version: *TrackMania Nations ESWC* mit dem inoffiziellen Patch 1.80 (`TmNationsESWC.exe`), *TrackMania Sunrise* als Windows-10-Repack (`TmSunrise.exe`) und *TrackMania Original* mit dem Online Patch v2 (`TMORIGINAL.EXE`).
 
 - **Installieren:** Spiel schließen, Setup starten, **Install into another game folder** und den Ordner mit der Exe wählen. Bei Sunrise und Original benennt das Setup die `d3d9.dll` des Spiels (dgVoodoo bzw. der Proxy des Repacks) in `d3d9.chain.dll` um; sie bleibt in Betrieb. *Uninstall* stellt sie wieder her.
-- **Was geht:** der Look, Fotomodus, F12-Captures, Neon-Spur, Scheinwerfer, Gischt, lange Schatten, *Hide car*, Splitzeiten, Clips und der MP4-Videoexport mit dem Ton des Spiels. Noch nicht: Wasser, Lampen und Licht des Spiels, Resource Packs, Minimap. Details: [install.md](install.md#trackmania-sunrise-and-trackmania-original).
+- **Was geht:** der Look, Fotomodus, F12-Captures, Neon-Spur, Scheinwerfer, Gischt, lange Schatten, *Hide car*, Splitzeiten, Clips und der MP4-Videoexport mit dem Ton des Spiels; seit 2.1 auch die eigenen Frames des Videoexports (HDR10, Verschluss, Tiefenunschärfe, Korn), *View distance*, *Block detail*, *Turn off game FX* (Farbfilter), der automatische Fotomodus und Wasser auf dem Meer von Sunrise und Original. Noch nicht: Lampen und Licht des Spiels, Resource Packs, Minimap. Details: [install.md](install.md#trackmania-sunrise-and-trackmania-original).
 - **Logs:** `Dokumente\TrackMania\TMVS\tmvs-eswc.log`, `tmvs-sunrise.log`, `tmvs-original.log`.
 
 ## Horizon Client (Module 2.0)

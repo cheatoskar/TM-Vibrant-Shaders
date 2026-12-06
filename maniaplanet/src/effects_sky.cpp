@@ -32,7 +32,9 @@ const char* const kSupported[] = {"SkyMode",       "SkyNight",      "SkyRotation
                                   "StarAmount",    "AuroraSpeed",   "SkyEffectSize",   "BlackHoleAzimuth", "BlackHoleElevation",
                                   "PlanetSize",    "PlanetType",    "PlanetView",      "PlanetAzimuth",   "PlanetElevation",
                                   "VolumetricClouds", "CloudCoverage", "CloudHeight",  "GodRays",         "GodRayDecay",
-                                  "LensFlare",     "SunElevation",  "SunAzimuth",      "Lightning"};
+                                  "LensFlare",     "SunElevation",  "SunAzimuth",      "Lightning",
+                                  // how dark the automatic night goes (effects.cpp, the night presets' Intensity)
+                                  "NightDepth"};
 
 // The tone curves of hdr.hlsl on a grey value, to know what our display-linear value shows as.
 struct ToneConstants {

@@ -634,30 +634,35 @@ void drawStatusLine(IDirect3DDevice9* device) {
 }
 
 // The 2006 engine (engine::legacy: TrackMania Nations ESWC, Sunrise, Original), hooked for its frame
-// and cameras, its map loads, and its race and local car read once a frame. What needs the video
-// export, the game's materials or its light is not shown (nothing there would happen); the rest works
-// as in Nations Forever.
+// and cameras, its map loads, and its race and local car read once a frame. What needs the game's
+// materials, its light or a hook not found in this exe is not shown (nothing there would happen); the
+// rest works as in Nations Forever. Per game: Sunrise and Original have the sea, ESWC's Stadium none.
 static bool legacySupports(const Field& f) {
+    const auto is = [&f](const char* key) { return !strcmp(f.key, key); };
     static const char* const kHidden[] = {
-        // the video export: the MP4 gets the game's frames (with the mod's picture), not the mod's own float
-        // frames (those need the supersampling's per-sample camera, not read there): no HDR blend, HDR10,
-        // shutter, lens depth of field or grain
-        "VideoOwnFrames", "VideoShutter", "VideoLensDof", "VideoGrain", "VideoHdr", "VideoHdrPeak", "VideoHdrWhite",
-        // the map's light and weather, the game's FX, its materials and shaders, the block order
-        "GameNight", "EngineMoon", "GameSkyClouds", "DisableGameFX", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
-        // no water in its Stadium (no water blocks, only the grass zone); without the game's materials
-        // grey road was taken for water
-        "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "CleanWater", "WaterFarReflections", "WaterSplash",
-        // no hook on its camera's far plane (CHmsCamera::ZClipCompute is the 2008 engine's)
-        "ViewDistance",
-        // the block mesh distance scale is only known in TMNF and TMUF
-        "BlockDetail",
+        // the map's light and weather (the time of day is the decoration's mood there, no load hook), the
+        // game's material shaders (compiled by its own static D3DX, no import to patch), the block order
+        // (TMUnlimiter is Forever's), the tone curve (TrackMania 2's)
+        "GameNight", "EngineMoon", "GameSkyClouds", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
+        // Forever's clear water went with Water look Clear (2.0); TrackMania 2 only
+        "WaterClarity",
+        // the sea's mirror texture is found through Forever's texture keeper
+        "SharpWaterMirror",
         // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
         "RoadSheenFix"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
-        if (!strcmp(f.key, key)) return false;
+        if (is(key)) return false;
     }
+    // The water: Sunrise's and Original's sea, known by its own shader with Ground materials (the water
+    // effects run on it and nowhere else). ESWC's Stadium has no water.
+    if (is("WaterSurfaces") || is("WaterLook") || is("WaterCalm") || is("CleanWater") || is("WaterFarReflections") || is("WaterSplash"))
+        return engine::legacyGame() != 0;
+    // Engine hooks found at install (each logged in tmvs-<game>.log): shown only where found.
+    const engine::LegacyFeatures found = engine::legacyFeatures();
+    if (is("ViewDistance")) return found.viewDistance;
+    if (is("BlockDetail")) return found.blockDetail;
+    if (is("DisableGameFX")) return found.gameFx;
     return true;
 }
 
@@ -666,7 +671,7 @@ static void legacyHost(menu::Host& host) {
     host.vrState = nullptr;
     host.photoHideCar = true;     // the game's own visible bit of each car (engine.cpp, legacyHideCars)
     host.photoHideEditor = false; // no hook on the replay editor's panels
-    host.photoAutoMode = false;   // no hook on its free camera
+    host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
     host.miscMinimap = false;     // split times and finish effects only (misc.cpp)
     host.supports = legacySupports;

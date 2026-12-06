@@ -1,7 +1,8 @@
 #pragma once
 // Photo mode for ManiaPlanet, after the TMNF mod's (src/photo.cpp): F6 on/off, the interface
 // hidden, full quality, depth of field on the point clicked (middle click), aperture on
-// Ctrl+wheel, F12 saves photo_NNN.png (the frame without the interface) in Documents\ManiaPlanet\TMVS.
+// Ctrl+wheel, F12 saves "<map> <date> <time>.png" (photoname11.cpp; photo_NNN.png with Map names off)
+// (the frame without the interface) in Documents\ManiaPlanet\TMVS.
 // Zoom (Shift+wheel) and hi-res photos (Shift+F12, tiles put together) through the game's camera
 // (gamecamera.cpp, the *Game camera* option). Not here: coming on by itself with the free camera.
 #include "gamecamera.h"

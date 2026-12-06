@@ -14,8 +14,12 @@ knows (its normals, material colours, sun shadow maps, motion vectors and HDR im
   engine's sun goes and "real night" brings its sky light down to moonlight; lamps and neon stay.
 - **Weather:** wet roads, puddles, screen-space reflections, snow cover, rain, snow, splashes,
   the spray behind the car, lightning, drops on the lens, the weather sound.
-- **Cinema:** depth of field, motion blur (the engine's motion vectors), TAA, photo mode with the
+- **Cinema:** depth of field, motion blur (the engine's motion vectors), photo mode with the
   compare split.
+- **Anti-aliasing** (*Anti-aliasing*, On by default): SMAA at its highest quality on the finished
+  image before the interface (`smaa11.cpp`, the TMNF mod's passes). No TAA: an old `TAA=1` no
+  longer turns it on. The log: `anti-aliasing: SMAA (ultra) on the finished image, ...` and, after
+  a few hundred frames, `anti-aliasing: SMAA costs ... ms at ...`.
 - **Neon trail** behind the car (the car's position from the engine's own constants); *Earlier runs kept*
   (`TrailKeepRuns`) keeps the last runs after a restart (the car back at the run's start), dimmer.
 - **Spray** behind the car (*Car spray*, on wet roads or snow cover) from its four tyres, the rear ones
@@ -59,7 +63,8 @@ knows (its normals, material colours, sun shadow maps, motion vectors and HDR im
 
 - **Game camera** (Settings page, panel *ManiaPlanet*; `GameCamera` in `maniaplanet.ini`, **off by
   default**): photo zoom (`Shift`+wheel, `Shift`+middle click resets it), hi-res photos (`Shift+F12`,
-  2 x 2 to 4 x 4 tiles put together, the engine's exposure frozen at the first tile) and *TAA jitter*.
+  2 x 2 to 4 x 4 tiles put together, the engine's exposure frozen at the first tile). (Its *TAA jitter*
+  went with TAA: the camera is no longer moved every frame.)
   ManiaPlanet's camera (`CHmsCamera`) has a *FovRect*: where its whole field of view lands relative
   to its *DrawRect*. The engine's frustum maps one onto the other, and its own tiled render uses
   it the same way. So the mod sets a FovRect larger than the DrawRect (zoom), shifted (a tile) or
@@ -211,7 +216,7 @@ The log (`tmvs-mp.log`), LUTs (`luts\*.cube`) and captures are in `Documents\Man
   whether the replay editor is open, and your run (checkpoint times, race state, respawns, speed) for
   the split times. It writes only the comments of the map open in the editor, when you click *Set as
   Author's Shader*, and, with *Game camera* on (off by default), the main camera's FovRect (photo
-  zoom, hi-res photos, TAA jitter; every frame while TAA jitter is on, also in a race online).
+  zoom and hi-res photos, in photo mode only).
 - *Game camera* writes into the game's memory: whether ManiaPlanet's anti-cheat minds that is not
   known. Leave it off online unless you know it is fine where you play. Hide car only skips draws.
 - Whether servers or competitions allow a `d3d11.dll` mod is not confirmed. Check the rules of where you play.
@@ -388,6 +393,10 @@ python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/DeferredWaterFo
 build-mp/Release/mp_harness.exe ... --water fog.dxbc   # also: clear water
 python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/CarSkin_DefWrite_p carskin.dxbc
 build-mp/Release/mp_harness.exe ... --water fog.dxbc --car carskin.dxbc   # also: the splash; the game's b5 and b13 stay bound
+python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" Tech3/Sea_DefWrite_p sea.dxbc
+build-mp/Release/mp_harness.exe ... --sea sea.dxbc   # also: Water look Calm (the normal map from mip 2.8, back after the draw)
+python -I maniaplanet/tools/gpucache.py --dump "<...>.zip" FxBloom_Final.PHlsl bloom.dxbc
+build-mp/Release/mp_harness.exe ... --bloom bloom.dxbc   # also: Turn off game FX (the engine's bloom skipped with the HDR stage)
 ```
 
 It checks that:
@@ -425,10 +434,12 @@ It checks that:
 | `src/renderer.cpp`, `shaders/mp.hlsl` | The passes (luma blur for clarity, grade), state save/restore |
 | `src/effects_headlights.cpp`, `shaders/headlights.hlsl` | Car headlights: the lamps on the engine's car, their light on the G-buffer and in the haze |
 | `src/water11.cpp`, `shaders/water.hlsl` | Clear water: the engine's water fog drawn into the mod's buffer and put into the image |
+| `src/watercalm11.cpp` | Water look Calm: the water surface's normal map from softer mips for its draw |
 | `src/effects_water.cpp`, `shaders/weather.hlsl` | Water splash: the surface near the car, the splash |
 | `src/softshadow.cpp`, `shaders/softshadow*.hlsl*` | Soft sun shadows: the engine's shadow variants, the swap at its draw, the PCSS shader |
 | `tools/shadowtest.cpp` | Offline test of the soft shadows against the engine's shadow shader |
 | `src/game.cpp` | ManiaPlanet's objects (app, class checks), the replay editor, your run, the map's name |
+| `src/engine_tweaks.cpp` | View distance (the main camera's ZClip) and Block detail (the block meshes' distance scale): TMNF's engine settings, written into the game's memory only while chosen |
 | `src/gamecamera.cpp` | Game camera: the main camera's FovRect (zoom, hi-res tiles, TAA jitter) and what the engine did with it |
 | `src/splits11.cpp` | Misc page: split times, Session panel, finish effects |
 | `src/overlay.cpp` | F8 menu (ImGui, DX11) |

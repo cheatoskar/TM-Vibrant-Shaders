@@ -891,6 +891,18 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     return hr;
 }
 
+// The game's last render-target textures as it asked for them (gameTargetCreation): an automatic
+// mip chain shows only in the usage it was made with (its level count reads 1).
+struct TargetCreation {
+    const void* texture;
+    UINT width, height, levels;
+    DWORD usage;
+    D3DFORMAT format;
+};
+constexpr unsigned kTargetCreations = 64;
+TargetCreation g_targetCreations[kTargetCreations] = {};
+unsigned g_targetCreationNext = 0;
+
 HRESULT APIENTRY createTextureDetour(IDirect3DDevice9* device, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format,
                                      D3DPOOL pool, IDirect3DTexture9** out, HANDLE* shared) {
     HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**,
@@ -903,6 +915,10 @@ HRESULT APIENTRY createTextureDetour(IDirect3DDevice9* device, UINT w, UINT h, U
     if (gameCall(device) && (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL))) {
         TMVS_LOG("CreateTexture %ux%u levels=%u usage=0x%lx fmt=%s -> %p", w, h, levels, usage, tracer::formatName(format),
                  SUCCEEDED(hr) && out ? static_cast<void*>(*out) : nullptr);
+        if (SUCCEEDED(hr) && out && *out) {
+            TargetCreation& c = g_targetCreations[g_targetCreationNext++ % kTargetCreations];
+            c = {*out, w, h, levels, usage, format};
+        }
     }
     return hr;
 }
@@ -1991,6 +2007,19 @@ long hostDrawsSkipped() {
 
 bool hasGameDevice() {
     return g_gameDevice != nullptr;
+}
+
+bool gameTargetCreation(const IDirect3DBaseTexture9* texture, UINT* levels, DWORD* usage) {
+    if (!texture) return false;
+    // The newest first: a texture freed and another made at its address takes the newer entry.
+    for (unsigned i = 1; i <= kTargetCreations; i++) {
+        const TargetCreation& c = g_targetCreations[(g_targetCreationNext - i) % kTargetCreations];
+        if (c.texture != texture) continue;
+        *levels = c.levels;
+        *usage = c.usage;
+        return true;
+    }
+    return false;
 }
 
 void remove() {
