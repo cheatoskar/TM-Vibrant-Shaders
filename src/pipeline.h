@@ -489,6 +489,8 @@ private:
     void setFrameConstants(IDirect3DDevice9* device, const Inputs& inputs, const Settings& settings);
     void runPass(IDirect3DDevice9* device, Pass pass, gfx::Target& target);
     void runPass(IDirect3DDevice9* device, Pass pass, IDirect3DSurface9* target, UINT width, UINT height);
+    // The same into the target already bound, keeping its scissor rect (runPass binds again: the rect resets).
+    void drawInScissor(IDirect3DDevice9* device, Pass pass, UINT width, UINT height);
     void bind(IDirect3DDevice9* device, int stage, IDirect3DBaseTexture9* texture, bool linear);
     void passConstants(IDirect3DDevice9* device, float a, float b, float c = 0.0f, float d = 0.0f);
     void focusOnCarConstants(IDirect3DDevice9* device, const Inputs& inputs, const Settings& settings);
