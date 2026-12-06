@@ -1882,6 +1882,40 @@ float2 skyCoverage(float2 uv, float3 rd) {
 // sampler reads 1 there).
 float2 skyEnvUV(float3 r) { return r.xz / (1.0 + abs(r.y)) * 0.5 + 0.5; }
 
+// The sky's edge with MSAA (my capture 425, the floodlight masts' cables): the game's colour of a pixel at the
+// edge of the sky holds the object and the game's sky behind it by their share of the samples, the readable
+// depth only one of them. The pass put its sky over every pixel whose depth was the sky: the object's share
+// went, and the cables and the roof's edges were whole pixels or none (stairs, "kantig"). Here, on a sky pixel
+// next to an object: the object's colour O (its neighbours, linear), the game's sky G (the sky two pixels away),
+// the object's share a of this pixel's colour C along O - G. xyz = G, w = a (0: no object next door, or none
+// told apart from the game's sky). The pixel then gets C + (1 - a) (sky - G): the object's share kept, the
+// game's sky behind it swapped for ours.
+float4 skyEdge(float2 uv) {
+    float2 px = u_Screen.zw;
+    float3 obj = 0, sky = 0;
+    float nObj = 0, nSky = 0;
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            if (i == 0 && j == 0) continue;
+            float2 q = uv + float2(i, j) * px;
+            float isObj = tex2Dlod(s0, float4(q, 0, 0)).w < SKY_Z ? 1.0 : 0.0;
+            obj += toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb) * isObj;
+            nObj += isObj;
+            float2 far = uv + float2(i, j) * px * 2.0;
+            float isSky = tex2Dlod(s0, float4(far, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+            sky += toLinear(tex2Dlod(s2, float4(far, 0, 0)).rgb) * isSky;
+            nSky += isSky;
+        }
+    }
+    if (nObj < 0.5 || nSky < 0.5) return 0;
+    float3 o = obj / nObj, g = sky / nSky;
+    float3 d = o - g;
+    float dd = dot(d, d);
+    if (dd < 1e-4) return 0;
+    float3 c = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+    return float4(g, saturate(dot(c - g, d) / dd));
+}
+
 // Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
 // colour (the coverage test). alpha = how much of the pixel is sky. u_Pass1.x = 1: the environment.
 float4 skyPass(float2 uv, uniform int mode) {
@@ -1896,8 +1930,16 @@ float4 skyPass(float2 uv, uniform int mode) {
         rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     }
     g_skyEnv = env;
+    // Before the sky itself, only its result kept. The clear sky only: the starry, black hole, aurora and ring
+    // skies are at the temp register limit with it (fxc X4505).
+    float4 edge = mode == 1 && !env ? skyEdge(uv) : 0;
     float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
     if (env) return float4(min(c, 12.0), 0);
+    if (mode == 1 && edge.w > 0.0) {
+        // The object's share kept (skyEdge): this pixel's colour less the game's sky behind it, plus ours.
+        float3 here = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
+        return float4(max(here + (1.0 - edge.w) * (min(c, 12.0) - edge.xyz), 0.0), 1.0 - edge.w);
+    }
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
     // instruction slots left for it).
