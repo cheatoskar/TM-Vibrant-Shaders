@@ -380,10 +380,6 @@ static void writeFile(const std::wstring& path, size_t bytes, int ageMinutes) {
     CloseHandle(h);
 }
 
-static bool exists(const std::wstring& path) {
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-}
-
 static void testPrune(const std::wstring& parent) {
     const std::wstring dir = parent + L"\\prune";
     CreateDirectoryW(dir.c_str(), nullptr);
