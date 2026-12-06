@@ -246,6 +246,8 @@ Material materialClass(const void* shader);
 // in it). Forever only; one look per material and map. currentSelfLit: the material being drawn.
 bool selfLitDecal(const void* shader);
 bool currentSelfLit();
+// See-through scenery glass (selflit::isSceneryGlass): the roof panels, the control tower's windows. Forever only.
+bool currentSceneryGlass();
 bool materialFile(const void* shader, wchar_t* out, size_t size);
 // Its textures' files, "; " between them (false: none read).
 bool materialTextures(const void* shader, wchar_t* out, size_t size);

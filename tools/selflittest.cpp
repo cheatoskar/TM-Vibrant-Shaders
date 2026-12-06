@@ -106,6 +106,22 @@ int main() {
         CHECK(!padCopyWritesDepth(noColour));
     }
 
+    {
+        // Scenery glass (capture 425): the roof panels and the control tower's windows; not the awning, not a car.
+        using tmshaders::selflit::isSceneryGlass;
+        const wchar_t* const warp = L"C:\\GD\\Techno2\\Media\\Shader\\TDiff_Spec_Nrm TLight CSpecSoft NoLightV PC3.Shader.Gbx";
+        CHECK(isSceneryGlass(warp, L"C:\\GD\\Stadium\\Media\\Texture\\StadiumWarpGlassD.Texture.gbx; C:\\GD\\Stadium\\Media\\Texture\\StadiumWarpGlassS.Texture.gbx; "
+                                   L"C:\\GD\\Techno2\\Media\\Texture\\FresnelSpecGlass.Texture.gbx"));
+        CHECK(isSceneryGlass(kStadiumShader, L"C:\\GD\\Stadium\\Media\\Texture\\StadiumControlGlassD.Texture.gbx; C:\\GD\\Stadium\\Media\\Texture\\StadiumControlL.Texture.gbx"));
+        // "Glass" only in a later texture (the Fresnel map every reflective material has): not glass.
+        CHECK(!isSceneryGlass(warp, L"C:\\GD\\Stadium\\Media\\Texture\\StadiumWarpAuventD.Texture.gbx; C:\\GD\\Techno2\\Media\\Texture\\FresnelSpecGlass.Texture.gbx"));
+        CHECK(!isSceneryGlass(L"C:\\GD\\Vehicles\\Media\\Shader\\SportCarGlassPC3.Shader.Gbx", L"C:\\GD\\Vehicles\\Media\\Texture\\SportCarGlass.Texture.gbx"));
+        CHECK(!isSceneryGlass(warp, L"C:\\GD\\Vehicles\\Media\\Texture\\CarGlassD.Texture.gbx"));
+        CHECK(!isSceneryGlass(L"C:\\GD\\Menu\\Media\\Shader\\Glass.Shader.Gbx", L"C:\\GD\\Menu\\Media\\Texture\\GlassD.Texture.gbx"));
+        CHECK(!isSceneryGlass(warp, L""));
+        CHECK(!isSceneryGlass(warp, nullptr));
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

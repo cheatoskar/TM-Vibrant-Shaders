@@ -2307,9 +2307,9 @@ bool g_padAlphaTest = false;
 DWORD g_padAlphaSaved[3] = {};
 
 // A booster pad's draw without depth writes of its own (selflit::padCopyWritesDepth); once a map its states in
-// tmvs.log.
+// tmvs.log. Scenery glass the same way (engine::currentSceneryGlass: the roof panels over the sky).
 bool padWithoutDepthWrite(IDirect3DDevice9* device) {
-    if (!engine::currentSelfLit() || hook::foreignDrawCaller()) return false;
+    if (!(engine::currentSelfLit() || engine::currentSceneryGlass()) || hook::foreignDrawCaller()) return false;
     selflit::PadStates s;
     device->GetRenderState(D3DRS_ZENABLE, &s.zEnable);
     device->GetRenderState(D3DRS_ZWRITEENABLE, &s.zWrite);
@@ -2319,19 +2319,21 @@ bool padWithoutDepthWrite(IDirect3DDevice9* device) {
     device->GetRenderState(D3DRS_DESTBLEND, &s.destBlend);
     device->GetRenderState(D3DRS_COLORWRITEENABLE, &s.colourWrite);
     const bool write = selflit::padCopyWritesDepth(s);
-    static int s_map = -1;
-    static int s_lines = 0;
-    if (!s.zWrite && s_map != engine::mapLoads() && s_lines < 16) {
-        s_map = engine::mapLoads();
-        s_lines++;
+    const int kind = engine::currentSelfLit() ? 0 : 1; // a pad, scenery glass: each once a map
+    static int s_map[2] = {-1, -1};
+    static int s_lines[2] = {};
+    if (!s.zWrite && s_map[kind] != engine::mapLoads() && s_lines[kind] < 16) {
+        s_map[kind] = engine::mapLoads();
+        s_lines[kind]++;
         DWORD test = 0, ref = 0;
         device->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
         device->GetRenderState(D3DRS_ALPHAREF, &ref);
         wchar_t file[512] = {};
         if (!engine::materialFile(engine::currentShader(), file, 512)) wcscpy_s(file, L"(no shader file)");
-        TMVS_LOG("pads: a booster pad drawn without depth writes (%ls: z %lu func %lu, blend %lu (%lu/%lu), alpha test %lu ref %lu): %s", file,
+        TMVS_LOG("pads: %s drawn without depth writes (%ls: z %lu func %lu, blend %lu (%lu/%lu), alpha test %lu ref %lu): %s",
+                 kind ? "scenery glass" : "a booster pad", file,
                  s.zEnable, s.zFunc, s.blend, s.srcBlend, s.destBlend, test, ref & 0xff,
-                 write ? "its copy into the readable depth writes its depth (the effects see the pad, not what lies under it)"
+                 write ? "its copy into the readable depth writes its depth (the effects see it, not what lies behind it)"
                        : "left out of the readable depth (added light or no depth test)");
     }
     return write;
@@ -2339,7 +2341,7 @@ bool padWithoutDepthWrite(IDirect3DDevice9* device) {
 
 void padCopyAlphaTest(IDirect3DDevice9* device, bool depthWrite) {
     g_padAlphaTest = false;
-    if ((!stencilTagged() && !depthWrite) || !engine::currentSelfLit()) return;
+    if ((!stencilTagged() && !depthWrite) || !(engine::currentSelfLit() || engine::currentSceneryGlass())) return;
     DWORD blend = FALSE, src = 0, test = FALSE;
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_SRCBLEND, &src);
@@ -2443,7 +2445,8 @@ bool onRedrawBegin(IDirect3DDevice9* device) {
     hook::setRedrawForOtherMods(true); // another mod's hook behind ours sees the game's target in the copy too
     hook::setBareRedraws(Config::get().copyPastMods);
     hook::setLateCopy(Config::get().lateCopy);
-    g_copyResult = padForced ? "copied, depth writes on (a booster pad)" : forced ? "copied, depth writes forced on" : "copied";
+    g_copyResult = padForced ? (engine::currentSelfLit() ? "copied, depth writes on (a booster pad)" : "copied, depth writes on (scenery glass)")
+                   : forced ? "copied, depth writes forced on" : "copied";
     if (g_carFrameLine[0]) {
         g_carCopiesThisFrame++;
         describeDepthState(device, g_carFrameCopy, sizeof(g_carFrameCopy));

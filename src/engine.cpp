@@ -1752,6 +1752,29 @@ bool selfLitOf(const void* shader) {
     return cache.put(shader, stamp, pad);
 }
 
+// See-through scenery glass (selflit::isSceneryGlass), one look per material and map.
+bool sceneryGlassOf(const void* shader) {
+    if (g_legacy || !shader) return false;
+    static StampedCache<bool> cache;
+    const MaterialStamp stamp = materialStamp(shader);
+    if (const bool* known = cache.find(shader, stamp)) return *known;
+    wchar_t path[512] = {};
+    bool glass = false;
+    if (nodFilePath(shader, path, 512)) {
+        wchar_t textures[2048] = {};
+        textureFiles(shader, textures, 2048);
+        glass = selflit::isSceneryGlass(path, textures);
+        static int s_logged = 0;
+        if (glass && s_logged < 16) {
+            s_logged++;
+            const wchar_t* end = wcsstr(textures, L"; ");
+            TMVS_LOG("engine: scenery glass %.*ls (%ls): its copy into the readable depth writes its depth (the mod's sky stays behind it)",
+                     static_cast<int>(end ? end - textures : wcslen(textures)), textures, path);
+        }
+    }
+    return cache.put(shader, stamp, glass);
+}
+
 // The environment's painted horizon: TMUF Island's IslandSkyPC1 is a ring around the map with
 // the sunset painted on (it writes depth, so the mod's sky can't replace it; the sea mirrors
 // it). Not Sky\SkyDay (the generic dome, at the sky's depth anyway).
@@ -5929,6 +5952,10 @@ bool selfLitDecal(const void* shader) {
 
 bool currentSelfLit() {
     return selfLitOf(g_currentShader);
+}
+
+bool currentSceneryGlass() {
+    return sceneryGlassOf(g_currentShader);
 }
 
 bool legacyCarDraw() {

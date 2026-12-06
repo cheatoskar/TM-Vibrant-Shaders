@@ -42,6 +42,32 @@ inline bool isBoosterPad(const wchar_t* shaderPath, const wchar_t* textures) {
     return nameHasTurbo(fileName(first));
 }
 
+// See-through glass of the scenery: Stadium's roof panels (StadiumWarpGlassD) and the control tower's windows
+// (StadiumControlGlassD), drawn blended without depth writes (my capture 425: material flags 4, no depth). The
+// readable depth kept the sky behind them, so the mod's own sky (SkyMode) was drawn over the glass and the roof
+// panels showed plain sky (my screen 425; the game's image of capture 425 has the glass). Told by "Glass" in
+// the diffuse (first) texture's file name, case ignored; never a car's (Vehicles: the car's glass is the car's
+// class) nor the menu's.
+inline bool nameHasGlass(const wchar_t* text) {
+    if (!text) return false;
+    for (const wchar_t* c = text; *c; c++) {
+        if (!_wcsnicmp(c, L"glass", 5)) return true;
+    }
+    return false;
+}
+
+inline bool isSceneryGlass(const wchar_t* shaderPath, const wchar_t* textures) {
+    if (shaderPath && (wcsstr(shaderPath, L"\\Menu") || wcsstr(shaderPath, L"Vehicles\\") || wcsstr(shaderPath, L"Vehicles/"))) return false;
+    if (!textures || !*textures) return false;
+    wchar_t first[512] = {};
+    const wchar_t* end = wcsstr(textures, L"; ");
+    const size_t length = end ? static_cast<size_t>(end - textures) : wcslen(textures);
+    if (length >= 512) return false;
+    wmemcpy(first, textures, length);
+    if (wcsstr(first, L"Vehicles\\") || wcsstr(first, L"Vehicles/")) return false;
+    return nameHasGlass(fileName(first));
+}
+
 // A pad draw's render states, as Direct3D 9 numbers (no Direct3D header here).
 struct PadStates {
     unsigned long zEnable = 0, zWrite = 0, zFunc = 0;   // D3DRS_ZENABLE, ZWRITEENABLE, ZFUNC
