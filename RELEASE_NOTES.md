@@ -1,11 +1,8 @@
-## TM Vibrant Shaders 2.0.1 and Horizon modules 2.1.1
+## TM Vibrant Shaders 2.0.2 and Horizon modules 2.1.2
 
-Fixes for 2.0.
+A fix for the map editor.
 
-- **ESWC, Sunrise, Original: natural colours at every Intensity.** A higher level made the colours louder there (Vibrant Extreme was far too green and saturated). Now the colours stay as on Forever and a higher level means more light, haze and glow.
-- **No glare on the platform blocks** (Nations/United Forever): *Road sheen fix* now also covers A01's platforms and the other Stadium blocks that took the moving glare.
-- **Road sheen fix only on Forever**: on ESWC, Sunrise and Original it only darkened the road, so it is off there.
-- Correction to 2.0.0's notes: *Texture filtering* is Off by default (16x is the most it goes).
+- **The map editor's 3D view is no longer black** (Nations/United Forever). With *Game HDR* on, and also with the effects off (F7) and only MSAA on, the editor showed its buttons over a black screen. The editor draws a small second view in the corner, and copying that view back covered the whole screen. Races were not affected.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`).
 
@@ -16,7 +13,7 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.1.1-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.1.2-horizon.zip` (four modules for Horizon's plugins folder) |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
 
@@ -34,4 +31,4 @@ Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 
-What 2.0 brought: [2.0.0 release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.0). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
+What 2.0 brought: [2.0.0 release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.0), fixes in [2.0.1](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.1). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
