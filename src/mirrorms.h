@@ -80,5 +80,17 @@ inline void calmSignedTexels(const signed char* src, signed char* dst, size_t by
     }
 }
 
+// The bigger texture the mod put into the game's slot (`ours`) at a water draw that shows the slot holding
+// `slot` (`slotSide` its width). Forget: the slot holds another texture, the game made its own anew (or a new
+// map's keeper): ours went with the old one, so no target may be compared with it any more (a new texture can
+// get its address). Readopt: after a map change (`previous`, ours then) the slot still holds ours at its
+// side: the keeper kept it. Keep: as it was.
+enum class OursCheck { Keep, Readopt, Forget };
+inline OursCheck checkOurs(const void* ours, const void* previous, const void* slot, UINT slotSide, UINT side) {
+    if (ours) return slot == ours ? OursCheck::Keep : OursCheck::Forget;
+    // A texture of the game's own at a freed one's address never has our side: the game makes 256 or 512.
+    return previous && slot == previous && slotSide == side ? OursCheck::Readopt : OursCheck::Keep;
+}
+
 } // namespace mirrorms
 } // namespace tmshaders

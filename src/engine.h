@@ -179,6 +179,8 @@ void viewDistanceLimit(float metres);
 // frame while 1 or 2 (the game sets it again when its display settings are applied); back to the game's
 // value at 0. Visual only: the physics never reads it. TMNF and TMUF only.
 void blockDetail(int level);
+// The mod unloads: the block meshes' distance scale back to the game's (nothing when BlockDetail never wrote it).
+void restoreBlockDetail();
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).

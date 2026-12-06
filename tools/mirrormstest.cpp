@@ -112,6 +112,22 @@ int main() {
         for (int i = 0; i < 8; i++) CHECK(dst[i] == mean[i % 4]);
     }
 
+    // The record of the bigger texture (checkOurs): forgotten when the slot holds another texture (the game
+    // made its own anew: the "4 times on this map" return and the map change left it set before), taken
+    // back after a map change only when the slot still holds it at its side.
+    {
+        int a = 0, b = 0;
+        const void* big = &a;
+        const void* game = &b;
+        CHECK(checkOurs(big, nullptr, big, 1024, 1024) == OursCheck::Keep);
+        CHECK(checkOurs(big, nullptr, game, 512, 1024) == OursCheck::Forget);
+        CHECK(checkOurs(big, nullptr, game, 1024, 1024) == OursCheck::Forget);
+        CHECK(checkOurs(nullptr, big, big, 1024, 1024) == OursCheck::Readopt);
+        CHECK(checkOurs(nullptr, big, big, 512, 1024) == OursCheck::Keep); // a new 512 at the old address: not ours
+        CHECK(checkOurs(nullptr, big, game, 512, 1024) == OursCheck::Keep);
+        CHECK(checkOurs(nullptr, nullptr, game, 512, 1024) == OursCheck::Keep);
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

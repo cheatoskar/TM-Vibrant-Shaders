@@ -4150,6 +4150,7 @@ struct WaterMirror {
     const wchar_t* texture;                // the material's texture name
     const char* label;                     // the log's words
     IDirect3DBaseTexture9* ours = nullptr; // the bigger texture in the game's slot (compared, never used)
+    IDirect3DBaseTexture9* previous = nullptr; // ours before the map change (compared only, maybe freed)
     UINT side = 0;                         // ... its side
     UINT gameSide = 0, levels = 0;         // the game's own texture (to put it back)
     DWORD usage = 0;
@@ -4162,7 +4163,23 @@ struct WaterMirror {
 WaterMirror g_mirror{L"SeaRenderReflection", "sharp mirror"};
 WaterMirror g_refraction{L"SeaRenderRefraction", "sharp pool floor"};
 
+// A new map: its keeper has a texture of its own and releases ours with the old one. Nothing is compared with
+// ours (render targets, the mirror camera's resolve) until a water draw shows the slot still holding it
+// (mirrorms::checkOurs: Readopt). Also from the target checks, which can come before the new map's first water draw.
+void waterTargetMapCheck(WaterMirror& t) {
+    if (t.map == engine::mapLoads()) return;
+    t.map = engine::mapLoads();
+    t.slots.clear();
+    t.swaps = t.lookups = 0;
+    if (t.ours) {
+        t.previous = t.ours;
+        t.ours = nullptr;
+        if (&t != &g_refraction) releaseMirrorMs();
+    }
+}
+
 bool waterRefractionTarget(IDirect3DSurface9* rt) {
+    waterTargetMapCheck(g_refraction);
     if (!rt || !g_refraction.ours) return false;
     IDirect3DTexture9* container = nullptr;
     if (FAILED(rt->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) || !container) return false;
@@ -4171,10 +4188,12 @@ bool waterRefractionTarget(IDirect3DSurface9* rt) {
 }
 
 UINT waterMirrorSwappedSide() {
+    waterTargetMapCheck(g_mirror);
     return g_mirror.ours ? g_mirror.side : 0;
 }
 
 bool waterMirrorTarget(IDirect3DSurface9* rt) {
+    waterTargetMapCheck(g_mirror);
     if (!rt || !g_mirror.ours) return false;
     IDirect3DTexture9* container = nullptr;
     if (FAILED(rt->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) || !container) return false;
@@ -4248,11 +4267,7 @@ IDirect3DTexture9* makeMirrorTexture(IDirect3DDevice9* device, IDirect3DTexture9
 
 void waterTargetBeforeDraw(IDirect3DDevice9* device, WaterMirror& t, bool want) {
     if (!want && !t.ours) return;
-    if (t.map != engine::mapLoads()) {
-        t.map = engine::mapLoads();
-        t.slots.clear();
-        t.swaps = t.lookups = 0;
-    }
+    waterTargetMapCheck(t);
     const void* shader = engine::currentShader();
     auto it = t.slots.find(shader);
     if (it == t.slots.end()) {
@@ -4281,6 +4296,21 @@ void waterTargetBeforeDraw(IDirect3DDevice9* device, WaterMirror& t, bool want) 
     IDirect3DTexture9* const texture = static_cast<IDirect3DTexture9*>(game);
     D3DSURFACE_DESC d{};
     if (FAILED(texture->GetLevelDesc(0, &d))) return;
+    switch (mirrorms::checkOurs(t.ours, t.previous, game, d.Width, t.side)) {
+        case mirrorms::OursCheck::Readopt:
+            t.ours = game; // the keeper kept ours over the map change
+            t.previous = nullptr;
+            break;
+        case mirrorms::OursCheck::Forget:
+            // The game made its texture anew: ours is gone with the old one (also when it is not swapped again,
+            // 4 times on this map), so no target or resolve is taken for ours any more.
+            t.ours = nullptr;
+            t.previous = nullptr;
+            if (&t != &g_refraction) releaseMirrorMs();
+            break;
+        case mirrorms::OursCheck::Keep:
+            break;
+    }
     const bool ours = game == t.ours && d.Width == t.side;
     if (want == ours) return;
     if (!want) {
@@ -4335,6 +4365,7 @@ void waterTargetBeforeDraw(IDirect3DDevice9* device, WaterMirror& t, bool want) 
     game->Release(); // the keeper's reference to the game's own (the device holds it while it is bound)
     t.swaps++;
     t.ours = big;
+    t.previous = nullptr;
     t.side = side;
     t.gameSide = d.Width;
     t.levels = levels;
@@ -4912,6 +4943,7 @@ struct CaptureJob {
     };
     std::wstring base; // dataDir\capture_NNN, the extensions are added
     int keepCaptures = 20; // Config::keepCaptures when F12 was pressed
+    int number = -1;       // NNN: always kept by KeepCaptures, whatever its files' time
     FrameCapture frame;
     Half hdr, added, normals, light;
     // WaterClarity's floor under the water (capture_NNN.flc16, .flz: the image in the game's float format
@@ -5077,7 +5109,7 @@ void writeCaptureFiles(CaptureJob& job) {
     // KeepCaptures: the raw files of older captures go (this one counts as the newest); screenshots stay.
     int files = 0;
     unsigned long long bytes = 0;
-    const int pruned = capwriter::pruneCaptures(log::dataDir(), job.keepCaptures, &files, &bytes);
+    const int pruned = capwriter::pruneCaptures(log::dataDir(), job.keepCaptures, job.number, &files, &bytes);
     if (pruned) {
         TMVS_LOG("capture: removed the raw files of %d older captures (%d files, %.0f MB; KeepCaptures=%d keeps the newest, screenshots stay)", pruned,
                  files, static_cast<double>(bytes) / (1024.0 * 1024.0), job.keepCaptures);
@@ -5174,6 +5206,7 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
     }
     job->keepCaptures = Config::get().keepCaptures;
     g_screenshotNumber = g_capturesWritten;
+    job->number = g_capturesWritten;
     g_capturesWritten++;
     job->base = log::dataDir() + name;
     job->base.resize(job->base.size() - 6); // without ".tmcap"
@@ -7133,10 +7166,12 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 
 void onPreReset() {
     g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
+    g_mirror.previous = nullptr;
     releaseMirrorMs();       // ... and its multisampled camera target (ours)
     g_mirror.slots.clear();
     g_mirror.swaps = 0;
     g_refraction.ours = nullptr;
+    g_refraction.previous = nullptr;
     g_refraction.slots.clear();
     g_refraction.swaps = 0;
     releaseFresnelCopy();
@@ -7998,6 +8033,7 @@ void shutdown() {
     capwriter::shutdown();
     overlay::shutdown();
     audio::shutdown();
+    engine::restoreBlockDetail();
     hook::remove();
 }
 

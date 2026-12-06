@@ -216,9 +216,13 @@ The log (`tmvs-mp.log`), LUTs (`luts\*.cube`) and captures are in `Documents\Man
   whether the replay editor is open, and your run (checkpoint times, race state, respawns, speed) for
   the split times. It writes only the comments of the map open in the editor, when you click *Set as
   Author's Shader*, and, with *Game camera* on (off by default), the main camera's FovRect (photo
-  zoom and hi-res photos, in photo mode only).
-- *Game camera* writes into the game's memory: whether ManiaPlanet's anti-cheat minds that is not
-  known. Leave it off online unless you know it is fine where you play. Hide car only skips draws.
+  zoom and hi-res photos, in photo mode only). With *View distance* other than Full it writes the main
+  camera's ZClipEnable and ZClipValue every frame, with *Block detail* other than Game the display
+  config's GeomLodScaleZ and the block meshes' distance scale (both off by default; also online, not in
+  photo mode or the video export).
+- *Game camera*, *View distance* and *Block detail* write into the game's memory: whether ManiaPlanet's
+  anti-cheat minds that is not known. Leave them off online unless you know it is fine where you play.
+  Hide car only skips draws.
 - Whether servers or competitions allow a `d3d11.dll` mod is not confirmed. Check the rules of where you play.
 - *Soft sun shadows* (on by default, 1°) draws the engine's sun shadow pass with the mod's own shader.
   Nothing in the game's memory changes, but whether the anti-cheat minds a replaced shader is not known.

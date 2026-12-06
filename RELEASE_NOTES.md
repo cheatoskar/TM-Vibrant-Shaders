@@ -4,6 +4,7 @@ Water, booster pads and the sky on Forever, more of Forever's settings on the ol
 
 **Nations/United Forever**
 - **Sharper water mirror** (*Sharp mirror*, on): the stands' mirror image in pools and the sea without blocks and stairs, also with the game's own antialiasing.
+- *Sharp mirror* costs some GPU time and video memory (up to about 300 MB at 4K with the game's 8x antialiasing). On a weak card turn it off: *Settings*, *Game integration*, *Sharp mirror*.
 - **Calmer water**: *Water calm* no longer breaks the sharp mirror into specks, and the pool floor seen through the water is sharper.
 - **Booster pads keep their glow**: no shadows or night on turbo and TurboRoulette pads, no sea showing through them, no floodlight bars on them.
 - **The stadium's glass roof stays** under the mod's sky (with MSAA).

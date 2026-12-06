@@ -576,6 +576,11 @@ add_executable(tmvs_photoautotest tools/photoautotest.cpp)
 target_include_directories(tmvs_photoautotest PRIVATE src)
 target_compile_options(tmvs_photoautotest PRIVATE ${TMVS_OPTIONS})
 
+# BlockDetail on the older games: levels from a fixed base, the game's rewrites never taken as it (src/blockdetail.h).
+add_executable(tmvs_blockdetailtest tools/blockdetailtest.cpp)
+target_include_directories(tmvs_blockdetailtest PRIVATE src)
+target_compile_options(tmvs_blockdetailtest PRIVATE ${TMVS_OPTIONS})
+
 # Share code test: every preset round-trips, garbage is refused, the clipboard (development tool).
 add_executable(tmvs_sharetest tools/sharetest.cpp)
 target_link_libraries(tmvs_sharetest PRIVATE tmvs_core)
@@ -698,7 +703,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest sharetest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest sharetest initest keystest
           inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
   tmvs_add_test(${t})
 endforeach()

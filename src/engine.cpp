@@ -21,6 +21,7 @@
 #include <cwchar>
 #include <cstdio>
 #include <intrin.h>
+#include "blockdetail.h"
 
 namespace tmshaders {
 namespace engine {
@@ -6230,8 +6231,12 @@ void installRoadHooks() {
 
 namespace {
 // The 2006 engine (LegacyEngine::mipScaleZ): one global, no road hooks (the level choice is inside the mip's
-// RenderBefore there, roads go like the rest). The game's own value is the one found before the first write,
-// or the one the game wrote since (its TargetFps, a display setting applied).
+// RenderBefore there, roads go like the rest). The base the levels scale is fixed, as on Forever: Sunrise
+// and Original have no display setting for it (its setter puts 1.0 back), so 1.0; Nations ESWC copies its
+// display config's GeomLodScaleZ into it (ApplySystemConfig), so the value found before the first write.
+// A value the game writes later (its TargetFps scales the current value, fmul at ESWC 0x0042eb72) is never
+// taken as the base: taking it and scaling it again went smaller with every rewrite. Game and the mod's
+// unload put the base back exactly.
 float* g_legacyMipScaleZ = nullptr;
 bool g_legacyMipScaleZTried = false;
 float g_legacyGameScale = 1.0f;
@@ -6246,7 +6251,7 @@ void findLegacyMipScaleZ() {
             const float value = *reinterpret_cast<const float*>(scale);
             if (std::isfinite(value) && value >= 0.0f && value <= 16.0f) {
                 g_legacyMipScaleZ = reinterpret_cast<float*>(scale);
-                g_legacyGameScale = value;
+                g_legacyGameScale = blockdetail::legacyBase(g_legacy->game == legacy::Game::Eswc, value);
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -6261,32 +6266,27 @@ void findLegacyMipScaleZ() {
 void legacyBlockDetail(int level) {
     findLegacyMipScaleZ();
     if (!g_legacyMipScaleZ) return;
-    level = std::clamp(level, 0, 4);
-    static const float kScale[] = {1.0f, 1.0f / 1.5f, 0.5f, 0.25f, 0.0f};
     static const char* kName[] = {"Game", "1.5x", "2x", "4x", "Max"};
+    static blockdetail::State s_state;
     __try {
         float& scale = *g_legacyMipScaleZ;
-        if (g_blockDetailLevel != 0 && scale != g_blockDetailWritten) {
-            // the game set it again: its new value is the game's
-            if (g_blockDetailRewrites++ < 8) TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f", scale);
-            if (std::isfinite(scale) && scale > 0.0f && scale <= 16.0f) g_legacyGameScale = scale;
-        } else if (g_blockDetailLevel == 0 && level == 0) {
-            g_legacyGameScale = scale; // untouched: whatever the game has
-            return;
+        const int before = s_state.level;
+        float out = 0.0f;
+        bool rewritten = false;
+        const blockdetail::Step step = blockdetail::step(s_state, level, g_legacyGameScale, scale, out, rewritten);
+        if (step == blockdetail::Step::None) return;
+        if (step == blockdetail::Step::Restore) {
+            TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, out);
+        } else if (s_state.level != before) {
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[s_state.level], scale, out);
+        } else if (rewritten && g_blockDetailRewrites < 8) {
+            // the game set it again (its TargetFps, a display setting applied): back to the level of the fixed base
+            g_blockDetailRewrites++;
+            TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f, back to %.3f", scale, out);
         }
-        if (level == 0) {
-            TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, g_legacyGameScale);
-            scale = g_legacyGameScale;
-            g_blockDetailLevel = 0;
-            return;
-        }
-        const float want = kScale[level] * g_legacyGameScale;
-        if (level != g_blockDetailLevel) {
-            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[level], scale, want);
-            g_blockDetailLevel = level;
-        }
-        scale = want;
-        g_blockDetailWritten = want;
+        scale = out;
+        g_blockDetailLevel = s_state.level;
+        g_blockDetailWritten = out;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_legacyMipScaleZ = nullptr;
         TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
@@ -6350,6 +6350,11 @@ void blockDetail(int level) {
         g_mipScaleZ = nullptr;
         TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
     }
+}
+
+void restoreBlockDetail() {
+    // The mod's unload (a Horizon module unloaded, F7 does not come here): the game's value back exactly.
+    if (g_blockDetailLevel != 0) blockDetail(0);
 }
 
 void skipGameFx(bool skip) {

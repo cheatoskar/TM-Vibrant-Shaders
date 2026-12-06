@@ -104,7 +104,9 @@ int removeUnfinished(const std::wstring& dir, const wchar_t* pattern) {
     return removed;
 }
 
-int pruneCaptures(const std::wstring& dir, int keep, int* files, unsigned long long* bytes) {
+const wchar_t* const kCaptureExtensions[9] = {L".tmcap", L".hdr16", L".add16", L".nrm16", L".lit16", L".flc16", L".flz", L".mat", L".cst"};
+
+int pruneCaptures(const std::wstring& dir, int keep, int current, int* files, unsigned long long* bytes) {
     if (files) *files = 0;
     if (bytes) *bytes = 0;
     if (keep <= 0) return 0;
@@ -119,14 +121,17 @@ int pruneCaptures(const std::wstring& dir, int keep, int* files, unsigned long l
     if (find == INVALID_HANDLE_VALUE) return 0;
     do {
         if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        // capture_<digits>.<extension>, not .part (still being written or cut off).
+        // capture_<digits>.<one of the raw extensions>; not .part (still being written or cut off).
         const wchar_t* name = found.cFileName;
         if (_wcsnicmp(name, L"capture_", 8)) continue;
         const wchar_t* c = name + 8;
         unsigned number = 0;
         int digits = 0;
         for (; *c >= L'0' && *c <= L'9' && digits < 9; c++, digits++) number = number * 10 + static_cast<unsigned>(*c - L'0');
-        if (!digits || *c != L'.' || !c[1] || wcschr(c + 1, L'.') || !_wcsicmp(c, L".part")) continue;
+        if (!digits || *c != L'.') continue;
+        bool raw = false; // only the raw files the mod writes: a capture_012.png or .txt of yours stays
+        for (const wchar_t* extension : kCaptureExtensions) raw |= !_wcsicmp(c, extension);
+        if (!raw) continue;
         Capture& capture = captures[number];
         const unsigned long long time = (static_cast<unsigned long long>(found.ftLastWriteTime.dwHighDateTime) << 32) | found.ftLastWriteTime.dwLowDateTime;
         capture.newest = std::max(capture.newest, time);
@@ -137,7 +142,12 @@ int pruneCaptures(const std::wstring& dir, int keep, int* files, unsigned long l
     if (static_cast<int>(captures.size()) <= keep) return 0;
     std::vector<std::pair<unsigned long long, unsigned>> order; // (time, number), newest first
     for (const auto& [number, capture] : captures) order.push_back({capture.newest, number});
-    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second > b.second; });
+    // The capture just written first, whatever its files' time; then newest by time, then by number.
+    const auto isCurrent = [current](unsigned number) { return current >= 0 && number == static_cast<unsigned>(current); };
+    std::sort(order.begin(), order.end(), [&isCurrent](const auto& a, const auto& b) {
+        if (isCurrent(a.second) != isCurrent(b.second)) return isCurrent(a.second);
+        return a.first != b.first ? a.first > b.first : a.second > b.second;
+    });
     int removed = 0;
     for (size_t i = static_cast<size_t>(keep); i < order.size(); i++) {
         const Capture& capture = captures[order[i].second];
