@@ -122,6 +122,15 @@ int main() {
         CHECK(!isSceneryGlass(warp, nullptr));
     }
 
+    {
+        // The road-surface pad (capture 429): TurboRoulette's own shader only, not the decal pads.
+        using tmshaders::selflit::padIsRoadSurface;
+        CHECK(padIsRoadSurface(L"C:\\GD\\Techno2\\Media\\Shader\\TDiff_Spec_Nrm TLight CSpecSoft TurboRoulette PC3.Shader.Gbx"));
+        CHECK(!padIsRoadSurface(kStadiumShader));
+        CHECK(!padIsRoadSurface(L"C:\\GD\\TurboRoulette\\Media\\Shader\\TDiff PC3.Shader.Gbx")); // a folder does not count
+        CHECK(!padIsRoadSurface(nullptr));
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

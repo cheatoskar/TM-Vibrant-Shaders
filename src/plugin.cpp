@@ -2394,6 +2394,49 @@ void padDrawAlphaTestEnd(IDirect3DDevice9* device) {
     g_padDrawAlphaTest = false;
 }
 
+// The road-surface pad (selflit::padIsRoadSurface): its own draw writes depth while the effects are on, so the
+// floodlight glows drawn after it and below it stay hidden (my capture 429). Its states otherwise as the game
+// set them (selflit::padCopyWritesDepth: depth test on, colour written, not added light). Put back in
+// onDrawDone. Once a map in tmvs.log.
+bool g_padDrawDepth = false;
+
+void padDrawWritesDepth(IDirect3DDevice9* device) {
+    g_padDrawDepth = false;
+    if (!g_scene.inMainCamera || !engine::currentSelfLit() || hook::foreignDrawCaller() || !Config::get().settings.enabled) return;
+    const void* shader = engine::currentShader();
+    static std::unordered_map<const void*, bool> s_road;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_road.clear();
+    }
+    auto it = s_road.find(shader);
+    if (it == s_road.end()) {
+        wchar_t file[512] = {};
+        const bool road = engine::materialFile(shader, file, 512) && selflit::padIsRoadSurface(file);
+        if (road) TMVS_LOG("pads: %ls is the road surface itself: its draw writes depth (the floodlight glows behind it stay hidden)", file);
+        it = s_road.emplace(shader, road).first;
+    }
+    if (!it->second) return;
+    selflit::PadStates s;
+    device->GetRenderState(D3DRS_ZENABLE, &s.zEnable);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &s.zWrite);
+    device->GetRenderState(D3DRS_ZFUNC, &s.zFunc);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &s.blend);
+    device->GetRenderState(D3DRS_SRCBLEND, &s.srcBlend);
+    device->GetRenderState(D3DRS_DESTBLEND, &s.destBlend);
+    device->GetRenderState(D3DRS_COLORWRITEENABLE, &s.colourWrite);
+    if (!selflit::padCopyWritesDepth(s)) return;
+    device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    g_padDrawDepth = true;
+}
+
+void padDrawWritesDepthEnd(IDirect3DDevice9* device) {
+    if (!g_padDrawDepth) return;
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_padDrawDepth = false;
+}
+
 bool onRedrawBegin(IDirect3DDevice9* device) {
     carQueryEnd(0); // the game's own draw is done
     // A brighter ghost first (the same targets), then the copy into the readable depth.
@@ -4777,6 +4820,7 @@ void waterAfterDraw(IDirect3DDevice9* device); // WaterClarity: the game's sheet
 
 void onDrawDone(IDirect3DDevice9* device) {
     padDrawAlphaTestEnd(device);
+    padDrawWritesDepthEnd(device);
     if (g_carFrameLine[0]) {
         carQueryEnd(0);
         const long drawn = g_carQueryRunning[0] || !g_carQuery[0] ? -1 : carQueryResult(0);
@@ -6605,6 +6649,7 @@ void onDraw(IDirect3DDevice9* device) {
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterMirrorBeforeDraw(device);
+    padDrawWritesDepth(device);
     waterBeforeDraw(device);
     g_msaaCopyDone = false;
     if (!g_scene.inMainCamera || !materialsWanted()) {

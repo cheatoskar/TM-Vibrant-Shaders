@@ -68,6 +68,21 @@ inline bool isSceneryGlass(const wchar_t* shaderPath, const wchar_t* textures) {
     return nameHasGlass(fileName(first));
 }
 
+// TMUF's TurboRoulette is not a decal: it is the road surface itself (TDiff_Spec_Nrm TLight CSpecSoft
+// TurboRoulette), drawn without depth writes. Whatever the game draws after it and behind it then still passes
+// the depth test: the stadium's floodlight glows (TAdd and TAdd ZBias, StadiumWarpSpotsGlow, added light) lie on
+// the pad as white bars (my capture 429: in the game's own image and in its added light, .add16). Its draw
+// writes depth while the effects are on (padDrawWritesDepth); a decal pad over a road keeps the game's states
+// (its depth is the road's anyway, and tyre marks drawn over it must not lose to it).
+inline bool padIsRoadSurface(const wchar_t* shaderPath) {
+    const wchar_t* file = fileName(shaderPath);
+    if (!file) return false;
+    for (const wchar_t* c = file; *c; c++) {
+        if (!_wcsnicmp(c, L"turboroulette", 13)) return true;
+    }
+    return false;
+}
+
 // A pad draw's render states, as Direct3D 9 numbers (no Direct3D header here).
 struct PadStates {
     unsigned long zEnable = 0, zWrite = 0, zFunc = 0;   // D3DRS_ZENABLE, ZWRITEENABLE, ZFUNC
