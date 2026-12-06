@@ -1882,38 +1882,64 @@ float2 skyCoverage(float2 uv, float3 rd) {
 // sampler reads 1 there).
 float2 skyEnvUV(float3 r) { return r.xz / (1.0 + abs(r.y)) * 0.5 + 0.5; }
 
-// The sky's edge with MSAA (my capture 425, the floodlight masts' cables): the game's colour of a pixel at the
-// edge of the sky holds the object and the game's sky behind it by their share of the samples, the readable
-// depth only one of them. The pass put its sky over every pixel whose depth was the sky: the object's share
-// went, and the cables and the roof's edges were whole pixels or none (stairs, "kantig"). Here, on a sky pixel
-// next to an object: the object's colour O (its neighbours, linear), the game's sky G (the sky two pixels away),
-// the object's share a of this pixel's colour C along O - G. xyz = G, w = a (0: no object next door, or none
-// told apart from the game's sky). The pixel then gets C + (1 - a) (sky - G): the object's share kept, the
-// game's sky behind it swapped for ours.
+// The sky's edge with MSAA (my captures 425 and 430: the floodlight masts' cables, the flagpoles and flags):
+// the game's colour of a pixel at the edge of the sky holds the object and the game's sky behind it by their
+// share of the samples, the readable depth only one of them. The pass put its sky over every pixel whose depth
+// was the sky and none over the others: the object's share of a sky pixel went, and an object pixel kept the
+// game's sky in it (a night map's sky is far darker than ours: a dark fringe, on and off from row to row as
+// the depth said object or sky: stairs, "abgehackt"). Here, on either side of the edge: the game's sky G (the
+// sky pixels two out, else one out), the object's colour O (the object pixels two out, else one out: the least
+// mixed), the object's share a of this pixel's colour C along O - G. xyz = G, w = a; w < 0: no edge here (no
+// object or no sky around, or the object not told apart from the game's sky).
+// The k-th of the 16 taps (0..7 the neighbours, 8..15 the same two pixels out), in pixels.
+float2 skyEdgeTap(float k) {
+    float n = fmod(k, 8.0);
+    float dy = n < 2.5 ? -1.0 : (n < 4.5 ? 0.0 : 1.0);
+    float dx = n < 2.5 ? n - 1.0 : (n < 4.5 ? (n < 3.5 ? -1.0 : 1.0) : n - 6.0);
+    return float2(dx, dy) * (k < 7.5 ? 1.0 : 2.0);
+}
+
 float4 skyEdge(float2 uv) {
     float2 px = u_Screen.zw;
-    float3 obj = 0, sky = 0;
-    float nObj = 0, nSky = 0;
-    [unroll] for (int j = -1; j <= 1; j++) {
-        [unroll] for (int i = -1; i <= 1; i++) {
-            if (i == 0 && j == 0) continue;
-            float2 q = uv + float2(i, j) * px;
-            float isObj = tex2Dlod(s0, float4(q, 0, 0)).w < SKY_Z ? 1.0 : 0.0;
-            obj += toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb) * isObj;
-            nObj += isObj;
-            float2 far = uv + float2(i, j) * px * 2.0;
-            float isSky = tex2Dlod(s0, float4(far, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
-            sky += toLinear(tex2Dlod(s2, float4(far, 0, 0)).rgb) * isSky;
-            nSky += isSky;
-        }
+    float3 sky1 = 0, sky2 = 0, obj1 = 0, obj2 = 0;
+    float n1 = 0, n2 = 0, m1 = 0, m2 = 0;
+    // Depth only first: most pixels have no edge near them (every object pixel of the screen comes here).
+    float skyTaps = 0;
+    [loop] for (int t = 0; t < 16; t++) skyTaps += tex2Dlod(s0, float4(uv + skyEdgeTap(t) * px, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+    if (skyTaps < 0.5 || skyTaps > 15.5) return float4(0, 0, 0, -1);
+    // A loop, not unrolled: fxc hoisted every fetch and ran out of temp registers (X4505).
+    [loop] for (int k = 0; k < 16; k++) {
+        float2 q = uv + skyEdgeTap(k) * px;
+        float sky = tex2Dlod(s0, float4(q, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
+        float3 c = toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb);
+        if (k < 8) { sky1 += c * sky; n1 += sky; obj1 += c * (1.0 - sky); m1 += 1.0 - sky; }
+        else { sky2 += c * sky; n2 += sky; obj2 += c * (1.0 - sky); m2 += 1.0 - sky; }
     }
-    if (nObj < 0.5 || nSky < 0.5) return 0;
-    float3 o = obj / nObj, g = sky / nSky;
+    if (m1 + m2 < 0.5 || n1 + n2 < 0.5) return float4(0, 0, 0, -1);
+    float3 g = n2 > 0.5 ? sky2 / n2 : sky1 / n1;
+    float3 o = m2 > 0.5 ? obj2 / m2 : obj1 / m1;
     float3 d = o - g;
     float dd = dot(d, d);
-    if (dd < 1e-4) return 0;
+    if (dd < 1e-3) return float4(0, 0, 0, -1);
     float3 c = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
-    return float4(g, saturate(dot(c - g, d) / dd));
+    float a = saturate(dot(c - g, d) / dd);
+    // An object pixel: its colour tells its share only on an even object (a pole, a cable). On a patterned one
+    // (a flag's letters and stripes) a darker texel read as more sky: light specks and outlines (my previewer
+    // test of capture 430). There the share fades to 1 (the game's pixel kept) as the object's colours leave
+    // the line from the game's sky to the object's colour (a mix of the two stays on it, a pattern does not).
+    if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) {
+        float off = 0;
+        [loop] for (int m = 0; m < 16; m++) {
+            float2 q = uv + skyEdgeTap(m) * px;
+            float3 e = toLinear(tex2Dlod(s2, float4(q, 0, 0)).rgb) - g;
+            float3 across = e - d * (dot(e, d) / dd);
+            off = max(off, dot(across, across) * (tex2Dlod(s0, float4(q, 0, 0)).w < SKY_Z ? 1.0 : 0.0));
+        }
+        float3 across = c - g - d * (dot(c - g, d) / dd);
+        off = max(off, dot(across, across));
+        a = lerp(a, 1.0, smoothstep(0.03, 0.12, off / dd));
+    }
+    return float4(g, a);
 }
 
 // Pass: custom sky (full res, only where depth = sky). s0 = full normal/depth, s2 = the game's
@@ -1925,20 +1951,34 @@ float4 skyPass(float2 uv, uniform int mode) {
     q /= max(length(q), 1.0); // outside the circle: the horizon (bilinear taps at its edge)
     float q2 = dot(q, q);
     float3 rd = float3(2.0 * q.x, 1.0 - q2, 2.0 * q.y) / (1.0 + q2);
+    // Not the ring world (5): at its slot limit. The aurora's edge pixels go without its curtains.
+    float4 edge = float4(0, 0, 0, -1);
+    bool objectEdge = false;
     if (!env) {
-        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) return 0;
+        if (tex2Dlod(s0, float4(uv, 0, 0)).w < SKY_Z) {
+            // An object pixel at the sky's edge: the lighting pass lights it as an object, keeps the object's
+            // share of it and adds ours for the rest (alpha below -1 marks it; every other object pixel gets 0).
+            if (mode == 5) return 0;
+            edge = skyEdge(uv);
+            if (edge.w < 0.0) return 0;
+            objectEdge = true;
+        } else if (mode != 5) {
+            edge = skyEdge(uv);
+        }
         rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
     }
     g_skyEnv = env;
-    // Before the sky itself, only its result kept. The clear sky only: the starry, black hole, aurora and ring
-    // skies are at the temp register limit with it (fxc X4505).
-    float4 edge = mode == 1 && !env ? skyEdge(uv) : 0;
     float3 c = customSky(rd, mode); // once: the skies are long (PS_SkyRing near the slot limit)
     if (env) return float4(min(c, 12.0), 0);
-    if (mode == 1 && edge.w > 0.0) {
-        // The object's share kept (skyEdge): this pixel's colour less the game's sky behind it, plus ours.
+    if (mode != 5 && edge.w >= 0.0) {
         float3 here = toLinear(tex2Dlod(s2, float4(uv, 0, 0)).rgb);
-        return float4(max(here + (1.0 - edge.w) * (min(c, 12.0) - edge.xyz), 0.0), 1.0 - edge.w);
+        float3 ours = (1.0 - edge.w) * min(c, 12.0);
+        // Object pixel: ours for the sky's share, and the part of the game's colour that was the object (k, by
+        // brightness) for the lighting pass to keep of its lit colour. Continuous: a = 1 keeps it as it was.
+        float k = saturate(luma(max(here - (1.0 - edge.w) * edge.xyz, 0.0)) / max(luma(here), 1e-4));
+        if (objectEdge) return float4(ours, -1.0 - k);
+        // Sky pixel: the object's share kept, this pixel's colour less the game's sky behind it, plus ours.
+        return float4(max(here - (1.0 - edge.w) * edge.xyz, 0.0) + ours, 1.0 - edge.w);
     }
     if (mode == 4) c += easuSample(s1, uv, u_Pass0) * u_Sky.w * u_Sky2.z; // the aurora's strength: SkyEffectSize (1 = as up to 1.7)
     // The game's own picture where foliage covers its sky (blended here: the lighting pass has no
@@ -3709,7 +3749,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
                     sky /= 3.0;
                     // Not on water: the waves moved the sky's sharp stars from pixel to pixel, a
                     // noise of flashing points (my screen 204); the water's stars are PS_ClearWater's glints.
-                    skyR = lerp(skyR, sky.rgb, sky.a * edge * 0.7 * (1.0 - water));
+                    skyR = lerp(skyR, sky.rgb, saturate(sky.a) * edge * 0.7 * (1.0 - water)); // < 0: an object's edge
                 }
             }
             // The haze toward the horizon, as over the sky itself (the mirrored ray goes through the same air).
@@ -3864,6 +3904,11 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
 
     if (u_Weather.y > 0.0) c += (skyAvg.rgb * 0.8 + u_SunColor.rgb * daylight * 0.15 + 0.03) * streaks;
     if (u_Snow.x > 0.0) c = lerp(c, snowHaze(skyAvg.rgb), veil * 0.7);
+    // An object pixel at our sky's edge (skyPass, skyEdge): the object's share of it kept, ours for the rest.
+    if (u_Sky.x > 0.5) {
+        float4 edgeSky = tex2Dlod(s5, float4(uv, 0, 0));
+        if (edgeSky.a < -0.5) c = c * (-1.0 - edgeSky.a) + edgeSky.rgb;
+    }
     return float4(c, 1);
 }
 
