@@ -552,8 +552,14 @@ void Effects::buildConstants(const SceneFrame& frame, const tmshaders::Settings&
     // day map), 1 a real night; the black hole keeps its own light.
     const float nightDepth = std::clamp(s.nightDepth, 0.0f, 1.0f);
     const float nightOnNight = 0.15f + 0.8f * nightDepth, nightOnDay = std::min(0.9f + 0.2f * nightDepth, 1.0f);
+    // Real night over a day or sunset map: scene.hlsl brings the engine's light down to moonlight
+    // first (realNight), the picture Forever gets from the game lit at midnight. Forever then darkens
+    // it as a night map (its moon is the map's light then); here it took the day map's darkening on
+    // top, twice the night: every level about as black as Extreme, a fifth of the game's own night
+    // maps at the same level (my captures 038 against 033).
+    const bool emulatedNight = nightSky && !mapNight && s.gameNight;
     c[20][1] = s.skyNight >= 0.0f ? s.skyNight
-                                  : (nightSky ? (blackHole ? 0.35f : (mapNight ? nightOnNight : nightOnDay))
+                                  : (nightSky ? (blackHole ? 0.35f : (mapNight || emulatedNight ? nightOnNight : nightOnDay))
                                               : (ringWorld && !mapNight ? 0.35f : 0.0f));
     c[20][2] = s.skyRotation * kPi / 180.0f;
     c[20][3] = s.skyBrightness;
