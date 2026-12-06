@@ -1531,6 +1531,9 @@ FactoryTable* factoryTableOf(void** table) {
     return nullptr;
 }
 
+// Another mod handed us the device it created (attachDevice).
+static bool g_handedOver = false;
+
 // Milliseconds since install(), for the log lines that tell the order of events.
 long msSinceInstall() {
     if (!g_installTime.QuadPart) return 0;
@@ -1586,6 +1589,16 @@ HRESULT APIENTRY createDeviceDetour(IDirect3D9* self, UINT adapter, D3DDEVTYPE t
                  hr, flags, params->BackBufferWidth, params->BackBufferHeight, tracer::formatName(params->BackBufferFormat),
                  params->MultiSampleType, params->EnableAutoDepthStencil, tracer::formatName(params->AutoDepthStencilFormat),
                  params->Windowed, from, msSinceInstall());
+    }
+    if (SUCCEEDED(hr) && out && *out && g_handedOver && g_gameDevice == *out) {
+        // Handed over by the mod whose CreateDevice we wrap (the VR mod) while it created it: hooked
+        // and set up in attachDevice then. Since then that mod wrote its own methods into the
+        // device's table, so hooking again would put our detours onto its methods as well (each call
+        // through ours twice) and create our resources a second time: the game ended on the first
+        // frame (a player's log, 2.0.2, Windows' compatibility shim on CreateDevice).
+        TMVS_LOG("hook: the device %p was handed over by the mod that created it, during its creation: hooked then, left as it is",
+                 static_cast<void*>(*out));
+        return hr;
     }
     if (SUCCEEDED(hr) && out && *out) {
         g_gameDevice = *out;
@@ -1741,7 +1754,6 @@ void setSceneCallbacks(ScenePhaseFn begin, ScenePhaseFn end) {
 }
 static bool g_observeOnly = false;
 bool observeOnly() { return g_observeOnly; }
-static bool g_handedOver = false;
 bool handedOver() { return g_handedOver; }
 
 // Watch only: everything that substitutes the game's targets, depth, viewports or draws goes.
