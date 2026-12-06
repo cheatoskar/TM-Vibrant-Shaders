@@ -4911,6 +4911,7 @@ struct CaptureJob {
         std::vector<uint16_t> pixels; // RGBA half floats, rows top-down (empty: not captured)
     };
     std::wstring base; // dataDir\capture_NNN, the extensions are added
+    int keepCaptures = 20; // Config::keepCaptures when F12 was pressed
     FrameCapture frame;
     Half hdr, added, normals, light;
     // WaterClarity's floor under the water (capture_NNN.flc16, .flz: the image in the game's float format
@@ -5073,6 +5074,14 @@ void writeCaptureFiles(CaptureJob& job) {
     QueryPerformanceCounter(&end);
     TMVS_LOG("capture: %ls done, %.0f MB written in %.0f ms on the writer thread (the game's thread spent %.0f ms reading it back)", name.c_str(),
              megabytes, static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(g_frequency.QuadPart), job.readMs);
+    // KeepCaptures: the raw files of older captures go (this one counts as the newest); screenshots stay.
+    int files = 0;
+    unsigned long long bytes = 0;
+    const int pruned = capwriter::pruneCaptures(log::dataDir(), job.keepCaptures, &files, &bytes);
+    if (pruned) {
+        TMVS_LOG("capture: removed the raw files of %d older captures (%d files, %.0f MB; KeepCaptures=%d keeps the newest, screenshots stay)", pruned,
+                 files, static_cast<double>(bytes) / (1024.0 * 1024.0), job.keepCaptures);
+    }
 }
 
 // The screenshot that goes with a capture (screen_NNN.bmp, effects and HUD) is read at the
@@ -5150,12 +5159,20 @@ void writeCapture(IDirect3DDevice9* device, const Pipeline::Inputs& inputs, bool
     job->draws = g_gbufDraws;
     wchar_t name[64];
     // The next free number: captures of earlier sessions are kept. The counter is past every
-    // capture of this session, also one the writer has not finished yet.
+    // capture of this session, also one the writer has not finished yet. A number whose screenshot
+    // is still there is taken too: the raw files of old captures go (KeepCaptures), their
+    // screen_NNN.bmp stays and must not be written over by a new capture of the same number.
     for (;;) {
+        wchar_t screen[64];
         swprintf(name, 64, L"\\capture_%03d.tmcap", g_capturesWritten);
-        if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
+        swprintf(screen, 64, L"\\screen_%03d.bmp", g_capturesWritten);
+        if (GetFileAttributesW((log::dataDir() + name).c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((log::dataDir() + screen).c_str()) == INVALID_FILE_ATTRIBUTES) {
+            break;
+        }
         g_capturesWritten++;
     }
+    job->keepCaptures = Config::get().keepCaptures;
     g_screenshotNumber = g_capturesWritten;
     g_capturesWritten++;
     job->base = log::dataDir() + name;

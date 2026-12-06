@@ -137,6 +137,8 @@ For screenshots of replays. Offline it comes on by itself with the free camera (
 
 The options are on the *Settings* page (*Photo mode* panel) and in `settings.ini` (`[General]`: `PhotoAuto`, `PhotoHideEditor`, `PhotoHideCar`, `PhotoTiles`, `PhotoDof`, `SplitPhotoLabels`, `MapFileNames`). They are not part of presets.
 
+**Kept captures** (`[General]` `KeepCaptures`, default 20, not in the menu): an `F12` capture writes 100-200 MB of raw files next to its screenshot (`capture_NNN.tmcap`, `.hdr16`, `.add16`, `.mat`, `.cst`), and after a few hundred they filled my disk (37 GB). After each capture only the newest 20 keep their raw files; older ones go, their `screen_NNN.bmp`, photos and videos stay. `0` keeps everything. `tmvs.log`: `capture: removed the raw files of N older captures (F files, M MB; ...)`.
+
 ## Colour look (LUT)
 
 A colour look-up table changes every colour of the image in one go, the way film looks and colour grades are shared. Any 3D `.cube` file works (exported from DaVinci Resolve, Lightroom, Photoshop, OBS and many free LUT packs), up to 64 x 64 x 64.

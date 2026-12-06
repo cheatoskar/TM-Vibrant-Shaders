@@ -358,6 +358,91 @@ static void bench(const std::wstring& dir) {
     for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".nrm16", L".lit16"}) DeleteFileW((dir + L"\\bench" + ext).c_str());
 }
 
+// KeepCaptures (capwriter::pruneCaptures) in a folder of its own: the raw files of the newest captures stay
+// (by time, then by number), everything else of capture_NNN goes; screenshots, photos, videos, unfinished
+// files and other names stay.
+static void writeFile(const std::wstring& path, size_t bytes, int ageMinutes) {
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    std::vector<char> data(bytes, 'x');
+    if (bytes) fwrite(data.data(), 1, bytes, f);
+    fclose(f);
+    HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER t;
+    t.LowPart = now.dwLowDateTime;
+    t.HighPart = now.dwHighDateTime;
+    t.QuadPart -= static_cast<unsigned long long>(ageMinutes) * 60ull * 10000000ull;
+    FILETIME when = {t.LowPart, t.HighPart};
+    SetFileTime(h, nullptr, nullptr, &when);
+    CloseHandle(h);
+}
+
+static bool exists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static void testPrune(const std::wstring& parent) {
+    const std::wstring dir = parent + L"\\prune";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    capwriter::removeUnfinished(dir, L"*"); // an earlier run's files
+    // Captures 0..5, the higher the number the newer, except 1 (written last: newest by time) and 999 (oldest
+    // by time: numbers are not the order).
+    const int ages[] = {60, 1, 50, 40, 30, 20};
+    for (int n = 0; n < 6; n++) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) writeFile(dir + base + ext, 1000, ages[n]);
+        swprintf(base, 64, L"\\screen_%03d.bmp", n);
+        writeFile(dir + base, 10, ages[n]);
+    }
+    writeFile(dir + L"\\capture_999.tmcap", 5000, 600);
+    writeFile(dir + L"\\capture_007.tmcap.part", 10, 600); // still being written
+    writeFile(dir + L"\\capture_notes.txt", 10, 600);
+    writeFile(dir + L"\\capture_008.tmcap.bak", 10, 600);
+    writeFile(dir + L"\\photo_001.png", 10, 600);
+    writeFile(dir + L"\\video_001.mp4", 10, 600);
+
+    int files = -1;
+    unsigned long long bytes = 0;
+    CHECK(capwriter::pruneCaptures(dir, 0, &files, &bytes) == 0); // 0: keep all
+    CHECK(files == 0 && bytes == 0);
+    CHECK(exists(dir + L"\\capture_999.tmcap"));
+    CHECK(capwriter::pruneCaptures(dir, 10, &files, &bytes) == 0); // fewer than kept
+    CHECK(exists(dir + L"\\capture_000.cst"));
+
+    // Keep 3: newest by time are 1, 5, 4; 0, 2, 3 and 999 go (5 + 5 + 5 + 1 files).
+    CHECK(capwriter::pruneCaptures(dir, 3, &files, &bytes) == 4);
+    CHECK(files == 16);
+    CHECK(bytes == 15 * 1000 + 5000);
+    for (int n : {1, 4, 5}) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) CHECK(exists(dir + base + ext));
+    }
+    for (int n : {0, 2, 3}) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) CHECK(!exists(dir + base + ext));
+    }
+    CHECK(!exists(dir + L"\\capture_999.tmcap"));
+    for (int n = 0; n < 6; n++) {
+        wchar_t name[64];
+        swprintf(name, 64, L"\\screen_%03d.bmp", n);
+        CHECK(exists(dir + name));
+    }
+    for (const wchar_t* other : {L"\\capture_007.tmcap.part", L"\\capture_notes.txt", L"\\capture_008.tmcap.bak", L"\\photo_001.png", L"\\video_001.mp4"}) {
+        CHECK(exists(dir + other));
+    }
+    // Again: nothing more to do.
+    CHECK(capwriter::pruneCaptures(dir, 3, &files, &bytes) == 0);
+    CHECK(files == 0);
+    capwriter::removeUnfinished(dir, L"*");
+    RemoveDirectoryW(dir.c_str());
+}
+
 int main(int argc, char** argv) {
     log::setFileName(L"tmvs_capwritertest.log"); // never the game's log
     std::wstring dir; // empty: testdata\capwritertest next to the exe
@@ -388,6 +473,7 @@ int main(int argc, char** argv) {
     }
     testQueue();
     testWriteVia(dir);
+    testPrune(dir);
     testFormats(dir);
     if (device) testBmp(dir);
     bench(dir);

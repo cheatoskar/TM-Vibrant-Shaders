@@ -2222,6 +2222,7 @@ void Config::load() {
     photoHideCar = GetPrivateProfileIntW(L"General", L"PhotoHideCar", 0, ini) != 0;
     photoTiles = static_cast<int>(GetPrivateProfileIntW(L"General", L"PhotoTiles", 2, ini));
     photoTiles = photoTiles < 2 ? 2 : (photoTiles > 4 ? 4 : photoTiles);
+    keepCaptures = std::max(0, static_cast<int>(GetPrivateProfileIntW(L"General", L"KeepCaptures", 20, ini)));
     photoDof = 0.5f;
     if (GetPrivateProfileStringW(L"General", L"PhotoDof", L"", text, 128, ini)) photoDof = static_cast<float>(_wtof(text));
     photoDof = photoDof < 0.0f ? 0.0f : (photoDof > 1.0f ? 1.0f : photoDof);
@@ -2466,6 +2467,8 @@ void Config::save() {
     ini.set(L"General", L"PhotoTiles", photo);
     swprintf(photo, 32, L"%.2f", photoDof);
     ini.set(L"General", L"PhotoDof", photo);
+    swprintf(photo, 32, L"%d", keepCaptures);
+    ini.set(L"General", L"KeepCaptures", photo);
     ini.set(L"General", L"SplitPhotoLabels", splitPhotoLabels ? L"1" : L"0");
     ini.set(L"General", L"MapFileNames", mapFileNames ? L"1" : L"0");
     ini.set(L"General", L"Lut", widen(lutFile).c_str());
