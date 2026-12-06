@@ -1409,21 +1409,22 @@ int main(int argc, char** argv) {
         withSea = false;
     }
 
-    // Turn off game FX (--bloom): with the mod's HDR stage the engine's bloom draw is skipped, off it draws.
+    // Turn off game FX (--bloom): the engine's bloom stays in TrackMania 2 (its lamps lost their glow without
+    // it, hooks.cpp skipGameBloom): drawn with the setting on and off.
     if (bloomPs && pipelineStats) {
         withBloom = true;
         set("HdrStage", "1");
         set("DisableGameFX", "1");
         for (int i = 0; i < 3; i++) frame(true, centre, hud);
-        const UINT64 skipped = bloomPixels;
+        const UINT64 withSetting = bloomPixels;
         set("DisableGameFX", "0");
         for (int i = 0; i < 3; i++) frame(true, centre, hud);
         const UINT64 drawn = bloomPixels;
-        printf("  bloom: %llu pixels with Turn off game FX, %llu without\n", skipped, drawn);
+        printf("  bloom: %llu pixels with Turn off game FX, %llu without\n", withSetting, drawn);
         const std::vector<char> logText = readFile((std::string(data) + "\\tmvs-mp.log").c_str());
-        check(skipped == 0 && drawn > 0 && std::string(logText.begin(), logText.end()).find("the engine's bloom (Effects/FxBloom_Final) skipped") != std::string::npos,
-              "Turn off game FX: the engine's bloom is skipped with the HDR stage, drawn without the setting");
-        set("DisableGameFX", "1");
+        check(withSetting > 0 && drawn > 0 && std::string(logText.begin(), logText.end()).find("the engine's bloom (Effects/FxBloom_Final) skipped") == std::string::npos,
+              "Turn off game FX: the engine's bloom stays, drawn with the setting on and off");
+        set("DisableGameFX", "0");
         set("HdrStage", "0");
         withBloom = false;
     }
