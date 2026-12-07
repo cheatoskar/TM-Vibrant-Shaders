@@ -1,6 +1,9 @@
 #include "capwriter.h"
 #include "log.h"
+#include <algorithm>
 #include <deque>
+#include <map>
+#include <vector>
 #include <exception>
 #include <new>
 #include <utility>
@@ -98,6 +101,65 @@ int removeUnfinished(const std::wstring& dir, const wchar_t* pattern) {
         if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && DeleteFileW((dir + L"\\" + found.cFileName).c_str())) removed++;
     } while (FindNextFileW(find, &found));
     FindClose(find);
+    return removed;
+}
+
+const wchar_t* const kCaptureExtensions[9] = {L".tmcap", L".hdr16", L".add16", L".nrm16", L".lit16", L".flc16", L".flz", L".mat", L".cst"};
+
+int pruneCaptures(const std::wstring& dir, int keep, int current, int* files, unsigned long long* bytes) {
+    if (files) *files = 0;
+    if (bytes) *bytes = 0;
+    if (keep <= 0) return 0;
+    struct Capture {
+        unsigned long long newest = 0;
+        std::vector<std::wstring> names;
+        std::vector<unsigned long long> sizes;
+    };
+    std::map<unsigned, Capture> captures;
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((dir + L"\\capture_*.*").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        // capture_<digits>.<one of the raw extensions>; not .part (still being written or cut off).
+        const wchar_t* name = found.cFileName;
+        if (_wcsnicmp(name, L"capture_", 8)) continue;
+        const wchar_t* c = name + 8;
+        unsigned number = 0;
+        int digits = 0;
+        for (; *c >= L'0' && *c <= L'9' && digits < 9; c++, digits++) number = number * 10 + static_cast<unsigned>(*c - L'0');
+        if (!digits || *c != L'.') continue;
+        bool raw = false; // only the raw files the mod writes: a capture_012.png or .txt of yours stays
+        for (const wchar_t* extension : kCaptureExtensions) raw |= !_wcsicmp(c, extension);
+        if (!raw) continue;
+        Capture& capture = captures[number];
+        const unsigned long long time = (static_cast<unsigned long long>(found.ftLastWriteTime.dwHighDateTime) << 32) | found.ftLastWriteTime.dwLowDateTime;
+        capture.newest = std::max(capture.newest, time);
+        capture.names.push_back(name);
+        capture.sizes.push_back((static_cast<unsigned long long>(found.nFileSizeHigh) << 32) | found.nFileSizeLow);
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    if (static_cast<int>(captures.size()) <= keep) return 0;
+    std::vector<std::pair<unsigned long long, unsigned>> order; // (time, number), newest first
+    for (const auto& [number, capture] : captures) order.push_back({capture.newest, number});
+    // The capture just written first, whatever its files' time; then newest by time, then by number.
+    const auto isCurrent = [current](unsigned number) { return current >= 0 && number == static_cast<unsigned>(current); };
+    std::sort(order.begin(), order.end(), [&isCurrent](const auto& a, const auto& b) {
+        if (isCurrent(a.second) != isCurrent(b.second)) return isCurrent(a.second);
+        return a.first != b.first ? a.first > b.first : a.second > b.second;
+    });
+    int removed = 0;
+    for (size_t i = static_cast<size_t>(keep); i < order.size(); i++) {
+        const Capture& capture = captures[order[i].second];
+        bool any = false;
+        for (size_t f = 0; f < capture.names.size(); f++) {
+            if (!DeleteFileW((dir + L"\\" + capture.names[f]).c_str())) continue;
+            any = true;
+            if (files) (*files)++;
+            if (bytes) *bytes += capture.sizes[f];
+        }
+        if (any) removed++;
+    }
     return removed;
 }
 

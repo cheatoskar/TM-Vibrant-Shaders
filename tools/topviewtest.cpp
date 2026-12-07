@@ -260,8 +260,8 @@ int main(int argc, char** argv) {
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     IDirect3DDevice9* device = nullptr;
     if (!d3d || FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_MIXED_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp, &device))) {
-        printf("no Direct3D 9 device\n");
-        return 2;
+        printf("SKIP: no Direct3D 9 device (no graphics card here)\n");
+        return 77; // CTest: skipped
     }
 
     // Two quads in mesh space (0..32 m in x and z), placed by their world matrices: A at (0, 10, 0),

@@ -891,6 +891,18 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     return hr;
 }
 
+// The game's last render-target textures as it asked for them (gameTargetCreation): an automatic
+// mip chain shows only in the usage it was made with (its level count reads 1).
+struct TargetCreation {
+    const void* texture;
+    UINT width, height, levels;
+    DWORD usage;
+    D3DFORMAT format;
+};
+constexpr unsigned kTargetCreations = 64;
+TargetCreation g_targetCreations[kTargetCreations] = {};
+unsigned g_targetCreationNext = 0;
+
 HRESULT APIENTRY createTextureDetour(IDirect3DDevice9* device, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format,
                                      D3DPOOL pool, IDirect3DTexture9** out, HANDLE* shared) {
     HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**,
@@ -903,6 +915,10 @@ HRESULT APIENTRY createTextureDetour(IDirect3DDevice9* device, UINT w, UINT h, U
     if (gameCall(device) && (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL))) {
         TMVS_LOG("CreateTexture %ux%u levels=%u usage=0x%lx fmt=%s -> %p", w, h, levels, usage, tracer::formatName(format),
                  SUCCEEDED(hr) && out ? static_cast<void*>(*out) : nullptr);
+        if (SUCCEEDED(hr) && out && *out) {
+            TargetCreation& c = g_targetCreations[g_targetCreationNext++ % kTargetCreations];
+            c = {*out, w, h, levels, usage, format};
+        }
     }
     return hr;
 }
@@ -1515,6 +1531,9 @@ FactoryTable* factoryTableOf(void** table) {
     return nullptr;
 }
 
+// Another mod handed us the device it created (attachDevice).
+static bool g_handedOver = false;
+
 // Milliseconds since install(), for the log lines that tell the order of events.
 long msSinceInstall() {
     if (!g_installTime.QuadPart) return 0;
@@ -1570,6 +1589,16 @@ HRESULT APIENTRY createDeviceDetour(IDirect3D9* self, UINT adapter, D3DDEVTYPE t
                  hr, flags, params->BackBufferWidth, params->BackBufferHeight, tracer::formatName(params->BackBufferFormat),
                  params->MultiSampleType, params->EnableAutoDepthStencil, tracer::formatName(params->AutoDepthStencilFormat),
                  params->Windowed, from, msSinceInstall());
+    }
+    if (SUCCEEDED(hr) && out && *out && g_handedOver && g_gameDevice == *out) {
+        // Handed over by the mod whose CreateDevice we wrap (the VR mod) while it created it: hooked
+        // and set up in attachDevice then. Since then that mod wrote its own methods into the
+        // device's table, so hooking again would put our detours onto its methods as well (each call
+        // through ours twice) and create our resources a second time: the game ended on the first
+        // frame (a player's log, 2.0.2, Windows' compatibility shim on CreateDevice).
+        TMVS_LOG("hook: the device %p was handed over by the mod that created it, during its creation: hooked then, left as it is",
+                 static_cast<void*>(*out));
+        return hr;
     }
     if (SUCCEEDED(hr) && out && *out) {
         g_gameDevice = *out;
@@ -1725,7 +1754,6 @@ void setSceneCallbacks(ScenePhaseFn begin, ScenePhaseFn end) {
 }
 static bool g_observeOnly = false;
 bool observeOnly() { return g_observeOnly; }
-static bool g_handedOver = false;
 bool handedOver() { return g_handedOver; }
 
 // Watch only: everything that substitutes the game's targets, depth, viewports or draws goes.
@@ -1991,6 +2019,19 @@ long hostDrawsSkipped() {
 
 bool hasGameDevice() {
     return g_gameDevice != nullptr;
+}
+
+bool gameTargetCreation(const IDirect3DBaseTexture9* texture, UINT* levels, DWORD* usage) {
+    if (!texture) return false;
+    // The newest first: a texture freed and another made at its address takes the newer entry.
+    for (unsigned i = 1; i <= kTargetCreations; i++) {
+        const TargetCreation& c = g_targetCreations[(g_targetCreationNext - i) % kTargetCreations];
+        if (c.texture != texture) continue;
+        *levels = c.levels;
+        *usage = c.usage;
+        return true;
+    }
+    return false;
 }
 
 void remove() {

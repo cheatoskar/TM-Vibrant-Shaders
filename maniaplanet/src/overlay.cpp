@@ -320,7 +320,7 @@ void gamePanel() {
                           "Not tested against ManiaPlanet's anti-cheat.");
     changed |= ImGui::Checkbox("Game camera", &o.gameCamera);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Photo zoom, hi-res photos and TAA jitter.\n"
+        ImGui::SetTooltip("Photo zoom and hi-res photos.\n"
                           "Writes into the game's camera. Not tested against ManiaPlanet's anti-cheat.");
     // Only while Game moonlight is Black hole (engineMoonChoice): its brightness. Off is that choice's job.
     if (o.blackHoleMoon > 0.0f) {
@@ -499,7 +499,9 @@ void frame(ID3D11RenderTargetView* backBuffer) {
                       {"EngineMoon", "Night maps under a night sky (Starry night, Black hole, Aurora). Game's: the moon stays as it is. Black hole: the moon's light and blue glint are replaced by the black hole's warm light (brightness: Black hole light, ManiaPlanet panel); under other skies the moon stays. Off: the moon's light and glint go (with Real night on, the sky light dims too). Lamps and neon stay. Applies at once."},
                       {"Floodlights", "Brightness of the game's lamps, neon and screens. 0 turns them off."},
                       {"CinematicOnlyInReplays", "Motion blur and depth of field only in the replay editor, the video export and photo mode. Off: always."},
-                      {"TAAJitter", "Sharper, calmer edges: the game's camera moves by a fraction of a pixel every frame. Needs Game camera (ManiaPlanet panel)."},
+                      {"CleanHighlights", "Night skies: no sun glare on metal and white surfaces. Off: the look of 1.4.0."},
+                      {"MapFileNames", "Names photos after the map and the time. Off: photo_001."},
+                      {"AntiAliasing", "Smooths jagged edges (SMAA). Off: only the game's own anti-aliasing."},
                       {"DofAutofocus", "Where automatic focus sits. Middle: the screen centre. Car: your car, or the centre while it is off screen. A click in photo mode still wins."}};
             h.engineMoon = engineMoonChoice;
             h.fNumber = photo::fNumber;
@@ -528,6 +530,11 @@ void frame(ID3D11RenderTargetView* backBuffer) {
             h.gamePanel = gamePanel;
             return h;
         }();
+        // The F8 menu's theme as in TrackMania Nations/United (Settings: Stadium, Exchange, Classic); TrackMania 2
+        // had none and always drew the Classic look. Exchange takes Nations' colour; the Stadium glass is the
+        // tint alone (no blurred game picture here yet).
+        host.themeChoice = true;
+        host.theme = tmshaders::menu::ownTheme(Config::get().menuTheme, tmshaders::menu::GameColour::Nations);
         tmshaders::menu::draw(host);
     }
     if (*photoLine) {

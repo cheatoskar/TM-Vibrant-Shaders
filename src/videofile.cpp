@@ -209,7 +209,8 @@ bool videoOpen(void* file, int width, int height, float fps, int bytesPerPixel) 
     Export& e = findOrAdd(file);
     const Settings& s = Config::get().settings;
     if (!mp4Codec(s)) {
-        TMVS_LOG("video file: the game's AVI (VideoCodec 0), %dx%d at %.3f fps", width, height, fps);
+        TMVS_LOG("video file: the game's AVI with its codec dialog (%s), %dx%d at %.3f fps",
+                 modules::on(modules::kCapture) ? "Video format: the game's AVI" : "the TMVS Capture module is off", width, height, fps);
         e.refused = true;
         if (e.encoder) e.encoder->discard();
         e.encoder.reset();
@@ -224,9 +225,10 @@ bool videoOpen(void* file, int width, int height, float fps, int bytesPerPixel) 
     e.own.height = croppedHeight(width, height, s.videoAspect);
     e.own.crop[1] = static_cast<float>(height - e.own.height) * 0.5f / height;
     e.own.crop[3] = static_cast<float>(e.own.height) / height;
-    // The 2006 engine: the game's frames (its read-back has the mod's picture). The mod's own frames need
-    // the supersampling's per-sample camera, which isn't read there.
-    e.ownFrames = s.videoOwnFrames && g_source.deliver && !engine::legacy();
+    // The 2006 engine too (2.1): its supersampling renders the main camera once per sample like Forever's
+    // (inside a frame, or one sub-frame per frame with its motion blur), the plugin counts them itself; a
+    // frame the mod could not finish falls back to the game's image (videoFrame).
+    e.ownFrames = s.videoOwnFrames && g_source.deliver;
     if (!startEncoder(e)) {
         e.refused = true;
         return false;

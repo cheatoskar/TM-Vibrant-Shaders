@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.21)
 # Separate project from the TMNF plugin (that one is 32-bit D3D9):
 #   cmake -S maniaplanet -B build-mp -A x64
 #   cmake --build build-mp --config Release
-project(tmvs_maniaplanet VERSION 2.0.2 LANGUAGES CXX RC ASM_MASM)
+project(tmvs_maniaplanet VERSION 2.1.0 LANGUAGES CXX RC ASM_MASM)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Build the ManiaPlanet proxy for ManiaPlanet.exe (64-bit): configure with -A x64.")
@@ -104,8 +104,10 @@ add_library(tmvs_mp_core STATIC
   src/hooks.cpp
   src/engine_frame.cpp
   src/engine_lights.cpp
+  src/engine_tweaks.cpp
   src/shaderdb.cpp
   src/renderer.cpp
+  src/smaa11.cpp
   src/softshadow.cpp
   src/effects.cpp
   src/effects_sky.cpp
@@ -115,12 +117,14 @@ add_library(tmvs_mp_core STATIC
   src/effects_headlights.cpp
   src/effects_water.cpp
   src/water11.cpp
+  src/watercalm11.cpp
   src/maplook.cpp
   src/game.cpp
   src/gamecamera.cpp
   src/splits11.cpp
   src/autoquality11.cpp
   src/photo11.cpp
+  src/photoname11.cpp
   src/overlay.cpp
   src/options.cpp
   src/thumbnails11.cpp
@@ -207,6 +211,16 @@ target_compile_options(mp_shadowtest PRIVATE /W4 /EHsc /permissive- /utf-8)
 add_executable(mp_sharetest ${TMVS_ROOT}/tools/sharetest.cpp)
 target_link_libraries(mp_sharetest PRIVATE tmvs_mp_core d3d11)
 target_compile_options(mp_sharetest PRIVATE /W4 /EHsc /permissive- /utf-8)
+
+# Intensity against ManiaPlanet's presets (the same test as tmvs_intensitytest, tools/intensitytest.cpp).
+add_executable(mp_intensitytest ${TMVS_ROOT}/tools/intensitytest.cpp)
+target_link_libraries(mp_intensitytest PRIVATE tmvs_mp_core d3d11)
+target_compile_options(mp_intensitytest PRIVATE /W4 /EHsc /permissive- /utf-8)
+
+# Photos named after the map (MapFileNames, src/photoname11.cpp).
+add_executable(mp_photonametest tools/photonametest.cpp)
+target_link_libraries(mp_photonametest PRIVATE tmvs_mp_core d3d11)
+target_compile_options(mp_photonametest PRIVATE /W4 /EHsc /permissive- /utf-8)
 
 # The settings.ini writer against WritePrivateProfileString (the same test as tmvs_initest, tools/initest.cpp).
 add_executable(mp_initest ${TMVS_ROOT}/tools/initest.cpp)

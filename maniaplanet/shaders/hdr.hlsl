@@ -8,7 +8,8 @@
 
 cbuffer ToneParams : register(b0)
 {
-    float4 g_tone0; // has bloom, input already exposed (1: the scene effects' image), 0, 0
+    float4 g_tone0; // has bloom, input already exposed (1: the scene effects' image),
+                    // lamps as the game shows them (t4 holds the engine's light draws; Floodlights up to 1), 0
 };
 
 cbuffer PassParams : register(b1)
@@ -28,6 +29,7 @@ Texture2D g_src : register(t0);
 Texture2D g_exposure : register(t1);
 Texture2D g_bloom : register(t2);
 Texture2D g_game : register(t3); // the engine's own HDR image (compare split), when t0 is the effects'.
+Texture2D g_lamps : register(t4); // EngineLightDraws: what the engine drew as light (before its exposure)
 SamplerState g_linear : register(s0);
 SamplerState g_point : register(s1);
 
@@ -176,9 +178,29 @@ float4 PS_ToneMap(VSOut i) : SV_Target
     x *= exp2(g_l0.x);
     // Bloom adds light where it is bright (TMNF mixed it in, which on real HDR only darkened).
     if (g_tone0.x > 0.5) x += g_bloom.SampleLevel(g_linear, i.uv, 0).rgb * g_lSky.w * 1.6;
+    float3 lit = x;
     x = lookGrade(x);
     int mode = (int)(g_lSun.w + 0.5);
-    if (mode != 0) x *= matchScale(mode);
-    float3 c = curve(x, mode);
+    float3 c = curve(mode != 0 ? x * matchScale(mode) : x, mode);
+    // Lamps as the game shows them: the TMVS and ACES curves keep highlights soft (a long
+    // shoulder), which left the lamps light grey where the game's curve makes them white (its curve
+    // reaches white at about 8 x mid grey, the TMVS curve at about 50 x). Where the light is the
+    // engine's own light sources, the engine's curve on the graded light, never darker.
+    // The pixels right around a lamp (its edge, the tight glow the engine's bloom puts there) count
+    // with the light of the lamp next to them: the engine's curve made that glow, a few pixels wide.
+    if (g_tone0.z > 0.0 && mode != 0)
+    {
+        float scale = engineExposure() * exp2(g_l0.x);
+        float here = lookLuma(min(max(g_lamps.SampleLevel(g_point, i.uv, 0).rgb, 0.0), 50000.0));
+        float near = 0.0;
+        [unroll] for (int k = 0; k < 8; k++)
+        {
+            float a = k * 0.7853982 + 0.3926991;
+            float2 d = float2(cos(a), sin(a)) * (k % 2 == 0 ? 2.5 : 5.0) * g_texel.xy;
+            near = max(near, lookLuma(min(max(g_lamps.SampleLevel(g_linear, i.uv + d, 0).rgb, 0.0), 50000.0)));
+        }
+        float share = saturate(max(here, near * 0.5) * scale / max(lookLuma(lit), 1e-4)) * g_tone0.z;
+        c = lerp(c, max(c, saturate(engineCurve(x))), share);
+    }
     return float4(lookFinish(c, i.uv, i.pos.xy), hdr.a);
 }

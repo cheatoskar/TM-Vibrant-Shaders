@@ -172,7 +172,7 @@ void viewport(ID3D11DeviceContext* ctx, float x, float y, float w, float h) {
 int main(int argc, char** argv) {
     if (argc < 6) {
         printf("usage: mp_harness <d3d11.dll> <tonemap.dxbc> <ui.dxbc> <scene.dxbc> <defread.dxbc> "
-               "[--srgb | --grade in.bmp out.bmp preset | --decomp decomp.dxbc] [--shadow pssm.dxbc] [--water fog.dxbc]\n");
+               "[--srgb | --grade in.bmp out.bmp preset | --decomp decomp.dxbc] [--shadow pssm.dxbc] [--water fog.dxbc] [--sea sea.dxbc] [--bloom bloom.dxbc]\n");
         return 2;
     }
     const bool srgb = argc > 6 && strcmp(argv[6], "--srgb") == 0;
@@ -191,6 +191,16 @@ int main(int argc, char** argv) {
     const char* waterPath = nullptr;
     for (int i = 6; i + 1 < argc; i++)
         if (strcmp(argv[i], "--water") == 0) waterPath = argv[i + 1];
+    // --sea: Tech3/Sea_DefWrite_p (gpucache.py --dump), the water surface for the Water look Calm
+    // check: its normal map (TMapNormal) is read from softer mips for its draw, and back after it.
+    const char* seaPath = nullptr;
+    for (int i = 6; i + 1 < argc; i++)
+        if (strcmp(argv[i], "--sea") == 0) seaPath = argv[i + 1];
+    // --bloom: Effects/FxBloom_Final (gpucache.py --dump ... FxBloom_Final.PHlsl), the engine's bloom
+    // into the HDR image, for the Turn off game FX check.
+    const char* bloomPath = nullptr;
+    for (int i = 6; i + 1 < argc; i++)
+        if (strcmp(argv[i], "--bloom") == 0) bloomPath = argv[i + 1];
     // --car: Tech3/CarSkin_DefWrite_p, a car in front of the camera during the water checks (its
     // constants like the game uploads them), so WaterSplash looks for the water around it.
     const char* carPath = nullptr;
@@ -369,6 +379,41 @@ int main(int argc, char** argv) {
         }
     }
     bool withWater = false; // the frames draw the water fog after the light-read pass
+    ID3D11PixelShader* seaPs = nullptr;
+    ID3D11Texture2D* seaNormal = nullptr; // 64 x 64 with all its mips, like the engine's water normal map
+    ID3D11ShaderResourceView* seaNormalSrv = nullptr;
+    if (seaPath) {
+        const std::vector<char> code = readFile(seaPath);
+        if (code.empty() || FAILED(device->CreatePixelShader(code.data(), code.size(), nullptr, &seaPs))) {
+            printf("cannot create engine shader %s\n", seaPath);
+            return 2;
+        }
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = d.Height = 64;
+        d.MipLevels = 0; // all of them
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_SNORM;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        device->CreateTexture2D(&d, nullptr, &seaNormal);
+        if (seaNormal) device->CreateShaderResourceView(seaNormal, nullptr, &seaNormalSrv);
+    }
+    bool withSea = false;      // the frames draw the water surface after the water fog
+    ID3D11PixelShader* bloomPs = nullptr;
+    ID3D11Query* pipelineStats = nullptr; // whether the bloom's pixel shader ran
+    if (bloomPath) {
+        const std::vector<char> code = readFile(bloomPath);
+        if (code.empty() || FAILED(device->CreatePixelShader(code.data(), code.size(), nullptr, &bloomPs))) {
+            printf("cannot create engine shader %s\n", bloomPath);
+            return 2;
+        }
+        D3D11_QUERY_DESC q = {D3D11_QUERY_PIPELINE_STATISTICS, 0};
+        device->CreateQuery(&q, &pipelineStats);
+    }
+    bool withBloom = false;       // the frames draw the engine's bloom before the tone map
+    UINT64 bloomPixels = 0;       // its pixel shader invocations in the last frame
+    bool seaRestored = true;   // after each surface draw: the normal map's minimum LOD back at 0
     ID3D11PixelShader* carPs = nullptr;
     ID3D11Buffer* carCb = nullptr;    // its vertex constants (ObjectV, 2368 bytes, dynamic like the game's)
     ID3D11Buffer* gameMarker = nullptr; // a constant buffer of the game's at pixel slots 5 and 13 before the tone map
@@ -792,6 +837,29 @@ int main(int argc, char** argv) {
         ctx->VSSetShader(vs, nullptr, 0);
     };
 
+    // The water surface (--sea): the engine's shader with its normal map at t0 (TMapNormal there).
+    auto drawSea = [&] {
+        ctx->OMSetRenderTargets(1, &hdrRtv, nullptr);
+        ctx->PSSetShaderResources(0, 1, &seaNormalSrv);
+        ctx->PSSetShader(seaPs, nullptr, 0);
+        viewport(ctx, 0, 0, static_cast<float>(W), static_cast<float>(H));
+        ctx->Draw(3, 0);
+        if (ctx->GetResourceMinLOD(seaNormal) != 0.0f) seaRestored = false;
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx->PSSetShaderResources(0, 1, &none);
+    };
+    // The engine's bloom (--bloom), added into the HDR image; how many pixels its shader ran for.
+    auto drawBloom = [&] {
+        ctx->OMSetRenderTargets(1, &hdrRtv, nullptr);
+        ctx->PSSetShader(bloomPs, nullptr, 0);
+        viewport(ctx, 0, 0, static_cast<float>(W), static_cast<float>(H));
+        ctx->Begin(pipelineStats);
+        ctx->Draw(3, 0);
+        ctx->End(pipelineStats);
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS st = {};
+        while (ctx->GetData(pipelineStats, &st, sizeof(st), 0) == S_FALSE) Sleep(0);
+        bloomPixels = st.PSInvocations;
+    };
     auto frame = [&](bool withInterface, unsigned char* centre, unsigned char* hud) {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vs, nullptr, 0);
@@ -870,6 +938,8 @@ int main(int argc, char** argv) {
         ID3D11ShaderResourceView* noGbuffer[4] = {};
         ctx->PSSetShaderResources(1, 4, noGbuffer);
         if (withWater) drawFog();
+        if (withSea && seaPs && seaNormalSrv) drawSea();
+        if (withBloom && bloomPs && pipelineStats) drawBloom();
         // The game's constants at slots the mod's passes don't keep for themselves: they must still be
         // bound after the tone map (the engine's FXAA reads its raster position from SceneP, b13).
         if (withWater && gameMarker) {
@@ -922,7 +992,7 @@ int main(int argc, char** argv) {
     stats(s);
     printf("  stats: placed %d, tone map %d, shaders %d/%d, depth %d, draws %d, camera %d, textures 0x%x; centre %u %u %u, "
            "hud %u %u %u\n", s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], centre[0], centre[1], centre[2], hud[0], hud[1], hud[2]);
-    check(s[2] == 4 + (decomp ? 1 : 0) + (selfIllum ? 1 : 0) + (shadowPs ? 1 : 0) + (fogPs ? 1 : 0) + (carPs ? 1 : 0),
+    check(s[2] == 4 + (decomp ? 1 : 0) + (selfIllum ? 1 : 0) + (shadowPs ? 1 : 0) + (fogPs ? 1 : 0) + (carPs ? 1 : 0) + (seaPs ? 1 : 0) + (bloomPs ? 1 : 0),
           "the engine shaders are recognised (and only those)");
     check(s[6] == 1, "the engine camera is read from its SceneV upload");
     check(s[8] == 1000 && s[9] == 2000 && s[10] == 3000, "the camera's eye is (10, 20, 30)");
@@ -1317,6 +1387,46 @@ int main(int argc, char** argv) {
         set("HdrStage", "0");
         withWater = false;
         hdrClear = 0.0f;
+    }
+
+    // Water look Calm (--sea): Game leaves the surface's draw alone; Calm 0.7 reads its normal map
+    // from mip 2.8 on (the log names the slot the shader binds it at) and puts it back after the draw.
+    if (seaPs && seaNormalSrv) {
+        set("WaterLook", "0");
+        for (int i = 0; i < 2; i++) frame(true, centre, hud); // the look takes it from the next frame on
+        withSea = true;
+        for (int i = 0; i < 3; i++) frame(true, centre, hud);
+        const std::vector<char> before = readFile((std::string(data) + "\\tmvs-mp.log").c_str());
+        const bool untouched = std::string(before.begin(), before.end()).find("water: calm:") == std::string::npos;
+        set("WaterLook", "3");
+        set("WaterCalm", "0.7");
+        for (int i = 0; i < 3; i++) frame(true, centre, hud);
+        const std::vector<char> after = readFile((std::string(data) + "\\tmvs-mp.log").c_str());
+        const std::string text(after.begin(), after.end());
+        check(untouched && text.find("water: calm: the water draw's normal map (t0, 64x64, 7 mips) read from mip 2.8 on") != std::string::npos,
+              "Water look Calm: the surface's normal map from a softer mip (Game: untouched)");
+        check(seaRestored, "after each water surface draw its normal map's minimum LOD is back");
+        withSea = false;
+    }
+
+    // Turn off game FX (--bloom): the engine's bloom stays in TrackMania 2 (its lamps lost their glow without
+    // it, hooks.cpp skipGameBloom): drawn with the setting on and off.
+    if (bloomPs && pipelineStats) {
+        withBloom = true;
+        set("HdrStage", "1");
+        set("DisableGameFX", "1");
+        for (int i = 0; i < 3; i++) frame(true, centre, hud);
+        const UINT64 withSetting = bloomPixels;
+        set("DisableGameFX", "0");
+        for (int i = 0; i < 3; i++) frame(true, centre, hud);
+        const UINT64 drawn = bloomPixels;
+        printf("  bloom: %llu pixels with Turn off game FX, %llu without\n", withSetting, drawn);
+        const std::vector<char> logText = readFile((std::string(data) + "\\tmvs-mp.log").c_str());
+        check(withSetting > 0 && drawn > 0 && std::string(logText.begin(), logText.end()).find("the engine's bloom (Effects/FxBloom_Final) skipped") == std::string::npos,
+              "Turn off game FX: the engine's bloom stays, drawn with the setting on and off");
+        set("DisableGameFX", "0");
+        set("HdrStage", "0");
+        withBloom = false;
     }
 
     // Resize like a resolution change.

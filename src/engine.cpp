@@ -6,6 +6,7 @@
 #include "keys.h"
 #include "log.h"
 #include "perfcpu.h"
+#include "selflit.h"
 #include "filehash.h"
 #include "legacygames.h"
 #include "legacymaterials.h"
@@ -20,9 +21,12 @@
 #include <cwchar>
 #include <cstdio>
 #include <intrin.h>
+#include "blockdetail.h"
 
 namespace tmshaders {
 namespace engine {
+bool legacyBlockDetailFound(); // BlockDetail on the 2006 engine (below, with blockDetail)
+
 namespace {
 
 // TmForever.exe comes in two builds: Nations Forever and United Forever. Same code, shifted
@@ -173,6 +177,30 @@ struct LegacyEngine {
     // nearest to a visual (the zone read at ESWC 0x00804f87, Sunrise 0x006ece88, Original 0x006ec118).
     uintptr_t currentViewport;
     size_t viewportZone;
+    // BlockDetail (2.1): CPlugTreeVisualMip::s_ScaleZ, the block meshes' distance scale (a float global,
+    // 1.0), and where the mip's level choice multiplies by it (fmul dword ptr [s_ScaleZ], checked first).
+    // Found three ways in each exe: the viewport's MipScaleZ parameter hands out its address (mov [eax],
+    // s_ScaleZ), its setter puts 1.0 back, the TargetFps adaptation scales it; ESWC's ApplySystemConfig also
+    // copies the display config's GeomLodScaleZ (+0x78) into it (0x00431c23); Sunrise and Original have no
+    // such setting. The level choice (the mip's RenderBefore, ret 0x18) takes the block's distance times
+    // s_ScaleZ into +0xc8 and picks the level from it, as Forever's SetQualityFromMinZ.
+    uintptr_t mipScaleZ, mipScaleZRead;
+    // ViewDistance (2.1): CHmsCamera::ZClipCompute (thiscall speed, frustum, rect; ret 0xc), the same
+    // function as Forever's with its members 0x14..0x18 further on (zclipLayout); its first bytes read the
+    // core's tick (mov eax, [core]; mov eax, [eax+tick]). Callers: ESWC 0x0042e745 and 0x00826f3a,
+    // Sunrise 0x004344c5 and 0x0071186a, Original 0x00434605 and 0x00710bda.
+    LegacyCode zclip;
+    // DisableGameFX (2.1): CSceneFxColors (class 0x0a034000), the game's colour filter, and its
+    // CanActive(CHmsCamera*) (Forever's slot 32: first the base CSceneFx check, then the viewport's FX
+    // switch). The 2006 engine has no CSceneFxBloom; its glow is CSceneFxVisionK, which Forever's
+    // DisableGameFX leaves alone too.
+    uintptr_t colorsVTable;
+    LegacySlot colorsCanActive;
+    // Auto photo mode (2.1): CGameControlCameraFree::SetIsActive(int), Forever's free camera setter (class
+    // 0x0306d000; its vtable ESWC 0x00b5d098 slot 37, Sunrise 0x00a27b30 and Original 0x00a23af0 slot 36),
+    // and CGameControlCamera's IsActive (reflection: +0x58 in ESWC, +0x6c in Sunrise and Original).
+    LegacyCode freeCamSetActive;
+    size_t cameraIsActive;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -249,7 +277,11 @@ constexpr LegacyEngine kEswcEngine = {
     {0x007d22e0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x007d2340, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x007d2650, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x007d2540, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x007d26a0, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x007d2770, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x00807d10, {0x81, 0xec, 0x00, 0x02, 0x00, 0x00}, 6}, {0x00804ed0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x94, 0x40, 0x130,
-    0x00cb1470, 0x30c};
+    0x00cb1470, 0x30c,
+    0x00bdfab8, 0x00500a72,
+    {0x00434b90, {0xa1, 0xa8, 0x61, 0xc9, 0x00, 0x8b, 0x80, 0xc8}, 8},
+    0x00ae8db0, {36, 0x005f2280},
+    {0x009e6f30, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x58, 0x74}, 8}, 0x58};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -282,7 +314,11 @@ constexpr LegacyEngine kSunriseEngine = {
     {0x0075b9d0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075ba30, {0x81, 0xec, 0x00, 0x01, 0x00, 0x00}, 6}, {0x0075bd40, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075bc30, {0x81, 0xec, 0xcc, 0x00, 0x00, 0x00}, 6}, {0x0075bd90, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075be60, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006eff50, {0x81, 0xec, 0xb8, 0x01, 0x00, 0x00}, 6}, {0x006ecdd0, {0x81, 0xec, 0xf8, 0x00, 0x00, 0x00}, 6}, 0x98, 0x58, 0x134,
-    0x00ba9860, 0x328};
+    0x00ba9860, 0x328,
+    0x00acdc98, 0x004a5eb2,
+    {0x004a4a20, {0xa1, 0xf8, 0xb4, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
+    0x00a2c3c8, {38, 0x005791c0},
+    {0x0051c450, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -305,7 +341,11 @@ constexpr LegacyEngine kOriginalEngine = {
     {0x0075a870, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x83, 0x38}, 8}, {0x0075a8d0, {0x81, 0xc4, 0x00, 0xff, 0xff, 0xff}, 6}, {0x0075abe0, {0x56, 0x8b, 0xf1, 0x8b, 0x46, 0x04, 0x8b, 0x48}, 8},
     {0x0075aad0, {0x81, 0xc4, 0x34, 0xff, 0xff, 0xff}, 6}, {0x0075ac30, {0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x04, 0x8b, 0x48}, 8}, {0x0075ad00, {0x56, 0x8b, 0xf1, 0xe8, 0x78, 0xff, 0xff, 0xff}, 8},
     {0x006ef1e0, {0x81, 0xc4, 0x48, 0xfe, 0xff, 0xff}, 6}, {0x006ec060, {0x81, 0xc4, 0x08, 0xff, 0xff, 0xff}, 6}, 0x98, 0x58, 0x134,
-    0x00ba4ab0, 0x328};
+    0x00ba4ab0, 0x328,
+    0x00ac9970, 0x004a5ef2,
+    {0x004a4a60, {0xa1, 0x58, 0x67, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
+    0x00a28388, {38, 0x00578ca0},
+    {0x0051bef0, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -1306,7 +1346,15 @@ int __fastcall bloomCanActiveDetour(void* self, void* edx, void* camera) {
 }
 
 int __fastcall colorsCanActiveDetour(void* self, void* edx, void* camera) {
-    return g_skipGameFx ? 0 : g_fxCanActive[1](self, edx, camera);
+    if (g_skipGameFx) return 0;
+    const int active = g_fxCanActive[1](self, edx, camera);
+    // The 2006 engine: whether its maps use the filter at all (DisableGameFX does nothing otherwise).
+    static bool s_seen = false;
+    if (active && g_legacy && !s_seen) {
+        s_seen = true;
+        TMVS_LOG("engine: the game's colour filter (CSceneFxColors) is on for a camera (DisableGameFX skips it)");
+    }
+    return active;
 }
 
 // Replaces one virtual function of an FX class, after checking the slot holds the function
@@ -1334,11 +1382,22 @@ void patchFx(int which, void* detour) {
 constexpr size_t kZClipFar = 0x178;
 constexpr size_t kCameraFarBase = 0x130;   // the camera's far (+0x124 added when +0x118 is set)
 
+// The camera's members ZClipCompute uses: Forever's, or the 2006 engine's (the same code, ESWC 0x00434b90,
+// Sunrise 0x004a4a20, Original 0x004a4a60: adapt +0x1ac, cut +0x18c, cut distance +0x190, far +0x144 with
+// +0x138 added when +0x12c is set; the frustum copied from +0x12c, the cut applied at ESWC 0x00434d8d).
+struct ZClipLayout {
+    size_t enabled, cuts, farZ, farBase, rangeSet, rangeAdd;
+};
+constexpr ZClipLayout kForeverZClip = {kZClipEnabled, kZClipCuts, kZClipFar, kCameraFarBase, 0x118, 0x124};
+constexpr ZClipLayout kLegacyZClip = {0x1ac, 0x18c, 0x190, 0x144, 0x12c, 0x138};
+const ZClipLayout* g_zclipLayout = &kForeverZClip;
+
 void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect) {
+    const ZClipLayout& z = *g_zclipLayout;
     BYTE* camera = static_cast<BYTE*>(self);
-    int* enabled = reinterpret_cast<int*>(camera + kZClipEnabled);
-    int* cuts = reinterpret_cast<int*>(camera + kZClipCuts);
-    float* farZ = reinterpret_cast<float*>(camera + kZClipFar);
+    int* enabled = reinterpret_cast<int*>(camera + z.enabled);
+    int* cuts = reinterpret_cast<int*>(camera + z.cuts);
+    float* farZ = reinterpret_cast<float*>(camera + z.farZ);
     const int wasEnabled = *enabled, wasCutting = *cuts;
     const float wasFar = *farZ;
     const float limit = wasCutting && wasFar > 0.0f ? std::min(wasFar, g_viewDistance) : g_viewDistance;
@@ -1347,8 +1406,8 @@ void zclipLimited(void* self, void* edx, float speed, void* frustum, void* rect)
     if (limit != s_last && s_logged < 10) {
         s_logged++;
         s_last = limit;
-        float own = *reinterpret_cast<const float*>(camera + kCameraFarBase);
-        if (*reinterpret_cast<const int*>(camera + 0x118)) own += *reinterpret_cast<const float*>(camera + 0x124);
+        float own = *reinterpret_cast<const float*>(camera + z.farBase);
+        if (*reinterpret_cast<const int*>(camera + z.rangeSet)) own += *reinterpret_cast<const float*>(camera + z.rangeAdd);
         TMVS_LOG("engine: view distance %.0f m (the game's own far plane %.0f m%s)", limit, own,
                  own <= limit ? ": nothing to cut" : "");
     }
@@ -1370,8 +1429,9 @@ void __fastcall zclipDetour(void* self, void* edx, float speed, void* frustum, v
         g_zclip(self, edx, speed, frustum, rect);
         return;
     }
-    int* enabled = reinterpret_cast<int*>(static_cast<BYTE*>(self) + kZClipEnabled);
-    int* cuts = reinterpret_cast<int*>(static_cast<BYTE*>(self) + kZClipCuts);
+    const ZClipLayout& z = *g_zclipLayout;
+    int* enabled = reinterpret_cast<int*>(static_cast<BYTE*>(self) + z.enabled);
+    int* cuts = reinterpret_cast<int*>(static_cast<BYTE*>(self) + z.cuts);
     const int wasEnabled = *enabled, wasCutting = *cuts;
     *enabled = 0;
     *cuts = 0;
@@ -1662,6 +1722,58 @@ Material materialOf(const void* shader) {
     if (m == Material::Other && neonMaterial(shader)) m = Material::Neon;
     if (m == Material::Other && named && detailGrassMaterial(path, shader)) m = Material::Grass;
     return cache.put(shader, stamp, m);
+}
+
+// Booster pads (my captures 392/393, "47 - Weooo 4 down" at night): the TurboRoulette pads are
+// TDiff_Spec_Nrm TLight CSpecSoft TurboRoulette, drawn over the road without depth writes, with
+// StadiumRoadTurboRouletteD and StadiumRoadTurboN; TMUF's plain turbo pads are alpha-tested decals
+// (capture 237). The game draws them bright whatever lies on the road; the effects shaded them as
+// the road below (its stencil class): the floodlight mast's shadow over a glowing pad, the pad
+// greyed by the night. Told by "Turbo" in the shader's or the diffuse texture's file name (case ignored);
+// the plugin tags their draws (Pipeline::kSelfLitBit; a decal without depth writes keeps the road's class).
+bool selfLitOf(const void* shader) {
+    if (g_legacy || !shader) return false;
+    static StampedCache<bool> cache;
+    const MaterialStamp stamp = materialStamp(shader);
+    if (const bool* known = cache.find(shader, stamp)) return *known;
+    wchar_t path[512] = {};
+    bool pad = false;
+    if (nodFilePath(shader, path, 512)) {
+        // The shader's file name or the diffuse (first) texture's, not every texture's: the
+        // FreeWheeling blocks use the pad's normal map (src/selflit.h).
+        wchar_t textures[2048] = {};
+        textureFiles(shader, textures, 2048);
+        pad = selflit::isBoosterPad(path, textures);
+        static int s_logged = 0;
+        if (pad && s_logged < 16) {
+            s_logged++;
+            TMVS_LOG("engine: booster pad material %ls: keeps the game's own light (no shadows, night or relighting on it)", path);
+        }
+    }
+    return cache.put(shader, stamp, pad);
+}
+
+// See-through scenery glass (selflit::isSceneryGlass), one look per material and map.
+bool sceneryGlassOf(const void* shader) {
+    if (g_legacy || !shader) return false;
+    static StampedCache<bool> cache;
+    const MaterialStamp stamp = materialStamp(shader);
+    if (const bool* known = cache.find(shader, stamp)) return *known;
+    wchar_t path[512] = {};
+    bool glass = false;
+    if (nodFilePath(shader, path, 512)) {
+        wchar_t textures[2048] = {};
+        textureFiles(shader, textures, 2048);
+        glass = selflit::isSceneryGlass(path, textures);
+        static int s_logged = 0;
+        if (glass && s_logged < 16) {
+            s_logged++;
+            const wchar_t* end = wcsstr(textures, L"; ");
+            TMVS_LOG("engine: scenery glass %.*ls (%ls): its copy into the readable depth writes its depth (the mod's sky stays behind it)",
+                     static_cast<int>(end ? end - textures : wcslen(textures)), textures, path);
+        }
+    }
+    return cache.put(shader, stamp, glass);
 }
 
 // The environment's painted horizon: TMUF Island's IslandSkyPC1 is a ring around the map with
@@ -2993,10 +3105,100 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     return frameBeginTimed(self, edx);
 }
 
+// The older games read the keyboard's buffered key presses too, as TMNF does (getDeviceDataDetour): only
+// their state read was held back, so Backspace in a text field of the menu still restarted the race in
+// Nations ESWC (my test 2026-12-04). Their DirectInput device sits elsewhere in their input port, so the
+// hook goes on dinput8's device class itself: a keyboard of our own is made once, only to reach the
+// class's GetDeviceData (one table for the ANSI interface, one for the wide one, shared by every device
+// of the game), and released at once. Each device is asked once whether it is a keyboard.
+using DiCreateFn = HRESULT(WINAPI*)(HINSTANCE, DWORD, const GUID&, void**, void*);
+using DiCreateDeviceFn = HRESULT(__stdcall*)(void*, const GUID&, void**, void*);
+using DiCapsFn = HRESULT(__stdcall*)(void*, void*);
+using DiReleaseFn = ULONG(__stdcall*)(void*);
+GetDeviceDataFn g_legacyGetDeviceData[2] = {};
+void* volatile g_legacyKeyboard = nullptr;
+void* volatile g_legacyOtherDevices[8] = {};
+
+bool legacyIsKeyboard(void* device) {
+    if (device == g_legacyKeyboard) return true;
+    for (void* d : g_legacyOtherDevices)
+        if (d == device) return false;
+    DWORD caps[11] = {sizeof(caps)}; // DIDEVCAPS: dwSize, dwFlags, dwDevType, ...
+    const auto getCaps = reinterpret_cast<DiCapsFn>((*reinterpret_cast<void***>(device))[3]);
+    if (SUCCEEDED(getCaps(device, caps)) && (caps[2] & 0xff) == 0x13 /* DI8DEVTYPE_KEYBOARD */) {
+        g_legacyKeyboard = device;
+        return true;
+    }
+    for (auto& d : g_legacyOtherDevices) {
+        if (!d) {
+            d = device;
+            break;
+        }
+    }
+    return false;
+}
+
+template <int I>
+HRESULT __stdcall legacyGetDeviceDataDetour(void* self, DWORD objectSize, void* data, DWORD* inOut, DWORD flags) {
+    const HRESULT hr = g_legacyGetDeviceData[I](self, objectSize, data, inOut, flags);
+    if (SUCCEEDED(hr) && inOut && *inOut && data && !(flags & 1 /* DIGDD_PEEK */) && keyboardBlocked() && legacyIsKeyboard(self)) {
+        const DWORD before = *inOut;
+        *inOut = keys::keyEventsFilter(data, objectSize, before);
+        if (*inOut != before) InterlockedExchangeAdd(&g_droppedKeyDowns, static_cast<LONG>(before - *inOut));
+    }
+    return hr;
+}
+
+int hookLegacyKeyboardClass(DiCreateFn create) {
+    static const GUID kInterfaces[2] = {{0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}},  // IDirectInput8A
+                                        {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}}}; // IDirectInput8W
+    static const GUID kSysKeyboard = {0x6F1D2B61, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+    void* const detours[2] = {reinterpret_cast<void*>(&legacyGetDeviceDataDetour<0>), reinterpret_cast<void*>(&legacyGetDeviceDataDetour<1>)};
+    int hooked = 0;
+    __try {
+        for (int i = 0; i < 2; ++i) {
+            void* di = nullptr;
+            if (FAILED(create(GetModuleHandleW(nullptr), 0x0800, kInterfaces[i], &di, nullptr)) || !di) continue;
+            void* device = nullptr;
+            const auto createDevice = reinterpret_cast<DiCreateDeviceFn>((*reinterpret_cast<void***>(di))[3]);
+            if (SUCCEEDED(createDevice(di, kSysKeyboard, &device, nullptr)) && device) {
+                void** slot = &(*reinterpret_cast<void***>(device))[10];
+                DWORD old = 0;
+                if (*slot != detours[0] && *slot != detours[1] && VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
+                    g_legacyGetDeviceData[i] = reinterpret_cast<GetDeviceDataFn>(*slot);
+                    *slot = detours[i];
+                    VirtualProtect(slot, sizeof(void*), old, &old);
+                    hooked++;
+                }
+                reinterpret_cast<DiReleaseFn>((*reinterpret_cast<void***>(device))[2])(device);
+            }
+            reinterpret_cast<DiReleaseFn>((*reinterpret_cast<void***>(di))[2])(di);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return hooked;
+}
+
+// Once, from the game's first keyboard read (its thread, DirectInput up).
+void hookLegacyKeyboardData() {
+    static bool s_tried = false;
+    if (s_tried) return;
+    s_tried = true;
+    const HMODULE dinput = GetModuleHandleW(L"dinput8.dll");
+    const auto create = dinput ? reinterpret_cast<DiCreateFn>(GetProcAddress(dinput, "DirectInput8Create")) : nullptr;
+    const int hooked = create ? hookLegacyKeyboardClass(create) : -2;
+    if (hooked > 0)
+        TMVS_LOG("keys: the keyboard's buffered key events hooked too (menu text fields hold back Backspace, Enter, Delete)");
+    else
+        TMVS_LOG("keys: the keyboard's buffered key events not hooked (%d): Backspace in a menu text field may reach the game", hooked);
+}
+
 using ReadInputResultFn = int(__cdecl*)(void*, void*, unsigned long);
 ReadInputResultFn g_legacyReadInput = nullptr;
 
 int __cdecl legacyReadInputDetour(void* port, void* state, unsigned long size) {
+    if (size == 256) hookLegacyKeyboardData();
     const int result = g_legacyReadInput(port, state, size);
     if (state && size == 256 && keyboardBlocked()) memset(state, 0, 256);
     if (g_swallowEscape) {
@@ -4158,6 +4360,24 @@ void installLegacyVideoFile(const LegacyEngine& e) {
     TMVS_LOG("engine (%s): the video export's file writer hooked (the MP4 export as on Forever)", e.tag);
 }
 
+// The 2006 engine: the same detour on its ZClipCompute, after its first bytes are checked (LegacyEngine::zclip).
+void installLegacyZClip(const LegacyEngine& e) {
+    static inlinehook::Hook s_hook;
+    const char* why = nullptr;
+    if (!legacyCodeMatches(e.zclip)) {
+        TMVS_LOG("engine (%s): the camera's far plane (CHmsCamera::ZClipCompute) does not match this executable: ViewDistance off", e.tag);
+        return;
+    }
+    if (!inlinehook::install(reinterpret_cast<void*>(rebase(e.zclip.address)), reinterpret_cast<void*>(&zclipDetour), s_hook, &why)) {
+        TMVS_LOG("engine (%s): the camera's far plane: hook failed (%s): ViewDistance off", e.tag, why ? why : "?");
+        return;
+    }
+    g_zclipLayout = &kLegacyZClip;
+    g_zclip = reinterpret_cast<ZClipFn>(s_hook.trampoline);
+    TMVS_LOG("engine (%s): the camera's far plane hooked (CHmsCamera::ZClipCompute at %p): ViewDistance on", e.tag,
+             reinterpret_cast<void*>(rebase(e.zclip.address)));
+}
+
 // One of the older games (identifyLegacy): the viewport's frame and camera hooks, the view and
 // projection, the keyboard read, the map loads and the race readers. False when the executable isn't
 // one of them, or its viewport isn't where expected (then nothing is hooked).
@@ -4206,6 +4426,31 @@ bool installLegacy() {
     g_legacyCensus = g_legacyCensusWanted;
     installLegacyVideoFile(e);
     installLegacyCensus(e);
+    legacyBlockDetailFound(); // logs whether BlockDetail can work here
+    installLegacyZClip(e);
+    {
+        // DisableGameFX: CSceneFxColors::CanActive, after checking the slot holds it.
+        void** entry = reinterpret_cast<void**>(rebase(e.colorsVTable)) + e.colorsCanActive.index;
+        if (e.colorsVTable && readable(entry, sizeof(void*)) && reinterpret_cast<uintptr_t>(*entry) == rebase(e.colorsCanActive.function)) {
+            patchEntry(entry, reinterpret_cast<void*>(&colorsCanActiveDetour), g_fxCanActive[1]);
+            TMVS_LOG("engine (%s): the game's colour filter (CSceneFxColors::CanActive) hooked: DisableGameFX on (no bloom in this engine)", e.tag);
+        } else {
+            TMVS_LOG("engine (%s): the game's colour filter does not match this executable: DisableGameFX off", e.tag);
+        }
+    }
+    {
+        // Auto photo mode: the free camera's switch, after its first bytes are checked.
+        static inlinehook::Hook s_freeCam;
+        const char* why = nullptr;
+        if (!legacyCodeMatches(e.freeCamSetActive)) {
+            TMVS_LOG("engine (%s): the free camera's switch does not match this executable: no auto photo mode", e.tag);
+        } else if (!inlinehook::install(reinterpret_cast<void*>(rebase(e.freeCamSetActive.address)), reinterpret_cast<void*>(&freeCamDetour), s_freeCam, &why)) {
+            TMVS_LOG("engine (%s): the free camera's switch: hook failed (%s): no auto photo mode", e.tag, why ? why : "?");
+        } else {
+            g_freeCamSet = reinterpret_cast<FreeCamFn>(s_freeCam.trampoline);
+            TMVS_LOG("engine (%s): the free camera's switch hooked (CGameControlCameraFree::SetIsActive): auto photo mode on", e.tag);
+        }
+    }
     TMVS_LOG("engine (%s): race and car readers on (classes told by their ids), map loads %s, car shadow setters %s%s", e.tag,
              g_legacySetChallenge ? "hooked (SetChallenge)" : "NOT hooked", g_legacyShadowSetters ? "found" : "not found",
              e.gameClipViewer ? "" : "; no clip viewer in this game (a replay is its replay editor)");
@@ -5446,6 +5691,20 @@ bool eswc() {
     return g_legacy && g_legacy->game == legacy::Game::Eswc;
 }
 
+int legacyGame() {
+    return g_legacy ? static_cast<int>(g_legacy->game) : -1;
+}
+
+LegacyFeatures legacyFeatures() {
+    LegacyFeatures f;
+    if (!g_legacy) return f;
+    f.blockDetail = legacyBlockDetailFound();
+    f.viewDistance = g_zclip != nullptr && g_zclipLayout == &kLegacyZClip;
+    f.gameFx = g_fxCanActive[1] != nullptr;
+    f.freeCam = g_freeCamSet != nullptr;
+    return f;
+}
+
 const char* legacyName() {
     return g_legacy && g_legacyExe ? g_legacyExe->name : "";
 }
@@ -5606,6 +5865,7 @@ void hideEditor(bool hide) {
 }
 
 bool replayEditorOpen() {
+    if (g_legacy) return g_legacyState.replayEditor; // read once a frame (legacyPoll)
     return currentMediaTracker() != nullptr;
 }
 
@@ -5687,6 +5947,18 @@ Material materialClass(const void* shader) {
     return materialOf(shader);
 }
 
+bool selfLitDecal(const void* shader) {
+    return selfLitOf(shader);
+}
+
+bool currentSelfLit() {
+    return selfLitOf(g_currentShader);
+}
+
+bool currentSceneryGlass() {
+    return sceneryGlassOf(g_currentShader);
+}
+
 bool legacyCarDraw() {
     return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Car;
 }
@@ -5712,6 +5984,33 @@ IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
+}
+
+// A bitmap's keeper texture slot (materialTextureSlot); null without a keeper or with a system-memory copy.
+static IDirect3DBaseTexture9** keeperTextureSlot(const void* bitmap) {
+    __try {
+        BYTE* keeper = *reinterpret_cast<BYTE* const*>(static_cast<const BYTE*>(bitmap) + kBitmapKeeper);
+        if (!keeper || *reinterpret_cast<void* const*>(keeper + 0x8)) return nullptr;
+        return reinterpret_cast<IDirect3DBaseTexture9**>(keeper + kKeeperTexture);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name) {
+    if (g_legacy || !shader || !name || !*name) return nullptr;
+    wchar_t wanted[128] = {};
+    wcsncpy_s(wanted, name, _TRUNCATE);
+    _wcslwr_s(wanted);
+    const void* bitmaps[16] = {};
+    const int n = shaderBitmaps(shader, bitmaps, 16);
+    for (int i = 0; i < n; i++) {
+        wchar_t path[512] = {};
+        if (!nodFilePath(bitmaps[i], path, 512)) continue;
+        _wcslwr_s(path);
+        if (wcsstr(path, wanted)) return keeperTextureSlot(bitmaps[i]);
+    }
+    return nullptr;
 }
 
 bool neonMaterialsKnown() {
@@ -5930,8 +6229,82 @@ void installRoadHooks() {
 }
 } // namespace
 
+namespace {
+// The 2006 engine (LegacyEngine::mipScaleZ): one global, no road hooks (the level choice is inside the mip's
+// RenderBefore there, roads go like the rest). The base the levels scale is fixed, as on Forever: Sunrise
+// and Original have no display setting for it (its setter puts 1.0 back), so 1.0; Nations ESWC copies its
+// display config's GeomLodScaleZ into it (ApplySystemConfig), so the value found before the first write.
+// A value the game writes later (its TargetFps scales the current value, fmul at ESWC 0x0042eb72) is never
+// taken as the base: taking it and scaling it again went smaller with every rewrite. Game and the mod's
+// unload put the base back exactly.
+float* g_legacyMipScaleZ = nullptr;
+bool g_legacyMipScaleZTried = false;
+float g_legacyGameScale = 1.0f;
+
+void findLegacyMipScaleZ() {
+    if (g_legacyMipScaleZTried || !g_legacy) return;
+    g_legacyMipScaleZTried = true;
+    const uintptr_t scale = rebase(g_legacy->mipScaleZ);
+    const BYTE* code = reinterpret_cast<const BYTE*>(rebase(g_legacy->mipScaleZRead));
+    __try {
+        if (g_legacy->mipScaleZ && code[0] == 0xd8 && code[1] == 0x0d && *reinterpret_cast<const uintptr_t*>(code + 2) == scale) {
+            const float value = *reinterpret_cast<const float*>(scale);
+            if (std::isfinite(value) && value >= 0.0f && value <= 16.0f) {
+                g_legacyMipScaleZ = reinterpret_cast<float*>(scale);
+                g_legacyGameScale = blockdetail::legacyBase(g_legacy->game == legacy::Game::Eswc, value);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (g_legacyMipScaleZ)
+        TMVS_LOG("engine (%s): block mesh distance scale (CPlugTreeVisualMip::s_ScaleZ) at %p, %.3f: BlockDetail on (roads like the rest)", g_legacy->tag,
+                 g_legacyMipScaleZ, g_legacyGameScale);
+    else
+        TMVS_LOG("engine (%s): block mesh distance scale not found (the mip's level choice differs in this exe): BlockDetail off", g_legacy->tag);
+}
+
+void legacyBlockDetail(int level) {
+    findLegacyMipScaleZ();
+    if (!g_legacyMipScaleZ) return;
+    static const char* kName[] = {"Game", "1.5x", "2x", "4x", "Max"};
+    static blockdetail::State s_state;
+    __try {
+        float& scale = *g_legacyMipScaleZ;
+        const int before = s_state.level;
+        float out = 0.0f;
+        bool rewritten = false;
+        const blockdetail::Step step = blockdetail::step(s_state, level, g_legacyGameScale, scale, out, rewritten);
+        if (step == blockdetail::Step::None) return;
+        if (step == blockdetail::Step::Restore) {
+            TMVS_LOG("engine: block detail Game: mesh distance scale %.3f -> %.3f (the game's)", scale, out);
+        } else if (s_state.level != before) {
+            TMVS_LOG("engine: block detail %s: mesh distance scale %.3f -> %.3f", kName[s_state.level], scale, out);
+        } else if (rewritten && g_blockDetailRewrites < 8) {
+            // the game set it again (its TargetFps, a display setting applied): back to the level of the fixed base
+            g_blockDetailRewrites++;
+            TMVS_LOG("engine: block detail: the game set the mesh distance scale to %.3f, back to %.3f", scale, out);
+        }
+        scale = out;
+        g_blockDetailLevel = s_state.level;
+        g_blockDetailWritten = out;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_legacyMipScaleZ = nullptr;
+        TMVS_LOG("engine: block mesh distance scale not writable, BlockDetail off");
+    }
+}
+} // namespace
+
+bool legacyBlockDetailFound() {
+    findLegacyMipScaleZ();
+    return g_legacyMipScaleZ != nullptr;
+}
+
 void blockDetail(int level) {
-    if (!g_build || g_legacy) return;
+    if (g_legacy) {
+        legacyBlockDetail(level);
+        return;
+    }
+    if (!g_build) return;
     if (!g_mipScaleZTried) {
         g_mipScaleZTried = true;
         const size_t index = static_cast<size_t>(g_build - kBuilds);
@@ -5979,6 +6352,11 @@ void blockDetail(int level) {
     }
 }
 
+void restoreBlockDetail() {
+    // The mod's unload (a Horizon module unloaded, F7 does not come here): the game's value back exactly.
+    if (g_blockDetailLevel != 0) blockDetail(0);
+}
+
 void skipGameFx(bool skip) {
     if (skip != g_skipGameFx && (g_fxCanActive[0] || g_fxCanActive[1])) TMVS_LOG("engine: game FX post-processing %s", skip ? "skipped" : "back on");
     g_skipGameFx = skip;
@@ -5987,7 +6365,8 @@ void skipGameFx(bool skip) {
 bool freeCamActive() {
     // The flag itself, not only the last call: the camera may be gone with its replay.
     const BYTE* camera = static_cast<const BYTE*>(g_freeCam);
-    return camera && readable(camera + kFreeCamActive, sizeof(int)) && *reinterpret_cast<const int*>(camera + kFreeCamActive) == 1;
+    const size_t active = g_legacy ? g_legacy->cameraIsActive : kFreeCamActive;
+    return camera && readable(camera + active, sizeof(int)) && *reinterpret_cast<const int*>(camera + active) == 1;
 }
 
 bool cinematicActive() {

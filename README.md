@@ -195,7 +195,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 
 ## Compatibility
 
-| Game | Standalone (2.0.2) | Horizon modules (2.1.2) |
+| Game | Standalone (2.1.0) | Horizon modules (2.2.0) |
 |---|---|---|
 | TrackMania Nations Forever | Yes, ModLoader product or `d3d9.dll` | Yes (Horizon Client through TMLoader) |
 | TrackMania United Forever | Yes (the mod detects the game build and the map's environment) | Yes (Horizon Client through TMLoader) |
@@ -205,7 +205,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 | TrackMania Original | Experimental, only the Online Patch v2 (`TMORIGINAL.EXE`), as `d3d9.dll` with dgVoodoo chained as `d3d9.chain.dll` | Yes (Horizon's own loader), without TMVS Packs, not tested in the game yet |
 | Trackmania (2020) | No | No |
 
-In ESWC, Sunrise and Original: the look, photos and F12 captures, clips, the MP4 video export with the game's sound, neon trail, headlights, spray, long mesh shadows, Hide car, split times. Since 1.7 the ground materials: no reflections on grass, dirt, sand and snow (*Ground materials*). Not yet: water, the other game materials and light (lamps, real night), resource packs, the minimap.
+In ESWC, Sunrise and Original: the look, photos and F12 captures, clips, the MP4 video export with the game's sound, neon trail, headlights, spray, long mesh shadows, Hide car, split times. Since 1.7 the ground materials: no reflections on grass, dirt, sand and snow (*Ground materials*). Since 2.1 the video export's own frames (HDR10, shutter, lens depth of field, grain), *View distance*, *Block detail*, *Turn off game FX* (colour filter), auto photo mode, and water on Sunrise's and Original's sea. Not yet: the other game materials and light (lamps, real night), resource packs, the minimap.
 
 | Together with | |
 |---|---|

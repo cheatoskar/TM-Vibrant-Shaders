@@ -7,6 +7,7 @@
 #include "shaders/PS_RainDrop.h"
 #include "shaders/PS_RainSplash.h"
 #include "shaders/PS_Reflect.h"
+#include "shaders/PS_ReflectTemporal.h"
 #include "shaders/PS_SnowFlake.h"
 #include "shaders/PS_Spray.h"
 #include "shaders/VS_RainDrop.h"
@@ -133,6 +134,7 @@ float weatherCarForwardSign() {
 
 bool WeatherStage::init(ID3D11Device* device) {
     bool ok = SUCCEEDED(device->CreatePixelShader(g_PS_Reflect, sizeof(g_PS_Reflect), nullptr, &m_reflectPs));
+    ok &= SUCCEEDED(device->CreatePixelShader(g_PS_ReflectTemporal, sizeof(g_PS_ReflectTemporal), nullptr, &m_reflectTemporalPs));
     ok &= SUCCEEDED(device->CreateVertexShader(g_VS_RainDrop, sizeof(g_VS_RainDrop), nullptr, &m_dropVs));
     ok &= SUCCEEDED(device->CreatePixelShader(g_PS_RainDrop, sizeof(g_PS_RainDrop), nullptr, &m_dropPs));
     ok &= SUCCEEDED(device->CreateVertexShader(g_VS_RainSplash, sizeof(g_VS_RainSplash), nullptr, &m_splashVs));
@@ -170,6 +172,15 @@ void WeatherStage::releaseTargets() {
     safeRelease(m_reflectSrv);
     safeRelease(m_reflectRtv);
     safeRelease(m_reflectTex);
+    safeRelease(m_reflectDistSrv);
+    safeRelease(m_reflectDistRtv);
+    safeRelease(m_reflectDistTex);
+    for (int k = 0; k < 2; k++) {
+        safeRelease(m_reflectHistSrv[k]);
+        safeRelease(m_reflectHistRtv[k]);
+        safeRelease(m_reflectHistTex[k]);
+    }
+    m_reflectHistoryValid = false;
     m_reflectW = m_reflectH = 0;
     m_lastTime = -1.0;
 }
@@ -177,6 +188,7 @@ void WeatherStage::releaseTargets() {
 void WeatherStage::release() {
     releaseTargets();
     safeRelease(m_reflectPs);
+    safeRelease(m_reflectTemporalPs);
     safeRelease(m_dropVs);
     safeRelease(m_dropPs);
     safeRelease(m_splashVs);
@@ -202,9 +214,11 @@ bool WeatherStage::supports(const char* key) {
 
 ID3D11ShaderResourceView* WeatherStage::reflections(ID3D11DeviceContext* ctx, Effects& fx, const SceneFrame& frame,
                                                     const tmshaders::Settings& s) {
-    (void)frame;
     // Puddles need wet roads (as in TMNF), the dry track its Reflections.
-    if (!m_ready || (s.wetness <= 0.0f && s.reflections <= 0.0f)) return nullptr;
+    if (!m_ready || (s.wetness <= 0.0f && s.reflections <= 0.0f)) {
+        m_reflectHistoryValid = false;
+        return nullptr;
+    }
     const UINT w = std::max(1u, fx.width() / 2), h = std::max(1u, fx.height() / 2);
     if (!m_reflectTex || m_reflectW != w || m_reflectH != h) {
         releaseTargets();
@@ -218,19 +232,70 @@ ID3D11ShaderResourceView* WeatherStage::reflections(ID3D11DeviceContext* ctx, Ef
         d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         ID3D11Device* device = fx.device();
-        if (FAILED(device->CreateTexture2D(&d, nullptr, &m_reflectTex)) ||
-            FAILED(device->CreateRenderTargetView(m_reflectTex, nullptr, &m_reflectRtv)) ||
-            FAILED(device->CreateShaderResourceView(m_reflectTex, nullptr, &m_reflectSrv))) {
-            TMVS_LOG("weather: the reflection target %ux%u failed", w, h);
+        bool ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &m_reflectTex)) &&
+                  SUCCEEDED(device->CreateRenderTargetView(m_reflectTex, nullptr, &m_reflectRtv)) &&
+                  SUCCEEDED(device->CreateShaderResourceView(m_reflectTex, nullptr, &m_reflectSrv));
+        D3D11_TEXTURE2D_DESC dd = d;
+        dd.Format = DXGI_FORMAT_R16_FLOAT;
+        ok = ok && SUCCEEDED(device->CreateTexture2D(&dd, nullptr, &m_reflectDistTex)) &&
+             SUCCEEDED(device->CreateRenderTargetView(m_reflectDistTex, nullptr, &m_reflectDistRtv)) &&
+             SUCCEEDED(device->CreateShaderResourceView(m_reflectDistTex, nullptr, &m_reflectDistSrv));
+        // The history with its mip levels (the composite's blur), made by GenerateMips.
+        D3D11_TEXTURE2D_DESC hd = d;
+        hd.MipLevels = 5;
+        hd.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+        rd.Format = hd.Format;
+        rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rd.Texture2D.MipSlice = 0;
+        for (int k = 0; k < 2 && ok; k++) {
+            ok = SUCCEEDED(device->CreateTexture2D(&hd, nullptr, &m_reflectHistTex[k])) &&
+                 SUCCEEDED(device->CreateRenderTargetView(m_reflectHistTex[k], &rd, &m_reflectHistRtv[k])) &&
+                 SUCCEEDED(device->CreateShaderResourceView(m_reflectHistTex[k], nullptr, &m_reflectHistSrv[k]));
+        }
+        if (!ok) {
+            TMVS_LOG("weather: the reflection targets %ux%u failed", w, h);
             releaseTargets();
             return nullptr;
         }
         m_reflectW = w;
         m_reflectH = h;
     }
+
+    // The trace: colour and confidence, and the hit's distance (two targets at once).
+    ID3D11ShaderResourceView* none[8] = {};
+    ctx->PSSetShaderResources(0, 8, none);
+    ID3D11RenderTargetView* rtvs[2] = {m_reflectRtv, m_reflectDistRtv};
+    ctx->OMSetRenderTargets(2, rtvs, nullptr);
+    D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    fx.setPassConstants(ctx, nullptr, nullptr);
     ID3D11ShaderResourceView* nd = fx.halfNormalDepth();
-    fx.run(ctx, kReflect, m_reflectPs, m_reflectRtv, w, h, &nd, 1);
-    return m_reflectSrv;
+    ctx->PSSetShaderResources(0, 1, &nd);
+    ctx->PSSetShader(m_reflectPs, nullptr, 0);
+    ctx->Draw(3, 0);
+    fx.profiler().mark(ctx, kReflect);
+
+    // Over frames (counted as Reflect too). A camera cut, a new size or a frame without
+    // reflections starts over.
+    const int prev = m_reflectIndex, next = 1 - m_reflectIndex;
+    const bool valid = m_reflectHistoryValid && fx.historyValid();
+    const float p0[4] = {valid ? 1.0f : 0.0f, 0.1f, 1.0f / w, 1.0f / h};
+    ID3D11ShaderResourceView* in[4] = {m_reflectSrv, m_reflectDistSrv, m_reflectHistSrv[prev], nd};
+    fx.run(ctx, kReflect, m_reflectTemporalPs, m_reflectHistRtv[next], w, h, in, 4, p0);
+    ID3D11RenderTargetView* noRtv = nullptr;
+    ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+    ctx->PSSetShaderResources(0, 8, none);
+    ctx->GenerateMips(m_reflectHistSrv[next]);
+    fx.profiler().mark(ctx, kReflect);
+    m_reflectIndex = next;
+    m_reflectHistoryValid = true;
+    if (!m_reflectLogged) {
+        m_reflectLogged = true;
+        TMVS_LOG("weather: reflections %ux%u, averaged over frames (this frame 0.1, the history follows the mirror image)", w, h);
+    }
+    (void)frame;
+    return m_reflectHistSrv[next];
 }
 
 void WeatherStage::draw(ID3D11DeviceContext* ctx, Effects& fx, const SceneFrame& frame, const tmshaders::Settings& s) {

@@ -948,7 +948,7 @@ int main(int argc, char** argv) {
             }
         }
         // The game's materials (capture_NNN.mat, F12 with the material masks on): the class mask
-        // the game would have built (r light, g car 1 / glass .5 / grass .25, b water).
+        // the game would have built (r light, g car 1 / glass .5 / grass .25, b water, a .5 booster pad).
         std::string matPath = path;
         if (useMaterials && matPath.size() > 6 && matPath.compare(matPath.size() - 6, 6, ".tmcap") == 0) {
             matPath.replace(matPath.size() - 6, 6, ".mat");
@@ -972,7 +972,8 @@ int main(int argc, char** argv) {
                     // engine::classify).
                     const size_t slash = name.substr(0, name.find(" | ")).find_last_of("\\/");
                     if (kind[0] == 0 && slash != std::string::npos && name.compare(slash + 1, 4, "Soil") == 0) kind[0] = Pipeline::kDirtClass;
-                    classes[i + 1] = kind[0];
+                    // Flag 8: a booster pad (Pipeline::kSelfLitBit in game; mask alpha kSelfLitAlpha).
+                    classes[i + 1] = static_cast<uint8_t>((kind[0] & 0x07) | ((kind[1] & 8) ? Pipeline::kSelfLitIdFlag : 0));
                     texturesRead = texturesRead || (kind[1] & 4) != 0;
                 }
                 std::vector<uint8_t> ids(static_cast<size_t>(c->cap.width) * c->cap.height);
@@ -980,13 +981,14 @@ int main(int argc, char** argv) {
                     // The materials' textures were read (flag 4, or a material of the neon class):
                     // the strips are known by their material, as in game.
                     c->neonMaterials = texturesRead;
-                    for (uint32_t i = 1; i <= header[3]; i++) c->neonMaterials = c->neonMaterials || classes[i] == Pipeline::kNeonClass;
+                    for (uint32_t i = 1; i <= header[3]; i++) c->neonMaterials = c->neonMaterials || (classes[i] & 0x07) == Pipeline::kNeonClass;
                     std::vector<uint32_t> texels(ids.size());
                     for (size_t i = 0; i < ids.size(); i++) {
-                        const int k = classes[ids[i]];
+                        const int k = classes[ids[i]] & 0x07;
                         const uint32_t notNeon = c->neonMaterials && k != Pipeline::kNeonClass ? Pipeline::kNotNeonG : 0u;
                         const uint32_t r = k == 1 ? 255u : 0u, g = Pipeline::classG(k, notNeon), b = k == 5 ? 255u : 0u;
-                        texels[i] = (r << 16) | (g << 8) | b;
+                        const uint32_t a = (classes[ids[i]] & Pipeline::kSelfLitIdFlag) ? static_cast<uint32_t>(Pipeline::kSelfLitAlpha * 255.0f + 0.5f) : 0u;
+                        texels[i] = (a << 24) | (r << 16) | (g << 8) | b;
                     }
                     c->materials = upload(device, c->cap.width, c->cap.height, D3DFMT_A8R8G8B8, texels);
                     printf("%s: with the game's materials (%s, %u%s)\n", path.c_str(), matPath.c_str(), header[3],

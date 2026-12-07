@@ -70,6 +70,16 @@ void* viewportDevice();
 bool legacy();
 // Of those, TrackMania Nations ESWC (Stadium only, its maps' identifiers "eswc-...").
 bool eswc();
+// Which of them: legacy::Game's value (0 ESWC, 1 Sunrise, 2 Original), -1 not one of them.
+int legacyGame();
+// What the 2006 engine's hooks found in this exe (the menu shows a setting only where it does something).
+struct LegacyFeatures {
+    bool viewDistance = false; // CHmsCamera::ZClipCompute hooked (ViewDistance)
+    bool blockDetail = false;  // CPlugTreeVisualMip::s_ScaleZ found (BlockDetail)
+    bool gameFx = false;       // the game's bloom / colour FX CanActive patched (DisableGameFX)
+    bool freeCam = false;      // the free camera's switch hooked (auto photo mode)
+};
+LegacyFeatures legacyFeatures();
 // "TrackMania Sunrise" ("" not one of them), for the log and the menu.
 const char* legacyName();
 // The game: legacyName(), else the Forever build ("Nations Forever", "United Forever"; "" before install).
@@ -169,6 +179,8 @@ void viewDistanceLimit(float metres);
 // frame while 1 or 2 (the game sets it again when its display settings are applied); back to the game's
 // value at 0. Visual only: the physics never reads it. TMNF and TMUF only.
 void blockDetail(int level);
+// The mod unloads: the block meshes' distance scale back to the game's (nothing when BlockDetail never wrote it).
+void restoreBlockDetail();
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
@@ -231,12 +243,25 @@ Material currentMaterial();
 // The class and shader file of a material (currentShader; false: no name). For F12's
 // material ids (capture_NNN.mat).
 Material materialClass(const void* shader);
+// A booster pad: Stadium's turbo pads and the cycling TurboRoulette, decals the game draws over
+// the road that light themselves (the shader's or one of its textures' file names has "Turbo"
+// in it). Forever only; one look per material and map. currentSelfLit: the material being drawn.
+bool selfLitDecal(const void* shader);
+bool currentSelfLit();
+// See-through scenery glass (selflit::isSceneryGlass): the roof panels, the control tower's windows. Forever only.
+bool currentSceneryGlass();
 bool materialFile(const void* shader, wchar_t* out, size_t size);
 // Its textures' files, "; " between them (false: none read).
 bool materialTextures(const void* shader, wchar_t* out, size_t size);
 // Its colour map: the Direct3D texture the game binds for it (null: none known or not loaded),
 // with the file's name in `file` (the Real look picture of the minimap).
 IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t size);
+// Where the game keeps the Direct3D texture of a material's texture whose file name holds `name`
+// (case-insensitive): its CDx9TextureKeeper's texture slot (+0xc), the one the game binds and draws
+// into. Null when none, the keeper isn't made, or it keeps a system-memory copy (+0x8: the game
+// would upload that copy into the slot's texture). Forever only. SharpWaterMirror swaps the
+// sea's mirror texture there (plugin.cpp).
+IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name);
 // The game's code addresses (rebased to this process) the minimap's block reading compares its
 // reads against: never called, only compared (a mesh tree's class by its vtable's child functions,
 // a visual's geometry kind by its keeper's loader). False on an unknown build.

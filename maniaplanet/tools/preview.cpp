@@ -31,6 +31,8 @@
 // --water y (with --car): water at height y around the car (WaterSplash without the engine's water):
 // a car driving down through y splashes in, one under it leaves a wake.
 // An output ending in .jpg is a preset picture for the menu (384 x 216, tools/make-thumbnails.ps1).
+// --intensity Low|Medium|High|Extreme: the built-in presets at that Intensity (default: the level in
+// TMVS_MP_DATA's settings.ini, Medium for a new one).
 #include "effects_trail.h"
 #include "image.h"
 #include "engine_frame.h"
@@ -605,6 +607,16 @@ int main(int argc, char** argv) {
                 printf("unknown preset %s\n", value.c_str());
                 return 2;
             }
+        }
+        else if (opt == "--intensity") {
+            int level = -1;
+            for (int l = 0; l < static_cast<int>(tmshaders::Intensity::Count); l++)
+                if (value == tmshaders::intensityName(static_cast<tmshaders::Intensity>(l))) level = l;
+            if (level < 0) {
+                printf("unknown intensity %s (Low, Medium, High, Extreme)\n", value.c_str());
+                return 2;
+            }
+            config.setIntensity(static_cast<tmshaders::Intensity>(level)); // the built-in preset again at that level
         }
         else if (opt == "--tonecb") toneCbPath = value;
         else if (opt == "--compare") compare = value;

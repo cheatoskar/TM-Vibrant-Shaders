@@ -3,7 +3,7 @@
 // writer writes is byte for byte what the code before it wrote on the game's thread (the .tmcap,
 // the half-float images, and with --device the screenshot BMP from a real D3D9 surface, read and
 // written the old way and the new way). Files go to a folder of their own (argument, default
-// agent-out\capwritertest). Exit code 0 = all passed.
+// testdata\capwritertest next to the exe, made with its parents). Exit code 0 = all passed.
 #include "capture.h"
 #include "capwriter.h"
 #include "framecap.h"
@@ -358,9 +358,122 @@ static void bench(const std::wstring& dir) {
     for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".nrm16", L".lit16"}) DeleteFileW((dir + L"\\bench" + ext).c_str());
 }
 
+// KeepCaptures (capwriter::pruneCaptures) in a folder of its own: the raw files of the newest captures stay
+// (by time, then by number), everything else of capture_NNN goes; screenshots, photos, videos, unfinished
+// files and other names stay.
+static void writeFile(const std::wstring& path, size_t bytes, int ageMinutes) {
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    std::vector<char> data(bytes, 'x');
+    if (bytes) fwrite(data.data(), 1, bytes, f);
+    fclose(f);
+    HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER t;
+    t.LowPart = now.dwLowDateTime;
+    t.HighPart = now.dwHighDateTime;
+    t.QuadPart -= static_cast<unsigned long long>(ageMinutes) * 60ull * 10000000ull;
+    FILETIME when = {t.LowPart, t.HighPart};
+    SetFileTime(h, nullptr, nullptr, &when);
+    CloseHandle(h);
+}
+
+static void testPrune(const std::wstring& parent) {
+    const std::wstring dir = parent + L"\\prune";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    capwriter::removeUnfinished(dir, L"*"); // an earlier run's files
+    // Captures 0..5, the higher the number the newer, except 1 (written last: newest by time) and 999 (oldest
+    // by time: numbers are not the order).
+    const int ages[] = {60, 1, 50, 40, 30, 20};
+    for (int n = 0; n < 6; n++) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) writeFile(dir + base + ext, 1000, ages[n]);
+        swprintf(base, 64, L"\\screen_%03d.bmp", n);
+        writeFile(dir + base, 10, ages[n]);
+    }
+    // Capture 0 also with the raw files of GameGBuffer, GameLight and WaterClarity's floor.
+    for (const wchar_t* ext : {L".nrm16", L".lit16", L".flc16", L".flz"}) writeFile(dir + L"\\capture_000" + ext, 1000, ages[0]);
+    writeFile(dir + L"\\capture_999.tmcap", 5000, 600);
+    // Files of yours with a capture's name but not a raw extension: never removed, and a number with only
+    // those is no capture (capture_012.png does not count as one of the kept).
+    writeFile(dir + L"\\capture_012.png", 10, 0);
+    writeFile(dir + L"\\capture_002.txt", 10, 600);
+    writeFile(dir + L"\\capture_003.zip", 10, 600);
+    writeFile(dir + L"\\capture_007.tmcap.part", 10, 600); // still being written
+    writeFile(dir + L"\\capture_notes.txt", 10, 600);
+    writeFile(dir + L"\\capture_008.tmcap.bak", 10, 600);
+    writeFile(dir + L"\\photo_001.png", 10, 600);
+    writeFile(dir + L"\\video_001.mp4", 10, 600);
+
+    int files = -1;
+    unsigned long long bytes = 0;
+    CHECK(capwriter::pruneCaptures(dir, 0, -1, &files, &bytes) == 0); // 0: keep all
+    CHECK(files == 0 && bytes == 0);
+    CHECK(exists(dir + L"\\capture_999.tmcap"));
+    CHECK(capwriter::pruneCaptures(dir, 10, -1, &files, &bytes) == 0); // fewer than kept
+    CHECK(exists(dir + L"\\capture_000.cst"));
+
+    // Keep 3: newest by time are 1, 5, 4; 0, 2, 3 and 999 go (9 + 5 + 5 + 1 files).
+    CHECK(capwriter::pruneCaptures(dir, 3, -1, &files, &bytes) == 4);
+    CHECK(files == 20);
+    CHECK(bytes == 19 * 1000 + 5000);
+    for (int n : {1, 4, 5}) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) CHECK(exists(dir + base + ext));
+    }
+    for (int n : {0, 2, 3}) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d", n);
+        for (const wchar_t* ext : {L".tmcap", L".hdr16", L".add16", L".mat", L".cst"}) CHECK(!exists(dir + base + ext));
+    }
+    for (const wchar_t* ext : {L".nrm16", L".lit16", L".flc16", L".flz"}) CHECK(!exists(dir + L"\\capture_000" + ext));
+    for (const wchar_t* mine : {L"\\capture_012.png", L"\\capture_002.txt", L"\\capture_003.zip"}) {
+        CHECK(exists(dir + mine));
+    }
+    CHECK(!exists(dir + L"\\capture_999.tmcap"));
+    for (int n = 0; n < 6; n++) {
+        wchar_t name[64];
+        swprintf(name, 64, L"\\screen_%03d.bmp", n);
+        CHECK(exists(dir + name));
+    }
+    for (const wchar_t* other : {L"\\capture_007.tmcap.part", L"\\capture_notes.txt", L"\\capture_008.tmcap.bak", L"\\photo_001.png", L"\\video_001.mp4"}) {
+        CHECK(exists(dir + other));
+    }
+    // Again: nothing more to do.
+    CHECK(capwriter::pruneCaptures(dir, 3, -1, &files, &bytes) == 0);
+    CHECK(files == 0);
+    capwriter::removeUnfinished(dir, L"*");
+
+    // The capture just written stays, also when older captures carry a time in the future (a clock set
+    // back): 0..3 dated 1 to 4 days ahead, 4 written now. Keep 2: 4 (current) and 3 (newest of the rest).
+    for (int n = 0; n < 4; n++) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d.tmcap", n);
+        writeFile(dir + base, 100, -(n + 1) * 24 * 60);
+    }
+    writeFile(dir + L"\\capture_004.tmcap", 100, 0);
+    CHECK(capwriter::pruneCaptures(dir, 2, 4, &files, &bytes) == 3);
+    CHECK(exists(dir + L"\\capture_004.tmcap"));
+    CHECK(exists(dir + L"\\capture_003.tmcap"));
+    for (int n = 0; n < 3; n++) {
+        wchar_t base[64];
+        swprintf(base, 64, L"\\capture_%03d.tmcap", n);
+        CHECK(!exists(dir + base));
+    }
+    // Keep 1 with the current one: only it.
+    CHECK(capwriter::pruneCaptures(dir, 1, 4, &files, &bytes) == 1);
+    CHECK(exists(dir + L"\\capture_004.tmcap") && !exists(dir + L"\\capture_003.tmcap"));
+    capwriter::removeUnfinished(dir, L"*");
+    RemoveDirectoryW(dir.c_str());
+}
+
 int main(int argc, char** argv) {
     log::setFileName(L"tmvs_capwritertest.log"); // never the game's log
-    std::wstring dir = L"agent-out\\capwritertest";
+    std::wstring dir; // empty: testdata\capwritertest next to the exe
     bool device = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--device")) device = true;
@@ -370,9 +483,25 @@ int main(int argc, char** argv) {
             dir = wide;
         }
     }
-    CreateDirectoryW(dir.c_str(), nullptr);
+    if (dir.empty()) {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        dir = exe;
+        dir.resize(dir.find_last_of(L"\\/") + 1);
+        dir += L"testdata\\capwritertest";
+    }
+    // The folder with its parents (a clean checkout has none of them).
+    for (size_t at = dir.find_first_of(L"\\/", 3); ; at = dir.find_first_of(L"\\/", at + 1)) {
+        CreateDirectoryW(dir.substr(0, at).c_str(), nullptr);
+        if (at == std::wstring::npos) break;
+    }
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        printf("can't make the folder %ls\n", dir.c_str());
+        return 1;
+    }
     testQueue();
     testWriteVia(dir);
+    testPrune(dir);
     testFormats(dir);
     if (device) testBmp(dir);
     bench(dir);

@@ -23,7 +23,7 @@ template <typename T> void safeRelease(T*& p) {
 
 // hdr.hlsl ToneParams (b0)
 struct ToneConstants {
-    float tone0[4]; // has bloom, input already exposed
+    float tone0[4]; // has bloom, input already exposed, lamps as the game shows them (0 off, else Floodlights up to 1)
 };
 
 // mp.hlsl GradeParams (b0)
@@ -200,6 +200,7 @@ bool Renderer::init(ID3D11Device* device) {
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     ok &= SUCCEEDED(device->CreateBlendState(&bd, &m_blend));
     if (!ok) TMVS_LOG("renderer: creating shaders or states failed");
+    m_smaaReady = m_smaa.init(device); // without it the image stays as it is
     // Shader model 5 effects: feature level 11 (else the look and the tone map only).
     if (device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0) m_effectsReady = m_effects.init(device);
     else TMVS_LOG("renderer: feature level 0x%x, the scene effects need 11.0", device->GetFeatureLevel());
@@ -220,6 +221,7 @@ void Renderer::releaseTargets() {
     }
     m_bloomBaseW = m_bloomBaseH = 0;
     m_effects.releaseTargets();
+    m_smaa.releaseTargets();
     for (int i = 0; i < kTexCount; i++) {
         for (auto& v : m_tex[i]) {
             safeRelease(v.srv);
@@ -233,6 +235,8 @@ void Renderer::release() {
     releaseTargets();
     m_effects.release();
     m_effectsReady = false;
+    m_smaa.release();
+    m_smaaReady = false;
     safeRelease(m_lutSrv);
     m_lutName.clear();
     safeRelease(m_vs);
@@ -550,6 +554,23 @@ bool Renderer::toneMap(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     ToneConstants tc = {};
     tc.tone0[0] = bloom ? 1.0f : 0.0f;
     tc.tone0[1] = m_effectsRan ? 1.0f : 0.0f;
+    // The lamps (EngineLightDraws: what the engine drew as light) get the engine's own curve: the
+    // TMVS curve's long shoulder left their cores light grey instead of white (capture 036/037: 86%
+    // of the game's brightness, 16% of the lamp pixels near white against 99%).
+    ID3D11ShaderResourceView* lamps =
+        options::current().engineLightDraws && engine.tex ? textureView(kTexLights, engine.tex[kTexLights]) : nullptr;
+    tc.tone0[2] = lamps && s.toneCurve != 0 ? std::clamp(s.floodlights, 0.0f, 1.0f) : 0.0f;
+    const int lampState = tc.tone0[2] > 0.0f ? 1 : (lamps ? 2 : 0);
+    if (lampState != m_lampCurveLogged) {
+        m_lampCurveLogged = lampState;
+        // At most 12 lines: the menu and the map can swap the light draws on and off.
+        static int changes = 0;
+        if (changes++ < 12) {
+            TMVS_LOG("renderer: lamps %s", lampState == 1 ? "with the game's curve (the engine's light draws, tone curve not the game's)"
+                                           : lampState == 2 ? "as the tone curve makes them (the game's curve or Floodlights 0)"
+                                                            : "as the tone curve makes them (no light draws: Game light sources off)");
+        }
+    }
     ctx->UpdateSubresource(m_toneCb, 0, nullptr, &tc, 0, 0);
 
     ID3D11ShaderResourceView* bloomResult = nullptr;
@@ -573,9 +594,9 @@ bool Renderer::toneMap(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         bloomResult = m_bloomSrv[1][0];
         profiler.mark(ctx, kBloomUp);
     }
-    ID3D11ShaderResourceView* srvs[4] = {hdr, exposure, bloomResult, game};
+    ID3D11ShaderResourceView* srvs[5] = {hdr, exposure, bloomResult, game, lamps};
     clipToSide(ctx, look, w, h);
-    pass(ctx, m_toneMap, target, w, h, srvs, 4, 1.0f / hw, 1.0f / hh);
+    pass(ctx, m_toneMap, target, w, h, srvs, 5, 1.0f / hw, 1.0f / hh);
     profiler.mark(ctx, kFinal);
     profiler.end(ctx);
 
@@ -621,6 +642,12 @@ bool Renderer::apply(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, c
     for (int i = 0; i < kTexCount; i++) views[i] = textureView(i, engine.tex ? engine.tex[i] : nullptr);
 
     setCommonState(ctx);
+    // Anti-aliasing On: SMAA on the finished image first, the rest of the pass reads its result. Not
+    // under the check views (they show the engine's buffers).
+    ID3D11ShaderResourceView* source = m_copySrv;
+    if (m_smaaReady && look.settings->antiAliasing >= 1 && static_cast<int>(options.view) <= static_cast<int>(View::Split)) {
+        if (ID3D11ShaderResourceView* smooth = m_smaa.run(ctx, m_copy, m_copyViewFormat, look.split)) source = smooth;
+    }
     ID3D11Buffer* cbs[2] = {m_gradeCb, m_passCb};
     ctx->PSSetConstantBuffers(0, 2, cbs);
     uploadLook(ctx, look);
@@ -643,7 +670,7 @@ bool Renderer::apply(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, c
     c.has[1] = views[kTexMotion] ? 1.0f : 0.0f;
     c.has[2] = views[kTexDiffuse] ? 1.0f : 0.0f;
     ctx->UpdateSubresource(m_gradeCb, 0, nullptr, &c, 0, 0);
-    ID3D11ShaderResourceView* srvs[7] = {m_copySrv, nullptr, views[kTexDepth], nullptr, views[kTexNormal], views[kTexMotion],
+    ID3D11ShaderResourceView* srvs[7] = {source, nullptr, views[kTexDepth], nullptr, views[kTexNormal], views[kTexMotion],
                                          views[kTexDiffuse]};
     clipToSide(ctx, look, w, h);
     pass(ctx, m_grade, target, w, h, srvs, 7, 1.0f / w, 1.0f / h);

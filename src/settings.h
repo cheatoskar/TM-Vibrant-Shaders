@@ -31,7 +31,7 @@ struct Settings {
     bool gameSkyClouds = false;    // night skies over sunset maps: the game's clouds and their mirror image in the sea stay (photos)
     bool gameNight = true;         // night skies over day maps: the game lights the map at midnight (map load), no baked sun
     int engineMoon = 1;            // night maps under the black hole: the game's moon 0 as it is, 1 shines from the black hole (lightmap, specular, car), 2 off (ambient and lamps stay)
-    bool disableGameFx = true;     // skip the game's bloom and colour filter (launcher "FX") while the mod shades
+    bool disableGameFx = true;     // skip the game's bloom and colour filter (launcher "FX") while the mod shades (TrackMania 2: off, config.cpp)
     bool gameHdr = true;           // the game draws its 3D image into a float target: light above 1.0 keeps its texture (car body, floodlit white)
     bool engineLights = true;      // with GameHdr: light sources as the game draws them (lamp materials, its additive glows), nothing guessed from the image
     bool cleanHighlights = true;   // the game's clipped white maps to one smooth result (no frost on floodlit surfaces); off = as up to 1.4.0-preview
@@ -45,6 +45,7 @@ struct Settings {
     bool vrEffects = false;        // the VR mod (TrackMania Forever OpenXR) handed over its device: shade each eye (else only the menu); read at the game's start
     bool shadeMenuBars = true;     // replay menu: the rows under its bars show the shaded image (mirrored); off = black (never leftovers of earlier frames)
     bool cleanWater = true;        // the game's water mirrors only what it can see, unblurred (no blotches of the ramps over it); off = as before
+    bool sharpWaterMirror = true;  // the game's own mirror image on its water (SeaRenderReflection, 512x512) drawn at up to 4x its size, at most the screen's height (plugin.cpp)
     // Ghost cars (the game draws them see-through): a colour for their glass and how much of them shows.
     // White and 0 = as the game draws them; a colour with visibility 0 shows them at 0.5.
     bool ghostTint = false;        // Ghost colour On: the ghosts drawn in ghostColor; Off: exactly the game's ghost, nothing touched
