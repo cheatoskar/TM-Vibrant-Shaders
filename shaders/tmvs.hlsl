@@ -3323,9 +3323,22 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
             float2 sum = float2(centre, 1.0);
             float2 step = float2(u_Screen.y * u_Screen.z, 1.0) * 0.022; // a circle on screen
             float2 dir = float2(0.92387953, 0.38268343); // 22.5 degrees, turned by 45 each tap
+            // Only taps on the pixel's own surface (its plane, by the smoothed normal): a pillar, pole or car
+            // in front of the road is no part of "around". Counted by brightness alone, a darker pillar 30 %
+            // under the concrete still weighed in by half, the average round it came out darker, the tame
+            // weaker, and the road kept a lighter halo 30 px wide on both sides of the pillar, up the wall
+            // behind it too (my ESWC captures 434/435: up to +13 of 255 beside the pillar, flat in the game).
             [loop] for (int k = 0; k < 8; k++) {
-                float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
-                sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4));
+                float2 tuv = uv + dir * step;
+                float t = luma(tex2Dlod(s0, float4(tuv, 0, 0)).rgb);
+                // The depth the pixel's plane would have there, against the depth there (within 3-6 %). A
+                // height above the plane let the pillar through: seen from 2-3 m up, its side next to the
+                // road 25 m nearer is only 1-2 m above it.
+                float3 tr = viewPosition(tuv, 1.0);
+                float tz = tex2Dlod(s1, float4(tuv, 0, 0)).w;
+                float pz = dot(p, nLight) / min(dot(tr, nLight), -1e-4); // behind or edge-on: far off, out
+                float onPlane = saturate(2.0 - abs(tz - pz) / (0.03 * tz));
+                sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4)) * onPlane;
                 dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
             }
             around = toLinear(sum.x / sum.y).x; // grey: its luma
