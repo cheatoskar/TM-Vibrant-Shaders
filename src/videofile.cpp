@@ -209,7 +209,8 @@ bool videoOpen(void* file, int width, int height, float fps, int bytesPerPixel) 
     Export& e = findOrAdd(file);
     const Settings& s = Config::get().settings;
     if (!mp4Codec(s)) {
-        TMVS_LOG("video file: the game's AVI (VideoCodec 0), %dx%d at %.3f fps", width, height, fps);
+        TMVS_LOG("video file: the game's AVI with its codec dialog (%s), %dx%d at %.3f fps",
+                 modules::on(modules::kCapture) ? "Video format: the game's AVI" : "the TMVS Capture module is off", width, height, fps);
         e.refused = true;
         if (e.encoder) e.encoder->discard();
         e.encoder.reset();
