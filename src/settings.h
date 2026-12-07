@@ -129,7 +129,11 @@ struct Settings {
     float gameSunColor = 0.7f;      // how much of the game's own light colour (time of day) to use
     float skyColor[3] = {0.55f, 0.72f, 1.00f};
     float sunElevationOverride = -1.0f; // degrees; < 0 uses the game's light
-    float sunAzimuthOverride = 0.0f;
+    float sunAzimuthOverride = 0.0f;    // degrees; < 0 keeps the game's light's compass direction (2.1.1)
+    // 2.1.1, no menu setting (only presets set it: Golden Hour 7.5): our clear sky (SkyMode 1) is coloured as for
+    // a sun this many degrees lower than the one that lights the scene; the haze, the ambient light and the
+    // reflections keep the real sun's sky.
+    float skyColorDrop = 0.0f;
 
     // Sky & atmosphere
     int skyMode = 0;               // 0 game, 1 clear sky, 2 starry night, 3 black hole, 4 aurora, 5 ring world

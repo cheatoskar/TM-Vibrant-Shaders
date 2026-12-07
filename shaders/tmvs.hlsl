@@ -80,6 +80,7 @@ float4 u_FarU      : register(c54); // the same for the whole-track map in s4
 float4 u_FarV      : register(c55);
 float4 u_FarD      : register(c56);
 float4 u_Far       : register(c57);
+float4 u_SkyLook   : register(c61); // x: SkyColorElevation, sin of it + 2 (above 1.5: our clear sky's colours as for a sun that high; else the sun's own)
 float4 u_ShadowFilter : register(c60); // x: ShadowFilter, 1 = New (stable long shadows, grass as ground, strength before the blur), 0 = Old (as 1.6)
 
 sampler2D s0 : register(s0);
@@ -1632,10 +1633,10 @@ float3 auroraCurtains(float3 rd, float slices, float jitter, float pixAngle) {
     return acc * 0.2 * smoothstep(0.0, 0.06, rd.y);
 }
 
-// Procedural daytime atmosphere with drifting clouds (sky mode 1).
-float3 clearSky(float3 rd) {
-    float3 sun = u_SunWorld.xyz;
-    float elev = sun.y;
+// The clear sky without its clouds and stars: the gradient from the horizon to the zenith and the sun with
+// its glow, coloured as for a sun at height elev (sin). warm: SkyColorElevation is set (Golden Hour): the
+// sun and its glow take the low sun's orange too.
+float3 clearSkyBase(float3 rd, float3 sun, float elev, bool warm) {
     float y = max(rd.y, 0.0);
     float day = saturate(elev * 4.0 + 0.3);
     float3 zenith = lerp(float3(0.02, 0.03, 0.08), float3(0.12, 0.3, 0.75), day);
@@ -1643,13 +1644,29 @@ float3 clearSky(float3 rd) {
     horizon *= lerp(0.15, 1.0, day);
     float3 col = lerp(horizon, zenith, pow(y, 0.45));
     float mu = dot(rd, sun);
+    float3 sunCol = u_SunColor.rgb * (warm ? lerp(float3(1.0, 0.62, 0.38), 1.0, saturate(elev * 3.0)) : 1.0);
     // The glow around the sun follows Sun glow (1 = as it always was; only Golden Hour picks this sky).
-    col += u_SunColor.rgb * (henyeyGreenstein(mu, 0.75) * 0.25 + pow(saturate(mu), 8.0) * 0.4) * day * u_Rays.z;
+    col += sunCol * (henyeyGreenstein(mu, 0.75) * 0.25 + pow(saturate(mu), 8.0) * 0.4) * day * u_Rays.z;
     // The sun as the game draws it: a soft bright core that blooms into a wide glow, no disc
     // with an edge (my vanilla screen, 2026-10-17). pow(mu, n) ~ exp(-n a^2 / 2): the core
     // falls to half at about 1.7 degrees, the glow at about 4.3; bright enough to bloom.
     float sunMu = saturate(mu);
-    col += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5 * u_Rays.z) * day;
+    col += sunCol * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5 * u_Rays.z) * day;
+    return col;
+}
+
+// SkyColorElevation (Golden Hour, 2.1.1): our sky's colours as for a lower sun than the one that lights the
+// scene (the sun stands where it stands). Not in the environment (the reflections) and not in the haze's and
+// the ambient light's colour (PS_SkyAverage takes the difference back out): only the sky you see.
+bool skyColourShifted() { return u_SkyLook.x > 1.5; }
+
+// Procedural daytime atmosphere with drifting clouds (sky mode 1).
+float3 clearSky(float3 rd) {
+    float3 sun = u_SunWorld.xyz;
+    bool shifted = skyColourShifted() && !g_skyEnv;
+    float elev = shifted ? u_SkyLook.x - 2.0 : sun.y;
+    float day = saturate(elev * 4.0 + 0.3);
+    float3 col = clearSkyBase(rd, sun, elev, shifted);
     // Clouds on a plane.
     if (rd.y > 0.01) {
         float2 cp = rd.xz / rd.y * 2.0 + float2(u_Proj2.z * 0.01, u_Proj2.z * 0.004);
@@ -2080,6 +2097,11 @@ float4 PS_SkyAverage(float2 uv : TEXCOORD0) : COLOR0 {
                 float3 rd = viewToWorldDir(normalize(viewPosition(suv, 1.0)));
                 float w = exp(-max(rd.y, 0.0) * 6.0); // favour the horizon
                 float3 skyCol = u_Sky.x > 0.5 ? tex2Dlod(s2, float4(suv, 0, 0)).rgb : toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb);
+                // SkyColorElevation: the haze and the ambient light keep the colour of the sky as the sun lights it.
+                [branch] if (u_Sky.x > 0.5 && u_Sky.x < 1.5 && skyColourShifted()) {
+                    float3 sun = u_SunWorld.xyz;
+                    skyCol = max(skyCol + (clearSkyBase(rd, sun, sun.y, false) - clearSkyBase(rd, sun, u_SkyLook.x - 2.0, true)) * u_Sky.w, 0.0);
+                }
                 sum += skyCol * w;
                 wsum += w;
             }

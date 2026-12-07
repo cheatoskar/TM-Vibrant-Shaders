@@ -214,7 +214,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Sun colour | `SunColor` | colour | Colour of the sunlight. |
 | Game sun colour | `GameSunColor` | 0 – 1 | Mixes in the map's own light colour, so sunsets stay orange. 1 = only the game's colour. |
 | Sky colour | `SkyColor` | colour | Colour of shade and ambient light. |
-| Sun height / Sun direction | `SunElevation`, `SunAzimuth` | −1 – 90, 0 – 360 | Moves the sun for the shaders. −1 = the game's sun. |
+| Sun height / Sun direction | `SunElevation`, `SunAzimuth` | −1 – 90, −1 – 360 | Moves the sun for the shaders. −1 = the game's sun. *Sun direction* −1 (2.1.1) keeps the game's sun's compass direction at your height, so the mod's shadows fall the way the game's baked ones do (*Golden Hour*: height 15, direction −1). The game's own baked shading keeps its sun either way. |
 
 ### Sky
 

@@ -449,7 +449,7 @@ const char* tooltipFor(const char* key) {
         {"GlobalIllumination", "Sunlit surfaces light their surroundings."},
         {"GameSunColor", "How much of the sun's colour comes from the map instead of the preset."},
         {"SunElevation", "Overrides the sun's height in degrees. -1 uses the game's sun."},
-        {"SunAzimuth", "Overrides the compass direction of the sun."},
+        {"SunAzimuth", "Overrides the compass direction of the sun. -1 keeps the game's."},
         {"SkyNight", "How dark the sky gets at night. -1 picks it from the map."},
         {"SkyEffectSize", "0 turns the black hole off. Above 3 the camera is close to it. With the aurora: how strong it shines."},
         {"NightDepth", "How dark the night gets when Night darkening is automatic. 1 is a real night."},

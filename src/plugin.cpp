@@ -878,7 +878,16 @@ bool isMainTarget(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
 bool sunDirection(const Settings& s, float out[3]) {
     if (s.sunElevationOverride >= 0.0f) {
         const float el = s.sunElevationOverride * 3.14159265f / 180.0f;
-        const float az = s.sunAzimuthOverride * 3.14159265f / 180.0f;
+        float az = s.sunAzimuthOverride * 3.14159265f / 180.0f;
+        // Below 0 (Golden Hour): the game's light's compass direction, so our shadows fall the way its baked
+        // ones do; without a game light 0 as before.
+        if (s.sunAzimuthOverride < 0.0f) {
+            az = 0.0f;
+            if (g_scene.haveLight) {
+                const float x = -g_scene.lightDirection[0], z = -g_scene.lightDirection[2];
+                if (x * x + z * z > 1e-8f) az = atan2f(z, x);
+            }
+        }
         out[0] = cosf(el) * cosf(az);
         out[1] = sinf(el);
         out[2] = cosf(el) * sinf(az);

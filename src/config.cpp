@@ -39,7 +39,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("GameSunColor", "Game sun colour", "Lighting", Float, gameSunColor, 0.0f, 1.0f),
         TMVS_FIELD("SkyColor", "Sky colour", "Lighting", Color, skyColor, 0.0f, 1.0f),
         TMVS_FIELD("SunElevation", "Sun height", "Lighting", Float, sunElevationOverride, -1.0f, 90.0f),
-        TMVS_FIELD("SunAzimuth", "Sun direction", "Lighting", Float, sunAzimuthOverride, 0.0f, 360.0f),
+        TMVS_FIELD("SunAzimuth", "Sun direction", "Lighting", Float, sunAzimuthOverride, -1.0f, 360.0f),
 
         TMVS_FIELD("SkyMode", "Sky", "Sky", Int, skyMode, 0.0f, 5.0f),
         TMVS_FIELD("SkyEnhance", "Sky enhancement", "Sky", Float, skyEnhance, 0.0f, 1.0f),
@@ -1786,6 +1786,12 @@ void applyPreset(Settings& s, Preset preset) {
             // (scatter 1.4), vibrance 0.3, temperature 0.8, split toning 0.4.
             s.sunColor[0] = 1.0f; s.sunColor[1] = 0.74f; s.sunColor[2] = 0.46f;
             s.gameSunColor = 0.3f;
+            // A low sun (my test 2026-12-07: SunElevation 15 in the game): our light, shadows and shafts from 15
+            // degrees in the game's own compass direction (-1; the game's baked shading keeps its sun), and the
+            // sky's colours as for 7.5 degrees, the orange I liked at that height, without its long shadows.
+            s.sunElevationOverride = 15.0f;
+            s.sunAzimuthOverride = -1.0f;
+            s.skyColorDrop = 7.5f;
             s.skyColor[0] = 0.5f; s.skyColor[1] = 0.62f; s.skyColor[2] = 1.0f;
             s.sunLight = 1.0f;
             s.ambientTint = 0.65f;
