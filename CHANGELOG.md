@@ -9,6 +9,7 @@
 
 **Changed (all games)**
 - **Golden Hour looks like a late sun, not a cream filter**: it laid one orange over the whole picture (a strong white balance, a thick haze and vibrance), shadows and sky included (my ESWC test 2026-12-07, screen 445). Now the warmth comes from the sun's light on what it lights, the shadows stay cooler, and the haze is thinner and lies mostly toward the sun: *Sun tint* 0.75 -> 1.0 with a deeper sun colour, *Temperature* 0.8 -> 0.25, *Haze density* 0.55 -> 0.3 (*Haze sun scattering* 1.4 -> 1.8), *Vibrance* 0.3 -> 0.15, *Split toning* 0.4 -> 0.55. The Intensity levels' haze follows (Low 0.1, Medium 0.2, High 0.26).
+- **Replay Cinema rebuilt as a film look**: it was a stack of effects (thick haze, strong light shafts, hard contrast, a heavy vignette, colour fringes) that looked oversaturated and harsh, above all on ESWC's saturated colours. Now highlights roll off softly (*Highlight roll-off* 0.4) instead of hard contrast (*Contrast* 1.12 -> 1.02), less colour (*Saturation* 0.9, no vibrance), warm light against cool shadows, a little haze (1.0 -> 0.4) and fewer light shafts (1.6 -> 0.9), *Vignette* 0.4 -> 0.18, finer grain, no chromatic aberration. Motion blur as a 180-degree shutter (0.1 -> 0.5) and a lighter depth of field (0.08 -> 0.05), both only in replays, intros and the video export as before. The Intensity levels follow.
 
 ## 2.1.0 and modules 2.2.0 (2026-12-07)
 

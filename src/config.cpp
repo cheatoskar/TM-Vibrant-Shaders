@@ -459,8 +459,8 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.lift, 0.0f, 0.01f, 0.02f);
             break;
         case Preset::ReplayCinema:
-            at(s.fogDensity, 0.1f, 0.4f, 0.7f);
-            at(s.godRays, 0.5f, 1.0f, 1.3f);
+            at(s.fogDensity, 0.08f, 0.2f, 0.3f); // Extreme 0.4 since 2.1.1 (was 1.0)
+            at(s.godRays, 0.3f, 0.55f, 0.75f);   // Extreme 0.9 (was 1.6)
             break;
         default:
             break; // Competition, Performance: the formula above
@@ -1986,27 +1986,36 @@ void applyPreset(Settings& s, Preset preset) {
             s.vignette = 0.35f;
             break;
         case Preset::ReplayCinema:
-            s.volumetricLight = 1.0f;
+            // 2.1.1, a film look instead of an effect stack (my test 2026-12-07: oversaturated and harsh,
+            // above all on ESWC's saturated textures): highlights that roll off softly (the curve's shoulder
+            // from 0.4) instead of hard contrast, less colour, warm light against cool shadows, a little haze
+            // and light shafts, a light vignette, fine grain, no colour fringes. Motion blur as a 180 degree
+            // shutter (half the frame's motion) and a light depth of field, both only in replays, intros and
+            // the video export (CinematicOnlyInReplays).
+            s.volumetricLight = 0.6f;
             s.aoStrength = 1.2f;
             s.sunLight = 0.7f;
             s.ambientTint = 0.7f;
-            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.82f; s.sunColor[2] = 0.58f;
-            s.fogDensity = 1.0f;
+            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.86f; s.sunColor[2] = 0.68f;
+            s.fogDensity = 0.4f;
             s.fogSunScatter = 1.2f;
-            s.godRays = 1.6f;
+            s.godRays = 0.9f;
             s.godRayDecay = 0.985f;
-            s.bloom = 0.1f;
-            s.lensFlare = 0.35f;
+            s.bloom = 0.08f;
+            s.lensFlare = 0.15f;
             s.reflections = 0.35f;
-            s.motionBlur = 0.1f;
-            s.depthOfField = 0.08f; // meant for replays: while driving, the auto focus sits on your car
+            s.motionBlur = 0.5f;
+            s.depthOfField = 0.05f; // meant for replays: while driving, the auto focus sits on your car
             s.bokehSize = 10.0f;
-            s.vignette = 0.4f;
-            s.contrast = 1.12f;
-            s.temperature = 0.1f;
-            s.shadowTint = 0.45f;
-            s.filmGrain = 0.025f;
-            s.chromaticAberration = 0.1f;
+            s.vignette = 0.18f;
+            s.contrast = 1.02f;
+            s.saturation = 0.9f;
+            s.vibrance = 0.0f;
+            s.toneKnee = 0.4f;
+            s.temperature = 0.05f;
+            s.shadowTint = 0.35f;
+            s.filmGrain = 0.015f;
+            s.chromaticAberration = 0.0f;
             break;
         case Preset::Storm:
             s.lensDrops = true;
