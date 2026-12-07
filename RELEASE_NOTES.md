@@ -15,7 +15,7 @@ Water, booster pads and the sky on Forever, more of Forever's settings on the ol
 - **F12 captures no longer fill the disk**: only the newest 20 keep their raw files (`KeepCaptures`). Screenshots, photos and videos are never removed.
 
 **Nations ESWC, Sunrise, Original**
-- *View distance*, *Block detail* and *Turn off game FX* work there now, auto photo mode on ESWC and Sunrise (Original: `F6`).
+- *View distance*, *Block detail* and *Turn off game FX* work there now, and *Auto photo mode* follows the free camera as on Forever (off by default).
 - Water settings on Sunrise's and Original's sea.
 - The video export renders its own frames (HDR blending, HDR10, shutter, lens depth of field, grain).
 - Blue banners no longer glow as neon; Backspace in the menu no longer restarts the race (ESWC).
