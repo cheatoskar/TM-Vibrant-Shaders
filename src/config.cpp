@@ -481,7 +481,8 @@ void applyLegacyIntensity(Settings& s, Preset preset, Intensity level) {
     auto push = [m](float& v, float neutral, float lo, float hi) {
         v = std::clamp(neutral + m * (v - neutral), lo, hi);
     };
-    push(s.vignette, 0.0f, 0.0f, 0.55f);
+    // Not the vignette (2.1.1): pushed to its 0.55 at High and Extreme it darkened the ground along the screen's
+    // bottom edge and in the corners, grey under the haze (my ESWC test 2026-12-07, captures 437, 438, 443). It is no light.
     push(s.bloom, 0.0f, 0.0f, 0.35f);
     push(s.volumetricLight, 0.0f, 0.0f, 2.0f);
     push(s.fogDensity, 0.0f, 0.0f, 8.0f);

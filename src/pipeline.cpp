@@ -3266,7 +3266,13 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     m_materialTexture = in.materialMask ? in.materialMask : m_materials.texture;
     // z: a night sky replaces the game's, its sunset clouds and their mirror image in the sea go.
     const float gameSkyOut = skyReplacesSun(s) && !s.gameSkyClouds ? 1.0f : 0.0f;
-    const float materialConstants[4] = {materials ? 1.0f : 0.0f, 0.0f, gameSkyOut, s.toneKnee};
+    // w: where the tone curve's shoulder starts. The older games (ESWC, Sunrise, Original) draw their day
+    // bright, most of the ground at 0.6-0.8 of white: from 0.5 on the shoulder pressed the concrete and the
+    // start blocks' green together, a flat, washed-out ground with the game's HDR (my ESWC captures 437, 438,
+    // 443: the image's contrast 0.14-0.18 against the game's 0.22-0.27). There it starts halfway to white
+    // (Highlight roll-off 0.5 -> 0.75; the setting still moves it). Forever and TrackMania 2 as before.
+    const float toneKnee = in.legacy ? 0.5f + 0.5f * s.toneKnee : s.toneKnee;
+    const float materialConstants[4] = {materials ? 1.0f : 0.0f, 0.0f, gameSkyOut, toneKnee};
     device->SetPixelShaderConstantF(44, materialConstants, 1);
     // x 8: the scale of the car test in the lighting pass (saves an instruction there, it is at the limit).
     // zw: lamps by their material glow from 0.4 to 0.8 of the game's white, only with GameHdr.
@@ -4313,7 +4319,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
     // Where the depth of field blurs, the lamps aren't put back sharp: s9 = its focus distance.
     if (dofFocus) bind(device, 9, dofFocus, false);
-    const float finalMaterials[4] = {materials ? 1.0f : 0.0f, dofFocus ? 1.0f : 0.0f, gameSkyOut, s.toneKnee};
+    const float finalMaterials[4] = {materials ? 1.0f : 0.0f, dofFocus ? 1.0f : 0.0f, gameSkyOut, toneKnee};
     device->SetPixelShaderConstantF(44, finalMaterials, 1);
     const float lutConstants[4] = {lut ? (in.lut > 1.0f ? 1.0f : in.lut) : 0.0f, (n - 1.0f) / n, 0.5f / n, mapNight ? 1.0f : 0.0f};
     device->SetPixelShaderConstantF(42, lutConstants, 1);
