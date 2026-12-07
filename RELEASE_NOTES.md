@@ -11,10 +11,11 @@ Water, booster pads and the sky on Forever, more of Forever's settings on the ol
 - **Smoother edges against the clear sky** (with MSAA): cables, roof edges and flagpoles without stairs or a dark fringe.
 - **Sharper shadows far away**, on water most.
 - **Sharpening fades with distance**: far floodlights and roof edges no longer look jagged.
+- **No crash at the start with the VR mod** (TrackMania Forever OpenXR) when Windows' compatibility layer sits on Direct3D.
 - **F12 captures no longer fill the disk**: only the newest 20 keep their raw files (`KeepCaptures`). Screenshots, photos and videos are never removed.
 
 **Nations ESWC, Sunrise, Original**
-- *View distance*, *Block detail*, *Turn off game FX* and auto photo mode work there now.
+- *View distance*, *Block detail* and *Turn off game FX* work there now, auto photo mode on ESWC and Sunrise (Original: `F6`).
 - Water settings on Sunrise's and Original's sea.
 - The video export renders its own frames (HDR blending, HDR10, shutter, lens depth of field, grain).
 - Blue banners no longer glow as neon; Backspace in the menu no longer restarts the race (ESWC).
