@@ -6958,7 +6958,9 @@ void onDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UI
     if (material == engine::Material::Car || material == engine::Material::Glass || material == engine::Material::Water) return;
     // Stadium's detail grass (alpha-tested Grass: blades a hand high, only around the camera): in the
     // near map it shaded the grass under it in a dark, speckled patch; the flat ground is kept.
-    if (alphaTest && material == engine::Material::Grass && !engine::legacy()) return;
+    // The 2006 engine's (ESWC's StadiumGrassFence, by the table's Grass class) the same: kept as a caster,
+    // its blades darkened the grass round the car down to a quarter (my ESWC capture 436).
+    if (alphaTest && material == engine::Material::Grass && (!engine::legacy() || engine::legacyGrassDraw())) return;
     // The 2006 engine's car by its material (LegacyMaterials: its stencil class stays Other, the Car class
     // comes from the table); the 4 m around the car (castersTick) stays for cars the table doesn't know.
     if (engine::legacy() && engine::legacyCarDraw()) return;

@@ -74,6 +74,10 @@ void testClasses() {
                       L"Texture\\StadiumControlO.Texture.gbx", L"Texture\\DefaultCubeReflectHardSpecA.Texture.gbx"}) == LegacyClass::Glass);
     // Not in the table (the grass blades' render texture, a menu): as without the setting.
     CHECK(cls(kEswc, {L"Texture\\RenderGrassVDep.Texture.Gbx"}) == LegacyClass::Unknown);
+    // The detail grass's blades (VDep Fence: the render texture, the fence's own, its shade): grass, as
+    // Forever's (my capture 436: as decoration they darkened the grass round the car).
+    CHECK(cls(kEswc, {L"Texture\\RenderGrassVDep.Texture.Gbx", L"Texture\\StadiumGrassFenceD.Texture.gbx", L"Texture\\FenceShadeXZ.Texture.gbx"}) ==
+          LegacyClass::Grass);
     CHECK(cls(kEswc, {L"Texture\\CardBgNations.Texture.gbx"}) == LegacyClass::Unknown);
     CHECK(cls(kEswc, {}) == LegacyClass::Unknown);
     CHECK(cls(kEswc, {L"(no file, class 09011000)"}) == LegacyClass::Unknown);

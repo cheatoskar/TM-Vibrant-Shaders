@@ -61,7 +61,7 @@ def generic(key):
 # Rules by the material's name (first match wins), then a few by hand. Uncertain ones are marked.
 OVERRIDES = {
     # name: (class, confidence, note)
-    "StadiumGrassFence": ("deco", "sure", "the fence's own texture (alpha), standing"),
+    "StadiumGrassFence": ("grass", "sure", "the detail grass's blades (VDep Fence, alpha) around the camera: grass as Forever's"),
     "StadiumWarpGarden": ("grass", "sure", "grass textures with a garden stripe"),
     "BayWarpRoad": ("transition", "uncertain", "the outskirts' road over the grass textures: kept"),
     "BayWarpBeach": ("sand", "uncertain", "grass textures with a beach overlay"),

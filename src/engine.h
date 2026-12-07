@@ -295,6 +295,9 @@ void legacyWetDirtRoads(bool on);
 bool legacyMaterialsActive();
 // The draw being made is a car's (the table's Car class, by its textures; false without LegacyMaterials).
 bool legacyCarDraw();
+// The draw being made is grass by the table (its Grass class, not dirt roads that answer Grass; false
+// without LegacyMaterials).
+bool legacyGrassDraw();
 
 // The free camera (cam 7 in replays, the editor's) is on. False without the hook.
 bool freeCamActive();

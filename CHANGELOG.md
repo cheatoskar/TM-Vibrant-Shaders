@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1 (unreleased)
+
+**Fixed (Nations ESWC)**
+- **No dark zone where the fine grass ends**: the grass blades around the car (ESWC's `StadiumGrassFence`, drawn with the game's "VDep Fence" shader) counted as decoration, not grass. They shaded each other in the ambient occlusion and the sun trace, got normals rebuilt per blade, and stood in the shadow maps as alpha-tested casters: the grass close to the car came out darker and darker towards the camera, down to a quarter of its brightness 4 m in front of it (my test 2026-12-07, capture 436), with a visible edge where the blades end. They are grass now, as on Forever since 2.0.0 (the ground's normal, no grass occluding grass, not in the shadow maps). Forever and TrackMania 2 are unchanged.
+
 ## 2.1.0 and modules 2.2.0 (2026-12-07)
 
 **New (Nations ESWC, Sunrise, Original)**

@@ -5963,6 +5963,10 @@ bool legacyCarDraw() {
     return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Car;
 }
 
+bool legacyGrassDraw() {
+    return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Grass;
+}
+
 bool materialFile(const void* shader, wchar_t* out, size_t size) {
     if (g_legacy) return shader && size > 0 && legacyMaterialFile(shader, out, size);
     return shader && nodFilePath(shader, out, size);
