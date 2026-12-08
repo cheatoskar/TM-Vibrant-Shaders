@@ -4130,6 +4130,73 @@ bool legacyMaterialTextures(const void* shader, wchar_t* out, size_t size) {
     return used > 0;
 }
 
+// The colour map among a 2006 engine material's textures (the minimap's Real look), by its file as on
+// Forever: the name ending in D (StadiumRoadD, StadiumRoadBorderD; N, S, O the others), Stadium's grass
+// StadiumGrass1/2, else the texture that tells the material (legacyDiffuseRank). Its CPlugBitmap: the texture
+// list's entry +0x1c (see kLegacySamplerBitmap). The Direct3D texture is read by materialDiffuse with
+// Forever's offsets: the state block hands the bitmap's +0x14 (its texture keeper, made on demand) +0xc to
+// SetTexture (ESWC 0x007dbaf9..0x007dbb34, 0x007dc0a0..0x007dc0d5; Sunrise's keeper sets its +0xc at
+// 0x006d0db3, called with the bitmap's +0x14 at 0x006db4ba and 0x006fffaf).
+// Once per material and map.
+struct LegacyDiffuse {
+    const void* bitmap = nullptr;
+    std::wstring file;
+};
+// How much a texture looks like the colour map: 3 a name ending in D, 2 Stadium's grass, 1 any other texture
+// that tells a material (Sunrise's and Original's materials mostly have one texture, "BayBridgeRoad", without
+// a suffix) and isn't a normal, specular, occlusion or light map (N, S, O, L after a small letter), 0 none.
+int legacyDiffuseRank(const wchar_t* name, size_t length) {
+    if (length > 1 && name[length - 1] == L'D') return 3;
+    if (length > 12 && !_wcsnicmp(name, L"StadiumGrass", 12) && iswdigit(name[12])) return 2;
+    if (length > 1 && wcschr(L"NSOL", name[length - 1]) && iswlower(name[length - 2])) return 0;
+    const std::wstring part(name, length);
+    return legacymaterials::genericTexture(legacymaterials::textureKey(part.c_str())) ? 0 : 1;
+}
+
+const void* legacyFindDiffuse(const void* shader, std::wstring& file) {
+    __try {
+        if (legacyClassId(shader) != kLegacyShaderApply) return nullptr;
+        const DWORD count = legacyAt<DWORD>(shader, kLegacyApplyTextureCount);
+        const BYTE* const* list = legacyAt<const BYTE* const*>(shader, kLegacyApplyTextureList);
+        if (!list || count == 0 || count > 32 || !readable(list, count * sizeof(void*))) return nullptr;
+        const void* best = nullptr;
+        int bestRank = 0;
+        for (DWORD i = 0; i < count; i++) {
+            const BYTE* bitmap = list[i] ? legacyAt<const BYTE*>(list[i], kLegacySamplerBitmap) : nullptr;
+            wchar_t name[128];
+            if (!bitmap || !legacyNodPath(bitmap, name, 128)) continue;
+            const wchar_t* shortName = wcsrchr(name, L'\\');
+            shortName = shortName ? shortName + 1 : name;
+            const wchar_t* dot = wcschr(shortName, L'.');
+            const size_t length = dot ? static_cast<size_t>(dot - shortName) : wcslen(shortName);
+            const int rank = legacyDiffuseRank(shortName, length);
+            if (rank > bestRank) {
+                bestRank = rank;
+                best = bitmap;
+                file.assign(shortName, length);
+            }
+        }
+        return best;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+const void* legacyDiffuseBitmap(const void* shader, wchar_t* file, size_t size) {
+    static legacymaterials::ShaderCache<LegacyDiffuse> cache;
+    legacymaterials::Stamp stamp;
+    if (!shader || !legacyShaderStamp(shader, stamp)) return nullptr;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    const LegacyDiffuse* known = cache.find(shader, stamp, generation);
+    if (!known) {
+        LegacyDiffuse d;
+        d.bitmap = legacyFindDiffuse(shader, d.file);
+        known = &cache.put(shader, stamp, d);
+    }
+    if (file && size) wcsncpy_s(file, size, known->file.c_str(), _TRUNCATE);
+    return known->bitmap;
+}
+
 std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) {
     std::string out;
     for (const auto& c : counts) {
@@ -4893,19 +4960,54 @@ const CameraInfo& currentCamera() {
     return g_camera;
 }
 
-// The minimap's block reading (misc/blockmesh.cpp). TMNF from its map file's symbols (Ghidra);
-// TMUF ported with tools/port_address.py (each function confirmed over 256 bytes; the two tree
+// The minimap's block reading (misc/blockmesh.cpp, misc/meshread.h). TMNF from its map file's symbols
+// (Ghidra); TMUF ported with tools/port_address.py (each function confirmed over 256 bytes; the two tree
 // vtables ported by their GetChild slot, slot 31 read from the TMUF vtable; s_Declarations from
-// StaticSetStream01Decl's mov ecx, imm32 at the same place in the ported function).
+// StaticSetStream01Decl's mov ecx, imm32 at the same place in the ported function). Per build:
+// CPlugTree's child count and GetChild, CPlugTreeVisualMip's, LoadAndPrepareGeometry_Static,
+// _StaticVisualSplits, _StaticSubVisuals, s_Declarations.
+namespace {
+struct MeshReadAddresses {
+    uintptr_t treeChildCount, treeGetChild, mipChildCount, mipGetChild, geometryStatic, geometrySplits, geometrySubVisuals, declarations;
+};
 constexpr MeshReadAddresses kMeshReadAddresses[] = {
     {0x0075d060, 0x00848790, 0x0086aac0, 0x0086aea0, 0x0097c0d0, 0x0097c190, 0x0097be50, 0x00d75ae4}, // Nations Forever
     {0x00849580, 0x008488e0, 0x0086b260, 0x0086b5e0, 0x0097bdc0, 0x0097be80, 0x0097bb40, 0x00d77144}, // United Forever
 };
 static_assert(sizeof(kMeshReadAddresses) / sizeof(kMeshReadAddresses[0]) == sizeof(kBuilds) / sizeof(kBuilds[0]), "one entry per build");
 
-bool meshReadAddresses(MeshReadAddresses& out) {
+// The 2006 engine games' renderer (misc/meshread.h: eswcLayout, sunriseLayout, with the addresses found).
+const misc::meshread::Layout* legacyMeshLayout(legacy::Game game) {
+    static const misc::meshread::Layout eswc = misc::meshread::eswcLayout();
+    static const misc::meshread::Layout sunrise = misc::meshread::sunriseLayout(false);
+    static const misc::meshread::Layout original = misc::meshread::sunriseLayout(true);
+    switch (game) {
+    case legacy::Game::Eswc: return &eswc;
+    case legacy::Game::Sunrise: return &sunrise;
+    case legacy::Game::Original: return &original;
+    default: return nullptr;
+    }
+}
+} // namespace
+
+bool meshLayout(misc::meshread::Layout& out) {
+    if (g_legacy) {
+        const misc::meshread::Layout* l = legacyMeshLayout(g_legacy->game);
+        if (!l) return false;
+        out = *l;
+        out.treeChildCount = rebase(out.treeChildCount);
+        out.treeGetChild = rebase(out.treeGetChild);
+        out.mipChildCount = rebase(out.mipChildCount);
+        out.mipGetChild = rebase(out.mipGetChild);
+        out.geometryStatic = rebase(out.geometryStatic);
+        out.geometrySplits = rebase(out.geometrySplits);
+        out.geometrySubVisuals = rebase(out.geometrySubVisuals);
+        out.declarations = rebase(out.declarations);
+        return true;
+    }
     if (!g_build) return false;
     const MeshReadAddresses& a = kMeshReadAddresses[g_build - kBuilds];
+    out = misc::meshread::foreverLayout();
     out.treeChildCount = rebase(a.treeChildCount);
     out.treeGetChild = rebase(a.treeGetChild);
     out.mipChildCount = rebase(a.mipChildCount);
@@ -5647,6 +5749,14 @@ bool legacyMapBlockList(uint32_t& count, uintptr_t& data) {
     return g_legacy && g_legacyState.challenge && legacyReadMapHead(g_legacyState.challenge, count, data, size, height);
 }
 
+std::string legacyBlockName(uintptr_t block) {
+    if (!g_legacy || !block) return std::string();
+    uintptr_t info = 0;
+    if (!legacyReadPointer(block + kLegacyBlockInfo, info)) return std::string();
+    wchar_t file[128];
+    return legacyInfoFileName(reinterpret_cast<const void*>(info), file, 128) ? misc::minimap::blockName(file) : std::string();
+}
+
 bool legacyMapBlocks(LegacyMapBlocks& out) {
     out = LegacyMapBlocks();
     if (!g_legacy || !g_legacyState.challenge) return false;
@@ -6292,7 +6402,7 @@ bool materialTextures(const void* shader, wchar_t* out, size_t size) {
 IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t size) {
     if (file && size) file[0] = L'\0';
     if (!shader) return nullptr;
-    const void* bitmap = diffuseBitmap(shader, file, size);
+    const void* bitmap = g_legacy ? legacyDiffuseBitmap(shader, file, size) : diffuseBitmap(shader, file, size);
     if (!bitmap) return nullptr;
     __try {
         const BYTE* keeper = *reinterpret_cast<const BYTE* const*>(static_cast<const BYTE*>(bitmap) + kBitmapKeeper);

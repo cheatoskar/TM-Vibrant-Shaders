@@ -1,10 +1,16 @@
 // Tests the minimap's rules that need no game (src/misc/minimapblocks.h): what a block is for the picture on
 // Forever / Nations ESWC and on Sunrise / Original, that no checkpoint, start, finish or booster block is told
 // apart from its road, block names from their info's file, and that the older games never show the minimap
-// while a car is driven. Exit code 0 = all passed.
+// while a car is driven; and the Real look's block reading (src/misc/meshread.h) on fake objects laid out as
+// each game's (Forever, Nations ESWC): the mesh comes out with the game's buffers, draw and place, and every
+// break in the chain is skipped and counted. Exit code 0 = all passed.
 #include "misc/minimapblocks.h"
+#include "misc/meshread.h"
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <string>
+#include <vector>
 
 using namespace tmshaders::misc::minimap;
 
@@ -25,6 +31,272 @@ static std::string withoutWaypoint(std::string name) {
         for (size_t at; (at = name.find(w)) != std::string::npos;) name.erase(at, std::string(w).size());
     }
     return name;
+}
+
+
+// --- Fake game objects for the block reading ---------------------------------------------------------
+namespace mr = tmshaders::misc::meshread;
+
+// Zeroed memory blocks that live until the end of the test, written by offset.
+struct Heap {
+    std::deque<std::vector<uint32_t>> blocks;
+    uintptr_t alloc(size_t bytes) {
+        blocks.emplace_back((bytes + 3) / 4 + 4, 0u);
+        return reinterpret_cast<uintptr_t>(blocks.back().data());
+    }
+};
+static void put(uintptr_t at, size_t offset, uint32_t value) {
+    memcpy(reinterpret_cast<void*>(at + offset), &value, 4);
+}
+static void put16(uintptr_t at, size_t offset, uint16_t value) {
+    memcpy(reinterpret_cast<void*>(at + offset), &value, 2);
+}
+static void putIso(uintptr_t at, size_t offset, const float m[9], float x, float y, float z) {
+    float iso[12];
+    memcpy(iso, m, sizeof(float) * 9);
+    iso[9] = x, iso[10] = y, iso[11] = z;
+    memcpy(reinterpret_cast<void*>(at + offset), iso, sizeof(iso));
+}
+static uint32_t u(uintptr_t p) {
+    return static_cast<uint32_t>(p);
+}
+
+static const float kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+static const float kTurn90[9] = {0, 0, 1, 0, 1, 0, -1, 0, 0}; // a quarter turn about y (rows)
+
+// One block with one mobil, its item, solid, a mip tree whose level 0 is a tree with a visual drawn by
+// the StaticVisualSplits loader as a triangle list with the split range [1, 2). `game` 0 Forever, 1 ESWC.
+struct FakeBlock {
+    uintptr_t block, mobil, item, solid, corpus, mip, level, visual, keeper, vbObject, ibObject, splits, shader, declarations;
+    uintptr_t treeVtable, mipVtable;
+};
+static const uintptr_t kVb = 0x0aaa0000, kIb = 0x0bbb0000, kDecl = 0x0ddd0000;
+static const uint32_t kFormat = 0x1234;
+
+static mr::Layout testLayout(int game, Heap& h, uintptr_t& treeVtable, uintptr_t& mipVtable) {
+    mr::Layout l = game == 0 ? mr::foreverLayout() : mr::eswcLayout();
+    // The code addresses only compared: tokens of this test's own.
+    l.treeChildCount = 0x1001, l.treeGetChild = 0x1002, l.mipChildCount = 0x1003, l.mipGetChild = 0x1004;
+    l.geometryStatic = 0x2001, l.geometrySplits = 0x2002, l.geometrySubVisuals = 0x2003;
+    treeVtable = h.alloc(64 * 4);
+    mipVtable = h.alloc(64 * 4);
+    put(treeVtable, 4 * l.treeCountSlot, u(l.treeChildCount));
+    put(treeVtable, 4 * l.treeChildSlot, u(l.treeGetChild));
+    put(mipVtable, 4 * l.treeCountSlot, u(l.mipChildCount));
+    put(mipVtable, 4 * l.treeChildSlot, u(l.mipGetChild));
+    // The declarations: another format first, then the mesh's (stream 0 alone).
+    l.declarations = h.alloc(8);
+    const uintptr_t entries = h.alloc(24);
+    put(entries, 0, 0x9999), put(entries, 8, 0x0eee0000);
+    put(entries, 12, kFormat), put(entries, 16, 0), put(entries, 20, u(kDecl));
+    put(l.declarations, 0, 2), put(l.declarations, 4, u(entries));
+    return l;
+}
+
+// `mov eax, id; ret` and a vtable whose slot 2 points at it (the 2006 engine's class ids).
+static uintptr_t classVtable(Heap& h, uint32_t id) {
+    const uintptr_t code = h.alloc(8);
+    unsigned char bytes[6] = {0xb8, 0, 0, 0, 0, 0xc3};
+    memcpy(bytes + 1, &id, 4);
+    memcpy(reinterpret_cast<void*>(code), bytes, 6);
+    const uintptr_t vtable = h.alloc(16);
+    put(vtable, 8, u(code));
+    return vtable;
+}
+
+static FakeBlock makeBlock(const mr::Layout& l, int game, Heap& h, uintptr_t treeVtable, uintptr_t mipVtable) {
+    FakeBlock f{};
+    f.treeVtable = treeVtable, f.mipVtable = mipVtable;
+    f.block = h.alloc(0x100), f.mobil = h.alloc(0x100), f.item = h.alloc(0x100), f.solid = h.alloc(0x100), f.corpus = h.alloc(0x100);
+    f.mip = h.alloc(0x100), f.level = h.alloc(0x100), f.visual = h.alloc(0x100), f.keeper = h.alloc(0x100);
+    f.vbObject = h.alloc(0x40), f.ibObject = h.alloc(0x40), f.splits = h.alloc(3 * mr::kSplitSize), f.shader = h.alloc(0x40);
+    put(f.block, l.blockMobil, u(f.mobil));
+    put(f.mobil, l.mobilItem, u(f.item));
+    if (game == 1) {
+        put(f.item, 0, u(classVtable(h, l.itemClass)));
+        put(f.solid, 0, u(classVtable(h, l.solidClass)));
+    } else {
+        put(f.item, l.itemMobil, u(f.mobil));
+    }
+    put(f.item, l.itemSolid, u(f.solid));
+    const uintptr_t corpora = h.alloc(4);
+    put(corpora, 0, u(f.corpus));
+    put(f.item, l.itemCorpora, 1), put(f.item, l.itemCorpora + 4, u(corpora));
+    put(f.solid, l.solidTree, u(f.mip));
+    put(f.corpus, l.corpusItem, u(f.item));
+    putIso(f.corpus, l.corpusLocation, kIdentity, 100.0f, 9.0f, 200.0f);
+    // The mip: shown, no children of its own, level 0 the tree with the mesh.
+    put(f.mip, 0, u(mipVtable));
+    put(f.mip, l.treeFlags, mr::kTreeShown);
+    const uintptr_t levels = h.alloc(4);
+    put(levels, 0, u(f.level));
+    put(f.mip, l.mipLevels, 1), put(f.mip, l.mipLevels + 4, u(levels));
+    put(f.level, 0, u(treeVtable));
+    put(f.level, l.treeFlags, mr::kTreeShown | mr::kTreeHasLocation);
+    putIso(f.level, l.treeLocation, kIdentity, 1.0f, 2.0f, 3.0f);
+    put(f.level, l.treeVisual, u(f.visual));
+    put(f.level, l.treeShader, u(f.shader));
+    put16(f.level, l.treeSplit, 1), put16(f.level, l.treeSplit + 2, 1);
+    // The visual and its keeper: StaticVisualSplits, a list (kind 2), static indices, three splits.
+    put(f.visual, l.visualKeeper, u(f.keeper));
+    put(f.visual, l.visualFlags, mr::kVisualStaticIndices);
+    put(f.keeper, l.keeperVisual, u(f.visual));
+    put(f.keeper, l.keeperFlags, (2u << 16) | 0x400000u);
+    put16(f.keeper, l.keeperSplits, 3);
+    put(f.keeper, l.keeperDecl, kFormat);
+    put(f.keeper, l.keeperLoader, u(l.geometrySplits));
+    put(f.keeper, l.keeperGeometry, u(f.vbObject)), put(f.keeper, l.keeperGeometry + 4, 10), put(f.keeper, l.keeperGeometry + 8, 100);
+    put(f.keeper, l.keeperIndexation, u(f.ibObject));
+    put(f.vbObject, mr::kVertexBufferStride, 32), put(f.vbObject, mr::kVertexBufferD3D, u(kVb));
+    put(f.ibObject, mr::kIndexBufferSlots, 300), put(f.ibObject, mr::kIndexBufferSlots + 8, u(kIb));
+    put(f.splits, mr::kSplitSize + mr::kSplitFirstIndex, 60), put(f.splits, mr::kSplitSize + mr::kSplitFirstVertex, 20);
+    put(f.splits, 2 * mr::kSplitSize + mr::kSplitFirstIndex, 150), put(f.splits, 2 * mr::kSplitSize + mr::kSplitFirstVertex, 50);
+    if (l.visualSplitTable) {
+        put(f.visual, l.visualSplitTable, 3), put(f.visual, l.visualSplitTable + 4, u(f.splits));
+    } else {
+        const uintptr_t table = h.alloc(8);
+        put(table, 0, 3), put(table, 4, u(f.splits));
+        put(f.keeper, l.keeperSplitTable, u(table));
+    }
+    return f;
+}
+
+struct ReadResult {
+    std::vector<mr::Mesh> meshes;
+    mr::Counts counts;
+};
+static ReadResult readFake(const mr::Layout& l, uintptr_t block) {
+    static std::vector<mr::Node> stack(mr::kMaxNodes);
+    ReadResult out;
+    out.meshes.resize(64);
+    mr::Reader r;
+    r.a = l;
+    r.out = out.meshes.data();
+    r.max = 64;
+    r.stack = stack.data();
+    mr::readBlock(r, block);
+    out.meshes.resize(r.n);
+    out.counts = r.counts;
+    return out;
+}
+
+static bool nearly(float a, float b) {
+    return a > b - 1e-4f && a < b + 1e-4f;
+}
+
+static void testBlockReading(int game) {
+    Heap h;
+    uintptr_t treeVtable = 0, mipVtable = 0;
+    const mr::Layout l = testLayout(game, h, treeVtable, mipVtable);
+    {
+        // The mesh as the game draws it: base 10, the split's first vertex 20 and its 30 vertices, indices 60..150.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1);
+        if (r.meshes.size() == 1) {
+            const mr::Mesh& m = r.meshes[0];
+            CHECK(m.type == mr::kTriangleList);
+            CHECK(m.vb == kVb && m.ib == kIb && m.decl == kDecl && m.stride == 32 && m.shader == f.shader);
+            CHECK(m.base == 10 && m.minIndex == 20 && m.vertices == 30 && m.start == 60 && m.count == 30);
+            CHECK(nearly(m.world[3][0], 101.0f) && nearly(m.world[3][1], 11.0f) && nearly(m.world[3][2], 203.0f));
+            CHECK(nearly(m.world[0][0], 1.0f) && nearly(m.world[1][1], 1.0f) && nearly(m.world[2][2], 1.0f));
+        }
+        CHECK(r.counts.meshes == 1 && r.counts.notLoaded == 0 && r.counts.otherKind == 0 && r.counts.noDecl == 0);
+    }
+    {
+        // The corpus turned a quarter about y: the tree's offset (1, 2, 3) turns with it.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        putIso(f.corpus, l.corpusLocation, kTurn90, 100.0f, 9.0f, 200.0f);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1);
+        if (r.meshes.size() == 1) {
+            const mr::Mesh& m = r.meshes[0];
+            CHECK(nearly(m.world[3][0], 103.0f) && nearly(m.world[3][1], 11.0f) && nearly(m.world[3][2], 199.0f));
+            // Row vectors: the model's x goes where the turn's first column points.
+            CHECK(nearly(m.world[0][0], 0.0f) && nearly(m.world[0][2], -1.0f) && nearly(m.world[2][0], 1.0f));
+        }
+    }
+    {
+        // The mesh's tree hidden: nothing.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.level, l.treeFlags, mr::kTreeHasLocation);
+        CHECK(readFake(l, f.block).meshes.empty());
+    }
+    {
+        // No keeper made by the game yet: skipped as not loaded.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.visual, l.visualKeeper, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.notLoaded == 1);
+    }
+    {
+        // Another loader (dynamic, sprites): another kind.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.keeper, l.keeperLoader, 0x7777);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.otherKind == 1);
+    }
+    {
+        // A format the game made no declaration for.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.keeper, l.keeperDecl, 0x5555);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noDecl == 1);
+    }
+    {
+        // A strip without its kind's list bit: kind 0, count - 2 triangles from its first index.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.keeper, l.keeperFlags, 0x400000u);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.meshes[0].type == mr::kTriangleStrip && r.meshes[0].count == 88 && r.meshes[0].minIndex == 0);
+    }
+    {
+        // Lines: not taken.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.keeper, l.keeperLines, 1);
+        CHECK(readFake(l, f.block).meshes.empty());
+    }
+    {
+        // A tree of another class (a generator): its children aren't read.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t other = h.alloc(64 * 4);
+        put(f.mip, 0, u(other));
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.otherTree == 1);
+    }
+    {
+        // An item that isn't the mobil's (Forever: it doesn't point back; ESWC: not of the item's class).
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        if (game == 1) put(f.item, 0, u(classVtable(h, 0x0a011000)));
+        else put(f.item, l.itemMobil, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noItem == 1);
+    }
+    {
+        // A corpus that isn't the item's: no place, nothing drawn.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.corpus, l.corpusItem, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noCorpus == 1);
+    }
+    {
+        // A block without its mobil.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.block, l.blockMobil, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noMobil == 1);
+    }
+    {
+        // A child mobil through the links (a gate's checkpoint part): its mesh too, once.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const FakeBlock child = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t link = h.alloc(0x40), links = h.alloc(8);
+        put(link, l.linkObject, u(child.mobil));
+        put(links, 0, u(link)), put(links, 4, u(link));
+        put(f.mobil, l.mobilLinks, 2), put(f.mobil, l.mobilLinks + 4, u(links));
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 2 && r.counts.childMobils == 1);
+    }
 }
 
 int main() {
@@ -113,6 +385,10 @@ int main() {
             CHECK(legacyShown(editor != 0, watched != 0, false) == (editor || watched));
         }
     }
+
+    // The Real look's block reading, Forever's layout and Nations ESWC's.
+    testBlockReading(0);
+    testBlockReading(1);
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

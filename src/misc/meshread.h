@@ -1,0 +1,542 @@
+#pragma once
+// The minimap's Real look: a block's meshes read from the game's memory the way its renderer draws them
+// (src/misc/blockmesh.cpp is the glue to the game and the picture). Header only and free of Direct3D, so
+// tools/minimaptest.cpp walks fake objects laid out like each game's. Every read is a plain load: the
+// caller wraps the walk in an SEH guard (the game's memory), the test hands it its own objects.
+//
+// The same renderer in both engines (Forever and the 2006 engine of Nations ESWC, Sunrise and Original),
+// with its members at other offsets; each game's Layout says where (Forever: blockmesh.cpp's comment,
+// from TmForever.map; the 2006 engine: engine.cpp, kLegacyMeshLayouts, from each exe's code).
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace tmshaders {
+namespace misc {
+namespace meshread {
+
+struct Layout {
+    // The game's code the reader compares with (absolute addresses, rebased by the engine).
+    int treeCountSlot = 0, treeChildSlot = 0;          // CPlugTree's vtable slots: child count, GetChild
+    uintptr_t treeChildCount = 0, treeGetChild = 0;    // CPlugTree's (its children only)
+    uintptr_t mipChildCount = 0, mipGetChild = 0;      // CPlugTreeVisualMip's (the children, then the levels)
+    uintptr_t geometryStatic = 0, geometrySplits = 0, geometrySubVisuals = 0; // the visual keeper's static loaders
+    uintptr_t declarations = 0;                        // the vertex declarations: {count, data} of {decl0, decl1, IDirect3DVertexDeclaration9*}
+    // Class ids told by the vtable's GetMwClassId (`mov eax, id; ret` at classIdSlot; 0: not checked).
+    int classIdSlot = 0;
+    uint32_t itemClass = 0, solidClass = 0;
+    // CGameCtnBlock / CConstructionBlock
+    size_t blockInfo = 0, blockCoord = 0, blockMobil = 0;
+    size_t blockClipMobils = 0;   // {count, data} of a clip's mobils, 0: none
+    // CSceneMobil
+    size_t mobilItem = 0;
+    size_t mobilLinks = 0;        // {count, data} of CSceneObjectLink*
+    size_t linkObject = 0;        // the link's object (a child mobil)
+    // CHmsItem
+    size_t itemSolid = 0, itemCorpora = 0;
+    size_t itemMobil = 0;         // its mobil (points back), 0: told by the item's class instead
+    size_t solidTree = 0;         // CPlugSolid
+    // CHmsCorpus
+    size_t corpusLocation = 0, corpusItem = 0;
+    size_t corpusDyna = 0;        // a moving corpus' CHmsDyna (skipped), 0: not checked
+    // CPlugTree, CPlugTreeVisualMip
+    size_t treeChildren = 0, treeSplit = 0, treeLocation = 0, treeVisual = 0, treeShader = 0, treeFlags = 0;
+    size_t mipLevels = 0;         // {count, data} of the level trees
+    // CPlugVisual
+    size_t visualKeeper = 0, visualFlags = 0, visualPolyGroups = 0;
+    size_t visualSplitTable = 0;  // {count, data} of the splits in the visual; 0: keeperSplitTable
+    // CDx9VisualKeeper
+    size_t keeperVisual = 0, keeperFlags = 0, keeperSplits = 0, keeperDecl = 0, keeperLoader = 0, keeperGeometry = 0;
+    size_t keeperIndexation = 0, keeperSplitTable = 0, keeperProcess = 0, keeperLines = 0;
+};
+
+// Forever (TMNF's symbols; TMUF the same offsets, every function used for them ported over 256 bytes; the
+// chain in blockmesh.cpp's comment). The code addresses are per build: engine.cpp's kMeshReadAddresses.
+inline Layout foreverLayout() {
+    Layout l;
+    l.treeCountSlot = 31, l.treeChildSlot = 32;
+    l.blockInfo = 0x24, l.blockCoord = 0x48, l.blockMobil = 0x30, l.blockClipMobils = 0x38;
+    l.mobilItem = 0x28, l.mobilLinks = 0x38, l.linkObject = 0x18;
+    l.itemSolid = 0x14, l.itemCorpora = 0x34, l.itemMobil = 0x40;
+    l.solidTree = 0x64;
+    l.corpusLocation = 0x18, l.corpusItem = 0x48, l.corpusDyna = 0x58;
+    l.treeChildren = 0x28, l.treeSplit = 0x54, l.treeLocation = 0x5c, l.treeVisual = 0x90, l.treeShader = 0x94, l.treeFlags = 0x9c;
+    l.mipLevels = 0xac;
+    l.visualKeeper = 0x14, l.visualFlags = 0x1c, l.visualPolyGroups = 0x64, l.visualSplitTable = 0;
+    l.keeperVisual = 0x4, l.keeperFlags = 0xc, l.keeperSplits = 0x10, l.keeperDecl = 0x14, l.keeperLoader = 0x2c, l.keeperGeometry = 0x30;
+    l.keeperIndexation = 0x78, l.keeperSplitTable = 0x88, l.keeperProcess = 0x98, l.keeperLines = 0x9c;
+    return l;
+}
+
+// The 2006 engine's renderer is the same code as Forever's, its members elsewhere. Read from each exe's code
+// (static, 2026-12-08: Ghidra and capstone on a copy of the exe) and its reflection tables; the addresses are
+// the exe's own (the engine rebases them).
+//
+// TrackMania Nations ESWC:
+//  - CConstructionBlock: +0x24 info, +0x34 Mobil (reflection), the only mobil it holds: its destructor
+//    0x006e2140 releases +0x34, the units (+0x28 .. +0x30), +0x24 and +0x20, nothing else.
+//  - CSceneMobil: Item +0x3c, Links +0x48 (a buffer object: count +0x4c, data +0x50; each link's +0x1c is
+//    its mobil, cleared by the mobil's destructor 0x005999e0, its object at +0x18 as TMNF's
+//    CSceneObjectLink). CHmsItem (class 0x06003000): Solid +0x50, Corpuss +0x24 {count, data}; no pointer
+//    back to the mobil, so the item is told by its class. CHmsCorpus: Item +0x54, Location +0x18 (GmIso4).
+//    CPlugSolid (class 0x09005000): Tree +0x64. (Hide car reads the same chain: item +0x50 -> +0x64.)
+//  - CPlugTree: Childs +0x28 {count, data} (vtable 0x00adcd70 slot 35 0x004eba40 `mov eax, [ecx+0x28]`,
+//    slot 36 0x004eba50 GetChild), Location +0x5c, Visual +0x90, Shader +0x94, flags +0x9c (bit 8 shown,
+//    cleared by RenderVisual 0x007e4890 when the keeper can't be made; bit 4 its location), the split range
+//    +0x54/+0x56. CPlugTreeVisualMip (vtable 0x00add3e8): slot 35 0x00500350 (children + levels), slot 36
+//    0x00500360, the levels {+0xb0, +0xb4}.
+//  - CPlugVisual: its keeper +0x14 (made on demand by 0x007ea940), flags +0x34 (bit 0x20 static indices,
+//    LoadAndPrepareIndexation 0x008176f0 at 0x00817838; bit 8 static geometry, the loader choice 0x0080d88e),
+//    the splits {+0x38, +0x3c} (0x28 bytes each, +0x18 first index, +0x1c first vertex: 0x00816c75,
+//    0x00817e92), the poly groups {+0x68, +0x6c} (12 bytes: first vertex, first index, index count:
+//    0x0081689a, 0x00817e08).
+//  - CDx9VisualKeeper: +0x4 its visual, +0xc flags (bits 16..21 the primitive kind, RenderVisualGeometry's
+//    switch at 0x00818829 with the same cases as TMNF's; 0x8000000 list, 0xc00000/0x1000000 index kinds,
+//    0x40000000 the poly group's range), +0x10 the split count (word, from the visual's +0x38 at 0x0080d813),
+//    +0x14 its SStreamDecl, +0x30 the loader (set at 0x0080d840..0x0080d8dd: Static 0x00816ab0,
+//    StaticVisualSplits 0x00816b70, StaticSubVisuals 0x00816830; the others dynamic, multi-stream, sprites),
+//    +0x34 + 12 p {CDx9VertexBuffer*, first vertex, vertex count} (p = +0x90; the buffer's stride +0x0 and
+//    IDirect3DVertexBuffer9 +0x14 handed to SetStreamSource at 0x00816b30), +0x7c the CDx9IndexBuffer
+//    (+0x80 for lines; +0x8 + 12 p count, +0x10 + 12 p the IDirect3DIndexBuffer9 set at 0x00817eec), +0x94
+//    lines. The declarations: StaticSetStream01Decl 0x00819550 looks up {decl0, decl1, IDirect3DVertexDeclaration9*}
+//    in {count, data} at 0x00cb1550 and sets +8 (0x008196f5).
+inline Layout eswcLayout() {
+    Layout l;
+    l.treeCountSlot = 35, l.treeChildSlot = 36;
+    l.treeChildCount = 0x004eba40, l.treeGetChild = 0x004eba50, l.mipChildCount = 0x00500350, l.mipGetChild = 0x00500360;
+    l.geometryStatic = 0x00816ab0, l.geometrySplits = 0x00816b70, l.geometrySubVisuals = 0x00816830, l.declarations = 0x00cb1550;
+    l.classIdSlot = 2, l.itemClass = 0x06003000, l.solidClass = 0x09005000;
+    l.blockInfo = 0x24, l.blockCoord = 0x38, l.blockMobil = 0x34, l.blockClipMobils = 0;
+    l.mobilItem = 0x3c, l.mobilLinks = 0x4c, l.linkObject = 0x18;
+    l.itemSolid = 0x50, l.itemCorpora = 0x24, l.itemMobil = 0;
+    l.solidTree = 0x64;
+    l.corpusLocation = 0x18, l.corpusItem = 0x54, l.corpusDyna = 0;
+    l.treeChildren = 0x28, l.treeSplit = 0x54, l.treeLocation = 0x5c, l.treeVisual = 0x90, l.treeShader = 0x94, l.treeFlags = 0x9c;
+    l.mipLevels = 0xb0;
+    l.visualKeeper = 0x14, l.visualFlags = 0x34, l.visualPolyGroups = 0x68, l.visualSplitTable = 0x38;
+    l.keeperVisual = 0x4, l.keeperFlags = 0xc, l.keeperSplits = 0x10, l.keeperDecl = 0x14, l.keeperLoader = 0x30, l.keeperGeometry = 0x34;
+    l.keeperIndexation = 0x7c, l.keeperSplitTable = 0, l.keeperProcess = 0x90, l.keeperLines = 0x94;
+    return l;
+}
+
+// TrackMania Sunrise and Original (Original is built on Sunrise's code: the same members, other addresses).
+// The visual, its keeper, the vertex and index buffers, the loaders' choice (Sunrise 0x006f5b90, Original
+// 0x006f4df0), the indexation and RenderVisualGeometry's switch (the same jump table) are ESWC's code
+// instruction for instruction with other globals; the keeper is made into the visual's +0x14 (Sunrise
+// 0x006d5398). The objects above it are 4 bytes longer from the middle on (reflection): CHmsItem's Solid
+// +0x54, CPlugSolid's Tree +0x68, CPlugTree's Location +0x60, Visual +0x94, Shader +0x98, flags +0xa0 (Show
+// sets bit 8 there, engine.cpp), the split range still +0x54 (the loaders read it there); the mip's levels
+// {+0xb4, +0xb8} (its slot 36: Sunrise 0x004a57c0, Original 0x004a5800). CConstructionBlock, CSceneMobil and
+// CHmsCorpus as ESWC's (Mobil +0x34, Item +0x3c, Links +0x48, the corpus' Item +0x54).
+inline Layout sunriseLayout(bool original) {
+    Layout l = eswcLayout();
+    if (original) {
+        l.treeChildCount = 0x00448c30, l.treeGetChild = 0x00448c40, l.mipChildCount = 0x004a57f0, l.mipGetChild = 0x004a5800;
+        l.geometryStatic = 0x006fd640, l.geometrySplits = 0x006fd700, l.geometrySubVisuals = 0x006fd400, l.declarations = 0x00ba4b90;
+    } else {
+        l.treeChildCount = 0x00448a40, l.treeGetChild = 0x00448a50, l.mipChildCount = 0x004a57b0, l.mipGetChild = 0x004a57c0;
+        l.geometryStatic = 0x006fe3e0, l.geometrySplits = 0x006fe4a0, l.geometrySubVisuals = 0x006fe1a0, l.declarations = 0x00ba9940;
+    }
+    l.itemSolid = 0x54;
+    l.solidTree = 0x68;
+    l.treeLocation = 0x60, l.treeVisual = 0x94, l.treeShader = 0x98, l.treeFlags = 0xa0;
+    l.mipLevels = 0xb4;
+    return l;
+}
+
+// Flags and sizes the same in both engines.
+constexpr uint32_t kTreeHasLocation = 0x4, kTreeShown = 0x8;
+constexpr uint32_t kVisualStaticIndices = 0x20;
+constexpr uint32_t kKeeperIndexKinds = 0x1c00000, kKeeperQuads = 0x1000000, kKeeperListKind0 = 0x8000000, kKeeperPolyGroupRange = 0x40000000;
+constexpr size_t kVertexBufferStride = 0x0, kVertexBufferD3D = 0x14;
+constexpr size_t kIndexBufferSlots = 0x8;
+constexpr size_t kSplitSize = 0x28, kSplitFirstIndex = 0x18, kSplitFirstVertex = 0x1c;
+constexpr size_t kPolyGroupSize = 12;
+
+constexpr int kMaxMobils = 24;          // per block: its mobil, a clip's, their children
+constexpr uint32_t kMaxCorpora = 16;    // per item
+constexpr uint32_t kMaxChildren = 512;  // per tree node
+constexpr int kMaxNodes = 4096;         // per mobil and corpus
+
+// D3DPRIMITIVETYPE's values.
+constexpr int kTriangleList = 4, kTriangleStrip = 5;
+
+// One mesh as the game's renderer draws it: its buffers and draw (base vertex, first vertex, vertex
+// count, first index, primitive count), its place (row vectors: x' = x world[0] + y world[1] + z world[2]
+// + world[3]) and its material.
+struct Mesh {
+    uintptr_t decl = 0;   // the game's IDirect3DVertexDeclaration9
+    uintptr_t vb = 0;     // IDirect3DVertexBuffer9
+    uint32_t stride = 0;
+    uintptr_t ib = 0;     // IDirect3DIndexBuffer9
+    int type = kTriangleList;
+    int32_t base = 0;
+    uint32_t minIndex = 0, vertices = 0, start = 0, count = 0;
+    float world[4][3] = {};
+    uintptr_t shader = 0;
+};
+
+// What happened to the meshes of the blocks read (for the log).
+struct Counts {
+    unsigned blocks = 0, unreadable = 0, noMesh = 0;   // blocks: read, not readable, without any mesh found
+    unsigned meshes = 0, queued = 0, known = 0, outside = 0, unusable = 0;
+    unsigned notLoaded = 0;   // visuals without the game's keeper or buffers yet
+    unsigned otherKind = 0;   // geometry or primitive kinds the reader doesn't take (lines, sprites, dynamic, quads)
+    unsigned noDecl = 0;      // no declaration made by the game for its vertex format yet
+    unsigned otherTree = 0;   // tree classes whose children aren't read (generators and the like)
+    // Where a block's chain ended (each block or mobil once).
+    unsigned noMobil = 0;     // blocks without a mobil
+    unsigned noItem = 0;      // mobils whose item isn't one
+    unsigned noTree = 0;      // items without a solid and its tree
+    unsigned noCorpus = 0;    // items without a static corpus that is theirs
+    unsigned childMobils = 0; // mobils found through the links (a gate's checkpoint part)
+    void add(const Counts& o) {
+        blocks += o.blocks, unreadable += o.unreadable, noMesh += o.noMesh, meshes += o.meshes, queued += o.queued, known += o.known;
+        outside += o.outside, unusable += o.unusable, notLoaded += o.notLoaded, otherKind += o.otherKind, noDecl += o.noDecl, otherTree += o.otherTree;
+        noMobil += o.noMobil, noItem += o.noItem, noTree += o.noTree, noCorpus += o.noCorpus, childMobils += o.childMobils;
+    }
+};
+
+inline uint32_t rd(uintptr_t a) {
+    return *reinterpret_cast<const uint32_t*>(a);
+}
+inline uint16_t rd16(uintptr_t a) {
+    return *reinterpret_cast<const uint16_t*>(a);
+}
+
+// The class id of a nod (`mov eax, id; ret` at the vtable's slot), 0 none.
+inline uint32_t classId(uintptr_t nod, int slot) {
+    if (!nod) return 0;
+    const uintptr_t vtable = rd(nod);
+    const unsigned char* code = reinterpret_cast<const unsigned char*>(static_cast<uintptr_t>(rd(vtable + 4 * slot)));
+    if (!code || code[0] != 0xb8 || code[5] != 0xc3) return 0;
+    uint32_t id;
+    memcpy(&id, code + 1, 4);
+    return id;
+}
+
+struct Iso {
+    float m[9]; // rows
+    float t[3];
+};
+
+inline Iso compose(const Iso& parent, const Iso& local) {
+    Iso out;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) out.m[3 * r + c] = parent.m[3 * r] * local.m[c] + parent.m[3 * r + 1] * local.m[3 + c] + parent.m[3 * r + 2] * local.m[6 + c];
+        out.t[r] = parent.m[3 * r] * local.t[0] + parent.m[3 * r + 1] * local.t[1] + parent.m[3 * r + 2] * local.t[2] + parent.t[r];
+    }
+    return out;
+}
+
+inline bool sane(const Iso& iso) {
+    for (float v : iso.m) {
+        if (!std::isfinite(v) || fabsf(v) > 64.0f) return false;
+    }
+    for (float v : iso.t) {
+        if (!std::isfinite(v) || fabsf(v) > 100000.0f) return false;
+    }
+    return true;
+}
+
+struct Node {
+    uintptr_t tree;
+    Iso world; // the parent's (the node's own place is applied when it is taken)
+};
+
+struct Reader {
+    Layout a{};
+    Counts counts; // this block's
+    Mesh* out = nullptr;
+    int max = 0, n = 0;
+    Node* stack = nullptr; // kMaxNodes
+    uint32_t lastFormat = 0;
+    uintptr_t lastDecl = 0;
+};
+
+// The game's IDirect3DVertexDeclaration9 for a vertex format on stream 0 alone (0: not made yet).
+inline uintptr_t declarationOf(Reader& r, uint32_t format) {
+    if (format == r.lastFormat && r.lastDecl) return r.lastDecl;
+    const uint32_t count = rd(r.a.declarations), data = rd(r.a.declarations + 4);
+    if (!data || count > 4096) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uintptr_t e = data + 12 * i;
+        if (rd(e) == format && rd(e + 4) == 0) {
+            r.lastFormat = format;
+            r.lastDecl = rd(e + 8);
+            return r.lastDecl;
+        }
+    }
+    return 0;
+}
+
+// One tree node's visual as the game's renderer draws it (the static geometry loaders, the
+// indexation, RenderVisualGeometry's switch), at `world`.
+inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world) {
+    const Layout& a = r.a;
+    const uintptr_t keeper = rd(visual + a.visualKeeper);
+    if (!keeper || rd(keeper + a.keeperVisual) != visual) {
+        r.counts.notLoaded++;
+        return;
+    }
+    const uint32_t flags = rd(keeper + a.keeperFlags), process = rd(keeper + a.keeperProcess), loader = rd(keeper + a.keeperLoader);
+    if (process > 1 || rd(keeper + a.keeperLines)) {
+        r.counts.otherKind++;
+        return;
+    }
+    const uintptr_t geometry = keeper + a.keeperGeometry + 12 * process;
+    const uintptr_t vbObject = rd(geometry);
+    if (!vbObject) {
+        r.counts.notLoaded++;
+        return;
+    }
+    const uint32_t stride = rd(vbObject + kVertexBufferStride);
+    const uintptr_t vb = rd(vbObject + kVertexBufferD3D);
+    const uint32_t allVertices = rd(geometry + 8);
+    uint32_t vertexOffset = rd(geometry + 4), vertexMin = 0, vertexCount = allVertices;
+    if (!vb || stride == 0 || stride > 256 || allVertices == 0 || allVertices > (1u << 20)) {
+        r.counts.notLoaded++;
+        return;
+    }
+    const uint32_t first = rd16(tree + a.treeSplit), splitCount = rd16(tree + a.treeSplit + 2), splits = rd16(keeper + a.keeperSplits);
+    const uintptr_t table = a.visualSplitTable ? visual + a.visualSplitTable : rd(keeper + a.keeperSplitTable);
+    uintptr_t splitData = 0;
+    if (splits) {
+        if (!table || first + splitCount > splits) {
+            r.counts.otherKind++;
+            return;
+        }
+        splitData = rd(table + 4);
+        if (!splitData) {
+            r.counts.otherKind++;
+            return;
+        }
+    }
+    const uint32_t polyGroups = rd(visual + a.visualPolyGroups), polyData = rd(visual + a.visualPolyGroups + 4);
+    const uint32_t group = rd(tree + a.treeSplit) & 0xfff;
+    if (loader == a.geometryStatic || loader == a.geometrySplits) {
+        if (splits) { // the tree's share of the visual's vertices (LoadAndPrepareGeometry_StaticVisualSplits)
+            vertexMin = first ? rd(splitData + kSplitSize * first + kSplitFirstVertex) : 0;
+            vertexCount = (first + splitCount < splits ? rd(splitData + kSplitSize * (first + splitCount) + kSplitFirstVertex) : allVertices) - vertexMin;
+        }
+    } else if (loader == a.geometrySubVisuals) { // its poly group's vertices (LoadAndPrepareGeometry_StaticSubVisuals)
+        if (!polyData || group >= polyGroups) {
+            r.counts.otherKind++;
+            return;
+        }
+        const uint32_t groupVertex = rd(polyData + kPolyGroupSize * group);
+        vertexOffset += groupVertex;
+        vertexCount = polyGroups >= 2 && allVertices % polyGroups == 0 ? allVertices / polyGroups : allVertices - groupVertex;
+    } else {
+        r.counts.otherKind++; // dynamic, skinned, sprites, streams
+        return;
+    }
+    // The indices: only the static ones the visual keeps (a dynamic index buffer is filled per draw,
+    // quads share one buffer; neither is a block's usual mesh).
+    if (!(flags & kKeeperIndexKinds) || (flags & kKeeperQuads) || !(rd(visual + a.visualFlags) & kVisualStaticIndices)) {
+        r.counts.otherKind++;
+        return;
+    }
+    const uintptr_t ibObject = rd(keeper + a.keeperIndexation);
+    if (!ibObject) {
+        r.counts.notLoaded++;
+        return;
+    }
+    const uint32_t allIndices = rd(ibObject + kIndexBufferSlots + 12 * process);
+    const uintptr_t ib = rd(ibObject + kIndexBufferSlots + 12 * process + 8);
+    if (!ib || allIndices == 0) {
+        r.counts.notLoaded++;
+        return;
+    }
+    uint32_t indexStart = 0, indexCount = allIndices;
+    if (flags & kKeeperPolyGroupRange) {
+        if (!polyData || group >= polyGroups) {
+            r.counts.otherKind++;
+            return;
+        }
+        indexStart = rd(polyData + kPolyGroupSize * group + 4);
+        indexCount = rd(polyData + kPolyGroupSize * group + 8);
+    } else if (splits) {
+        indexStart = first ? rd(splitData + kSplitSize * first + kSplitFirstIndex) : 0;
+        indexCount = (first + splitCount < splits ? rd(splitData + kSplitSize * (first + splitCount) + kSplitFirstIndex) : allIndices) - indexStart;
+    }
+    if (indexCount == 0 || indexStart >= allIndices || indexCount > allIndices - indexStart || vertexCount == 0 || vertexCount > allVertices) {
+        r.counts.otherKind++;
+        return;
+    }
+    Mesh m;
+    switch ((flags >> 16) & 0x3f) { // RenderVisualGeometry's switch
+    case 2:
+    case 6:
+    case 0xd:
+    case 0xf:
+        m.type = kTriangleList, m.minIndex = vertexMin, m.count = indexCount / 3;
+        break;
+    case 0:
+        if (flags & kKeeperListKind0) m.type = kTriangleList, m.minIndex = 0, m.count = indexCount / 3;
+        else m.type = kTriangleStrip, m.minIndex = 0, m.count = indexCount - 2;
+        break;
+    case 3:
+        m.type = kTriangleStrip, m.minIndex = vertexMin, m.count = indexCount - 2;
+        break;
+    default:
+        r.counts.otherKind++; // lines, points, non-indexed
+        return;
+    }
+    if (indexCount < 3) {
+        r.counts.otherKind++;
+        return;
+    }
+    m.decl = declarationOf(r, rd(keeper + a.keeperDecl));
+    if (!m.decl) {
+        r.counts.noDecl++;
+        return;
+    }
+    m.vb = vb;
+    m.stride = stride;
+    m.ib = ib;
+    m.base = static_cast<int32_t>(vertexOffset);
+    m.vertices = vertexCount;
+    m.start = indexStart;
+    m.shader = shader;
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 3; i++) m.world[i][k] = world.m[3 * k + i];
+        m.world[3][k] = world.t[k];
+    }
+    if (r.n < r.max) {
+        r.out[r.n++] = m;
+        r.counts.meshes++;
+    }
+}
+
+// A mesh tree under a corpus' place: each shown node's visual, its children (and a mip's level 0).
+inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
+    const Layout& a = r.a;
+    Node* stack = r.stack;
+    int top = 0, visited = 0;
+    stack[top++] = {root, place};
+    while (top > 0 && visited++ < kMaxNodes) {
+        const Node node = stack[--top];
+        const uintptr_t tree = node.tree;
+        const uint32_t flags = rd(tree + a.treeFlags);
+        if (!(flags & kTreeShown)) continue;
+        Iso world = node.world;
+        if (flags & kTreeHasLocation) {
+            Iso local;
+            memcpy(&local, reinterpret_cast<const void*>(tree + a.treeLocation), sizeof(local));
+            if (!sane(local)) continue;
+            world = compose(node.world, local);
+        }
+        const uintptr_t visual = rd(tree + a.treeVisual), shader = rd(tree + a.treeShader);
+        if (visual && shader) takeVisual(r, tree, visual, shader, world);
+        const uintptr_t vtable = rd(tree);
+        const uint32_t childCount = rd(vtable + a.treeCountSlot * 4), getChild = rd(vtable + a.treeChildSlot * 4);
+        const bool plain = childCount == a.treeChildCount && getChild == a.treeGetChild;
+        const bool mip = childCount == a.mipChildCount && getChild == a.mipGetChild;
+        if (!plain && !mip) {
+            r.counts.otherTree++;
+            continue;
+        }
+        const uint32_t count = rd(tree + a.treeChildren), data = rd(tree + a.treeChildren + 4);
+        if (count && data && count <= kMaxChildren) {
+            for (uint32_t i = count; i-- > 0 && top < kMaxNodes;) {
+                const uintptr_t child = rd(data + 4 * i);
+                if (child) stack[top++] = {child, world};
+            }
+        }
+        if (mip && top < kMaxNodes) {
+            const uint32_t levels = rd(tree + a.mipLevels), levelData = rd(tree + a.mipLevels + 4);
+            const uintptr_t level0 = levels && levelData ? rd(levelData) : 0;
+            if (level0) stack[top++] = {level0, world};
+        }
+    }
+}
+
+// A mobil's item, 0: not a mobil (Forever: its item points back at it; the 2006 engine: the item's class).
+inline uintptr_t mobilItem(const Layout& a, uintptr_t mobil) {
+    const uintptr_t item = mobil ? rd(mobil + a.mobilItem) : 0;
+    if (!item) return 0;
+    if (a.itemMobil && rd(item + a.itemMobil) != mobil) return 0;
+    if (a.itemClass && classId(item, a.classIdSlot) != a.itemClass) return 0;
+    return item;
+}
+
+// A mobil's meshes: its item's tree under each of the item's corpora.
+inline void takeMobil(Reader& r, uintptr_t mobil) {
+    const Layout& a = r.a;
+    const uintptr_t item = mobilItem(a, mobil);
+    if (!item) {
+        r.counts.noItem++;
+        return;
+    }
+    const uintptr_t solid = rd(item + a.itemSolid);
+    if (solid && a.solidClass && classId(solid, a.classIdSlot) != a.solidClass) {
+        r.counts.noTree++;
+        return;
+    }
+    const uintptr_t tree = solid ? rd(solid + a.solidTree) : 0;
+    const uint32_t corpora = rd(item + a.itemCorpora), data = rd(item + a.itemCorpora + 4);
+    if (!tree) {
+        r.counts.noTree++;
+        return;
+    }
+    if (!data || corpora == 0 || corpora > kMaxCorpora) {
+        r.counts.noCorpus++;
+        return;
+    }
+    bool placed = false;
+    for (uint32_t i = 0; i < corpora; i++) {
+        const uintptr_t corpus = rd(data + 4 * i);
+        // A static corpus (Forever: no CHmsDyna, its place is +0x18, CHmsCorpus::GetLocation); a moving one isn't a block's.
+        if (!corpus || rd(corpus + a.corpusItem) != item || (a.corpusDyna && rd(corpus + a.corpusDyna))) continue;
+        Iso place;
+        memcpy(&place, reinterpret_cast<const void*>(corpus + a.corpusLocation), sizeof(place));
+        if (!sane(place)) continue;
+        placed = true;
+        walkTree(r, tree, place);
+    }
+    if (!placed) r.counts.noCorpus++;
+}
+
+// The mobils of a block: its own, a clip's, and their children (the gate's checkpoint part).
+inline int blockMobils(const Layout& a, uintptr_t block, uintptr_t* mobils, unsigned& children) {
+    int n = 0;
+    const auto addMobil = [&](uintptr_t m) {
+        if (!m || n >= kMaxMobils) return false;
+        for (int i = 0; i < n; i++) {
+            if (mobils[i] == m) return false;
+        }
+        mobils[n++] = m;
+        return true;
+    };
+    addMobil(rd(block + a.blockMobil));
+    if (a.blockClipMobils) {
+        const uint32_t clips = rd(block + a.blockClipMobils), clipData = rd(block + a.blockClipMobils + 4);
+        if (clipData && clips <= 16) {
+            for (uint32_t i = 0; i < clips; i++) addMobil(rd(clipData + 4 * i));
+        }
+    }
+    for (int i = 0; i < n; i++) { // children found are looked at too (n grows)
+        const uint32_t links = rd(mobils[i] + a.mobilLinks), linkData = rd(mobils[i] + a.mobilLinks + 4);
+        if (!linkData || links > 64) continue;
+        for (uint32_t k = 0; k < links; k++) {
+            const uintptr_t link = rd(linkData + 4 * k);
+            const uintptr_t object = link ? rd(link + a.linkObject) : 0;
+            if (object && mobilItem(a, object) && addMobil(object)) children++; // a mobil (its item is one)
+        }
+    }
+    return n;
+}
+
+// All meshes of one block into r.out (plain reads: the caller guards them).
+inline void readBlock(Reader& r, uintptr_t block) {
+    uintptr_t mobils[kMaxMobils];
+    const int n = blockMobils(r.a, block, mobils, r.counts.childMobils);
+    if (n == 0) r.counts.noMobil++;
+    for (int i = 0; i < n; i++) takeMobil(r, mobils[i]);
+}
+
+} // namespace meshread
+} // namespace misc
+} // namespace tmshaders
