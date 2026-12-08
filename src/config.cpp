@@ -1788,10 +1788,11 @@ void applyPreset(Settings& s, Preset preset) {
             s.gameSunColor = 0.3f;
             // A low sun (my test 2026-12-07: SunElevation 15 in the game): our light, shadows and shafts from 15
             // degrees in the game's own compass direction (-1; the game's baked shading keeps its sun), and the
-            // sky's colours as for 7.5 degrees, the orange I liked at that height, without its long shadows.
+            // sky's colours as for 8 degrees, the orange I liked at that height, without its long shadows (7.5
+            // was too pink, my test 2026-12-08).
             s.sunElevationOverride = 15.0f;
             s.sunAzimuthOverride = -1.0f;
-            s.skyColorDrop = 7.5f;
+            s.skyColorDrop = 7.0f;
             s.skyColor[0] = 0.5f; s.skyColor[1] = 0.62f; s.skyColor[2] = 1.0f;
             s.sunLight = 1.0f;
             s.ambientTint = 0.65f;

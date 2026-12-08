@@ -827,12 +827,13 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     device->SetPixelShaderConstantF(39, snow, 1);
     const float sky3[4] = {s.auroraSpeed, s.lensDrops ? fminf(s.snow, 1.5f) : 0.0f, s.reflectionBlur, 1.0f / fmaxf(s.hazeDistance, 0.1f)};
     device->SetPixelShaderConstantF(41, sky3, 1);
-    // SkyColorDrop (Golden Hour): our clear sky's colours as for a lower sun, not below 5 degrees (or the sun's
-    // own height, when that is lower): the sky never goes to dusk under a sun that lights the day.
+    // SkyColorDrop (Golden Hour): our clear sky's colours as for a lower sun, not below 8 degrees (or the sun's
+    // own height, when that is lower): the sky never goes to dusk under a sun that lights the day (my test
+    // 2026-12-08: my own Sun height 7.3 put Golden Hour's sky at 5 degrees, salmon).
     float skyLook[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (s.skyColorDrop > 0.0f && s.skyMode == 1 && sunKnown) {
         const float sunDegrees = asinf(fminf(fmaxf(sw[1], -1.0f), 1.0f)) * 180.0f / 3.14159265f;
-        const float skyDegrees = fmaxf(sunDegrees - s.skyColorDrop, fminf(sunDegrees, 5.0f));
+        const float skyDegrees = fmaxf(sunDegrees - s.skyColorDrop, fminf(sunDegrees, 8.0f));
         skyLook[0] = sinf(skyDegrees * 3.14159265f / 180.0f) + 2.0f;
     }
     device->SetPixelShaderConstantF(61, skyLook, 1);

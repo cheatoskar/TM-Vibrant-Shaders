@@ -1641,8 +1641,18 @@ float3 clearSkyBase(float3 rd, float3 sun, float elev, bool warm) {
     float day = saturate(elev * 4.0 + 0.3);
     float3 zenith = lerp(float3(0.02, 0.03, 0.08), float3(0.12, 0.3, 0.75), day);
     float3 horizon = lerp(float3(0.9, 0.45, 0.25), float3(0.6, 0.78, 1.0), saturate(elev * 3.0));
+    float rise = 0.45;
+    if (warm) {
+        // Orange, not salmon (my ESWC test 2026-12-08, screen 448): the plain mix of the low sun's orange and the
+        // day's pale blue is pink at the horizon and mauve above it. A deeper orange that gives way to the blue
+        // later (squared), a slightly warmer zenith, and the horizon's colour reaching higher up.
+        float t = saturate(elev * 3.0);
+        horizon = lerp(float3(1.0, 0.56, 0.24), float3(0.6, 0.78, 1.0), t * t);
+        zenith *= float3(1.25, 1.0, 0.85);
+        rise = 0.6;
+    }
     horizon *= lerp(0.15, 1.0, day);
-    float3 col = lerp(horizon, zenith, pow(y, 0.45));
+    float3 col = lerp(horizon, zenith, pow(y, rise));
     float mu = dot(rd, sun);
     float3 sunCol = u_SunColor.rgb * (warm ? lerp(float3(1.0, 0.62, 0.38), 1.0, saturate(elev * 3.0)) : 1.0);
     // The glow around the sun follows Sun glow (1 = as it always was; only Golden Hour picks this sky).
