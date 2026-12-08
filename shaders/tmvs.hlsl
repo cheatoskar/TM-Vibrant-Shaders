@@ -1648,9 +1648,10 @@ float3 clearSkyBase(float3 rd, float3 sun, float elev, bool warm) {
         // later (squared), a slightly warmer zenith, and the horizon's colour reaching higher up. Still peach in my
         // screen 450: a tick more yellow in the horizon (green up, blue down) and less blue and red above, where
         // the two mixed to mauve (previewer 450: upper sky R/B 1.08 -> 1.13, G/B 0.99 -> 1.05).
+        // That went yellow (my screens 455/456): the green back down, the lower blue kept (horizon hue about 25 degrees).
         float t = saturate(elev * 3.0);
-        horizon = lerp(float3(1.0, 0.6, 0.2), float3(0.6, 0.78, 1.0), t * t);
-        zenith *= float3(1.15, 1.05, 0.78);
+        horizon = lerp(float3(1.0, 0.53, 0.2), float3(0.6, 0.78, 1.0), t * t);
+        zenith *= float3(1.15, 1.0, 0.78);
         rise = 0.65;
     }
     horizon *= lerp(0.15, 1.0, day);
