@@ -4535,11 +4535,14 @@ void releaseFresnelCopy() {
 // cube's horizon at 70 %); 3 no sky reflection (FresnelSpec black: the road's cube reflection x Fresnel term
 // gone); 4 no sun glint (the cube's alpha black: the road's directional highlight, spec map alpha x shadow x
 // cube alpha x light, gone); 5 the cube's horizon strong (30 % at level, full from 40 degrees up, its alpha
-// kept: the band 6-13 m ahead is where a chase camera's reflection meets the sky 15-30 degrees up). Which one takes the bands off says which term they are (road_shader.txt, my ESWC dump 2026-12-08).
-enum LegacySheen { kSheenOff = 0, kSheenForever = 2, kSheenNoReflection = 3, kSheenNoGlint = 4, kSheenHorizon = 5 };
+// kept: the band 6-13 m ahead is where a chase camera's reflection meets the sky 15-30 degrees up); 6 both
+// terms off (3 and 4 together: my test 2026-12-08 15:42 had the band with 3 and with 4 alone, so with both off
+// whatever band is left is not the road's reflection at all). Which one takes the bands off says which term they
+// are (road_shader.txt, my ESWC dump 2026-12-08).
+enum LegacySheen { kSheenOff = 0, kSheenForever = 2, kSheenNoReflection = 3, kSheenNoGlint = 4, kSheenHorizon = 5, kSheenNone = 6 };
 int legacySheenVariant() {
     const int v = Config::get().settings.roadSheenFix;
-    return v >= 2 && v <= 5 ? v : kSheenOff;
+    return v >= 2 && v <= 6 ? v : kSheenOff;
 }
 const char* legacySheenName(int v) {
     switch (v) {
@@ -4547,6 +4550,7 @@ const char* legacySheenName(int v) {
         case kSheenNoReflection: return "no sky reflection (the road's FresnelSpec black)";
         case kSheenNoGlint: return "no sun glint (the road's reflection cube's alpha black)";
         case kSheenHorizon: return "the cube's horizon strong (30 % at level, 70 % at 24 degrees, full from 40; its alpha kept)";
+        case kSheenNone: return "no sky reflection and no sun glint (the road's FresnelSpec black and its reflection cube's alpha black)";
         default: return "off";
     }
 }
@@ -4633,7 +4637,8 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     const float params[4] = {0.6f, 0.25f, 0.15f, 0.1f};
     // The older games' "no sky reflection" variant: the same shader faded to nothing over the whole column range.
     const float black[4] = {0.6f, 0.25f, 1e6f, 0.0f};
-    device->SetPixelShaderConstantF(0, engine::legacy() && legacySheenVariant() == kSheenNoReflection ? black : params, 1);
+    const int legacyVariant = engine::legacy() ? legacySheenVariant() : kSheenOff;
+    device->SetPixelShaderConstantF(0, legacyVariant == kSheenNoReflection || legacyVariant == kSheenNone ? black : params, 1);
     s_quad.draw(device, desc.Width, desc.Height);
     device->SetRenderTarget(0, savedTarget);
     device->SetDepthStencilSurface(savedDepth);
@@ -4821,7 +4826,7 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     if (ps == s_psLegacy) {
         const float glint[4] = {1.0f, 0.05f, 0.3f, 0.0f};   // kSheenNoGlint: colour as it is, alpha black
         const float horizon[4] = {0.3f, 0.1f, 0.65f, 1.0f}; // kSheenHorizon: 30 % at level, 70 % at 24 degrees, full from 40, alpha kept
-        device->SetPixelShaderConstantF(1, variant == kSheenNoGlint ? glint : horizon, 1);
+        device->SetPixelShaderConstantF(1, variant == kSheenNoGlint || variant == kSheenNone ? glint : horizon, 1);
     }
     for (int face = 0; face < 6; face++) {
         IDirect3DSurface9* surface = nullptr;
@@ -4845,58 +4850,104 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     return g_cubeCopy.damped;
 }
 
-// The older games, once: the road's spec map, FresnelSpec and reflection cube at level 0 as the game holds them
-// (road_textures.bin next to tmvs.log: per surface stage, D3DFORMAT, width, height, face, pitch, rows, then the
-// rows), to work out the road's sky reflection per pixel from a capture. A texture that can't be locked (not in
-// the managed pool) is logged and left out.
-void dumpRoadTextures(IDirect3DDevice9* device, const void* shader) {
-    static bool s_done = false;
-    if (s_done) return;
-    s_done = true;
-    const int stages[3] = {1, roadFresnelStage(shader), roadTextureStage(shader, L"cubereflectsoft")};
-    const std::wstring path = log::dataDir() + L"\\road_textures.bin";
-    FILE* f = _wfopen(path.c_str(), L"wb");
-    if (!f) return;
-    hook::InternalScope internal;
-    int surfaces = 0;
-    for (int stage : stages) {
-        if (stage < 0) continue;
-        IDirect3DBaseTexture9* t = nullptr;
-        device->GetTexture(stage, &t);
-        if (!t) continue;
-        const D3DRESOURCETYPE type = t->GetType();
-        D3DSURFACE_DESC desc{};
-        if (type == D3DRTYPE_CUBETEXTURE) static_cast<IDirect3DCubeTexture9*>(t)->GetLevelDesc(0, &desc);
-        else if (type == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &desc);
-        else {
-            t->Release();
-            continue;
-        }
-        const bool block = desc.Format == D3DFMT_DXT1 || desc.Format == D3DFMT_DXT2 || desc.Format == D3DFMT_DXT3 || desc.Format == D3DFMT_DXT4 ||
-                           desc.Format == D3DFMT_DXT5;
-        const uint32_t rows = block ? (desc.Height + 3) / 4 : desc.Height;
-        for (int face = 0; face < (type == D3DRTYPE_CUBETEXTURE ? 6 : 1); face++) {
-            D3DLOCKED_RECT r{};
-            const HRESULT hr = type == D3DRTYPE_CUBETEXTURE
-                                   ? static_cast<IDirect3DCubeTexture9*>(t)->LockRect(static_cast<D3DCUBEMAP_FACES>(face), 0, &r, nullptr, D3DLOCK_READONLY)
-                                   : static_cast<IDirect3DTexture9*>(t)->LockRect(0, &r, nullptr, D3DLOCK_READONLY);
-            if (FAILED(hr) || !r.pBits) {
-                TMVS_LOG("road: road_textures.bin: stage %d (format %u, %ux%u) can't be locked (0x%08lx)", stage, static_cast<unsigned>(desc.Format),
-                         desc.Width, desc.Height, static_cast<unsigned long>(hr));
-                break;
-            }
-            const uint32_t header[7] = {static_cast<uint32_t>(stage), static_cast<uint32_t>(desc.Format), desc.Width, desc.Height,
-                                        static_cast<uint32_t>(face), static_cast<uint32_t>(r.Pitch), rows};
-            fwrite(header, sizeof(header), 1, f);
-            fwrite(r.pBits, static_cast<size_t>(r.Pitch) * rows, 1, f);
-            if (type == D3DRTYPE_CUBETEXTURE) static_cast<IDirect3DCubeTexture9*>(t)->UnlockRect(static_cast<D3DCUBEMAP_FACES>(face), 0);
-            else static_cast<IDirect3DTexture9*>(t)->UnlockRect(0);
-            surfaces++;
-        }
-        t->Release();
+// LegacyRoadMip (the older games, 2.1.1, my test): the band along the road 6-13 m ahead that moves with the view
+// stayed with every Road sheen fix variant (my test 2026-12-08 15:42) and is much stronger while driving than in
+// single frames: texture aliasing, not the reflection? The game samples the road trilinear without a LOD bias
+// (road_shader.txt, my ESWC dump 2026-12-08: StadiumRoadBorder's stages min linear (anisotropic with Texture
+// filtering), mip linear, bias 0). So on every Stadium block draw (road, kerbs, platforms, the Stadium grass;
+// stages with a mip-mapped 2D texture, no render targets, no cubes): 0 as the game; 1 trilinear (the mip filter
+// linear where the game had point or none); 2 that and the mip level 0.5 softer; 3 a whole level softer.
+// The game's states go back after the draw. Once a map the log says what the game itself set on those draws.
+struct RoadMipSaved {
+    unsigned mask = 0;
+    DWORD mipFilter[8] = {}, bias[8] = {};
+};
+RoadMipSaved g_roadMip;
+struct RoadMipCounts {
+    unsigned draws = 0, stages = 0, mipNone = 0, mipPoint = 0, mipLinear = 0, biased = 0;
+    float biasMin = 0.0f, biasMax = 0.0f;
+} g_roadMipCounts;
+
+const char* roadMipName(int v) {
+    switch (v) {
+        case 1: return "trilinear (the mip filter linear where the game has point or none, its bias kept)";
+        case 2: return "trilinear, the mip level 0.5 softer (LOD bias +0.5)";
+        case 3: return "trilinear, the mip level 1 softer (LOD bias +1)";
+        default: return "as the game samples it";
     }
-    fclose(f);
-    TMVS_LOG("road: road_textures.bin: %d surfaces of the road's spec map, FresnelSpec and reflection cube written", surfaces);
+}
+
+void roadMipBeforeDraw(IDirect3DDevice9* device) {
+    g_roadMip.mask = 0;
+    if (!engine::legacy() || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const int variant = std::clamp(Config::get().settings.legacyRoadMip, 0, 3);
+    static int s_variant = -1;
+    if (variant != s_variant) {
+        s_variant = variant;
+        TMVS_LOG("road: LegacyRoadMip %d: %s, on the Stadium blocks' draws", variant, roadMipName(variant));
+    }
+    const void* shader = engine::currentShader();
+    if (!shader || (roadNormalStage(shader) < -1 && !stadiumBlockMaterial(shader))) return;
+    const float add = variant == 2 ? 0.5f : variant == 3 ? 1.0f : 0.0f;
+    unsigned seen = 0;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        D3DSURFACE_DESC desc{};
+        const bool ok = base->GetType() == D3DRTYPE_TEXTURE && base->GetLevelCount() > 1 &&
+                        SUCCEEDED(static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc)) &&
+                        !(desc.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL));
+        base->Release();
+        if (!ok) continue;
+        DWORD mipFilter = 0, biasBits = 0;
+        device->GetSamplerState(stage, D3DSAMP_MIPFILTER, &mipFilter);
+        device->GetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, &biasBits);
+        float bias = 0.0f;
+        memcpy(&bias, &biasBits, sizeof(bias));
+        seen++;
+        g_roadMipCounts.stages++;
+        if (mipFilter == D3DTEXF_NONE) g_roadMipCounts.mipNone++;
+        else if (mipFilter == D3DTEXF_POINT) g_roadMipCounts.mipPoint++;
+        else g_roadMipCounts.mipLinear++;
+        if (bias != 0.0f) {
+            if (!g_roadMipCounts.biased || bias < g_roadMipCounts.biasMin) g_roadMipCounts.biasMin = bias;
+            if (!g_roadMipCounts.biased || bias > g_roadMipCounts.biasMax) g_roadMipCounts.biasMax = bias;
+            g_roadMipCounts.biased++;
+        }
+        if (!variant) continue;
+        g_roadMip.mipFilter[stage] = mipFilter;
+        g_roadMip.bias[stage] = biasBits;
+        g_roadMip.mask |= 1u << stage;
+        if (mipFilter != D3DTEXF_LINEAR) device->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+        if (add != 0.0f) {
+            const float biased = bias + add;
+            DWORD value = 0;
+            memcpy(&value, &biased, sizeof(value));
+            device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, value);
+        }
+    }
+    if (!seen) return;
+    g_roadMipCounts.draws++;
+    // Once a map, after a few thousand of these draws: how the game itself samples them (my log).
+    static int s_map = -1;
+    if (s_map != engine::mapLoads() && g_roadMipCounts.draws >= 3000) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("road: the game's sampling on %u Stadium block draws, %u mip-mapped texture stages: mip filter none %u, point %u, linear %u; "
+                 "LOD bias not 0 on %u (%.2f to %.2f)",
+                 g_roadMipCounts.draws, g_roadMipCounts.stages, g_roadMipCounts.mipNone, g_roadMipCounts.mipPoint, g_roadMipCounts.mipLinear,
+                 g_roadMipCounts.biased, g_roadMipCounts.biasMin, g_roadMipCounts.biasMax);
+        g_roadMipCounts = RoadMipCounts();
+    }
+}
+
+void roadMipAfterDraw(IDirect3DDevice9* device) {
+    if (!g_roadMip.mask) return;
+    for (DWORD stage = 0; stage < 8; stage++) {
+        if (!(g_roadMip.mask & (1u << stage))) continue;
+        device->SetSamplerState(stage, D3DSAMP_MIPFILTER, g_roadMip.mipFilter[stage]);
+        device->SetSamplerState(stage, D3DSAMP_MIPMAPLODBIAS, g_roadMip.bias[stage]);
+    }
+    g_roadMip.mask = 0;
 }
 
 void sheenBeforeDraw(IDirect3DDevice9* device) {
@@ -4907,7 +4958,6 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     const int normalStage = roadNormalStage(shader);
     static bool s_roadDumped = false;
     if (normalStage >= 0) dumpDrawShaders(device, shader, normalStage, L"road_shader.txt", s_roadDumped);
-    if (normalStage >= 0 && engine::legacy()) dumpRoadTextures(device, shader);
     if (!Config::get().settings.roadSheenFix) return;
     // The older games: Forever's version only made their road darker, the kerbs most (my ESWC test 2026-12-01),
     // but the bands are there (my test 2026-12-08). The test variants (legacySheenVariant), switched live: a new
@@ -4934,7 +4984,7 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     if (stage < 0) return;
     hook::InternalScope internal;
     g_cubeStage = -1;
-    // The older games' variants 4 and 5 change only the cube, 3 only the Fresnel.
+    // The older games' variants 4 and 5 change only the cube, 3 only the Fresnel, 6 both.
     const bool fresnelToo = variant != kSheenNoGlint && variant != kSheenHorizon;
     const bool cubeToo = variant != kSheenNoReflection;
     if (fresnelToo) {
@@ -5038,6 +5088,7 @@ void onDrawDone(IDirect3DDevice9* device) {
     sheenAfterDraw(device);
     waterAfterDraw(device);
     anisoAfterDraw(device);
+    roadMipAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
@@ -6843,6 +6894,7 @@ void onDraw(IDirect3DDevice9* device) {
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
+    roadMipBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterMirrorBeforeDraw(device);
