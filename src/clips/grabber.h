@@ -55,6 +55,10 @@ public:
     // (direct: queued for the encoder).
     bool grab(IDirect3DDevice9* device, IDirect3DSurface9* source, int width, int height, int64_t time);
     bool fresh() const { return m_direct ? m_freshSlot >= 0 : m_fresh; }
+    // Draws onto the copy made last (copy(), not grabbed yet; a render target at the video's size): draw(user, surface)
+    // inside the internal calls above (Horizon's widgets, chosen for videos). Direct: the copy's done-query is issued
+    // again after it, so the encoder takes the copy with the drawing. Returns draw's result, -1 without a copy.
+    int drawOnCopy(IDirect3DDevice9* device, int (*draw)(void* user, IDirect3DSurface9* surface), void* user);
 
     // Direct: NVENC on `device` at this size, rate and bitrate (kept when already open with them:
     // a new recording then starts with a key frame). Takes a moment (150 to 450 ms in my test) on
