@@ -20,6 +20,7 @@
 #include "modpack.h"
 #include "modules/modules.h"
 #include "msaa.h"
+#include "shaderpatch.h"
 #include "overlay.h"
 #include "pipeline.h"
 #include "autoquality.h"
@@ -4935,34 +4936,6 @@ void releaseClampedShaders() {
     g_clampedShaders.clear();
 }
 
-// The game's bytecode with _sat on every instruction that writes oC0 (ps_2_0 and up: each instruction token gives
-// its length). False when there is none or the code can't be read.
-bool saturateColourOutput(std::vector<DWORD>& code) {
-    if (code.size() < 2 || (code[0] & 0xFFFF0000u) != 0xFFFF0000u || ((code[0] >> 8) & 0xFF) < 2) return false;
-    bool patched = false;
-    for (size_t i = 1; i < code.size();) {
-        const DWORD token = code[i];
-        if (token == 0x0000FFFFu) break;
-        const DWORD opcode = token & 0xFFFF;
-        if (opcode == 0xFFFE) { // comment: its length in bits 16-30
-            i += 1 + ((token >> 16) & 0x7FFF);
-            continue;
-        }
-        const DWORD length = (token >> 24) & 0x0F;
-        // Not dcl (31), def (81), defi (48), defb (47): their first parameter is no output.
-        if (length >= 1 && i + 1 < code.size() && opcode != 31 && opcode != 81 && opcode != 47 && opcode != 48) {
-            DWORD& dst = code[i + 1];
-            const DWORD type = ((dst >> 28) & 0x7) | ((dst >> 8) & 0x18);
-            if (type == 8 /* D3DSPR_COLOROUT */) {
-                dst |= 1u << 20; // D3DSPDM_SATURATE
-                patched = true;
-            }
-        }
-        i += 1 + length;
-    }
-    return patched;
-}
-
 // The shader's clamped copy if it is one of the blocks' (null: not, or it can't be made). Read once per shader.
 IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixelShader9* game) {
     ClampedShader& c = g_clampedShaders[game];
@@ -4979,15 +4952,15 @@ IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixel
             TMVS_LOG("road: the highlight clamp can't read shader %p (GetFunction 0x%08lx)", static_cast<void*>(game), static_cast<unsigned long>(hr));
         return nullptr;
     }
-    static const char kFamily[] = "ReflectSoft";
-    const char* bytes = reinterpret_cast<const char*>(code.data());
-    c.block = std::search(bytes, bytes + code.size() * 4, kFamily, kFamily + sizeof(kFamily) - 1) != bytes + code.size() * 4;
+    c.block = shaderpatch::containsText(code, "ReflectSoft");
     if (!c.block) return nullptr;
     const DWORD version = code[0];
-    if (!saturateColourOutput(code)) {
+    // Not _sat on the write to oC0 itself: the runtime refused those copies (D3DERR_INVALIDCALL, my log 2026-12-08
+    // 21:39). The writes go to a free temp, saturated and moved to oC0 at the end (src/shaderpatch.h).
+    if (!shaderpatch::saturateColourOutput(code)) {
         g_clampFailed++;
         if (s_lines++ < 8)
-            TMVS_LOG("road: the highlight clamp can't take block shader %p (version 0x%08lx, %u bytes): no write to the colour output found",
+            TMVS_LOG("road: the highlight clamp can't take block shader %p (version 0x%08lx, %u bytes): no write to the colour output or no free temp register",
                      static_cast<void*>(game), static_cast<unsigned long>(version), size);
         return nullptr;
     }
