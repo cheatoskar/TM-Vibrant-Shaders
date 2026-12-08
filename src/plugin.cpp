@@ -3795,7 +3795,6 @@ bool roadShader(const void* shader) {
     return roadNormalStage(shader) >= -1;
 }
 
-
 // WaterLook Calm (water11): the game's own water draw (SeaTransPC3: its normal map, its planar reflection
 // target, its Fresnel and refraction) stays as it is: no holes, no hard edges, darker looking down, as in
 // the game. Only the fine ripples go: its normal map is sampled softer for the draw, WaterCalm x 4 mip
@@ -4609,12 +4608,8 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
     device->SetPixelShader(s_ps);
-    // The older games (2.1.1): only the grazing end, gentler, no far fade. Forever's numbers made their whole
-    // road darker (my ESWC test 2026-12-01): held from dot 0.3 down (not 0.6: a fifth to a quarter of the road and
-    // kerbs in my captures 442/443 instead of four fifths), cut to 60 % at grazing (not 25 %).
-    const float forever[4] = {0.6f, 0.25f, 0.15f, 0.1f};
-    const float legacy[4] = {0.3f, 0.6f, 0.15f, 1.0f};
-    device->SetPixelShaderConstantF(0, engine::legacy() ? legacy : forever, 1);
+    const float params[4] = {0.6f, 0.25f, 0.15f, 0.1f};
+    device->SetPixelShaderConstantF(0, params, 1);
     s_quad.draw(device, desc.Width, desc.Height);
     device->SetRenderTarget(0, savedTarget);
     device->SetDepthStencilSurface(savedDepth);
@@ -4623,16 +4618,9 @@ IDirect3DTexture9* dampedFresnel(IDirect3DDevice9* device, IDirect3DBaseTexture9
     state->Apply();
     state->Release();
     static int s_fresnelLines = 0;
-    if (s_fresnelLines++ < 4) {
-        if (engine::legacy())
-            TMVS_LOG("road: RoadSheenFix (older games): the road's FresnelSpec (%ux%u, format %u, %lu mip levels) copied, held below dot 0.3, "
-                     "cut to 60 %% at grazing",
-                     desc.Width, desc.Height, static_cast<unsigned>(desc.Format), source->GetLevelCount());
-        else
-            TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u, %lu mip levels; the copy 1) copied, held below dot 0.6, cut to a quarter at grazing "
-                     "and faded to a tenth below dot 0.15 (the far road)",
-                     desc.Width, desc.Height, static_cast<unsigned>(desc.Format), source->GetLevelCount());
-    }
+    if (s_fresnelLines++ < 4) TMVS_LOG("road: RoadSheenFix: the road's FresnelSpec (%ux%u, format %u, %lu mip levels; the copy 1) copied, held below dot 0.6, cut to a quarter at grazing "
+             "and faded to a tenth below dot 0.15 (the far road)",
+             desc.Width, desc.Height, static_cast<unsigned>(desc.Format), source->GetLevelCount());
     return g_fresnel.damped.texture;
 }
 
@@ -4814,15 +4802,9 @@ void sheenBeforeDraw(IDirect3DDevice9* device) {
     static bool s_roadDumped = false;
     if (normalStage >= 0) dumpDrawShaders(device, shader, normalStage, L"road_shader.txt", s_roadDumped);
     if (!Config::get().settings.roadSheenFix) return;
-    // ESWC, Sunrise and Original (2.1.1): the bands are in their image too, drawn by the same kind of road shader
-    // (TDiff_Spec_Nrm TOcc CSpecSoft PC3 with FresnelSpec and DefaultCubeReflectSoft). My ESWC captures 442/443: in
-    // the game's own image the kerbs seen at a grazing angle (dot(-eye, n) below 0.3, from about 10 m on) are 1.5 to
-    // 2.5 times as bright as the near ones, the road 10 to 25 % brighter; ours keeps that. Forever's numbers made
-    // their road darker, the kerbs most (my ESWC test 2026-12-01): they hold everything below dot 0.6, which there
-    // is 80 % of the road and kerbs a chase camera sees. So there only the road's own materials (StadiumRoad...:
-    // the road, the kerbs, the details), not the other blocks, and only the grazing part (dampedFresnel); the
-    // cube's horizon as on Forever (only reflections at a grazing angle point there).
-    if (engine::legacy() && normalStage < -1) return;
+    // Forever only: on ESWC, Sunrise and Original it only made the road darker, the kerbs most (my ESWC test
+    // 2026-12-01); the bands it is for weren't seen there.
+    if (engine::legacy()) return;
     // Not only the road: the platform blocks and the other Stadium blocks drawn with the same sky reflection
     // took the same glare (my TMUF capture 386, A01's platforms 2026-12-01). Every Stadium block material
     // with the FresnelSpec texture gets the damped copy; the car and the other environments keep theirs.
