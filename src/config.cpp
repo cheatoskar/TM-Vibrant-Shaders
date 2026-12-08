@@ -200,6 +200,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyGameShadows", "Game shadows", "Game integration", Bool, legacyGameShadows, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyHdrClamp", "Road highlight fix", "Game integration", Bool, legacyHdrClamp, 0.0f, 1.0f),
         TMVS_FIELD("LegacyWetDirtRoads", "Wet dirt roads", "Game integration", Bool, legacyWetDirtRoads, 0.0f, 1.0f),
         TMVS_FIELD("LegacyGloss", "Road gloss", "Game integration", Float, legacyGloss, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
@@ -1707,6 +1708,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.anisotropy = keepVideo.anisotropy;
     s.roadSheenFix = keepVideo.roadSheenFix;
     s.legacyGameShadows = keepVideo.legacyGameShadows;
+    s.legacyHdrClamp = keepVideo.legacyHdrClamp;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     // View distance and block detail are machine settings too: without these two lines every start (the load
     // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
@@ -2385,6 +2387,7 @@ void Config::load() {
     settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
     settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
     settings.legacyGameShadows = GetPrivateProfileIntW(L"Settings", L"LegacyGameShadows", 0, ini) != 0;
+    settings.legacyHdrClamp = GetPrivateProfileIntW(L"Settings", L"LegacyHdrClamp", 1, ini) != 0;
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);

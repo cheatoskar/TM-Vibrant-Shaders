@@ -78,6 +78,9 @@ struct Settings {
     // Game shadows (the older games, 2.1.1): false leaves the game's own shadow map out of the main camera (its coarse
     // sun shadows laid bands beside the pipes over the road; ours replace them: plugin.cpp, gameShadowBeforeDraw).
     bool legacyGameShadows = false;
+    // Road highlight clamp (the older games, 2.1.1): with Game HDR the Stadium blocks' own output is cut at white as in
+    // the game's 8-bit target (plugin.cpp, hdrClampBeforeDraw).
+    bool legacyHdrClamp = true;
     bool msaaAlphaToCoverage = true;
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.

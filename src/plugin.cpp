@@ -4885,6 +4885,110 @@ void gameShadowAfterDraw(IDirect3DDevice9* device) {
     g_gameShadow.mask = 0;
 }
 
+// Road highlight clamp (LegacyHdrClamp, the older games, 2.1.1; on by default): with Game HDR the game draws into a
+// float target, which keeps what its block shaders write above white. On ESWC the road's own sky reflection and sun
+// glint (its spec map, tyre-mark patterns and the grates' mesh in it) add up past 1 (capture_454.hdr16: 102 000 pixels
+// of the Stadium blocks above 1, up to 1.6); the game's 8-bit target cuts them at white, so in the game they hardly
+// show. Taken as real light by the tone curve, they came out as bright tyre-mark shapes beside the dark marks, at
+// kerbs and grates most, stronger while driving (my test 2026-12-08: all gone with Game HDR off). On: each Stadium
+// block draw of the main camera (not lamps, not cars: their light stays above white) runs a copy of the game's own
+// pixel shader whose colour output is saturated (_sat on every write to oC0, nothing else changed); the game's
+// shader goes back after the draw. Only while Game HDR's float target is in use.
+struct ClampedShader {
+    IDirect3DPixelShader9* shader = nullptr; // ours (null: could not be made)
+    bool tried = false;
+};
+std::unordered_map<IDirect3DPixelShader9*, ClampedShader> g_clampedShaders;
+IDirect3DPixelShader9* g_clampSaved = nullptr; // the game's, held until put back
+unsigned g_clampDraws = 0, g_clampFailed = 0;
+
+void releaseClampedShaders() {
+    for (auto& entry : g_clampedShaders) gfx::release(entry.second.shader);
+    g_clampedShaders.clear();
+}
+
+// The game's bytecode with _sat on every instruction that writes oC0 (ps_2_0 and up: each instruction token gives
+// its length). False when there is none or the code can't be read.
+bool saturateColourOutput(std::vector<DWORD>& code) {
+    if (code.size() < 2 || (code[0] & 0xFFFF0000u) != 0xFFFF0000u || ((code[0] >> 8) & 0xFF) < 2) return false;
+    bool patched = false;
+    for (size_t i = 1; i < code.size();) {
+        const DWORD token = code[i];
+        if (token == 0x0000FFFFu) break;
+        const DWORD opcode = token & 0xFFFF;
+        if (opcode == 0xFFFE) { // comment: its length in bits 16-30
+            i += 1 + ((token >> 16) & 0x7FFF);
+            continue;
+        }
+        const DWORD length = (token >> 24) & 0x0F;
+        // Not dcl (31), def (81), defi (48), defb (47): their first parameter is no output.
+        if (length >= 1 && i + 1 < code.size() && opcode != 31 && opcode != 81 && opcode != 47 && opcode != 48) {
+            DWORD& dst = code[i + 1];
+            const DWORD type = ((dst >> 28) & 0x7) | ((dst >> 8) & 0x18);
+            if (type == 8 /* D3DSPR_COLOROUT */) {
+                dst |= 1u << 20; // D3DSPDM_SATURATE
+                patched = true;
+            }
+        }
+        i += 1 + length;
+    }
+    return patched;
+}
+
+IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixelShader9* game) {
+    ClampedShader& c = g_clampedShaders[game];
+    if (c.tried) return c.shader;
+    c.tried = true;
+    UINT size = 0;
+    if (FAILED(game->GetFunction(nullptr, &size)) || size < 8) return nullptr;
+    std::vector<DWORD> code(size / 4);
+    if (FAILED(game->GetFunction(code.data(), &size)) || !saturateColourOutput(code)) {
+        g_clampFailed++;
+        return nullptr;
+    }
+    hook::InternalScope internal;
+    if (FAILED(device->CreatePixelShader(code.data(), &c.shader))) {
+        c.shader = nullptr;
+        g_clampFailed++;
+    }
+    return c.shader;
+}
+
+void hdrClampBeforeDraw(IDirect3DDevice9* device) {
+    g_clampSaved = nullptr;
+    if (!engine::legacy() || !g_hdrGame || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const Settings& s = Config::get().settings;
+    if (!s.enabled || !s.legacyHdrClamp) return;
+    const void* material = engine::currentShader();
+    if (!material || !stadiumBlockMaterial(material) || engine::currentSelfLit() || engine::currentMaterial() == engine::Material::Light) return;
+    IDirect3DPixelShader9* game = nullptr;
+    device->GetPixelShader(&game);
+    if (!game) return; // fixed function: its output is cut by its own combiner
+    IDirect3DPixelShader9* ours = clampedShaderFor(device, game);
+    if (!ours) {
+        game->Release();
+        return;
+    }
+    hook::InternalScope internal;
+    g_clampSaved = game; // the reference GetPixelShader took, given back after the draw
+    device->SetPixelShader(ours);
+    g_clampDraws++;
+    static int s_map = -1;
+    if (s_map != engine::mapLoads() && g_clampDraws > 2000) {
+        s_map = engine::mapLoads();
+        TMVS_LOG("road: Game HDR highlight clamp on %u draws of the Stadium blocks so far, %u shaders clamped, %u could not be", g_clampDraws,
+                 static_cast<unsigned>(g_clampedShaders.size()) - g_clampFailed, g_clampFailed);
+    }
+}
+
+void hdrClampAfterDraw(IDirect3DDevice9* device) {
+    if (!g_clampSaved) return;
+    hook::InternalScope internal;
+    device->SetPixelShader(g_clampSaved);
+    g_clampSaved->Release();
+    g_clampSaved = nullptr;
+}
+
 void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
@@ -4995,6 +5099,7 @@ void onDrawDone(IDirect3DDevice9* device) {
     waterAfterDraw(device);
     anisoAfterDraw(device);
     gameShadowAfterDraw(device);
+    hdrClampAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
@@ -6801,6 +6906,7 @@ void onDraw(IDirect3DDevice9* device) {
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
     gameShadowBeforeDraw(device);
+    hdrClampBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterMirrorBeforeDraw(device);
@@ -7285,6 +7391,7 @@ void onPreReset() {
     releaseCubeCopy();
     releaseCalmCopies();
     releaseWhiteTexture();
+    releaseClampedShaders();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();

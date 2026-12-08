@@ -501,6 +501,7 @@ const char* tooltipFor(const char* key) {
         {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
         {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
         {"LegacyGameShadows", "The game's own sun shadows. Ours replace them."},
+        {"LegacyHdrClamp", "Stops bright tyre-mark shapes on the road with Game HDR."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"BlockDetail", "Keeps curves round further away. Roads get twice the distance, Max keeps everything round."},
         {"GrassReach", "Draws the grass blades further from the camera."},
