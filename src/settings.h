@@ -75,12 +75,9 @@ struct Settings {
     // Road sheen fix (0 off, 1 on): the light bands along the kerbs of curves that move with the view are the game's
     // own sky reflection on the road at grazing angles; its Fresnel lookup is held there (plugin.cpp, sheenBeforeDraw).
     int roadSheenFix = 1;
-    // LegacyRoadMip (the older games' test, 2.1.1): 0 the game's sampling on the Stadium blocks, 1 trilinear,
-    // 2 and 3 the mip level 0.5 and 1 softer (plugin.cpp, roadMipBeforeDraw). A machine setting.
-    int legacyRoadMip = 0;
-    // LegacyGameShadow (the older games, 2.1.1): 0 the game's own shadow texture (its car and the objects near it,
-    // 512 texels, blurred) on the road as the game draws it, 1 left out (plugin.cpp, gameShadowBeforeDraw). A machine setting.
-    int legacyGameShadow = 0;
+    // Game shadows (the older games, 2.1.1): false leaves the game's own shadow map out of the main camera (its coarse
+    // sun shadows laid bands beside the pipes over the road; ours replace them: plugin.cpp, gameShadowBeforeDraw).
+    bool legacyGameShadows = false;
     bool msaaAlphaToCoverage = true;
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.

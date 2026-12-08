@@ -648,6 +648,8 @@ static bool legacySupports(const Field& f) {
         "WaterClarity",
         // the sea's mirror texture is found through Forever's texture keeper
         "SharpWaterMirror",
+        // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
+        "RoadSheenFix",
         // their grass has the game's own mowing stripes; ours are off there (pipeline.cpp, c25)
         "MowingStripes"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
@@ -676,7 +678,6 @@ static void legacyHost(menu::Host& host) {
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
     // The minimap too (2.1.1: their blocks and the replay's car read, misc/mapview.cpp), without Real look.
     host.supports = legacySupports;
-    host.roadSheenVariants = true; // Road sheen fix: the test variants (plugin.cpp, legacySheenVariant)
 }
 
 static ExternalTarget* g_ext = nullptr;

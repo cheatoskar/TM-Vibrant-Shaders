@@ -152,9 +152,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
         TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
         TMVS_FIELD("TextureFiltering", "Texture filtering", "Image quality", Int, anisotropy, 0.0f, 16.0f),
-        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 6.0f),
-        TMVS_FIELD("LegacyRoadMip", "Road mip test", "Image quality", Int, legacyRoadMip, 0.0f, 3.0f),
-        TMVS_FIELD("LegacyGameShadow", "Game shadow test", "Image quality", Int, legacyGameShadow, 0.0f, 1.0f),
+        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 1.0f),
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
         TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
@@ -201,6 +199,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("DisableGameMSAA", "Turn off game MSAA", "Game integration", Bool, disableGameMSAA, 0.0f, 1.0f),
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyGameShadows", "Game shadows", "Game integration", Bool, legacyGameShadows, 0.0f, 1.0f),
         TMVS_FIELD("LegacyWetDirtRoads", "Wet dirt roads", "Game integration", Bool, legacyWetDirtRoads, 0.0f, 1.0f),
         TMVS_FIELD("LegacyGloss", "Road gloss", "Game integration", Float, legacyGloss, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
@@ -1707,8 +1706,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.msaaSamples = keepVideo.msaaSamples;
     s.anisotropy = keepVideo.anisotropy;
     s.roadSheenFix = keepVideo.roadSheenFix;
-    s.legacyRoadMip = keepVideo.legacyRoadMip;
-    s.legacyGameShadow = keepVideo.legacyGameShadow;
+    s.legacyGameShadows = keepVideo.legacyGameShadows;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     // View distance and block detail are machine settings too: without these two lines every start (the load
     // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
@@ -2385,9 +2383,8 @@ void Config::load() {
     // On's MSAA (Anti-aliasing quality): 2, 4 or 8 samples, below 2 SMAA only; alpha to coverage with it.
     settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
     settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
-    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 6); // 2-6: the older games' test variants (plugin.cpp)
-    settings.legacyRoadMip = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"LegacyRoadMip", 0, ini)), 0, 3);
-    settings.legacyGameShadow = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"LegacyGameShadow", 0, ini)), 0, 1);
+    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
+    settings.legacyGameShadows = GetPrivateProfileIntW(L"Settings", L"LegacyGameShadows", 0, ini) != 0;
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);
