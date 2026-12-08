@@ -752,7 +752,10 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[24][2] = s.focusDistance;
     c[24][3] = s.bokehSize;
     c[25][0] = s.grassDetail;
-    c[25][1] = s.mowingStripes;
+    // Not on the older games: their grass has the game's own mowing stripes (ESWC's StadiumGrassStripe), and ours
+    // (8 m along world x) laid a second, regular set over them: a grid of light and dark stripes over the whole
+    // field, from high up and while driving (my ESWC test 2026-12-08, screen 448).
+    c[25][1] = in.legacy ? 0.0f : s.mowingStripes;
     c[25][2] = s.wind;
     c[25][3] = s.reflections;
     c[26][0] = s.volumetricClouds;

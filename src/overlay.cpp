@@ -649,7 +649,9 @@ static bool legacySupports(const Field& f) {
         // the sea's mirror texture is found through Forever's texture keeper
         "SharpWaterMirror",
         // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
-        "RoadSheenFix"};
+        "RoadSheenFix",
+        // their grass has the game's own mowing stripes; ours are off there (pipeline.cpp, c25)
+        "MowingStripes"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
         if (is(key)) return false;
