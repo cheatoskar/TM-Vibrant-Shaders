@@ -676,7 +676,8 @@ static void legacyHost(menu::Host& host) {
     host.photoHideEditor = false; // no hook on the replay editor's panels
     host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
-    // The minimap too (2.1.1: their blocks and the replay's car read, misc/mapview.cpp), without Real look.
+    // The minimap too (2.1.1: their blocks and the replay's car read, misc/mapview.cpp), with Real look (their
+    // block meshes read, misc/meshread.h).
     host.supports = legacySupports;
 }
 

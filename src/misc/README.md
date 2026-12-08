@@ -1,12 +1,12 @@
 # Misc page (src/misc)
 
 TrackMania Nations/United Forever, and on Nations ESWC, Sunrise and Original (the 2006 engine: the minimap
-without *Real look*, the split times against your best; the TrackMania 2 build has its own). Three small tools on
+with *Real look* from the blocks alone, the split times against your best; the TrackMania 2 build has its own). Three small tools on
 the menu's *Misc* page, each off until the player switches it on:
 
 | Tool | What it shows | Where its data comes from |
 |---|---|---|
-| Minimap, only in the replay editor and exported videos (`mapview.cpp`, `topview.cpp`) | The track's shape seen from above and the car the camera follows; with *Real look* the blocks' meshes from above with their textures; *Auto zoom* by the car's speed (from its motion between the video's frames) | The map's block list in the game's memory (read only), `engine::carPose`; on the older games `engine::legacyMapBlocks` (their CConstructionBlock list and units, the cell size from the map's collection) and `engine::legacyReplayCarPose` (the replay's ghost's car); for *Real look* (Forever only) every block's meshes read from the game's memory as soon as the map is open (`blockmesh.cpp`: the game's own buffers, material and place), and the game's own solid draws inside the map's grid while a replay plays or the export runs (`casters::drawWorld` gives their place), drawn again into a texture; the minimap drawn into the export's own frames (`misc::drawIntoVideo`, an ImGui context of its own at the video's size) |
+| Minimap, only in the replay editor and exported videos (`mapview.cpp`, `topview.cpp`) | The track's shape seen from above and the car the camera follows; with *Real look* the blocks' meshes from above with their textures; *Auto zoom* by the car's speed (from its motion between the video's frames) | The map's block list in the game's memory (read only), `engine::carPose`; on the older games `engine::legacyMapBlocks` (their CConstructionBlock list and units, the cell size from the map's collection) and `engine::legacyReplayCarPose` (the replay's ghost's car); for *Real look* every block's meshes read from the game's memory as soon as the map is open (`blockmesh.cpp`, `meshread.h`: the game's own buffers, material and place; on the older games with their own offsets), and on Forever the game's own solid draws inside the map's grid while a replay plays or the export runs (`casters::drawWorld` gives their place), drawn again into a texture; the minimap drawn into the export's own frames (`misc::drawIntoVideo`, an ImGui context of its own at the video's size) |
 | Split times (`splits.cpp`) | At each checkpoint, in the moment the game registers it: the time and the car's speed against a reference (the map's record, the ghost you race against, your best run, a replay file); a sector clock; a fixed height with five scrolling checkpoint rows; after the finish each sector against your best and the reference; the Session panel (attempts, best / median / last, respawns, spread, your theoretical best from all your runs and replays of the map, the best combined with the reference, the last run's sectors) | The race's own checkpoint times (`engine::raceTimes`), its opponent ghosts' checkpoint times (`engine::raceGhostTimes`), the car's speed (`engine::carSpeed`), all read only; your best run and best sectors in `Documents\TrackMania\TMVS\splits`; your own replays of the map (driver names from `Tracks\Replays\Autosaves`); a replay's checkpoint times and speed at them (`replay.cpp`) from a local file or TMX (`tmx.cpp`) |
 | Finish effects (`confetti.cpp`) | Confetti at the finish, fireworks for a new best run | The finish the split times see |
 
@@ -27,7 +27,7 @@ point.
    checkpoint gate is its plain geometry, as in the editor. Its block reading (`blockmesh.cpp`) walks
    every block the same way (its mobils, their mesh trees, each mesh with its own material's colour
    map); what it draws never depends on the block info, its name or its waypoint field (the first
-   block's name is read once per map for a log line only).
+   block's name, on the older games the first three blocks' names, is read once per map for log lines only).
    *Real look* off (`MinimapTextured=0`) leaves the squares. Nothing is drawn in the 3D world at all (no
    beams, rays or markers): every tool is a 2D ImGui window over the finished image.
 2. **Split times appear only when the game registers a checkpoint.** `splits::update` reacts to the
@@ -191,3 +191,30 @@ the draws taken (the log line's count "the material's own colour map" and the ma
 TEXCOORD0 is its coordinate (a wrong one still gives the texture's average colour at this size), and
 the cost (the same log line). The frame-capture previewer can't emulate it: a capture holds the
 finished image and depth, not the draw calls.
+
+
+## Real look on the 2006 engine (Nations ESWC, Sunrise, Original)
+
+The same block reading (`meshread.h`, the walk shared with Forever and tested on fake objects in
+`tools/minimaptest.cpp`), each game's offsets in `meshread.h` (`eswcLayout`, `sunriseLayout`), the code
+addresses compared rebased by `engine::meshLayout`. Read from each exe's code with Ghidra and capstone
+(2026-12-08, static, nothing run): the renderer is Forever's code (CDx9VisualKeeper's loaders, its indexation,
+RenderVisualGeometry's switch with the same cases and jump table, the vertex declarations' lookup), the three
+older games' copies of it the same instruction for instruction apart from their globals. What differs from
+Forever: the block's one mobil +0x34 (no clip mobils), the mobil's item +0x3c and links +0x48 (count +0x4c),
+the item told by its class (CHmsItem 0x06003000: it has no pointer back to its mobil), its solid +0x50 (Sunrise
+and Original +0x54) and corpora +0x24, the corpus' item +0x54, the solid's tree +0x64 (+0x68), the tree's
+place, visual, shader and flags +0x5c, +0x90, +0x94, +0x9c (Sunrise and Original 4 more), the tree classes'
+child functions in vtable slots 35/36, the mip's levels after its children ({+0xb0, +0xb4}, {+0xb4, +0xb8});
+the visual's flags +0x34, its splits {+0x38, +0x3c} and poly groups {+0x68, +0x6c}; the keeper's loader +0x30,
+geometry +0x34 + 12 p, index buffer +0x7c, process +0x90 and lines +0x94. The colour map: the material's
+texture whose file ends in D, Stadium's grass, else the texture that names the material
+(`engine::materialDiffuse`, the same bitmap -> texture keeper -> Direct3D texture as Forever).
+
+The camera's draws aren't taken there: on ESWC almost no main-camera draw resolves to a material of the
+table (my log: 4693 of 5000 without one), so the picture is what the blocks give and anything else stays a
+square. `tmvs-<game>.log`: the first three blocks' chains (`misc: minimap: block N (name): mobil, item and its
+class, solid, tree, first visual, its keeper and loader`) and `misc: minimap: blocks read ...` with where the
+chains ended. What only the game can prove: that the chains are there in a replay (the block lines), that
+the meshes land on their squares (`first block read: ... at cell ..., the first at ...`) and that the colour
+maps are bound (`misc: minimap: material ...`).

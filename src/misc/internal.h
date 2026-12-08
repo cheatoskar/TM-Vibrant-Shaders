@@ -132,6 +132,9 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data);
 // Before, they wait, so every mesh a block has comes from the block (the same texture coordinates and
 // colour everywhere; the camera's grass came out coarser) and the camera only adds what no block has.
 bool firstPassDone();
+// Real look in this game: Forever (the camera's draws on any build, the blocks where its addresses are
+// known), and the 2006 engine games whose renderer is read (engine::meshLayout: ESWC, Sunrise, Original).
+bool available();
 } // namespace blockmesh
 
 // Minimap (mapview.cpp), only in the replay editor and the video export's frames.

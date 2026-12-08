@@ -245,8 +245,8 @@ void save(IniFile& ini) {
 void drawPage() {
     Settings& s = g_settings;
     bool changed = false;
-    // Every game of this build has the minimap (TMX allows it only in replays and the video export); the
-    // older games without Real look (it reads Forever's meshes).
+    // Every game of this build has the minimap (TMX allows it only in replays and the video export); Real
+    // look where the game's block meshes can be read (Forever, Nations ESWC, Sunrise and Original).
     const bool legacy = engine::legacy();
     ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
     ImGui::Spacing();
@@ -259,7 +259,7 @@ void drawPage() {
         changed |= ImGui::SliderFloat("Size", &s.mapSize, 120.0f, 800.0f, "%.0f px");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("At 1440p; smaller screens scale it down.");
         changed |= ImGui::SliderFloat("Opacity", &s.mapOpacity, 0.2f, 1.0f, "%.2f");
-        if (!legacy) {
+        if (blockmesh::available()) {
             changed |= ImGui::Checkbox("Real look", &s.mapTextured);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
         }
@@ -315,7 +315,8 @@ void drawPage() {
 
 void sceneDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start, UINT count,
                const float view[16], const float projection[16]) {
-    if (g_collect && blockmesh::firstPassDone()) topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
+    // The older games: no camera draws (their material is mostly unknown there), only the blocks.
+    if (g_collect && !engine::legacy() && blockmesh::firstPassDone()) topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
 }
 
 void releaseDevice() {
@@ -324,7 +325,7 @@ void releaseDevice() {
 
 bool wantsOverlay(const Frame& frame) {
     // Not tied to an open map: Shoot video closes and loads the map again, the picture stays.
-    topview::setWanted(g_settings.minimap && g_settings.mapTextured && !engine::legacy());
+    topview::setWanted(g_settings.minimap && g_settings.mapTextured && blockmesh::available());
     g_collect = mapview::wanted();
     if (g_collect) mapview::prepare(frame.device);
     // The older games: a replay shows (their replay editor, ESWC's replay viewer) and no race's car is

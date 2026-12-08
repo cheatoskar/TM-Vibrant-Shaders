@@ -161,7 +161,8 @@ void readForever(uint32_t count, uintptr_t data, engine::LegacyMapBlocks& out) {
 
 void build(const void* map, const engine::LegacyMapBlocks& read) {
     Picture& p = g_picture;
-    const bool legacy = engine::legacy(); // no picture from above there (topview)
+    const bool legacy = engine::legacy();
+    const bool picture = blockmesh::available(); // the picture from above (topview)
     p.map = map;
     p.count = read.count;
     p.data = read.data;
@@ -176,7 +177,7 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
     p.track = false;
     p.carChecked = false;
     if (read.blocks.empty()) {
-        if (!legacy) topview::clearRegion();
+        if (picture) topview::clearRegion();
         return;
     }
     struct Column {
@@ -218,7 +219,7 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
     }
     if (columns.empty() || maxX - minX >= kMaxGrid || maxZ - minZ >= kMaxGrid) {
         TMVS_LOG("misc: minimap: %u blocks, %d read, no picture (%zu cells)", read.count, p.blocks, columns.size());
-        if (!legacy) topview::clearRegion();
+        if (picture) topview::clearRegion();
         return;
     }
     p.minX = minX;
@@ -234,7 +235,7 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
     // picture made while the replay played is kept.
     const std::string uid = engine::currentMapUid();
     const uint64_t identity = uid.empty() ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(map)) : std::hash<std::string>()(uid) | 1ull << 63;
-    if (!legacy)
+    if (picture)
         topview::setRegion(identity, minX * p.cellSize, minZ * p.cellSize, (maxX + 1) * p.cellSize, (maxZ + 1) * p.cellSize, top, p.sizeX, p.sizeZ);
     p.width = p.sizeX * kPixelsPerCell;
     p.height = p.sizeZ * kPixelsPerCell;
@@ -316,7 +317,7 @@ void poll() {
     if (map == p.map && p.read && count == p.count && data == p.data) return;
     // Blocks removed in the editor: the picture from above starts over (what is still there comes
     // back as the game draws it).
-    if (!legacy && map == p.map && p.read && count < p.count) topview::clearRegion();
+    if (blockmesh::available() && map == p.map && p.read && count < p.count) topview::clearRegion();
     engine::LegacyMapBlocks read;
     if (legacy) {
         if (!engine::legacyMapBlocks(read)) read = engine::LegacyMapBlocks();
@@ -470,8 +471,8 @@ std::string describe() {
 
 void prepare(IDirect3DDevice9* device) {
     poll();
-    // Real look reads Forever's meshes: not on the older games (the squares there).
-    if (settings().mapTextured && !engine::legacy()) {
+    // Real look where the game's meshes are read (Forever, the older games: engine::meshLayout); else the squares.
+    if (settings().mapTextured && blockmesh::available()) {
         // The blocks' meshes read at once (a share a frame), then what is queued drawn.
         const Picture& p = g_picture;
         if (p.read && p.cells > 0) blockmesh::read(device, p.count, p.data);
@@ -492,7 +493,7 @@ void drawPageInfo() {
     }
     const Picture& p = g_picture;
     if (p.read && p.cells > 0) ImGui::TextDisabled("%d blocks, %d x %d cells", p.blocks, p.sizeX, p.sizeZ);
-    if (p.read && p.cells > 0 && settings().mapTextured && !engine::legacy()) ImGui::TextDisabled("Real look: %d meshes drawn", topview::meshes());
+    if (p.read && p.cells > 0 && settings().mapTextured && blockmesh::available()) ImGui::TextDisabled("Real look: %d meshes drawn", topview::meshes());
 }
 
 double milliseconds() {
@@ -653,7 +654,7 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
         draw->AddImageQuad(reinterpret_cast<ImTextureID>(p.texture), toScreen(worldX0, worldZ0), toScreen(worldX1, worldZ0),
                            toScreen(worldX1, worldZ1), toScreen(worldX0, worldZ1), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
         // Real look: the blocks the game drew, from above, over the squares (blocks not seen yet stay squares).
-        IDirect3DTexture9* picture = s.mapTextured && !engine::legacy() ? topview::picture() : nullptr;
+        IDirect3DTexture9* picture = s.mapTextured && blockmesh::available() ? topview::picture() : nullptr;
         g_shown.squares = true;
         g_shown.picture = picture != nullptr;
         if (picture) {

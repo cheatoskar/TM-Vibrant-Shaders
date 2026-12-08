@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "misc/meshread.h"
 
 // Hooks into the TrackMania Forever "Vision" engine (CVisionViewportDx9).
 //
@@ -271,17 +272,14 @@ IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t
 // would upload that copy into the slot's texture). Forever only. SharpWaterMirror swaps the
 // sea's mirror texture there (plugin.cpp).
 IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name);
-// The game's code addresses (rebased to this process) the minimap's block reading compares its
-// reads against: never called, only compared (a mesh tree's class by its vtable's child functions,
-// a visual's geometry kind by its keeper's loader). False on an unknown build.
-struct MeshReadAddresses {
-    uintptr_t treeChildCount, treeGetChild; // CPlugTree's vtable slots 31 and 32 (its children at +0x28)
-    uintptr_t mipChildCount, mipGetChild;   // CPlugTreeVisualMip's (children at +0x28, then its levels at +0xac)
-    // CDx9VisualKeeper::LoadAndPrepareGeometry_Static, _StaticVisualSplits, _StaticSubVisuals
-    uintptr_t geometryStatic, geometrySplits, geometrySubVisuals;
-    uintptr_t declarations; // CDx9VertexDeclaration::s_Declarations: CFastBuffer of {SStreamDecl, SStreamDecl, IDirect3DVertexDeclaration9*}
-};
-bool meshReadAddresses(MeshReadAddresses& out);
+// Where the minimap's block reading (misc/blockmesh.cpp, misc/meshread.h) finds a block's meshes in
+// this game: the members' offsets and the game's code addresses (rebased to this process) it compares
+// its reads against, never called (a mesh tree's class by its vtable's child functions, a visual's
+// geometry kind by its keeper's loader). Forever and the three 2006 engine games (meshread.h:
+// foreverLayout, eswcLayout, sunriseLayout); false on an unknown build.
+bool meshLayout(misc::meshread::Layout& out);
+// The 2006 engine: a CConstructionBlock's name (its info's file name without the extension), for the log.
+std::string legacyBlockName(uintptr_t block);
 // The draws' materials are known and their textures can be read: the neon strips are told by
 // their material (Material::Neon), not by their colour. False on an unknown build, without the
 // draw hooks, or while no texture had a file name yet.
