@@ -195,6 +195,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("DisableGameFX", "Turn off game FX", "Game integration", Bool, disableGameFx, 0.0f, 1.0f),
         TMVS_FIELD("ViewDistance", "View distance", "Game integration", Int, viewDistance, 0.0f, 4.0f),
         TMVS_FIELD("BlockDetail", "Block detail", "Game integration", Int, blockDetail, 0.0f, 4.0f),
+        TMVS_FIELD("GrassReach", "Grass reach", "Game integration", Int, grassReach, 0.0f, 3.0f),
         TMVS_FIELD("DisableGameMSAA", "Turn off game MSAA", "Game integration", Bool, disableGameMSAA, 0.0f, 1.0f),
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
@@ -593,7 +594,7 @@ std::string presetFromText(const std::wstring& text, const std::string& fallback
 bool isSystemField(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "DisableGameMSAA") || !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "AutoQuality") ||
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || !strcmp(f.key, "GrassReach") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -1709,6 +1710,7 @@ void applyPreset(Settings& s, Preset preset) {
     // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
     s.viewDistance = keepVideo.viewDistance;
     s.blockDetail = keepVideo.blockDetail;
+    s.grassReach = keepVideo.grassReach;
     s.taaOverlayFix = keepTaaOverlayFix;
     s.taaNoFxaa = keepTaaNoFxaa;
     s.taaRawSamples = keepTaaRaw;
@@ -2382,6 +2384,7 @@ void Config::load() {
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);
+    settings.grassReach = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"GrassReach", 0, ini)), 0, 3);
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
     settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;
     settings.taaRawSamples = GetPrivateProfileIntW(L"Settings", L"TAARawSamples", 0, ini) != 0;

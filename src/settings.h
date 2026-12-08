@@ -83,6 +83,9 @@ struct Settings {
     // twice that: 3x/4x/8x), 4 Max (always the
     // smooth mesh). engine::blockDetail: the game's own mesh distance scale. A machine setting.
     int blockDetail = 0;
+    // GrassReach: 0 the game's detail grass (the blades around the camera), 1/2/3 to 1.5x/2x/3x its distance
+    // (engine::grassReach: the grass mips' own far distances). A machine setting.
+    int grassReach = 0;
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
     bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
     float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)

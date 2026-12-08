@@ -76,6 +76,7 @@ int legacyGame();
 struct LegacyFeatures {
     bool viewDistance = false; // CHmsCamera::ZClipCompute hooked (ViewDistance)
     bool blockDetail = false;  // CPlugTreeVisualMip::s_ScaleZ found (BlockDetail)
+    bool grassReach = false;   // the grass mips' level choice found (GrassReach; ESWC)
     bool gameFx = false;       // the game's bloom / colour FX CanActive patched (DisableGameFX)
     bool freeCam = false;      // the free camera's switch hooked (auto photo mode)
 };
@@ -181,6 +182,13 @@ void viewDistanceLimit(float metres);
 void blockDetail(int level);
 // The mod unloads: the block meshes' distance scale back to the game's (nothing when BlockDetail never wrote it).
 void restoreBlockDetail();
+// GrassReach: 0 the game's detail grass (the blades around the camera), 1/2/3 to 1.5x/2x/3x its distance. The
+// grass mips' own far distances (CPlugTreeVisualMip::LevelsFarZ, which the level choice and the fence shader
+// both read), multiplied when each is next drawn; Game puts the game's values back the same way. Called each
+// frame. Visual only. TMNF, TMUF and Nations ESWC.
+void grassReach(int level);
+// The mod unloads: the game's far distances back on every grass mip still holding ours.
+void restoreGrassReach();
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
