@@ -3116,6 +3116,28 @@ bool installLegacyDrawHooks(const LegacyEngine& e);
 
 const void* g_legacyViewport = nullptr; // the viewport whose frame runs (for the video flags)
 
+// The 2006 engine's viewport (g_legacyViewport): the export's video requested (+0x4a8 ESWC, +0x4f4 Sunrise/Original),
+// this frame written (4 after it, the same as TMNF's VideoAddCurrentFrame) and the stream open.
+bool legacyFrameWrite(const BYTE* v, size_t requested, size_t open) {
+    if (!v || open < requested || !readable(v + requested, open + sizeof(DWORD) - requested)) return false;
+    const auto at = [v](size_t offset) { return *reinterpret_cast<const DWORD*>(v + offset); };
+    return at(requested) != 0 && at(requested + 4) != 0 && at(open) != 0;
+}
+
+bool frameWriteNow() {
+    __try {
+        if (g_legacy) return legacyFrameWrite(static_cast<const BYTE*>(g_legacyViewport), g_legacy->viewportVideoRequested, g_legacy->viewportVideoOpen);
+        const BYTE* v = static_cast<const BYTE*>(g_syncViewport);
+        if (!g_build || !v || !readable(v + kViewportVideoAsync, kViewportVideoDds + sizeof(int) - kViewportVideoAsync)) return false;
+        const auto at = [v](size_t offset) { return *reinterpret_cast<const int*>(v + offset); };
+        if (at(kViewportVideoAdd) == 0 || at(kViewportVideoStream) == 0 || at(kViewportVideoDds) != 0) return false;
+        // spread over three frames: the image is read in phase 0 (unknown phase: every flagged frame)
+        return at(kViewportVideoAsync) == 0 || !g_readPhase || *g_readPhase == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     perfcpu::tracker().point(perfcpu::Point::FrameBeginEnter, perfcpu::now());
     perfcpu::ModScope mod;
@@ -6764,6 +6786,10 @@ bool legacyVideoExport(VideoExport& out) {
     return true;
 }
 } // namespace
+
+bool videoFrameWrite() {
+    return frameWriteNow();
+}
 
 bool videoExport(VideoExport& out) {
     out = VideoExport();

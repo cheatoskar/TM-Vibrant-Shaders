@@ -448,6 +448,19 @@ void showOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT widt
     }
 }
 
+// Horizon's widgets in a video frame (horizon::drawWidgets) into `target` of width x height, into its part crop (uv: x, y,
+// w, h), at the video's clock (ms since the export started).
+void drawHorizonWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height, const float crop[4]) {
+    const int x = static_cast<int>(std::lround(crop[0] * static_cast<float>(width)));
+    const int y = static_cast<int>(std::lround(crop[1] * static_cast<float>(height)));
+    const int w = static_cast<int>(std::lround(crop[2] * static_cast<float>(width)));
+    const int h = static_cast<int>(std::lround(crop[3] * static_cast<float>(height)));
+    const double clock = g_videoClock >= 0.0 ? g_videoClock - g_exportStats.clockStart : -1.0;
+    hook::InternalScope internal; // the host's device calls are not the game's
+    horizon::drawWidgets(device, target, x, y, std::min(w, static_cast<int>(width) - x), std::min(h, static_cast<int>(height) - y), horizon::kVideoFrame,
+                         clock >= 0.0 ? static_cast<int>(clock * 1000.0 + 0.5) : -1);
+}
+
 // The frame's last sample is shaded into g_own.frame: preview, then the encoder's planes.
 void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height) {
     videofile::OwnFormat format;
@@ -458,6 +471,9 @@ void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT wi
     // The Misc page's minimap: only here, in the video's frames.
     misc::drawIntoVideo(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop,
                         g_export.fps > 0.0f ? 1.0f / g_export.fps : 0.0f);
+    // Horizon's widgets chosen for videos (Input Display, the run widgets ...), drawn by the host into the part the video
+    // shows, at the video's clock.
+    drawHorizonWidgets(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop);
     // Half a step of dither: enough to break the bands of a dark sky, while a full step of noise
     // on every pixel cost the encoder bits everywhere.
     if (!g_pipeline.exportPlanes(device, g_own.frame.texture, static_cast<UINT>(format.width), static_cast<UINT>(format.height), format.crop, tenBit,
@@ -7137,11 +7153,49 @@ void writeScreenshot(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
 // Host's menu and bar) has drawn nothing yet, nor has our own menu.
 bool g_frameEndThisFrame = false; // this frame's back buffer was read here (until the next Present)
 
+// The game's own video frames (its AVI with the codec dialog, the MP4 from its image when the mod's frames are off or not
+// ready): Horizon's widgets drawn into the frame's colour surface just before the game reads it back. Without the
+// motion blur's sub-frames only (the game averages those: the widgets would end up faint).
+void horizonWidgetsIntoGameFrame() {
+    if (!g_exporting || !engine::videoFrameWrite()) return;
+    videofile::OwnFormat format;
+    const bool own = videofile::ownFormat(format);
+    if (own && ownReady(format)) return; // the mod's frame goes in, with them (finishOwnFrame)
+    static int s_logged = 0;
+    if (g_export.subFrames) {
+        if (!(s_logged & 1)) TMVS_LOG("horizon: no widgets in the game's video frames with its motion blur (sub-frames)");
+        s_logged |= 1;
+        return;
+    }
+    hook::InternalScope internal;
+    IDirect3DSurface9* target = nullptr;
+    D3DSURFACE_DESC desc{};
+    const auto fits = [&](IDirect3DSurface9* t) {
+        return t && SUCCEEDED(t->GetDesc(&desc)) && static_cast<int>(desc.Width) == g_export.width && static_cast<int>(desc.Height) == g_export.height &&
+               (desc.Usage & D3DUSAGE_RENDERTARGET);
+    };
+    // the frame's colour surface at the video's size: the device's target, else the back buffer
+    if (FAILED(g_device->GetRenderTarget(0, &target)) || !fits(target)) {
+        if (target) target->Release();
+        target = nullptr;
+        if (FAILED(g_device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &target)) || !fits(target)) {
+            if (target) target->Release();
+            if (!(s_logged & 2)) TMVS_LOG("horizon: no widgets in the game's video frames: no target of the video's size (%dx%d)", g_export.width, g_export.height);
+            s_logged |= 2;
+            return;
+        }
+    }
+    const float all[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    drawHorizonWidgets(g_device, target, desc.Width, desc.Height, own ? format.crop : all);
+    target->Release();
+}
+
 void onFrameEnd() {
     tracer::event("## RenderFrameEnd");
     // The VR mod draws into its own targets: its frames stay with the Present.
     if (!g_device || hook::handedOver() || g_device->TestCooperativeLevel() != D3D_OK) return;
     g_frameEndThisFrame = true;
+    horizonWidgetsIntoGameFrame();
     clips::frameEnd(g_device);
     if (g_screenshotNumber >= 0) {
         hook::InternalScope internal;

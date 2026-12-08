@@ -3,6 +3,8 @@
 #include "clips/race.h"
 #include "config.h"
 #include "engine.h"
+#include "hook.h"
+#include "horizon.h"
 #include "image.h"
 #include "log.h"
 #include "photoauto.h"
@@ -143,15 +145,20 @@ void save(std::vector<unsigned char>&& rgb, int width, int height) {
 }
 
 // Copies `rect` of the frame as RGB to dst (pitch in bytes).
-bool readFrame(IDirect3DDevice9* device, IDirect3DSurface9* frame, const RECT& rect, unsigned char* dst, size_t pitch) {
+// widgets: Horizon's widgets chosen for photos ("Show in photos", host 0.4.3) drawn into the copy before it is read.
+bool readFrame(IDirect3DDevice9* device, IDirect3DSurface9* frame, const RECT& rect, unsigned char* dst, size_t pitch, bool widgets = false) {
     D3DSURFACE_DESC desc{};
     frame->GetDesc(&desc);
     IDirect3DSurface9* copy = nullptr;
     IDirect3DSurface9* readback = nullptr;
     bool ok = SUCCEEDED(device->CreateRenderTarget(desc.Width, desc.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &copy, nullptr)) &&
               SUCCEEDED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &readback, nullptr)) &&
-              SUCCEEDED(device->StretchRect(frame, nullptr, copy, nullptr, D3DTEXF_POINT)) &&
-              SUCCEEDED(device->GetRenderTargetData(copy, readback));
+              SUCCEEDED(device->StretchRect(frame, nullptr, copy, nullptr, D3DTEXF_POINT));
+    if (ok && widgets) {
+        hook::InternalScope internal; // the host's device calls are not the game's
+        horizon::drawWidgets(device, copy, 0, 0, static_cast<int>(desc.Width), static_cast<int>(desc.Height), horizon::kPhoto, -1);
+    }
+    ok = ok && SUCCEEDED(device->GetRenderTargetData(copy, readback));
     if (ok) {
         D3DLOCKED_RECT locked{};
         ok = SUCCEEDED(readback->LockRect(&locked, &rect, D3DLOCK_READONLY));
@@ -437,7 +444,7 @@ void afterRender(IDirect3DDevice9* device, IDirect3DSurface9* frame) {
         g_job = Job::None;
         std::vector<unsigned char> rgb(static_cast<size_t>(desc.Width) * desc.Height * 3);
         const RECT all{0, 0, static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height)};
-        if (readFrame(device, frame, all, rgb.data(), static_cast<size_t>(desc.Width) * 3)) save(std::move(rgb), desc.Width, desc.Height);
+        if (readFrame(device, frame, all, rgb.data(), static_cast<size_t>(desc.Width) * 3, true)) save(std::move(rgb), desc.Width, desc.Height);
         else setStatus("Could not read the frame", 4);
         return;
     }

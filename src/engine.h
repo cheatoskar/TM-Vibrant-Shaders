@@ -455,6 +455,12 @@ bool videoFileHooked(); // false: another build, the game's AVI as always
 // False without the hook or when the game's memory doesn't look as expected.
 bool videoExport(VideoExport& out);
 
+// True during the frame end (RenderFrameEnd, the plugin's frameEnd) of a frame the game reads back into its video file
+// now: TMNF/TMUF its viewport's VideoAddCurrentFrame with the stream open (not the .dds path; with the spread read-back
+// only its read-back phase), ESWC/Sunrise/Original the viewport's video flags. What is drawn into the frame's colour
+// surface before then is in the game's video (the AVI with its codec dialog, or the MP4 from the game's image).
+bool videoFrameWrite();
+
 // Environment mods ("resource packs", Skins\<Environment>\Mod\*.zip): which one a map loads
 // with. The game asks CGameCtnChallenge::GetModPackDesc at every map load (the load screen,
 // then the decoration and its textures); the mod answers only there, never writing the map
