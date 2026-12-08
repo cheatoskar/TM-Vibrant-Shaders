@@ -3110,8 +3110,9 @@ float emissiveAmount(float2 uv, float3 c, float3 nWorld, float3 rd, float dist, 
     surround /= 8.0;
     // Clearly brighter than the surroundings (lamps at night) ...
     float contrast = saturate((peak - surround) * 3.0) * pow(smoothstep(0.75, 1.0, peak), 2.0);
-    // ... or a strongly coloured bright strip (neon), which glows in daylight too.
-    float neon = smoothstep(0.5, 0.8, sat) * smoothstep(low, low + 0.35, peak);
+    // ... or a strongly coloured bright strip (neon), which glows in daylight too. Not on the older games
+    // (u_Neon.z): they have no neon strips, only blue banners and boards (neonStripAt).
+    float neon = u_Neon.z > 0.5 ? 0.0 : smoothstep(0.5, 0.8, sat) * smoothstep(low, low + 0.35, peak);
     float amount = max(contrast, neon * 0.75);
     // The sun's glare is a reflection, not a light: white, and either on the road (facing
     // up) or on any surface that mirrors the sun towards the camera (roofs, glass).
@@ -3180,26 +3181,15 @@ float neonBand(float3 c, float dist, float4 mat) {
     return smoothstep(0.25, 0.45, blue) * smoothstep(low, low + 0.4, peak) * (mat.g < 0.1 ? 1.0 : 0.0);
 }
 
-// The older games (u_Neon.z): their strips are known by their colour alone, and the blue banners at the
-// stadium's edge (Nations ESWC's "ESWORLDCUP.COM") are as blue and bright: they glowed like neon with Neon
-// strip glow (my test 2026-12-04, screen_390). A strip is a line: around a strip pixel at most the samples
-// along it are strip blue too, around a banner pixel nearly all of a ring are. Far strips stay lines; a
-// strip right in front of the camera, wider than the ring, may glow less.
-float neonLine(float2 uv, float dist, float4 mat) {
-    float hits = 0.0;
-    float2 r = float2(0.012 * u_Screen.y * u_Screen.z, 0.012);
-    [loop] for (int k = 0; k < 8; k++) {
-        float a = k * (PI / 4.0) + 0.39;
-        float3 sc = toLinear(tex2Dlod(s0, float4(uv + float2(cos(a), sin(a)) * r, 0, 0)).rgb);
-        hits += step(0.5, neonStrip(sc, dist, mat));
-    }
-    return 1.0 - smoothstep(2.5, 5.0, hits);
-}
-
+// The older games (u_Neon.z): no neon by colour. Their stadium has no neon strips: in my ESWC captures (437-454)
+// all bright, deeply saturated blue is ad banners and screens (Advertising\Ad8x1*), the start logo, flags and
+// car skins, and with the presets that glow strips (Performance, Vibrant, Neon) every blue banner and ESWC board
+// glowed (my screens 455/456, 2026-12-08). Before, a line test (a ring of 8 samples) kept the wide banners out,
+// not the narrow boards. Only a material may say what glows (u_Neon.x), as on Forever; the 2006 engine's table
+// has none, so there nothing glows as neon. Lamps still glow by their brightness (the contrast test).
 float neonStripAt(float2 uv, float3 c, float dist, float4 mat) {
-    float n = neonStrip(c, dist, mat);
-    [branch] if (u_Neon.z > 0.5 && n > 0.0) n *= neonLine(uv, dist, mat);
-    return n;
+    [branch] if (u_Neon.z > 0.5 && u_Neon.x < 0.5) return 0.0;
+    return neonStrip(c, dist, mat);
 }
 
 // GameLight: how much of a surface's light is the game's lamps, from the light the game's own
