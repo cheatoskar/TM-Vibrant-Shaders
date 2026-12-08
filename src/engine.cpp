@@ -1318,6 +1318,16 @@ int __fastcall aviVideoWriteDetour(void* self, void* edx, void* image) {
         if (BYTE* data = aviData(self)) ++*reinterpret_cast<DWORD*>(data + 0x40);
         return 1;
     }
+    // the game's AVI (its codec): the image as the stream's header describes it (VideoOpen wrote it, +0x0c)
+    if (g_videoFile.gameImage && image) {
+        if (const BYTE* data = aviData(self)) {
+            const BITMAPINFOHEADER* h = reinterpret_cast<const BITMAPINFOHEADER*>(data + 0x0c);
+            const int w = h->biWidth, rows = h->biHeight < 0 ? -h->biHeight : h->biHeight, bpp = h->biBitCount / 8;
+            if (h->biSize == sizeof(BITMAPINFOHEADER) && w >= 16 && w <= 16384 && rows >= 16 && rows <= 16384 && (bpp == 3 || bpp == 4) &&
+                readable(image, static_cast<size_t>(w) * rows * bpp))
+                g_videoFile.gameImage(image, w, rows, bpp);
+        }
+    }
     return g_aviVideoWrite(self, edx, image);
 }
 
@@ -3115,28 +3125,6 @@ void legacyCensusSummary();
 bool installLegacyDrawHooks(const LegacyEngine& e);
 
 const void* g_legacyViewport = nullptr; // the viewport whose frame runs (for the video flags)
-
-// The 2006 engine's viewport (g_legacyViewport): the export's video requested (+0x4a8 ESWC, +0x4f4 Sunrise/Original),
-// this frame written (4 after it, the same as TMNF's VideoAddCurrentFrame) and the stream open.
-bool legacyFrameWrite(const BYTE* v, size_t requested, size_t open) {
-    if (!v || open < requested || !readable(v + requested, open + sizeof(DWORD) - requested)) return false;
-    const auto at = [v](size_t offset) { return *reinterpret_cast<const DWORD*>(v + offset); };
-    return at(requested) != 0 && at(requested + 4) != 0 && at(open) != 0;
-}
-
-bool frameWriteNow() {
-    __try {
-        if (g_legacy) return legacyFrameWrite(static_cast<const BYTE*>(g_legacyViewport), g_legacy->viewportVideoRequested, g_legacy->viewportVideoOpen);
-        const BYTE* v = static_cast<const BYTE*>(g_syncViewport);
-        if (!g_build || !v || !readable(v + kViewportVideoAsync, kViewportVideoDds + sizeof(int) - kViewportVideoAsync)) return false;
-        const auto at = [v](size_t offset) { return *reinterpret_cast<const int*>(v + offset); };
-        if (at(kViewportVideoAdd) == 0 || at(kViewportVideoStream) == 0 || at(kViewportVideoDds) != 0) return false;
-        // spread over three frames: the image is read in phase 0 (unknown phase: every flagged frame)
-        return at(kViewportVideoAsync) == 0 || !g_readPhase || *g_readPhase == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
 
 int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     perfcpu::tracker().point(perfcpu::Point::FrameBeginEnter, perfcpu::now());
@@ -6786,10 +6774,6 @@ bool legacyVideoExport(VideoExport& out) {
     return true;
 }
 } // namespace
-
-bool videoFrameWrite() {
-    return frameWriteNow();
-}
 
 bool videoExport(VideoExport& out) {
     out = VideoExport();
