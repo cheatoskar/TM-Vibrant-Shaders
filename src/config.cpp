@@ -152,7 +152,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
         TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
         TMVS_FIELD("TextureFiltering", "Texture filtering", "Image quality", Int, anisotropy, 0.0f, 16.0f),
-        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 1.0f),
+        TMVS_FIELD("RoadSheenFix", "Road sheen fix", "Image quality", Int, roadSheenFix, 0.0f, 5.0f),
         TMVS_FIELD("TAA", "Temporal AA", "Image quality", Bool, taa, 0.0f, 1.0f),
         TMVS_FIELD("TAAJitter", "TAA jitter", "Image quality", Bool, taaJitter, 0.0f, 1.0f),
         TMVS_FIELD("TAAOverlayFix", "TAA overlay fix", "Image quality", Bool, taaOverlayFix, 0.0f, 1.0f),
@@ -2381,7 +2381,7 @@ void Config::load() {
     // On's MSAA (Anti-aliasing quality): 2, 4 or 8 samples, below 2 SMAA only; alpha to coverage with it.
     settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
     settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
-    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
+    settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 5); // 2-5: the older games' test variants (plugin.cpp)
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);

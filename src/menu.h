@@ -103,6 +103,9 @@ struct Host {
     std::function<int()> vrState;
     bool depthAvailable = true;
     bool engineHooks = true;
+    // Road sheen fix offers the older games' test variants (Off, As on Forever, No sky reflection, No sun glint,
+    // Horizon strong; stored 0, 2-5) instead of Off / On.
+    bool roadSheenVariants = false;
     bool sunKnown = false;
     float sunDirection[3] = {};
     const char* shaderError = nullptr;

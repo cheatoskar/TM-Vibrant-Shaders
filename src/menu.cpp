@@ -1032,8 +1032,22 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
                     changed = true;
                 }
             } else if (!strcmp(f.key, "RoadSheenFix")) {
-                static const char* kOnOff[] = {"Off", "On"};
-                changed |= pick(label, value, kOnOff, IM_ARRAYSIZE(kOnOff));
+                if (g_host && g_host->roadSheenVariants) {
+                    // The older games: 1 (the default On) is off there, as in 2.1.0.
+                    static const char* kVariants[] = {"Off", "As on Forever", "No sky reflection", "No sun glint", "Horizon strong"};
+                    int choice = *value >= 2 && *value <= 5 ? *value - 1 : 0;
+                    if (pick(label, &choice, kVariants, IM_ARRAYSIZE(kVariants))) {
+                        *value = choice ? choice + 1 : 0;
+                        changed = true;
+                    }
+                } else {
+                    static const char* kOnOff[] = {"Off", "On"};
+                    int choice = *value ? 1 : 0;
+                    if (pick(label, &choice, kOnOff, IM_ARRAYSIZE(kOnOff))) {
+                        *value = choice;
+                        changed = true;
+                    }
+                }
             } else if (!strcmp(f.key, "TextureFiltering")) {
                 static const char* kFiltering[] = {"Off", "2x", "4x", "8x", "16x"};
                 int choice = *value >= 16 ? 4 : (*value >= 8 ? 3 : (*value >= 4 ? 2 : (*value >= 2 ? 1 : 0)));
