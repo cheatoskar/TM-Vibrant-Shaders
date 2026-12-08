@@ -23,6 +23,7 @@
 #include <intrin.h>
 #include "blockdetail.h"
 #include "grassreach.h"
+#include "misc/minimapblocks.h"
 
 namespace tmshaders {
 namespace engine {
@@ -219,6 +220,18 @@ struct LegacyEngine {
         LegacyCode setDistribution;
         size_t mipLevels, mipFarZ;
     } grass;
+    // The minimap (2.1.1), read only, nothing hooked: the offsets that differ between the games, each from the
+    // game's own reflection table (given at each game below). The map's Blocks (+0x74), the block and its units are the same in all
+    // three (legacyMapBlocks). The addresses given are the parameter id's word in that record (type at -4, the
+    // offset at +8, the name's pointer at +0xc). CConstructionGame::ReplayRecord (the replay that is open: the app's replay load
+    // reads it, ESWC 0x006e9f54 -> CConstructionReplayRecord::Challenge +0x60 at 0x0068c380, and hands the map
+    // to SetChallenge), CConstructionReplayRecord::Ghosts ({count, data} of CConstructionGhost), the replay
+    // editor's GhostRefIndex (the ghost it follows), CConstructionChallenge::Collection and
+    // CConstructionCollection::SquareSize (SquareHeight the float after it). The ghost's ReplayMobil is
+    // ghostMobil above (CGameGhost +0x64 in all three).
+    struct {
+        size_t gameReplayRecord, recordGhosts, editorGhostRef, challengeCollection, collectionSquareSize;
+    } minimap;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -306,7 +319,11 @@ constexpr LegacyEngine kEswcEngine = {
     // asks each tree's SetQualityFromMinZ 0x004438c0 at 0x00442c5a; called at 0x004428b4, 0x00443ac4, 0x00443f97.
     // Levels {+0xb0, +0xb4}, far distances {+0xbc, +0xc0}; SetDistributionFromFarZs 0x00500b10.
     {0x00add3e8, {57, 0x00500a00}, 0x00442c5a, 0x004438c0, {0x004428b4, 0x00443ac4, 0x00443f97}, 0x00442b50,
-     {0x00500b10, {0x83, 0xec, 0x20, 0x53, 0x55, 0x56, 0x8b, 0xf1}, 8}, 0xb0, 0xbc}};
+     {0x00500b10, {0x83, 0xec, 0x20, 0x53, 0x55, 0x56, 0x8b, 0xf1}, 8}, 0xb0, 0xbc},
+    // The minimap. Reflection records: ReplayRecord 0x00c2f054 (+0x144), Ghosts 0x00c16ca4 (+0x48), GhostRefIndex
+    // 0x00c31d18 (+0x13c), Collection 0x00c2c944 (+0xb0), SquareSize 0x00c2d378 (+0x74; SquareHeight 0x00c2d39c
+    // +0x78), Blocks 0x00c2c99c (+0x74), ReplayMobil 0x00c856f4 (+0x64).
+    {0x144, 0x48, 0x13c, 0xb0, 0x74}};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -343,7 +360,12 @@ constexpr LegacyEngine kSunriseEngine = {
     0x00acdc98, 0x004a5eb2,
     {0x004a4a20, {0xa1, 0xf8, 0xb4, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
     0x00a2c3c8, {38, 0x005791c0},
-    {0x0051c450, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
+    {0x0051c450, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c,
+    {},
+    // The minimap. Reflection records: ReplayRecord 0x00b509b8 (+0x130), Ghosts 0x00b3c5b4 (+0x40), GhostRefIndex
+    // 0x00b651a8 (+0x110), Collection 0x00b4fe04 (+0xb4), SquareSize 0x00b4d908 (+0x70; SquareHeight 0x00b4d92c
+    // +0x74), Blocks 0x00b4fe5c (+0x74), ReplayMobil 0x00adccfc (+0x64).
+    {0x130, 0x40, 0x110, 0xb4, 0x70}};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -370,7 +392,12 @@ constexpr LegacyEngine kOriginalEngine = {
     0x00ac9970, 0x004a5ef2,
     {0x004a4a60, {0xa1, 0x58, 0x67, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
     0x00a28388, {38, 0x00578ca0},
-    {0x0051bef0, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
+    {0x0051bef0, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c,
+    {},
+    // The minimap, as Sunrise. Reflection records: ReplayRecord 0x00b4c018 (+0x130), Ghosts 0x00b3809c (+0x40),
+    // GhostRefIndex 0x00b60528 (+0x110), Collection 0x00b4b464 (+0xb4), SquareSize 0x00b490e8 (+0x70;
+    // SquareHeight 0x00b4910c +0x74), Blocks 0x00b4b4bc (+0x74), ReplayMobil 0x00ad8994 (+0x64).
+    {0x130, 0x40, 0x110, 0xb4, 0x70}};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -5307,7 +5334,7 @@ int mapCloses() {
 }
 
 const void* currentMap() {
-    // The 2006 engine: its CConstructionChallenge (the misc tools only compare it, mapview stays off there).
+    // The 2006 engine: its CConstructionChallenge (the misc tools compare it; mapview reads its blocks through legacyMapBlocks).
     if (g_legacy) return g_legacyState.challenge;
     return currentChallenge();
 }
@@ -5463,6 +5490,254 @@ std::string currentMapUid() {
     if (g_legacy) return g_legacyState.challenge ? std::string(g_legacyMapUid) : std::string();
     const BYTE* challenge = static_cast<const BYTE*>(currentChallenge());
     return challenge ? idText(challenge + kChallengeUid) : std::string();
+}
+
+namespace {
+// --- The minimap on the 2006 engine (read only) ---------------------------------------------------------
+// The map's blocks. Read from each exe's code (static, 2026-12-08), the same in all three games:
+// CConstructionChallenge::Blocks (+0x74, {count, data}: the reflection records in LegacyEngine::minimap) holds
+// CConstructionBlock (class 0x24007000): +0x24 its info, +0x28 its units (a CFastArray: its vtable, +0x2c the
+// count, +0x30 the data), +0x38 its coordinate (x, y, z in grid cells), +0x44 its direction, +0x4c its flags.
+// The block's copy constructor copies exactly these (ESWC 0x006e1f70, Sunrise 0x007f7ca0, Original
+// 0x007f61f0), its chunk reader fills them (ESWC 0x006e1870: +0x44, then +0x38, +0x3c, +0x40). A unit
+// (CConstructionBlockUnit, class 0x24008000; 0x40 bytes in ESWC, 0x3c in Sunrise and Original: their copy
+// constructors 0x006e0420, 0x007f4970, 0x007f2ec0) holds its block at +0x14 and its offset (x, y, z, already
+// turned with the block) at +0x2c: its cell is the block's coordinate plus that offset (ESWC 0x006e0560 adds
+// them). The map makes a unit for each cell when it places a block (ESWC 0x006fa040: the info's unit
+// offsets turned by the block's direction at 0x006e50a0, the unit made at 0x006e02e0 and handed to
+// CConstructionBlock::AddUnit 0x006e2a70, which appends to +0x2c/+0x30), the pillars under it included. My
+// census of 2026-11-12/13 (tools/tm-re census logs) read the block list and the coordinates at +0x38 on
+// ESWC's and Sunrise's maps: 1101 and 1166 Stadium blocks, all CConstructionBlock, cells 12..21 across.
+// The cell size: CConstructionChallenge::Collection -> CConstructionCollection::SquareSize, SquareHeight
+// (Stadium 32 and 8 m as on Forever; the other environments their own).
+constexpr DWORD kLegacyUnit = 0x24008000, kLegacyCollection = 0x24004000, kLegacyReplayRecord = 0x2403f000;
+constexpr size_t kLegacyBlockInfo = 0x24, kLegacyBlockUnits = 0x2c, kLegacyBlockCoord = 0x38;
+constexpr size_t kLegacyUnitBlock = 0x14, kLegacyUnitOffset = 0x2c;
+constexpr uint32_t kLegacyMaxBlocks = 100000, kLegacyMaxUnits = 128;
+
+struct LegacyBlockRead {
+    const void* info = nullptr;
+    int n = 0;          // cells
+    bool units = false; // from its units (false: its own cell only)
+    int cells[kLegacyMaxUnits][3];
+};
+
+// One block, inside SEH. False: not a block, or a unit that isn't its (the game's memory isn't what I read).
+bool legacyReadBlock(const BYTE* block, LegacyBlockRead& out) {
+    __try {
+        if (legacyClassId(block) != kLegacyBlock) return false;
+        out.info = legacyAt<const void*>(block, kLegacyBlockInfo);
+        const int x = legacyAt<int>(block, kLegacyBlockCoord), y = legacyAt<int>(block, kLegacyBlockCoord + 4),
+                  z = legacyAt<int>(block, kLegacyBlockCoord + 8);
+        const uint32_t count = legacyAt<uint32_t>(block, kLegacyBlockUnits);
+        const BYTE* const* units = legacyAt<const BYTE* const*>(block, kLegacyBlockUnits + 4);
+        if (count > kLegacyMaxUnits || (count && !units)) return false;
+        out.n = 0;
+        out.units = count > 0;
+        for (uint32_t i = 0; i < count; i++) {
+            const BYTE* u = units[i];
+            if (legacyClassId(u) != kLegacyUnit || legacyAt<const BYTE*>(u, kLegacyUnitBlock) != block) return false;
+            out.cells[out.n][0] = x + legacyAt<int>(u, kLegacyUnitOffset);
+            out.cells[out.n][1] = y + legacyAt<int>(u, kLegacyUnitOffset + 4);
+            out.cells[out.n][2] = z + legacyAt<int>(u, kLegacyUnitOffset + 8);
+            out.n++;
+        }
+        if (count == 0) {
+            out.cells[0][0] = x;
+            out.cells[0][1] = y;
+            out.cells[0][2] = z;
+            out.n = 1;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The info's file name (its CSystemFidFile's FileName, "StadiumRoadMain.TMEDRoad.Gbx"), inside SEH.
+bool legacyInfoFileName(const void* info, wchar_t* out, size_t size) {
+    out[0] = L'\0';
+    __try {
+        if (!info) return false;
+        const BYTE* fid = legacyAt<const BYTE*>(info, kLegacyNodFid);
+        return fid && legacyClassId(fid) == kLegacyFidFile && legacyFastString(fid + kLegacyFidName, out, size);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The map's block list and its cell size, inside SEH. False: not readable or not the game's classes.
+bool legacyReadMapHead(const void* challenge, uint32_t& count, uintptr_t& data, float& size, float& height) {
+    const LegacyEngine& e = *g_legacy;
+    __try {
+        if (!legacyIs(challenge, kLegacyChallenge)) return false;
+        count = legacyAt<uint32_t>(challenge, kLegacyChallengeBlocks);
+        data = legacyAt<uintptr_t>(challenge, kLegacyChallengeBlocks + 4);
+        const void* collection = legacyAt<const void*>(challenge, e.minimap.challengeCollection);
+        if (legacyClassId(collection) != kLegacyCollection) return false;
+        size = legacyAt<float>(collection, e.minimap.collectionSquareSize);
+        height = legacyAt<float>(collection, e.minimap.collectionSquareSize + 4);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool legacyReadPointer(uintptr_t at, uintptr_t& value) {
+    __try {
+        value = *reinterpret_cast<const uintptr_t*>(at);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The replay's car. The app's ReplayRecord (CConstructionReplayRecord) holds its ghosts (CConstructionGhost,
+// a CGameGhost); while the replay plays, each ghost's ReplayMobil is the car the game draws for it (the
+// CSceneToyVehicleTrackMania whose location legacyLocation reads, as the race's cars). The replay editor's
+// GhostRefIndex says which ghost it follows. Inside SEH: the car's GmIso4 into `iso`, which ghost.
+bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& ghostCount) {
+    const LegacyEngine& e = *g_legacy;
+    __try {
+        const BYTE* record = legacyAt<const BYTE*>(s.game, e.minimap.gameReplayRecord);
+        if (legacyClassId(record) != kLegacyReplayRecord) return false;
+        const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
+        const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+        if (!ghosts || count == 0 || count > 64) return false;
+        ghostCount = static_cast<int>(count);
+        int ref = -1;
+        if (s.replayEditor) {
+            const void* editor = legacyAt<const void*>(s.game, e.gameEditor);
+            if (legacyIs(editor, kLegacyReplayEditor)) ref = legacyAt<int>(editor, e.minimap.editorGhostRef);
+        }
+        for (int k = -1; k < static_cast<int>(count); k++) {
+            const int i = k < 0 ? ref : k;
+            if (i < 0 || i >= static_cast<int>(count) || (k >= 0 && i == ref)) continue;
+            const BYTE* ghost = ghosts[i];
+            if (!legacyIs(ghost, kLegacyGhost)) continue;
+            const void* car = legacyAt<const void*>(ghost, e.ghostMobil);
+            if (!legacyIs(car, kLegacyCar)) continue;
+            const float* location = legacyLocation(car);
+            if (!location) continue;
+            memcpy(iso, location, 12 * sizeof(float));
+            which = i;
+            return true;
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+} // namespace
+
+bool legacyMapBlockList(uint32_t& count, uintptr_t& data) {
+    count = 0;
+    data = 0;
+    float size = 0.0f, height = 0.0f;
+    return g_legacy && g_legacyState.challenge && legacyReadMapHead(g_legacyState.challenge, count, data, size, height);
+}
+
+bool legacyMapBlocks(LegacyMapBlocks& out) {
+    out = LegacyMapBlocks();
+    if (!g_legacy || !g_legacyState.challenge) return false;
+    static int s_lines = 0;
+    if (!legacyReadMapHead(g_legacyState.challenge, out.count, out.data, out.cellSize, out.cellHeight)) {
+        if (s_lines++ < 10) TMVS_LOG("engine (%s): minimap: the map's blocks or its collection are not as I read them: no minimap", g_legacy->tag);
+        return false;
+    }
+    if (!(out.cellSize >= 1.0f && out.cellSize <= 256.0f) || !(out.cellHeight >= 0.5f && out.cellHeight <= 128.0f) || out.count > kLegacyMaxBlocks ||
+        (out.count && !out.data)) {
+        if (s_lines++ < 10)
+            TMVS_LOG("engine (%s): minimap: the map's cell size %.2f x %.2f m or its %u blocks don't look like the game's: no minimap", g_legacy->tag,
+                     out.cellSize, out.cellHeight, out.count);
+        return false;
+    }
+    std::unordered_map<const void*, int> named;
+    LegacyBlockRead* read = new LegacyBlockRead; // 1.5 KB of cells, off the stack
+    wchar_t file[128];
+    for (uint32_t i = 0; i < out.count; i++) {
+        uintptr_t block = 0;
+        if (!legacyReadPointer(out.data + 4 * i, block) || !block || !legacyReadBlock(reinterpret_cast<const BYTE*>(block), *read)) {
+            out.unreadable++;
+            continue;
+        }
+        auto it = named.find(read->info);
+        if (it == named.end()) {
+            legacyInfoFileName(read->info, file, 128);
+            out.names.push_back(misc::minimap::blockName(file));
+            it = named.emplace(read->info, static_cast<int>(out.names.size()) - 1).first;
+        }
+        LegacyMapBlocks::Block b;
+        b.name = it->second;
+        b.firstCell = static_cast<int>(out.cells.size() / 3);
+        b.cellCount = read->n;
+        for (int c = 0; c < read->n; c++) out.cells.insert(out.cells.end(), read->cells[c], read->cells[c] + 3);
+        if (!read->units) out.originOnly++;
+        out.blocks.push_back(b);
+    }
+    delete read;
+    return true;
+}
+
+bool legacyReplayShown() {
+    if (!g_legacy) return false;
+    const LegacyState& s = g_legacyState;
+    // Driven: the race's local car while its clock runs, the local player's run still running (a paused race),
+    // or any online race (CTrackManiaRaceNet*: a server's replay or podium is still the race, never the minimap).
+    const bool online = s.race && s.raceKind >= 0 && strstr(kLegacyRaces[s.raceKind].c.name, "RaceNet") != nullptr;
+    const bool driven = legacyRunningCar() != nullptr || (s.race && s.info && s.infoState == kLegacyStateRunning) || online;
+    const bool shown = misc::minimap::legacyShown(s.replayEditor, s.clipViewer, driven);
+    static int s_last = -1, s_lines = 0;
+    const int state = shown ? 1 : ((s.replayEditor || s.clipViewer) && driven ? 2 : 0);
+    if (state != s_last && s_lines < 40) {
+        s_last = state;
+        s_lines++;
+        static const char* const kStates[] = {"no replay shows: not on screen", "a replay shows: on screen",
+                                              "a replay is open but a race's car is driven: not on screen"};
+        TMVS_LOG("engine (%s): minimap: %s (replay editor %d, replay watched %d)", g_legacy->tag, kStates[state], s.replayEditor ? 1 : 0,
+                 s.clipViewer ? 1 : 0);
+    }
+    return shown;
+}
+
+bool legacyReplayCarPose(CarPose& pose) {
+    pose = CarPose();
+    if (!g_legacy) return false;
+    const LegacyState& s = g_legacyState;
+    if (!s.game || !(s.replayEditor || s.clipViewer)) return false;
+    float iso[12];
+    int which = -1, ghosts = 0;
+    const bool found = legacyReplayCarRead(s, iso, which, ghosts);
+    static int s_logged = -2, s_lines = 0;
+    if ((found ? which : -1) != s_logged && s_lines < 20) {
+        s_logged = found ? which : -1;
+        s_lines++;
+        if (found) TMVS_LOG("engine (%s): minimap: the replay's car is ghost %d of %d (its ReplayMobil)", g_legacy->tag, which, ghosts);
+        else TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d): the whole track", g_legacy->tag, ghosts);
+    }
+    if (!found) return false;
+    memcpy(pose.position, iso + 9, sizeof(pose.position));
+    // The car's axes: the location's columns (right, up, forward: the model's z is its forward, see LegacyEngine).
+    float column[3][3];
+    for (int c = 0; c < 3; c++) {
+        float length = 0.0f;
+        for (int r = 0; r < 3; r++) {
+            column[c][r] = iso[r * 3 + c];
+            length += column[c][r] * column[c][r];
+        }
+        length = sqrtf(length);
+        if (!(length > 1e-3f && length < 1e3f)) return false;
+        for (int r = 0; r < 3; r++) column[c][r] /= length;
+    }
+    memcpy(pose.right, column[0], sizeof(pose.right));
+    memcpy(pose.up, column[1], sizeof(pose.up));
+    memcpy(pose.forward, column[kForwardColumn], sizeof(pose.forward));
+    pose.frontAxle = kFrontAxle;
+    pose.rearAxle = kRearAxle;
+    pose.halfTrack = kHalfTrack;
+    pose.contactHeight = kContactHeight;
+    pose.source = 2;
+    return true;
 }
 
 namespace {

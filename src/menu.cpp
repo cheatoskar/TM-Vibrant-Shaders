@@ -3216,7 +3216,7 @@ const char* pageTitle(const PageDef& page) {
     return page.title;
 }
 
-// The tab's tooltip; Misc names what this game's page has (no minimap in TM Nations ESWC and TrackMania 2).
+// The tab's tooltip; Misc names what this game's page has (no minimap in TrackMania 2).
 const char* pageHint(const PageDef& page) {
     if (page.id == kMisc && !g_host->miscMinimap) return "Split times, finish effects";
     return page.hint;
