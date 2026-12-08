@@ -296,6 +296,18 @@ returns 1. What still happens or matters:
 - Viewport +0x150 (0 from the constructor, no other writer found) would spread read-back, copy and
   write over three flagged frames, writing only every third. Not the case in a normal export.
 
+## Horizon's widgets in the video (src/horizon.cpp, `drawWidgets`)
+
+Horizon Host draws its widgets at the Present, after the frame the export reads. Since host 0.4.3 it exports `HorizonHost_DrawVideoWidgets(device, target, x, y, w, h, kind, time_ms)`: the widgets chosen for videos (or photos) drawn into a render target, laid out at the picture's height. TMVS calls it in three places:
+
+| Frame | Where | Rect, clock |
+|---|---|---|
+| The mod's own frame (MP4, *Blend samples in HDR*) | `finishOwnFrame`, after the minimap, into `g_own.frame` before its planes | the cropped part (`OwnFormat.crop`); `g_videoClock - clockStart` |
+| The game's frame (its AVI, or the MP4 without own frames or before the first) | `onFrameEnd` (RenderFrameEnd, before the game's read-back), into RT0 or the back buffer, whichever has the video's size | the whole frame (the MP4's crop when it has one) |
+| A photo (not tiled) | `photo::readFrame`, into the copy before `GetRenderTargetData` | the whole frame; kind 2, time -1 |
+
+`engine::videoFrameWrite()` tells a frame the game writes: TMNF/TMUF the viewport's +0x54c (VideoAddCurrentFrame) with the stream open (+0x554), not the .dds path (+0x558), with the spread read-back (+0x150) only in its read phase 0; ESWC/Sunrise/Original the viewport's requested flag, the write flag 4 after it and the open stream. Not done: the game's frames with its motion blur (sub-frames, the game averages them: the widgets would be faint), the tiled photos, the clips. On HDR10 own frames the widgets go into the linear frame like the minimap: their colours may look lighter than on screen.
+
 ## Skipping the game's read-back (src/engine.cpp, `skipGameReadback`)
 
 `RenderFrameEnd` (TMNF 009a4070, TMUF 009a3df0, the same 614 instructions with the same offsets)
