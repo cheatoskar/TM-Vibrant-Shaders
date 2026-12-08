@@ -91,8 +91,8 @@ struct Host {
     // The Misc page: minimap, split times, finish effects (null: no such page, a build without
     // TMVS_MISC_TOOLS). Draws the page's content.
     std::function<void()> miscPage;
-    // ... with the minimap (false: TM Nations ESWC and TrackMania 2, whose Misc page has only the
-    // split times, the Session panel and the finish effects; its tab says so).
+    // ... with the minimap (false: TrackMania 2, whose Misc page has only the split times, the
+    // Session panel and the finish effects; its tab says so).
     bool miscMinimap = true;
     // The instant replay clips (src/clips), the Clips page (null: no such page, TrackMania 2): its
     // recording settings, and its saving (keys, the last runs, the last clips).

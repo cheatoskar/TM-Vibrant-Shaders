@@ -586,6 +586,12 @@ add_executable(tmvs_grassreachtest tools/grassreachtest.cpp)
 target_include_directories(tmvs_grassreachtest PRIVATE src)
 target_compile_options(tmvs_grassreachtest PRIVATE ${TMVS_OPTIONS})
 
+# The minimap's rules without a game: block kinds (no waypoint block told apart from its road), block names, and
+# on the older games never on screen while a car is driven (src/misc/minimapblocks.h).
+add_executable(tmvs_minimaptest tools/minimaptest.cpp)
+target_include_directories(tmvs_minimaptest PRIVATE src)
+target_compile_options(tmvs_minimaptest PRIVATE ${TMVS_OPTIONS})
+
 # Share code test: every preset round-trips, garbage is refused, the clipboard (development tool).
 add_executable(tmvs_sharetest tools/sharetest.cpp)
 target_link_libraries(tmvs_sharetest PRIVATE tmvs_core)
@@ -708,7 +714,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest sharetest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest initest keystest
           inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
   tmvs_add_test(${t})
 endforeach()

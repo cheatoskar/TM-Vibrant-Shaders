@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d9.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -379,6 +380,36 @@ const void* currentMap();
 std::string idText(const void* id);
 // The map's UID (its CMwId at challenge +0xdc), "" none.
 std::string currentMapUid();
+// The 2006 engine (ESWC, Sunrise, Original), for the minimap (src/misc/mapview.cpp), read only. The open
+// map's block list as it stands (its count and storage: a change means the editor changed the blocks),
+// false: no map or not readable.
+bool legacyMapBlockList(uint32_t& count, uintptr_t& data);
+// The open map's blocks: each block's name (its info's file name without the extension, e.g.
+// "StadiumRoadMain"), the grid cells it takes (its own units, already turned with it) and the map's cell
+// size from its collection (Stadium 32 x 8 m). Every object told by its class before it is read; a block or
+// unit that doesn't look like the game's is left out and counted.
+struct LegacyMapBlocks {
+    float cellSize = 0.0f, cellHeight = 0.0f; // m (the collection's SquareSize, SquareHeight)
+    uint32_t count = 0;                       // blocks in the map's list
+    uintptr_t data = 0;                       // the list's storage
+    int unreadable = 0;                       // not a block, or its units not readable
+    int originOnly = 0;                       // no units: only the block's own cell
+    struct Block {
+        int name = 0;                         // index into names
+        int firstCell = 0, cellCount = 0;     // into cells (x, y, z each)
+    };
+    std::vector<std::string> names;
+    std::vector<Block> blocks;
+    std::vector<int> cells;
+};
+bool legacyMapBlocks(LegacyMapBlocks& out);
+// The 2006 engine: a replay shows (the replay editor, or Nations ESWC's clip viewer: a replay watched or shot
+// as a video) and no race's car is driven (misc/minimapblocks.h: legacyShown). The minimap's only screen.
+bool legacyReplayShown();
+// The 2006 engine: the car of the replay that shows (the app's ReplayRecord: the ghost the replay editor
+// follows, else its first ghost with a car; its ReplayMobil, where the game draws it), source 2. False
+// without a replay or when nothing there looks like the game's.
+bool legacyReplayCarPose(CarPose& pose);
 // The local player's race as the game's HUD keeps it (CTrackManiaPlayerInfo, the same layout in
 // both builds): its clock and the race time at each checkpoint. False when no race checked its
 // player within the last few seconds (a finished race stops checking soon after the finish).

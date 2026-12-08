@@ -23,7 +23,8 @@ const wchar_t* const kSection = L"Misc";
 // also while you drive (nothing shows then): the replay of a run you drove has the whole track. The
 // picture goes to disk per map, so this costs only on a map's first runs.
 bool g_collect = false;
-// The minimap on screen this frame: only in the replay editor (never while you drive, TMX).
+// The minimap on screen this frame: only in the replay editor, on the older games also a replay watched
+// (never while you drive, TMX).
 bool g_mapOnScreen = false;
 
 float iniFloat(const wchar_t* ini, const wchar_t* key, float fallback, float lo, float hi) {
@@ -244,23 +245,24 @@ void save(IniFile& ini) {
 void drawPage() {
     Settings& s = g_settings;
     bool changed = false;
-    // TM Nations ESWC: no minimap (TMX allows it only in the replay editor and the video export).
-    const bool minimap = !engine::legacy();
-    ImGui::TextWrapped("%s: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.",
-                       minimap ? "Only the track's shape and your times" : "Only your times");
+    // Every game of this build has the minimap (TMX allows it only in replays and the video export); the
+    // older games without Real look (it reads Forever's meshes).
+    const bool legacy = engine::legacy();
+    ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
     ImGui::Spacing();
 
-    if (minimap) {
-        ImGui::SeparatorText("Minimap");
-        changed |= ImGui::Checkbox("Minimap", &s.minimap);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("In the replay editor and exported videos, never while you drive.");
-    }
-    if (minimap && s.minimap) {
+    ImGui::SeparatorText("Minimap");
+    changed |= ImGui::Checkbox("Minimap", &s.minimap);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(legacy ? "In replays and exported videos, never while you drive." : "In the replay editor and exported videos, never while you drive.");
+    if (s.minimap) {
         changed |= ImGui::SliderFloat("Size", &s.mapSize, 120.0f, 800.0f, "%.0f px");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("At 1440p; smaller screens scale it down.");
         changed |= ImGui::SliderFloat("Opacity", &s.mapOpacity, 0.2f, 1.0f, "%.2f");
-        changed |= ImGui::Checkbox("Real look", &s.mapTextured);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
+        if (!legacy) {
+            changed |= ImGui::Checkbox("Real look", &s.mapTextured);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
+        }
         changed |= ImGui::Checkbox("Auto zoom", &s.mapAutoZoom);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follows the car: closer when slow, wider when fast. Off: the whole map.");
         if (s.mapAutoZoom) {
@@ -325,7 +327,9 @@ bool wantsOverlay(const Frame& frame) {
     topview::setWanted(g_settings.minimap && g_settings.mapTextured && !engine::legacy());
     g_collect = mapview::wanted();
     if (g_collect) mapview::prepare(frame.device);
-    g_mapOnScreen = g_collect && !frame.hide && engine::replayEditorOpen();
+    // The older games: a replay shows (their replay editor, ESWC's replay viewer) and no race's car is
+    // driven (engine::legacyReplayShown, misc/minimapblocks.h legacyShown).
+    g_mapOnScreen = g_collect && !frame.hide && (engine::legacy() ? engine::legacyReplayShown() : engine::replayEditorOpen());
     // The race is followed also while nothing shows (the finish of a run, your best), but only for
     // the split times and the finish effect.
     if (g_settings.splits || g_settings.finishEffect > 0) splits::update();

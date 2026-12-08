@@ -674,7 +674,7 @@ static void legacyHost(menu::Host& host) {
     host.photoHideEditor = false; // no hook on the replay editor's panels
     host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
-    host.miscMinimap = false;     // split times and finish effects only (misc.cpp)
+    // The minimap too (2.1.1: their blocks and the replay's car read, misc/mapview.cpp), without Real look.
     host.supports = legacySupports;
     host.roadSheenVariants = true; // Road sheen fix: the test variants (plugin.cpp, legacySheenVariant)
 }
