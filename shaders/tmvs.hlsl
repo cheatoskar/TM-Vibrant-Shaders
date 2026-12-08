@@ -3110,6 +3110,10 @@ float emissiveAmount(float2 uv, float3 c, float3 nWorld, float3 rd, float dist, 
     surround /= 8.0;
     // Clearly brighter than the surroundings (lamps at night) ...
     float contrast = saturate((peak - surround) * 3.0) * pow(smoothstep(0.75, 1.0, peak), 2.0);
+    // The older games (u_Neon.z) on a day map: white is paint, not a lamp. The white letters of the ad banners and
+    // the checkerboards stood out of their dark surroundings and glowed (Game HDR off, my screen 457). Only
+    // coloured light counts there (tail lights, the start lamps), at half its strength; night maps as before.
+    if (u_Neon.z > 0.5 && u_Light2.y > -0.5) contrast *= 0.5 * smoothstep(0.35, 0.7, sat);
     // ... or a strongly coloured bright strip (neon), which glows in daylight too. Not on the older games
     // (u_Neon.z): they have no neon strips, only blue banners and boards (neonStripAt).
     float neon = u_Neon.z > 0.5 ? 0.0 : smoothstep(0.5, 0.8, sat) * smoothstep(low, low + 0.35, peak);
@@ -3385,7 +3389,11 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
         glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat)) *
                 (1.0 - saturate(mat.g * 2.0 - 1.0));
     } else {
-        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
+        // The older games (u_Neon.z): none. Keyed to each pixel the damping took the most off the bright concrete and
+        // the least off its stains and tyre marks, and the sunlit road came out flat (Game HDR off, my screen 457:
+        // previewer relative contrast 0.045, the game's 0.087; without it 0.10). With Game HDR the ring average
+        // above keeps the contrast; here there is no slot left for it.
+        glare = u_Neon.z > 0.5 ? 0.0 : smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
     }
     // Clean highlights: only where the game baked a sun. Night maps (and day maps lit at
     // midnight) have none: floodlit white got x0.6 wherever the lamp guess said "no lamp" and
