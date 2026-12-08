@@ -1645,11 +1645,13 @@ float3 clearSkyBase(float3 rd, float3 sun, float elev, bool warm) {
     if (warm) {
         // Orange, not salmon (my ESWC test 2026-12-08, screen 448): the plain mix of the low sun's orange and the
         // day's pale blue is pink at the horizon and mauve above it. A deeper orange that gives way to the blue
-        // later (squared), a slightly warmer zenith, and the horizon's colour reaching higher up.
+        // later (squared), a slightly warmer zenith, and the horizon's colour reaching higher up. Still peach in my
+        // screen 450: a tick more yellow in the horizon (green up, blue down) and less blue and red above, where
+        // the two mixed to mauve (previewer 450: upper sky R/B 1.08 -> 1.13, G/B 0.99 -> 1.05).
         float t = saturate(elev * 3.0);
-        horizon = lerp(float3(1.0, 0.56, 0.24), float3(0.6, 0.78, 1.0), t * t);
-        zenith *= float3(1.25, 1.0, 0.85);
-        rise = 0.6;
+        horizon = lerp(float3(1.0, 0.6, 0.2), float3(0.6, 0.78, 1.0), t * t);
+        zenith *= float3(1.15, 1.05, 0.78);
+        rise = 0.65;
     }
     horizon *= lerp(0.15, 1.0, day);
     float3 col = lerp(horizon, zenith, pow(y, rise));
