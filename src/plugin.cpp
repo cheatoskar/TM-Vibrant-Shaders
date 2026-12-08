@@ -4917,6 +4917,11 @@ struct ClampedShader {
 std::unordered_map<IDirect3DPixelShader9*, ClampedShader> g_clampedShaders;
 IDirect3DPixelShader9* g_clampSaved = nullptr; // the game's, held until put back
 unsigned g_clampDraws = 0, g_clampFailed = 0;
+// Why a draw of the main camera was or wasn't clamped, for the log once a map (my session 2026-12-08 19:05 had the
+// float target but no clamp line: the log tells which test let the draws through).
+struct ClampCounts {
+    unsigned draws = 0, noHdr = 0, foreign = 0, noMaterial = 0, notBlock = 0, light = 0, noShader = 0, failed = 0, clamped = 0;
+} g_clampCounts;
 
 void releaseClampedShaders() {
     for (auto& entry : g_clampedShaders) gfx::release(entry.second.shader);
@@ -4955,33 +4960,81 @@ IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixel
     ClampedShader& c = g_clampedShaders[game];
     if (c.tried) return c.shader;
     c.tried = true;
+    static int s_lines = 0;
     UINT size = 0;
-    if (FAILED(game->GetFunction(nullptr, &size)) || size < 8) return nullptr;
-    std::vector<DWORD> code(size / 4);
-    if (FAILED(game->GetFunction(code.data(), &size)) || !saturateColourOutput(code)) {
+    HRESULT hr = game->GetFunction(nullptr, &size);
+    std::vector<DWORD> code(size >= 8 ? size / 4 : 0);
+    if (SUCCEEDED(hr) && size >= 8) hr = game->GetFunction(code.data(), &size);
+    const DWORD version = code.empty() ? 0 : code[0];
+    if (FAILED(hr) || code.empty() || !saturateColourOutput(code)) {
         g_clampFailed++;
+        if (s_lines++ < 8)
+            TMVS_LOG("road: the highlight clamp can't take shader %p (GetFunction 0x%08lx, %u bytes, version 0x%08lx): %s", static_cast<void*>(game),
+                     static_cast<unsigned long>(hr), size, static_cast<unsigned long>(version),
+                     FAILED(hr) || code.empty() ? "its code can't be read" : "no write to the colour output found");
         return nullptr;
     }
     hook::InternalScope internal;
-    if (FAILED(device->CreatePixelShader(code.data(), &c.shader))) {
+    hr = device->CreatePixelShader(code.data(), &c.shader);
+    if (FAILED(hr)) {
         c.shader = nullptr;
         g_clampFailed++;
     }
+    if (s_lines++ < 8)
+        TMVS_LOG("road: highlight clamp for shader %p (version 0x%08lx, %u bytes): %s (0x%08lx)", static_cast<void*>(game), static_cast<unsigned long>(version),
+                 size, c.shader ? "made" : "CreatePixelShader failed", static_cast<unsigned long>(hr));
     return c.shader;
+}
+
+void logClampCounts() {
+    static int s_map = -1;
+    if (s_map == engine::mapLoads() || g_clampCounts.draws < 5000) return;
+    s_map = engine::mapLoads();
+    const ClampCounts& n = g_clampCounts;
+    TMVS_LOG("road: highlight clamp, main camera draws %u: clamped %u; not: no float target %u, another mod's %u, no material %u, "
+             "not a Stadium block %u, a light %u, no pixel shader %u, shader not clampable %u",
+             n.draws, n.clamped, n.noHdr, n.foreign, n.noMaterial, n.notBlock, n.light, n.noShader, n.failed);
+    g_clampCounts = ClampCounts();
 }
 
 void hdrClampBeforeDraw(IDirect3DDevice9* device) {
     g_clampSaved = nullptr;
-    if (!engine::legacy() || !g_hdrGame || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    if (!engine::legacy() || !g_scene.inMainCamera) return;
     const Settings& s = Config::get().settings;
     if (!s.enabled || !s.legacyHdrClamp) return;
+    ClampCounts& n = g_clampCounts;
+    n.draws++;
+    logClampCounts();
+    if (!g_hdrGame) {
+        n.noHdr++;
+        return;
+    }
+    if (hook::foreignDrawCaller()) {
+        n.foreign++;
+        return;
+    }
     const void* material = engine::currentShader();
-    if (!material || !stadiumBlockMaterial(material) || engine::currentSelfLit() || engine::currentMaterial() == engine::Material::Light) return;
+    if (!material) {
+        n.noMaterial++;
+        return;
+    }
+    if (!stadiumBlockMaterial(material)) {
+        n.notBlock++;
+        return;
+    }
+    if (engine::currentSelfLit() || engine::currentMaterial() == engine::Material::Light) {
+        n.light++;
+        return;
+    }
     IDirect3DPixelShader9* game = nullptr;
     device->GetPixelShader(&game);
-    if (!game) return; // fixed function: its output is cut by its own combiner
+    if (!game) { // fixed function: its output is cut by its own combiner
+        n.noShader++;
+        return;
+    }
     IDirect3DPixelShader9* ours = clampedShaderFor(device, game);
     if (!ours) {
+        n.failed++;
         game->Release();
         return;
     }
@@ -4989,12 +5042,7 @@ void hdrClampBeforeDraw(IDirect3DDevice9* device) {
     g_clampSaved = game; // the reference GetPixelShader took, given back after the draw
     device->SetPixelShader(ours);
     g_clampDraws++;
-    static int s_map = -1;
-    if (s_map != engine::mapLoads() && g_clampDraws > 2000) {
-        s_map = engine::mapLoads();
-        TMVS_LOG("road: Game HDR highlight clamp on %u draws of the Stadium blocks so far, %u shaders clamped, %u could not be", g_clampDraws,
-                 static_cast<unsigned>(g_clampedShaders.size()) - g_clampFailed, g_clampFailed);
-    }
+    n.clamped++;
 }
 
 void hdrClampAfterDraw(IDirect3DDevice9* device) {
