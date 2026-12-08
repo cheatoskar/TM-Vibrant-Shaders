@@ -6293,6 +6293,8 @@ void onFrameBegin() {
     }
     // Block detail: the game's mesh distance scale (each frame: the game sets it again with its display settings).
     engine::blockDetail(Config::get().settings.blockDetail);
+    // Grass reach: the grass mips' far distances (each mip changed when it is next drawn).
+    engine::grassReach(Config::get().settings.grassReach);
     updateLens();
     updateJitter();
     g_cameraIndex = 0;
@@ -8045,6 +8047,7 @@ void shutdown() {
     overlay::shutdown();
     audio::shutdown();
     engine::restoreBlockDetail();
+    engine::restoreGrassReach();
     hook::remove();
 }
 

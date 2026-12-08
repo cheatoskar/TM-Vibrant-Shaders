@@ -22,10 +22,12 @@
 #include <cstdio>
 #include <intrin.h>
 #include "blockdetail.h"
+#include "grassreach.h"
 
 namespace tmshaders {
 namespace engine {
 bool legacyBlockDetailFound(); // BlockDetail on the 2006 engine (below, with blockDetail)
+bool legacyGrassReachFound();  // GrassReach on the 2006 engine (below, with grassReach)
 
 namespace {
 
@@ -201,6 +203,22 @@ struct LegacyEngine {
     // and CGameControlCamera's IsActive (reflection: +0x58 in ESWC, +0x6c in Sunrise and Original).
     LegacyCode freeCamSetActive;
     size_t cameraIsActive;
+    // GrassReach (2.1.1): the detail grass's far distance is its CPlugTreeVisualMip's LevelsFarZ (see
+    // grassReachSee). Where the mips are seen before their level is picked: the mip's RenderBefore (its
+    // vtable's slot, the level choice inline), the packed cells' level choice SetQualityFromMinZ (one call),
+    // and the cells' cull-and-render (its calls), whose "whole cell coarse" check reads the cell's threshold
+    // (+0x48; its trees +0x4c, 32 bytes each, the mip at +4, as Forever's). The mip's level trees and far
+    // distances ({count, data} at levels / farZ), and SetDistributionFromFarZs (thiscall, no argument) that
+    // rebuilds the level lookup from them. All zero: not known in this game (Sunrise and Original have no
+    // fence grass: no CPlugModelFences class).
+    struct {
+        uintptr_t mipVTable;
+        LegacySlot mipRenderBefore;
+        uintptr_t qualityCall, setQuality;
+        uintptr_t cellCalls[3], cellRender;
+        LegacyCode setDistribution;
+        size_t mipLevels, mipFarZ;
+    } grass;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -281,7 +299,14 @@ constexpr LegacyEngine kEswcEngine = {
     0x00bdfab8, 0x00500a72,
     {0x00434b90, {0xa1, 0xa8, 0x61, 0xc9, 0x00, 0x8b, 0x80, 0xc8}, 8},
     0x00ae8db0, {36, 0x005f2280},
-    {0x009e6f30, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x58, 0x74}, 8}, 0x58};
+    {0x009e6f30, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x58, 0x74}, 8}, 0x58,
+    // GrassReach. CPlugTreeVisualMip's vtable 0x00add3e8 (GetMwClassId 0x004ffd00: 0x09015000), slot 57 its
+    // RenderBefore 0x00500a00 (ret 0x18; the level from the distance times s_ScaleZ at 0x00500a72). The packed
+    // cells: 0x00442b50 (thiscall cell, flag; ret 8) compares the cell's distance with +0x48 at 0x00442bd2 and
+    // asks each tree's SetQualityFromMinZ 0x004438c0 at 0x00442c5a; called at 0x004428b4, 0x00443ac4, 0x00443f97.
+    // Levels {+0xb0, +0xb4}, far distances {+0xbc, +0xc0}; SetDistributionFromFarZs 0x00500b10.
+    {0x00add3e8, {57, 0x00500a00}, 0x00442c5a, 0x004438c0, {0x004428b4, 0x00443ac4, 0x00443f97}, 0x00442b50,
+     {0x00500b10, {0x83, 0xec, 0x20, 0x53, 0x55, 0x56, 0x8b, 0xf1}, 8}, 0xb0, 0xbc}};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -4427,6 +4452,7 @@ bool installLegacy() {
     installLegacyVideoFile(e);
     installLegacyCensus(e);
     legacyBlockDetailFound(); // logs whether BlockDetail can work here
+    legacyGrassReachFound();  // and GrassReach
     installLegacyZClip(e);
     {
         // DisableGameFX: CSceneFxColors::CanActive, after checking the slot holds it.
@@ -5699,6 +5725,7 @@ LegacyFeatures legacyFeatures() {
     LegacyFeatures f;
     if (!g_legacy) return f;
     f.blockDetail = legacyBlockDetailFound();
+    f.grassReach = legacyGrassReachFound();
     f.viewDistance = g_zclip != nullptr && g_zclipLayout == &kLegacyZClip;
     f.gameFx = g_fxCanActive[1] != nullptr;
     f.freeCam = g_freeCamSet != nullptr;
@@ -6090,28 +6117,76 @@ constexpr size_t kCellThreshold = 0x48;
 constexpr size_t kCellTrees = 0x4c;
 constexpr float kRoadFactor = 0.5f; // roads: twice the step's distance
 
+// GrassReach. Stadium's detail grass (the blades around the camera: "VDep Fence" with StadiumGrassFenceD,
+// engine.cpp detailGrassMaterial) is the first level of a CPlugTreeVisualMip whose next level is nothing.
+// Two things end it, both from the mip's far distances (LevelsFarZ, TMNF +0xb4 {count, data}): the level
+// choice (SetQualityFromMinZ: the distance times s_ScaleZ against the lookup SetDistributionFromFarZs
+// builds from LevelsFarZ) and the fence shader, which collapses every blade beyond the level's far distance
+// (its constant TreeMip_MinMaxZ, case 0xac of CDx9ShaderKeeper::GPU_LoadCstFloats 0x009bd965: LevelsFarZ of
+// the current level over the camera's zoom, without s_ScaleZ: why Block detail never moved the grass's
+// edge). The fade towards the edge (TransTreeMip, 1 - distance / LevelsFarZ[0]) reads the same values.
+// So the mod multiplies the grass mips' LevelsFarZ (src/grassreach.h) and calls the game's
+// SetDistributionFromFarZs (TMNF 0x0086b1b0, TMUF 0x0086b8f0; what SetLevelFarZ, AddLevel and the mip's
+// Chunk call after changing them). The mips are seen in the mesh level hooks below before their level is
+// picked; the packed cells' threshold (the largest last-but-one far distance of their trees, from when they
+// were packed: CHmsVPackerCell::AddTreeMip 0x005570f0) is raised by the reach for a cell with grass, as for
+// the road cells. Drawing only: nothing of the physics reads a mip.
+// Forever's CPlugModelFences (class 0x090a4000, LodDist +0x4c) has no builder left (CPlugMaterialFxFur::AddFences
+// 0x008c7da0 returns at once): its grass comes prebuilt in the block meshes, the same VDep Fence trees.
+// The 2006 engine (Nations ESWC 0.1.7.9): its grass is built at load from CPlugModelFences (class 0x090a4000;
+// BlockSizeXZ +0x18, BlockFenceCountXZ +0x1c, RandSeed +0x40, LodDist +0x44) by 0x00539cb0 (called at 0x00588c07
+// from the models loop 0x00588b30): a CPlugModelLodMesh (class 0x0909c000, ctor 0x0053ebf0) with two levels
+// (SetLevelCount 0x0053f6c0), the first's far distance LodDist (0x0053f970), the second empty; drawn as the
+// same CPlugTreeVisualMip (levels {+0xb0, +0xb4}, far distances {+0xbc, +0xc0}, the level +0xc4, the scaled
+// distance +0xc8). Its TreeMip_MinMaxZ (constant 165, 0x0083e3fc) reads the far distances the same way, the
+// fade (0x00809603) +0xc8 over the first far distance. LegacyEngine::grass. Sunrise and Original have no
+// CPlugModelFences (their grass is CPlugTreeGrass, class 0x0903d000, and CPlugMaterialFxFur's fences): nothing there.
+constexpr uintptr_t kSetDistribution[] = {0x0086b1b0, 0x0086b8f0};
+constexpr unsigned char kSetDistributionStart[] = {0x83, 0xec, 0x18, 0x55, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x8e, 0xac, 0x00, 0x00, 0x00};
+constexpr size_t kMipFarZ = 0xb4;
+
 using SetQualityFn = unsigned(__fastcall*)(void*, void*, float);
 using CellMipLowFn = int(__fastcall*)(void*, void*, void*);
+using SetDistributionFn = void(__fastcall*)(void*, void*);
+using LegacyCellFn = uintptr_t(__fastcall*)(void*, void*, void*, uintptr_t);
+using LegacyRenderBeforeFn = void(__fastcall*)(void*, void*, void*, void*, void*, void*, void*, uintptr_t);
 SetQualityFn g_setQuality = nullptr;
 CellMipLowFn g_cellMipLow = nullptr;
+SetDistributionFn g_setDistribution = nullptr;
+LegacyCellFn g_legacyCell = nullptr;
+LegacyRenderBeforeFn g_legacyRenderBefore = nullptr;
 bool g_roadHooksTried = false;
+bool g_mipHooksIn = false;
 float g_roadFactor = 1.0f; // times the road trees' distance (1: off)
-std::unordered_map<const void*, bool> g_roadTrees;
+float g_grassReach = 1.0f; // times the grass mips' far distances (1: the game's)
+bool g_grassSeen = false;  // GrassReach was above Game once: the mips are looked at (also to put the game's back)
+struct TreeKind {
+    bool road;
+    bool grass;
+};
+std::unordered_map<const void*, TreeKind> g_roadTrees;
 struct RoadCell {
     unsigned trees;
     bool road;
+    bool grass;
 };
 std::unordered_map<const void*, RoadCell> g_roadCells;
 LONG g_roadMap = -1;
 unsigned g_roadTreesFound = 0;
+std::unordered_map<const void*, grassreach::Mip> g_grassMips; // kept over maps (the mips live with their blocks)
+unsigned g_grassWrites = 0, g_grassRefused = 0;
+
+size_t mipLevelsAt() { return g_legacy ? g_legacy->grass.mipLevels : kMipLevels; }
+size_t mipFarZAt() { return g_legacy ? g_legacy->grass.mipFarZ : kMipFarZ; }
 
 // The shaders of a mip's first level and its subtree (at most `max`, 64 trees looked at).
 int mipShaders(const void* mip, const void** out, int max) {
     int n = 0;
+    const size_t levelsAt = mipLevelsAt(), shaderAt = g_legacy ? g_legacy->treeShader : kTreeShader;
     __try {
         const BYTE* m = static_cast<const BYTE*>(mip);
-        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + kMipLevels);
-        const void* const* level = *reinterpret_cast<const void* const* const*>(m + kMipLevels + 4);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + levelsAt);
+        const void* const* level = *reinterpret_cast<const void* const* const*>(m + levelsAt + 4);
         if (!levels || levels > 32 || !level) return 0;
         const void* stack[32] = {level[0]};
         int top = 1, visited = 0;
@@ -6119,7 +6194,7 @@ int mipShaders(const void* mip, const void** out, int max) {
             const BYTE* tree = static_cast<const BYTE*>(stack[--top]);
             visited++;
             if (!tree) continue;
-            const void* shader = *reinterpret_cast<const void* const*>(tree + kTreeShader);
+            const void* shader = *reinterpret_cast<const void* const*>(tree + shaderAt);
             if (shader && n < max) out[n++] = shader;
             const uint32_t count = *reinterpret_cast<const uint32_t*>(tree + kTreeChildren);
             const void* const* children = *reinterpret_cast<const void* const* const*>(tree + kTreeChildren + 4);
@@ -6138,23 +6213,118 @@ void roadForgetOtherMap() {
     g_roadMap = g_mapLoads;
 }
 
-bool roadTree(const void* mip) {
+// The 2006 engine's detail grass: a material with the fence grass texture (ESWC's StadiumGrassFence:
+// RenderGrassVDep, StadiumGrassFenceD, FenceShadeXZ). Its textures through the census reader.
+bool legacyGrassShader(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static LONG s_map = -1;
+    if (s_map != g_mapLoads) {
+        s_known.clear();
+        s_map = g_mapLoads;
+    }
+    const auto known = s_known.find(shader);
+    if (known != s_known.end()) return known->second;
+    static LegacyCensusEntry c; // 5 KB, the render thread only
+    bool grass = false;
+    if (legacyCensusRead(shader, nullptr, c)) {
+        for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures && !grass; i++) {
+            wchar_t name[128];
+            wcsncpy_s(name, c.texture[i], _TRUNCATE);
+            for (wchar_t* ch = name; *ch; ch++) *ch = static_cast<wchar_t>(towlower(*ch));
+            grass = wcsstr(name, L"grassfence") != nullptr;
+        }
+    }
+    if (s_known.size() < 65536) s_known.emplace(shader, grass);
+    return grass;
+}
+
+// What a mip's first level draws: road (a colour map naming a road; Forever) and the detail grass (a colour
+// map naming the fence grass, StadiumGrassFenceD). One look per mip and map.
+TreeKind treeKind(const void* mip) {
     roadForgetOtherMap();
     const auto known = g_roadTrees.find(mip);
     if (known != g_roadTrees.end()) return known->second;
     const void* shaders[16] = {};
     const int n = mipShaders(mip, shaders, 16);
-    bool road = false;
-    wchar_t name[96] = {};
-    for (int i = 0; i < n && !road; i++) {
+    TreeKind kind{false, false};
+    wchar_t name[96] = {}, road[96] = {};
+    for (int i = 0; i < n; i++) {
+        if (g_legacy) {
+            kind.grass = kind.grass || legacyGrassShader(shaders[i]);
+            continue;
+        }
+        if (!kind.grass) {
+            // the grass's own test (its material file "VDep Fence...", a texture StadiumGrassFence...)
+            wchar_t path[512] = {};
+            kind.grass = nodFilePath(shaders[i], path, 512) && detailGrassMaterial(path, shaders[i]);
+        }
         name[0] = L'\0';
-        if (!diffuseBitmap(shaders[i], name, 96)) continue;
+        if (kind.road || !diffuseBitmap(shaders[i], name, 96)) continue;
         for (wchar_t* c = name; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
-        road = wcsstr(name, L"road") != nullptr;
+        if (wcsstr(name, L"road")) {
+            kind.road = true;
+            wcscpy_s(road, name);
+        }
     }
-    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, road);
-    if (road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, name);
-    return road;
+    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, kind);
+    if (kind.road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, road);
+    return kind;
+}
+
+bool roadTree(const void* mip) {
+    return treeKind(mip).road;
+}
+
+// A grass mip's far distances to the reach chosen (src/grassreach.h): read, planned, written, and the game's
+// level lookup rebuilt. Each time a mip is about to pick its level; nothing until GrassReach was above Game.
+bool readFarZ(const void* mip, float* out, int& count) {
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + mipLevelsAt());
+        const uint32_t n = *reinterpret_cast<const uint32_t*>(m + mipFarZAt());
+        const float* data = *reinterpret_cast<const float* const*>(m + mipFarZAt() + 4);
+        if (n != levels || n < 1 || n > static_cast<uint32_t>(grassreach::kMaxLevels) || !data) return false;
+        count = static_cast<int>(n);
+        for (int i = 0; i < count; i++) out[i] = data[i];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool writeFarZ(void* mip, const float* values, int count) {
+    __try {
+        BYTE* m = static_cast<BYTE*>(mip);
+        float* data = *reinterpret_cast<float* const*>(m + mipFarZAt() + 4);
+        for (int i = 0; i < count; i++) data[i] = values[i];
+        g_setDistribution(mip, nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void grassReachSee(void* mip) {
+    if (!g_grassSeen || !g_setDistribution || !treeKind(mip).grass) return;
+    float current[grassreach::kMaxLevels] = {}, out[grassreach::kMaxLevels] = {};
+    int count = 0;
+    if (!readFarZ(mip, current, count)) return;
+    const auto known = g_grassMips.find(mip);
+    grassreach::Mip state = known != g_grassMips.end() ? known->second : grassreach::Mip{};
+    const grassreach::Plan plan = grassreach::plan(state, known != g_grassMips.end(), current, count, g_grassReach, out);
+    if (plan == grassreach::Plan::Refuse) {
+        if (g_grassRefused++ < 4) TMVS_LOG("engine: grass reach: mip %p left as it is (%d levels, far distances %.1f .. %.1f)", mip, count, current[0], current[count - 1]);
+        return;
+    }
+    if (g_grassMips.size() >= 65536) g_grassMips.clear();
+    g_grassMips[mip] = state;
+    if (plan != grassreach::Plan::Write) return;
+    if (!writeFarZ(mip, out, count)) {
+        g_grassMips.erase(mip);
+        return;
+    }
+    if (g_grassWrites++ < 6)
+        TMVS_LOG("engine: grass reach: grass mip %p, %d levels, far distance %.1f -> %.1f (the game's %.1f)", mip, count, current[0], out[0], state.game[0]);
 }
 
 // A cell's trees (at most `max`) and their count; false: not readable.
@@ -6172,20 +6342,26 @@ bool cellTrees(const void* cell, const void** out, unsigned max, unsigned& count
     }
 }
 
-bool roadCell(const void* cell) {
+RoadCell cellKind(const void* cell) {
     roadForgetOtherMap();
     static const void* trees[512];
     unsigned count = 0;
     const auto known = g_roadCells.find(cell);
-    if (!cellTrees(cell, trees, 512, count)) return false;
-    if (known != g_roadCells.end() && known->second.trees == count) return known->second.road;
-    bool road = false;
-    for (unsigned i = 0; i < count && i < 512 && !road; i++) road = trees[i] && roadTree(trees[i]);
-    if (g_roadCells.size() < 65536) g_roadCells[cell] = RoadCell{count, road};
-    return road;
+    if (!cellTrees(cell, trees, 512, count)) return RoadCell{0, false, false};
+    if (known != g_roadCells.end() && known->second.trees == count) return known->second;
+    RoadCell kind{count, false, false};
+    for (unsigned i = 0; i < count && i < 512 && !(kind.road && kind.grass); i++) {
+        if (!trees[i]) continue;
+        const TreeKind tree = treeKind(trees[i]);
+        kind.road = kind.road || tree.road;
+        kind.grass = kind.grass || tree.grass;
+    }
+    if (g_roadCells.size() < 65536) g_roadCells[cell] = kind;
+    return kind;
 }
 
 unsigned __fastcall roadQualityDetour(void* mip, void* edx, float minZ) {
+    grassReachSee(mip);
     if (g_roadFactor != 1.0f && roadTree(mip)) minZ *= g_roadFactor;
     return g_setQuality(mip, edx, minZ);
 }
@@ -6199,37 +6375,110 @@ float* cellThreshold(void* cell) {
     }
 }
 
+// The cell's threshold for its coarse check: raised for a road cell (block detail) or a grass cell (grass
+// reach); null when nothing is raised. `saved` the value to put back.
+float* raiseCellThreshold(void* cell, float& saved) {
+    if (g_roadFactor == 1.0f && g_grassReach == 1.0f) return nullptr;
+    const RoadCell kind = cellKind(cell);
+    const bool road = kind.road && g_roadFactor != 1.0f, grass = kind.grass && g_grassReach != 1.0f;
+    float* threshold = road || grass ? cellThreshold(cell) : nullptr;
+    if (!threshold) return nullptr;
+    saved = *threshold;
+    *threshold = grassreach::cellThreshold(saved, road, 1.0f / g_roadFactor, grass, g_grassReach);
+    return threshold;
+}
+
 int __fastcall roadCellDetour(void* zone, void* edx, void* cell) {
-    float* threshold = g_roadFactor != 1.0f && roadCell(cell) ? cellThreshold(cell) : nullptr;
-    const float saved = threshold ? *threshold : 0.0f;
-    if (threshold) *threshold = saved / g_roadFactor;
+    float saved = 0.0f;
+    float* threshold = raiseCellThreshold(cell, saved);
     const int low = g_cellMipLow(zone, edx, cell);
     if (threshold) *threshold = saved;
     return low;
 }
 
-// Both calls of SetQualityFromMinZ and the cell's, the first time a road step is chosen; all or none.
+// The 2006 engine: the cell's whole cull-and-render (its coarse check inline), the cell's threshold raised
+// around it; and the mip's own level choice (RenderBefore, a vtable slot).
+uintptr_t __fastcall legacyCellDetour(void* zone, void* edx, void* cell, uintptr_t flag) {
+    float saved = 0.0f;
+    float* threshold = raiseCellThreshold(cell, saved);
+    const uintptr_t result = g_legacyCell(zone, edx, cell, flag);
+    if (threshold) *threshold = saved;
+    return result;
+}
+
+void __fastcall legacyRenderBeforeDetour(void* mip, void* edx, void* a, void* b, void* c, void* d, void* e, uintptr_t f) {
+    grassReachSee(mip);
+    g_legacyRenderBefore(mip, edx, a, b, c, d, e, f);
+}
+
+bool callsTo(uintptr_t site, uintptr_t callee) {
+    const BYTE* call = reinterpret_cast<const BYTE*>(rebase(site));
+    return site && readable(call, 5) && call[0] == 0xE8 &&
+           reinterpret_cast<uintptr_t>(call + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(call + 1)) == rebase(callee);
+}
+
+bool codeStartsWith(uintptr_t address, const unsigned char* bytes, size_t size) {
+    const BYTE* code = reinterpret_cast<const BYTE*>(rebase(address));
+    return address && readable(code, size) && memcmp(code, bytes, size) == 0;
+}
+
+// Both calls of SetQualityFromMinZ and the cell's, the first time a road step or a grass reach is chosen;
+// all or none. Forever only (the 2006 engine: installLegacyGrassHooks).
 void installRoadHooks() {
     if (g_roadHooksTried) return;
     g_roadHooksTried = true;
     const size_t index = static_cast<size_t>(g_build - kBuilds);
-    BYTE* calls[3] = {reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][0])), reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][1])),
-                      reinterpret_cast<BYTE*>(rebase(kRoadCellCall[index]))};
-    const uintptr_t callees[3] = {rebase(kSetQualityFromMinZ[index]), rebase(kSetQualityFromMinZ[index]), rebase(kCellAreAllMipLow[index])};
-    for (int i = 0; i < 3; i++) {
-        if (!readable(calls[i], 5) || calls[i][0] != 0xE8 ||
-            reinterpret_cast<uintptr_t>(calls[i] + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(calls[i] + 1)) != callees[i]) {
-            TMVS_LOG("engine: block detail: the mesh level calls differ in this executable, roads like the rest");
-            return;
-        }
+    if (!callsTo(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index]) || !callsTo(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index]) ||
+        !callsTo(kRoadCellCall[index], kCellAreAllMipLow[index])) {
+        TMVS_LOG("engine: the mesh level calls differ in this executable: roads like the rest, grass reach off");
+        return;
     }
     // the originals first: each call is live the moment it is patched
-    g_setQuality = reinterpret_cast<SetQualityFn>(callees[0]);
-    g_cellMipLow = reinterpret_cast<CellMipLowFn>(callees[2]);
+    g_setQuality = reinterpret_cast<SetQualityFn>(rebase(kSetQualityFromMinZ[index]));
+    g_cellMipLow = reinterpret_cast<CellMipLowFn>(rebase(kCellAreAllMipLow[index]));
+    if (codeStartsWith(kSetDistribution[index], kSetDistributionStart, sizeof(kSetDistributionStart)))
+        g_setDistribution = reinterpret_cast<SetDistributionFn>(rebase(kSetDistribution[index]));
+    else
+        TMVS_LOG("engine: CPlugTreeVisualMip::SetDistributionFromFarZs differs in this executable, grass reach off");
     patchCall(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CHmsZoneVPacker::CellAreAllMipLow's SetQualityFromMinZ");
     patchCall(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CPlugTreeVisualMip::RenderBefore's SetQualityFromMinZ");
     patchCall(kRoadCellCall[index], kCellAreAllMipLow[index], reinterpret_cast<void*>(&roadCellDetour), "CHmsZoneVPacker::CellCullAndRenderObjects' CellAreAllMipLow");
-    TMVS_LOG("engine: block detail: road hooks in (mesh level calls and the packed cells' check)");
+    g_mipHooksIn = true;
+    TMVS_LOG("engine: mesh level hooks in (level calls and the packed cells' check: roads for block detail, the grass for grass reach)");
+}
+
+// The 2006 engine's sites (LegacyEngine::grass), each checked; all or none.
+bool legacyGrassSitesMatch() {
+    if (!g_legacy || !g_legacy->grass.mipVTable) return false;
+    const auto& g = g_legacy->grass;
+    void* const* table = reinterpret_cast<void* const*>(rebase(g.mipVTable));
+    if (!readable(&table[g.mipRenderBefore.index], sizeof(void*)) ||
+        reinterpret_cast<uintptr_t>(table[g.mipRenderBefore.index]) != rebase(g.mipRenderBefore.function))
+        return false;
+    if (!callsTo(g.qualityCall, g.setQuality)) return false;
+    for (uintptr_t site : g.cellCalls) {
+        if (!callsTo(site, g.cellRender)) return false;
+    }
+    return codeStartsWith(g.setDistribution.address, g.setDistribution.bytes, g.setDistribution.size);
+}
+
+void installLegacyGrassHooks() {
+    if (g_roadHooksTried) return;
+    g_roadHooksTried = true;
+    if (!legacyGrassSitesMatch()) {
+        TMVS_LOG("engine (%s): the grass mips' level choice differs in this exe: grass reach off", g_legacy ? g_legacy->tag : "?");
+        return;
+    }
+    const auto& g = g_legacy->grass;
+    g_setQuality = reinterpret_cast<SetQualityFn>(rebase(g.setQuality));
+    g_legacyCell = reinterpret_cast<LegacyCellFn>(rebase(g.cellRender));
+    g_setDistribution = reinterpret_cast<SetDistributionFn>(rebase(g.setDistribution.address));
+    patchEntry(&reinterpret_cast<void**>(rebase(g.mipVTable))[g.mipRenderBefore.index], reinterpret_cast<void*>(&legacyRenderBeforeDetour), g_legacyRenderBefore);
+    patchCall(g.qualityCall, g.setQuality, reinterpret_cast<void*>(&roadQualityDetour), "the packed cells' SetQualityFromMinZ");
+    for (uintptr_t site : g.cellCalls) patchCall(site, g.cellRender, reinterpret_cast<void*>(&legacyCellDetour), "the packed cells' cull and render");
+    g_mipHooksIn = true;
+    TMVS_LOG("engine (%s): grass reach hooks in (CPlugTreeVisualMip::RenderBefore slot %d, the packed cells' level choice and check)", g_legacy->tag,
+             g.mipRenderBefore.index);
 }
 } // namespace
 
@@ -6359,6 +6608,59 @@ void blockDetail(int level) {
 void restoreBlockDetail() {
     // The mod's unload (a Horizon module unloaded, F7 does not come here): the game's value back exactly.
     if (g_blockDetailLevel != 0) blockDetail(0);
+}
+
+bool legacyGrassReachFound() {
+    static int s_found = -1;
+    if (s_found < 0) {
+        s_found = legacyGrassSitesMatch() ? 1 : 0;
+        if (g_legacy)
+            TMVS_LOG("engine (%s): grass mips' level choice %s", g_legacy->tag,
+                     s_found ? "found (RenderBefore, the packed cells): GrassReach on" : "not known in this exe: GrassReach off");
+    }
+    return s_found == 1;
+}
+
+void grassReach(int level) {
+    level = std::clamp(level, 0, grassreach::kLevels - 1);
+    static int s_level = 0;
+    if (level > 0 && !g_grassSeen) {
+        // The hooks the first time it is above Game (and kept: going back to Game puts each mip's values back
+        // the next time it is drawn).
+        if (g_legacy) {
+            if (legacyGrassReachFound()) installLegacyGrassHooks();
+        } else if (g_build) {
+            installRoadHooks();
+        }
+        g_grassSeen = g_mipHooksIn && g_setDistribution;
+        if (!g_grassSeen && s_level == 0) TMVS_LOG("engine: grass reach %s: not possible here (see above), the game's grass", grassreach::kName[level]);
+    }
+    if (level != s_level) {
+        if (g_grassSeen) {
+            TMVS_LOG("engine: grass reach %s: the grass mips' far distances times %.1f (%zu grass mips known, each changed when it is next drawn)",
+                     grassreach::kName[level], grassreach::reach(level), g_grassMips.size());
+        }
+        s_level = level;
+    }
+    g_grassReach = g_grassSeen ? grassreach::reach(level) : 1.0f;
+}
+
+void restoreGrassReach() {
+    // The mod's unload: every grass mip still holding our values gets the game's back (checked first: the
+    // values must still be the ones written, a mip freed since is skipped).
+    if (!g_grassSeen) return;
+    unsigned restored = 0;
+    for (auto& [mip, state] : g_grassMips) {
+        if (state.reach == 1.0f) continue;
+        float current[grassreach::kMaxLevels] = {};
+        int count = 0;
+        if (!readFarZ(mip, current, count) || !grassreach::isOurs(state, current, count)) continue;
+        if (writeFarZ(const_cast<void*>(mip), state.game, count)) restored++;
+    }
+    g_grassMips.clear();
+    g_grassReach = 1.0f;
+    g_grassSeen = false;
+    TMVS_LOG("engine: grass reach: the game's far distances back on %u grass mips", restored);
 }
 
 void skipGameFx(bool skip) {

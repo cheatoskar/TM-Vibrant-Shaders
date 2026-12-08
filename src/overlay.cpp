@@ -664,6 +664,7 @@ static bool legacySupports(const Field& f) {
     const engine::LegacyFeatures found = engine::legacyFeatures();
     if (is("ViewDistance")) return found.viewDistance;
     if (is("BlockDetail")) return found.blockDetail;
+    if (is("GrassReach")) return found.grassReach;
     if (is("DisableGameFX")) return found.gameFx;
     return true;
 }
