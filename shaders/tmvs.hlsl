@@ -3133,7 +3133,8 @@ float emissiveAmount(float2 uv, float3 c, float3 nWorld, float3 rd, float dist, 
 // The game bakes its sun into the image: lit sides, and white specular glare where a
 // surface mirrors the sun. Day-for-night (a night sky over a day map) takes it back out.
 //   Returns the factor for the colour.
-float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night) {
+//   around = the older games: the surface's brightness around the pixel (linear luma; luma(c) where unknown)
+float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night, float around) {
     if (night <= 0.0 || u_Light2.y < 0.5) return 1.0;
     float3 sun = u_SunWorld.xyz;
     float above = saturate(sun.y * 6.0 + 0.4);
@@ -3148,7 +3149,12 @@ float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night) 
     // dark patches. Moonlight is flat: what's still bright gets compressed.
     float l = luma(c) * k;
     float cap = lerp(1.0, min(1.0, 0.11 / max(l, 1e-3)), saturate(glare * 2.0) * night);
-    float flatten = 1.0 / (1.0 + 2.5 * night * l * cap);
+    // The older games (u_Neon.z): flattened by the brightness around the pixel, not its own. Keyed to each pixel it
+    // took the most off the concrete's bright parts and the least off its marks: the night road lost a fifth of its
+    // contrast (my screen 456, previewer: relative contrast 0.235 without the night, 0.185 with it). One factor for a
+    // patch of road keeps its texture; the patch gets about as dark as before.
+    float lf = (u_Neon.z > 0.5 ? around * k : l) * cap;
+    float flatten = 1.0 / (1.0 + 2.5 * night * lf);
     return k * cap * flatten;
 }
 
@@ -3345,11 +3351,13 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // them and the tame with the average - a checkered dither over the stands and walls far away (my
     // screens 215, 217, 235; the tame halves its strength over two steps of its ramp).
     float glare = 0.0;
+    float flatAround = luma(c); // the older games' night flattening (removeGameSun): the plane's brightness around
     if (engine) {
         float around = luma(c);
         [branch] if (u_Clean.x > 0.5) {
             float centre = luma(cGame);
             float2 sum = float2(centre, 1.0);
+            float2 wide = sum; // the older games: every tap on the plane, whatever its brightness
             float2 step = float2(u_Screen.y * u_Screen.z, 1.0) * 0.022; // a circle on screen
             float2 dir = float2(0.92387953, 0.38268343); // 22.5 degrees, turned by 45 each tap
             // The older games (u_Neon.z, the 2006 engine): only taps on the pixel's own surface. A pillar, pole
@@ -3370,8 +3378,10 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
                     float pz = dot(p, nLight) / min(dot(tr, nLight), -1e-4); // behind or edge-on: far off, out
                     float onPlane = saturate(2.0 - abs(tz - pz) / (0.03 * tz));
                     sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4)) * onPlane;
+                    wide += float2(t, 1.0) * onPlane;
                     dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
                 }
+                flatAround = toLinear(wide.x / wide.y).x * (luma(c) / max(toLinear(centre).x, 1e-4));
             } else {
                 [loop] for (int k = 0; k < 8; k++) {
                     float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
@@ -3401,7 +3411,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // the start ramp).
     if (u_Clean.x > 0.5 && u_Light2.y < -0.5) glare = 0.0;
     c *= lerp(1.0, 0.6, glare);
-    c *= removeGameSun(c, nWorld, rd, sat, u_Sky.y);
+    c *= removeGameSun(c, nWorld, rd, sat, u_Sky.y, flatAround);
 
     // --- Grass ---
     float grass = grassMask(c, nWorld, emissive);
