@@ -133,7 +133,7 @@ int costGroupOf(const char* key) {
         {"NeonLight", 9}, {"Floodlights", 10}, {"Lamp*", 10}, {"CarHeadlight*", 11}, {"Fog*", 11}, {"Haze*", 11}, {"Wetness", 11},
         {"Puddles", 11}, {"SnowCover", 11}, {"GrassDetail", 11}, {"Rain", 12}, {"Snow", 12}, {"WaterSplash", 12}, {"Water*", 13},
         {"MotionBlur", 14}, {"DepthOfField", 14}, {"FocusDistance", 14}, {"BokehSize", 14}, {"DofAutofocus", 14}, {"GodRay*", 15},
-        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"TextureFiltering", 18}, {"RoadShimmerFix", 18}, {"RoadSheenFix", 18}, {"LegacyRoadMip", 18}, {"Sharpen", 19},
+        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"TextureFiltering", 18}, {"RoadShimmerFix", 18}, {"RoadSheenFix", 18}, {"LegacyRoadMip", 18}, {"LegacyGameShadow", 18}, {"Sharpen", 19},
     };
     if (!key || !*key) return -1;
     for (const auto& m : kMap) {
@@ -501,6 +501,7 @@ const char* tooltipFor(const char* key) {
         {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
         {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
         {"LegacyRoadMip", "Test: how the road's texture is filtered. Softer can take shimmer off."},
+        {"LegacyGameShadow", "Test: the game's own soft shadow on the road. Off leaves it out."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"BlockDetail", "Keeps curves round further away. Roads get twice the distance, Max keeps everything round."},
         {"GrassReach", "Draws the grass blades further from the camera."},
@@ -1049,6 +1050,9 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
                         changed = true;
                     }
                 }
+            } else if (!strcmp(f.key, "LegacyGameShadow")) {
+                static const char* kGameShadow[] = {"Game", "Off"};
+                changed |= pick(label, value, kGameShadow, IM_ARRAYSIZE(kGameShadow));
             } else if (!strcmp(f.key, "LegacyRoadMip")) {
                 static const char* kMips[] = {"Game", "Trilinear", "Softer", "Softest"};
                 changed |= pick(label, value, kMips, IM_ARRAYSIZE(kMips));
@@ -2118,6 +2122,7 @@ bool drawCustomize(Config& config, Settings& s) {
                                     {"TextureFiltering", "Texture filtering"},
                                     {"RoadSheenFix", "Road sheen fix"},
                                     {"LegacyRoadMip", "Road mip test"},
+                                    {"LegacyGameShadow", "Game shadow test"},
                                     {"Sharpen", "Sharpening"},
                                     {"Quality", "Effect quality"},
                                     {"AutoQuality", "Auto quality"}}));
@@ -2918,7 +2923,7 @@ bool drawSettings(Config& config, Settings& s) {
         panels.push_back(settingsPanel("Video export", s, {{"VideoExportBest", nullptr}}));
         if (panels.back().rows <= 0.0f) panels.pop_back();
     }
-    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}, {"MSAASamples", nullptr}, {"TextureFiltering", nullptr}, {"RoadShimmerFix", nullptr}, {"RoadSheenFix", nullptr}, {"LegacyRoadMip", nullptr}}));
+    panels.push_back(settingsPanel("Effects", s, {{"CinematicOnlyInReplays", nullptr}, {"WeatherSound", nullptr}, {"AntiAliasing", nullptr}, {"MSAASamples", nullptr}, {"TextureFiltering", nullptr}, {"RoadShimmerFix", nullptr}, {"RoadSheenFix", nullptr}, {"LegacyRoadMip", nullptr}, {"LegacyGameShadow", nullptr}}));
     // How the mod works with the game itself, as in Studio's group of the same name (same order).
     Entries game;
     for (const Field& f : fields()) {

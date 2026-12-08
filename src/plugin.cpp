@@ -4950,6 +4950,134 @@ void roadMipAfterDraw(IDirect3DDevice9* device) {
     g_roadMip.mask = 0;
 }
 
+// LegacyGameShadow (the older games, 2.1.1, my test): the blue-grey streaks on the road (screens 453/454) are in
+// the game's own image before any effect of ours runs (capture_454.tmcap: the road multiplied by about 0.70 / 0.78 /
+// 0.86 there, stair-stepped edges of a coarse map; from above a band 1.5-2 m wide along the road). The road's shader
+// multiplies its sunlight by the game's shadow map (road_shader.txt: MapGbxShadow0 at s8, texldp, lerp from
+// GbxShadowInShaderRgb1 to 1); in trace_0.txt that stage holds a 4096x4096 D16 depth texture of the game's (a
+// hardware shadow map: the depth test is the sampling), other blocks get it in passes of their own.
+// 1: in the main camera every stage holding a depth texture of the game's (not our INTZ ones) gets a white texture
+// instead: no game shadow there; the game's goes back after the draw. Effects on only: F7 stays the game's image.
+// The log also says, once a map and when it changes, where the game draws into that map (into its own depth
+// texture or one of ours, during the main camera or not): a stale map read with a newer projection would put
+// shadows beside their objects.
+IDirect3DTexture9* g_whiteTexture = nullptr;
+struct GameShadowSaved {
+    unsigned mask = 0;
+    IDirect3DBaseTexture9* texture[16] = {};
+} g_gameShadow;
+unsigned g_gameShadowDraws = 0;
+
+bool gameDepthTexture(IDirect3DBaseTexture9* base) {
+    if (!base || base->GetType() != D3DRTYPE_TEXTURE) return false;
+    D3DSURFACE_DESC desc{};
+    if (FAILED(static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc))) return false;
+    if (!(desc.Usage & D3DUSAGE_DEPTHSTENCIL)) return false;
+    return desc.Format == D3DFMT_D16 || desc.Format == D3DFMT_D24S8 || desc.Format == D3DFMT_D24X8 || desc.Format == D3DFMT_D32;
+}
+
+IDirect3DTexture9* whiteTexture(IDirect3DDevice9* device) {
+    if (g_whiteTexture) return g_whiteTexture;
+    IDirect3DTexture9* t = nullptr;
+    if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr)) || !t) return nullptr;
+    D3DLOCKED_RECT lr{};
+    if (FAILED(t->LockRect(0, &lr, nullptr, 0))) {
+        t->Release();
+        return nullptr;
+    }
+    *static_cast<DWORD*>(lr.pBits) = 0xffffffffu;
+    t->UnlockRect(0);
+    g_whiteTexture = t;
+    return t;
+}
+
+void releaseWhiteTexture() {
+    if (g_whiteTexture) g_whiteTexture->Release();
+    g_whiteTexture = nullptr;
+}
+
+// A draw of the game's into a depth texture of its own of 1024 and more (its shadow map): where it goes.
+void noteGameShadowMapDraw(IDirect3DDevice9* device) {
+    IDirect3DSurface9* ds = nullptr;
+    device->GetDepthStencilSurface(&ds);
+    if (!ds) return;
+    D3DSURFACE_DESC desc{};
+    ds->GetDesc(&desc);
+    IDirect3DTexture9* container = nullptr;
+    const bool texture = SUCCEEDED(ds->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container))) && container;
+    if (container) container->Release();
+    ds->Release();
+    if (!texture || desc.Width < 1024 || (desc.Format != D3DFMT_D16 && desc.Format != D3DFMT_D24S8 && desc.Format != D3DFMT_D24X8)) return;
+    IDirect3DSurface9* rt = nullptr;
+    device->GetRenderTarget(0, &rt);
+    D3DSURFACE_DESC rtDesc{};
+    if (rt) rt->GetDesc(&rtDesc);
+    const bool ours = rt && (rt == sceneTarget() || rt == msaa::targets().scene || rt == g_hdrScene.surface);
+    if (rt) rt->Release();
+    static int s_map = -1, s_lines = 0;
+    static unsigned s_last = ~0u;
+    const unsigned key = (g_scene.inMainCamera ? 1u : 0u) | (ours ? 2u : 0u) | (Config::get().settings.enabled ? 4u : 0u) | (g_msaa.active ? 8u : 0u);
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_last = ~0u;
+    }
+    if (key == s_last || s_lines >= 40) return;
+    s_last = key;
+    s_lines++;
+    TMVS_LOG("shadow: the game draws into its shadow map (%ux%u %s) with %ux%u as the colour target%s; main camera %d, effects %s, MSAA %s",
+             desc.Width, desc.Height, tracer::formatName(desc.Format), rtDesc.Width, rtDesc.Height, ours ? " (OURS: the scene's float or MSAA target)" : "",
+             g_scene.inMainCamera ? 1 : 0, Config::get().settings.enabled ? "on" : "off", g_msaa.active ? "on" : "off");
+}
+
+void gameShadowBeforeDraw(IDirect3DDevice9* device) {
+    g_gameShadow.mask = 0;
+    if (!engine::legacy() || hook::foreignDrawCaller()) return;
+    noteGameShadowMapDraw(device);
+    if (!g_scene.inMainCamera) return;
+    const Settings& s = Config::get().settings;
+    static int s_logged = -1;
+    const int now = s.enabled && s.legacyGameShadow == 1 ? 1 : 0;
+    if (now != s_logged) {
+        s_logged = now;
+        TMVS_LOG("shadow: LegacyGameShadow %d: the game's shadow map %s", s.legacyGameShadow,
+                 now ? "left out of the main camera (white in its place)" : "as the game draws it");
+    }
+    if (!now) return;
+    IDirect3DTexture9* white = nullptr;
+    for (DWORD stage = 0; stage < 16; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        if (!gameDepthTexture(base)) {
+            base->Release();
+            continue;
+        }
+        if (!white) white = whiteTexture(device);
+        if (!white) {
+            base->Release();
+            break;
+        }
+        hook::InternalScope internal;
+        g_gameShadow.texture[stage] = base; // keeps the reference until put back
+        g_gameShadow.mask |= 1u << stage;
+        device->SetTexture(stage, white);
+    }
+    if (!g_gameShadow.mask) return;
+    // Once in a while: on how many draws (my log).
+    if (g_gameShadowDraws++ % 20000 == 0) TMVS_LOG("shadow: the game's shadow map left out of %u draws so far", g_gameShadowDraws);
+}
+
+void gameShadowAfterDraw(IDirect3DDevice9* device) {
+    if (!g_gameShadow.mask) return;
+    hook::InternalScope internal;
+    for (DWORD stage = 0; stage < 16; stage++) {
+        if (!(g_gameShadow.mask & (1u << stage))) continue;
+        device->SetTexture(stage, g_gameShadow.texture[stage]);
+        g_gameShadow.texture[stage]->Release();
+        g_gameShadow.texture[stage] = nullptr;
+    }
+    g_gameShadow.mask = 0;
+}
+
 void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
@@ -5089,6 +5217,7 @@ void onDrawDone(IDirect3DDevice9* device) {
     waterAfterDraw(device);
     anisoAfterDraw(device);
     roadMipAfterDraw(device);
+    gameShadowAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
@@ -6895,6 +7024,7 @@ void onDraw(IDirect3DDevice9* device) {
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
     roadMipBeforeDraw(device);
+    gameShadowBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterMirrorBeforeDraw(device);
@@ -7378,6 +7508,7 @@ void onPreReset() {
     releaseFresnelCopy();
     releaseCubeCopy();
     releaseCalmCopies();
+    releaseWhiteTexture();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();

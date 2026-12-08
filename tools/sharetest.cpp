@@ -40,7 +40,7 @@ static bool isMachine(const Field& f) {
                                            // machine settings of 1.7 and 2.0 (the list was not kept up: the test failed since)
                                            "ShadowFilter", "MSAASamples", "TextureFiltering", "RoadSheenFix", "ViewDistance", "BlockDetail",
                                            // 2.1.1
-                                           "GrassReach", "LegacyRoadMip",
+                                           "GrassReach", "LegacyRoadMip", "LegacyGameShadow",
                                            "GhostTint", "GhostColor", "GhostVisibility", "VrEffects", "VrComfort", "VrQuality", "VrTaa",
                                            "VrLensDrops", "VrLensDistance"};
     for (const char* key : kMachine) {
