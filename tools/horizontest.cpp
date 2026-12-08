@@ -8,6 +8,7 @@
 #include "horizon.h"
 #include "log.h"
 #include <windows.h>
+#include <d3d9.h>
 #include <cstdio>
 #include <cwchar>
 #include <string>
@@ -97,6 +98,20 @@ static int fakeTest() {
     CHECK(count(2) == 0);
     CHECK(!horizon::capturing());
     CHECK(horizon::menuOpen()); // its menu again
+
+    // Widgets into a video frame / a photo (host 0.4.3): passed on as given, inside our own device scope; no device or
+    // target: not called.
+    CHECK(horizon::drawWidgets(nullptr, nullptr, 0, 0, 640, 360, horizon::kVideoFrame, 0) == -1);
+    CHECK(count(5) == 0);
+    IDirect3DDevice9* const fakeDevice = reinterpret_cast<IDirect3DDevice9*>(static_cast<uintptr_t>(0x1000));
+    IDirect3DSurface9* const fakeTarget = reinterpret_cast<IDirect3DSurface9*>(static_cast<uintptr_t>(0x2000));
+    CHECK(horizon::drawWidgets(fakeDevice, fakeTarget, 10, 20, 640, 360, horizon::kVideoFrame, 1234) == 2);
+    CHECK(count(5) == 1);
+    CHECK(count(10) == 10 && count(11) == 20 && count(12) == 640 && count(13) == 360 && count(14) == horizon::kVideoFrame && count(15) == 1234);
+    CHECK(horizon::drawWidgets(fakeDevice, fakeTarget, 0, 0, 1920, 1080, horizon::kPhoto, -1) == 2);
+    CHECK(count(5) == 2 && count(14) == horizon::kPhoto && count(15) == -1);
+    CHECK(horizon::drawWidgets(fakeDevice, fakeTarget, 0, 0, 0, 1080, horizon::kPhoto, -1) == -1); // empty rect: not called
+    CHECK(count(5) == 2);
 
     // Shutdown ends a capture still on; without one it sends nothing.
     horizon::capture(true);
