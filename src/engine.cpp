@@ -1345,6 +1345,16 @@ int __fastcall aviVideoWriteDetour(void* self, void* edx, void* image) {
         if (BYTE* data = aviData(self)) ++*reinterpret_cast<DWORD*>(data + 0x40);
         return 1;
     }
+    // the game's AVI (its codec): the image as the stream's header describes it (VideoOpen wrote it, +0x0c)
+    if (g_videoFile.gameImage && image) {
+        if (const BYTE* data = aviData(self)) {
+            const BITMAPINFOHEADER* h = reinterpret_cast<const BITMAPINFOHEADER*>(data + 0x0c);
+            const int w = h->biWidth, rows = h->biHeight < 0 ? -h->biHeight : h->biHeight, bpp = h->biBitCount / 8;
+            if (h->biSize == sizeof(BITMAPINFOHEADER) && w >= 16 && w <= 16384 && rows >= 16 && rows <= 16384 && (bpp == 3 || bpp == 4) &&
+                readable(image, static_cast<size_t>(w) * rows * bpp))
+                g_videoFile.gameImage(image, w, rows, bpp);
+        }
+    }
     return g_aviVideoWrite(self, edx, image);
 }
 

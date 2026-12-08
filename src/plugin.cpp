@@ -448,6 +448,19 @@ void showOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT widt
     }
 }
 
+// Horizon's widgets in a video frame (horizon::drawWidgets) into `target` of width x height, into its part crop (uv: x, y,
+// w, h), at the video's clock (ms since the export started).
+void drawHorizonWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height, const float crop[4]) {
+    const int x = static_cast<int>(std::lround(crop[0] * static_cast<float>(width)));
+    const int y = static_cast<int>(std::lround(crop[1] * static_cast<float>(height)));
+    const int w = static_cast<int>(std::lround(crop[2] * static_cast<float>(width)));
+    const int h = static_cast<int>(std::lround(crop[3] * static_cast<float>(height)));
+    const double clock = g_videoClock >= 0.0 ? g_videoClock - g_exportStats.clockStart : -1.0;
+    hook::InternalScope internal; // the host's device calls are not the game's
+    horizon::drawWidgets(device, target, x, y, std::min(w, static_cast<int>(width) - x), std::min(h, static_cast<int>(height) - y), horizon::kVideoFrame,
+                         clock >= 0.0 ? static_cast<int>(clock * 1000.0 + 0.5) : -1);
+}
+
 // The frame's last sample is shaded into g_own.frame: preview, then the encoder's planes.
 void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height) {
     videofile::OwnFormat format;
@@ -458,6 +471,9 @@ void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT wi
     // The Misc page's minimap: only here, in the video's frames.
     misc::drawIntoVideo(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop,
                         g_export.fps > 0.0f ? 1.0f / g_export.fps : 0.0f);
+    // Horizon's widgets chosen for videos (Input Display, the run widgets ...), drawn by the host into the part the video
+    // shows, at the video's clock.
+    drawHorizonWidgets(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop);
     // Half a step of dither: enough to break the bands of a dark sky, while a full step of noise
     // on every pixel cost the encoder bits everywhere.
     if (!g_pipeline.exportPlanes(device, g_own.frame.texture, static_cast<UINT>(format.width), static_cast<UINT>(format.height), format.crop, tenBit,
@@ -7337,6 +7353,72 @@ void writeScreenshot(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
 // Host's menu and bar) has drawn nothing yet, nor has our own menu.
 bool g_frameEndThisFrame = false; // this frame's back buffer was read here (until the next Present)
 
+// The game's own video frames (its AVI with the codec dialog, the MP4 from its image when the mod's frames are off or not
+// ready): Horizon's widgets composited into the image the game writes, after it read the frame back. What the game reads
+// (TMNF 0x009a44ac..0x009a4531, RenderFrameEnd of a flagged frame): its viewport's colour buffer 0 (+0x9fc, +0x10), through
+// its resolve surface (+0x160c) when multisampled, by GetRenderTargetData into +0x1608, then bottom-up BGR into the image
+// VideoStreamWrite gets. Drawing into that surface at the frame end would also put the widgets on screen (the frame is
+// presented, and Horizon draws its own widgets over it: twice, the window's opacity twice), so the frame stays as it is: the
+// host draws the widgets into a clear layer of the image's size, read back and blended into the image here. With the
+// game's motion blur (sub-frames) only the last sub-frame's write gets here, with the finished average in it: the widgets
+// go in once, at full strength, never averaged.
+struct WidgetLayer {
+    IDirect3DSurface9* target = nullptr;   // A8R8G8B8 render target, the image's size (default pool)
+    IDirect3DSurface9* readback = nullptr; // system memory
+    UINT width = 0, height = 0;
+    bool failedLogged = false;
+} g_widgetLayer;
+
+void releaseWidgetLayer() {
+    if (g_widgetLayer.target) g_widgetLayer.target->Release();
+    if (g_widgetLayer.readback) g_widgetLayer.readback->Release();
+    g_widgetLayer.target = g_widgetLayer.readback = nullptr;
+    g_widgetLayer.width = g_widgetLayer.height = 0;
+}
+
+void horizonWidgetsIntoGameImage(void* pixels, int width, int height, int bpp, int top, int count) {
+    if (!g_exporting || !g_device || !pixels || width < 16 || height < 16 || (bpp != 3 && bpp != 4) || count < 16 || top < 0 || top + count > height) return;
+    if (g_device->TestCooperativeLevel() != D3D_OK) return;
+    hook::InternalScope internal; // the host's device calls and ours are not the game's
+    WidgetLayer& l = g_widgetLayer;
+    if (l.width != static_cast<UINT>(width) || l.height != static_cast<UINT>(height) || !l.target || !l.readback) {
+        releaseWidgetLayer();
+        if (FAILED(g_device->CreateRenderTarget(width, height, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &l.target, nullptr)) ||
+            FAILED(g_device->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &l.readback, nullptr))) {
+            releaseWidgetLayer();
+            if (!l.failedLogged) TMVS_LOG("horizon: no widgets in the game's video frames: no %dx%d layer", width, height);
+            l.failedLogged = true;
+            return;
+        }
+        l.width = static_cast<UINT>(width);
+        l.height = static_cast<UINT>(height);
+    }
+    if (FAILED(g_device->ColorFill(l.target, nullptr, D3DCOLOR_ARGB(0, 0, 0, 0)))) return;
+    // the rows the video shows (the MP4's crop: the middle rows), at the video's clock
+    const double clock = g_videoClock >= 0.0 ? g_videoClock - g_exportStats.clockStart : -1.0;
+    const int drawn = horizon::drawWidgets(g_device, l.target, 0, top, width, count, horizon::kVideoFrame,
+                                           clock >= 0.0 ? static_cast<int>(clock * 1000.0 + 0.5) : -1);
+    if (drawn <= 0) return; // none chosen, or the host could not: the image as the game read it
+    D3DLOCKED_RECT locked{};
+    if (FAILED(g_device->GetRenderTargetData(l.target, l.readback)) || FAILED(l.readback->LockRect(&locked, nullptr, D3DLOCK_READONLY))) return;
+    // the layer: colour premultiplied (ImGui's blend over a clear target), alpha its coverage; the image bottom-up
+    const size_t stride = static_cast<size_t>(width) * bpp;
+    for (int row = top; row < top + count; row++) {
+        const uint8_t* src = static_cast<const uint8_t*>(locked.pBits) + static_cast<size_t>(row) * locked.Pitch;
+        uint8_t* dst = static_cast<uint8_t*>(pixels) + static_cast<size_t>(height - 1 - row) * stride;
+        for (int px = 0; px < width; px++, src += 4, dst += bpp) {
+            const unsigned a = src[3];
+            if (a == 0 && src[0] == 0 && src[1] == 0 && src[2] == 0) continue;
+            const unsigned keep = 255u - a;
+            for (int c = 0; c < 3; c++) {
+                const unsigned v = src[c] + (dst[c] * keep + 127u) / 255u; // B, G, R in both
+                dst[c] = static_cast<uint8_t>(v > 255u ? 255u : v);
+            }
+        }
+    }
+    l.readback->UnlockRect();
+}
+
 void onFrameEnd() {
     tracer::event("## RenderFrameEnd");
     // The VR mod draws into its own targets: its frames stay with the Present.
@@ -7378,6 +7460,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    releaseWidgetLayer(); // its target is in the default pool
     g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
     g_mirror.previous = nullptr;
     releaseMirrorMs();       // ... and its multisampled camera target (ours)
@@ -8098,6 +8181,7 @@ void bootOnce() {
     frames.written = ownWritten;
     frames.ready = ownReady;
     frames.flush = ownFlushAll;
+    frames.gameImage = horizonWidgetsIntoGameImage;
     videofile::setFrameSource(frames);
     engine::setMoonAtLoad(moonAtLoad);
     engine::setModPackChooser(modPackAnswer);

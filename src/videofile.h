@@ -42,6 +42,10 @@ struct FrameSource {
     bool (*ready)(const OwnFormat& format) = nullptr;
     // Every frame still on its way into `encoder` (the file closes, the frames end).
     void (*flush)(venc::Encoder& encoder, const OwnFormat& format) = nullptr;
+    // The game's own image goes into the video (its AVI, or the MP4 when the mod's frame did not): bottom-up rows of
+    // width x height x bytesPerPixel; rows top .. top + count (counted from the picture's top) are the ones the video shows.
+    // The plugin draws Horizon's widgets on it here.
+    void (*gameImage)(void* pixels, int width, int height, int bytesPerPixel, int top, int count) = nullptr;
 };
 void setFrameSource(const FrameSource& source);
 // The open export's frames still on their way go into its encoder now (FrameSource::flush): the

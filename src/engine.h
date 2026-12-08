@@ -478,6 +478,10 @@ struct VideoFileHooks {
     // videoFrame will take the mod's own frame, so the game skips reading its image back
     // (GetRenderTargetData and the conversion); videoFrame then gets the last image it did read.
     bool (*ownFrameReady)(void* file) = nullptr;
+    // The game's own image goes into its AVI (videoFrame did not take it): bottom-up rows of width x height x bytesPerPixel,
+    // read back from the frame (its viewport's colour surface, after the motion blur's average and the overlay). The mod
+    // may draw on it before it is written (Horizon's widgets). Not called when the header does not look like one.
+    void (*gameImage)(void* pixels, int width, int height, int bytesPerPixel) = nullptr;
 };
 void setVideoFileHooks(const VideoFileHooks& hooks);
 bool videoFileHooked(); // false: another build, the game's AVI as always
