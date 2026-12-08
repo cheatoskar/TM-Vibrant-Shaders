@@ -112,6 +112,12 @@ static int fakeTest() {
     CHECK(count(5) == 2 && count(14) == horizon::kPhoto && count(15) == -1);
     CHECK(horizon::drawWidgets(fakeDevice, fakeTarget, 0, 0, 0, 1080, horizon::kPhoto, -1) == -1); // empty rect: not called
     CHECK(count(5) == 2);
+    // a hi-res photo's tile: the part export, the picture's corner outside the target
+    CHECK(horizon::drawWidgetsPart(fakeDevice, fakeTarget, -1500, -800, 6000, 3200, horizon::kPhoto, -1) == 2);
+    CHECK(count(6) == 1 && count(5) == 2);
+    CHECK(count(10) == -1500 && count(11) == -800 && count(12) == 6000 && count(13) == 3200 && count(14) == horizon::kPhoto);
+    CHECK(horizon::drawWidgetsPart(nullptr, fakeTarget, 0, 0, 6000, 3200, horizon::kPhoto, -1) == -1);
+    CHECK(count(6) == 1);
 
     // Shutdown ends a capture still on; without one it sends nothing.
     horizon::capture(true);

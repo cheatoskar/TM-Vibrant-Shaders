@@ -143,9 +143,10 @@ void release() {
 namespace {
 typedef int(__cdecl* DrawVideoWidgetsFn)(void* device, void* target, int x, int y, int w, int h, int kind, int timeMs);
 DrawVideoWidgetsFn g_drawVideo = nullptr;
+DrawVideoWidgetsFn g_drawPart = nullptr;
 uint32_t g_drawSearchAt = 0;
 bool g_drawSearched = false;
-int g_drawLogged = 0; // bits: 1 the first video frame, 2 the first photo, 4 no host with the export
+int g_drawLogged = 0; // bits: 1 the first video frame, 2 the first photo, 4 no host with the export, 8 no part export, 16 the first tile
 
 // Looked up on its own (also as the host's modules, where tick() searches nothing), every few seconds until found.
 DrawVideoWidgetsFn drawExport() {
@@ -158,6 +159,7 @@ DrawVideoWidgetsFn drawExport() {
         HMODULE module = GetModuleHandleW(name);
         if (!module) continue;
         g_drawVideo = reinterpret_cast<DrawVideoWidgetsFn>(GetProcAddress(module, "HorizonHost_DrawVideoWidgets"));
+        g_drawPart = reinterpret_cast<DrawVideoWidgetsFn>(GetProcAddress(module, "HorizonHost_DrawVideoWidgetsPart"));
         if (g_drawVideo) return g_drawVideo;
     }
     return nullptr;
@@ -181,6 +183,24 @@ int drawWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int 
         g_drawLogged |= bit;
         TMVS_LOG("horizon: %d widget(s) drawn into the %s (%dx%d at %d,%d)%s", drawn < 0 ? 0 : drawn, kind == kPhoto ? "photo" : "video's first frame", w,
                  h, x, y, drawn < 0 ? ": the host could not draw now" : drawn == 0 ? ": none chosen for it (Show in videos / Show in photos)" : "");
+    }
+    return drawn;
+}
+
+int drawWidgetsPart(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int y, int w, int h, int kind, int timeMs) {
+    if (!device || !target || w <= 0 || h <= 0 || !drawExport()) return -1;
+    if (!g_drawPart) {
+        if (!(g_drawLogged & 8)) {
+            g_drawLogged |= 8;
+            TMVS_LOG("horizon: the host cannot draw into a part of a picture: no Horizon widgets in hi-res photos");
+        }
+        return -1;
+    }
+    // the callers hold a hook::InternalScope
+    const int drawn = g_drawPart(device, target, x, y, w, h, kind, timeMs);
+    if (!(g_drawLogged & 16)) {
+        g_drawLogged |= 16;
+        TMVS_LOG("horizon: %d widget(s) drawn into a hi-res photo's first tile (picture %dx%d at %d,%d)", drawn < 0 ? 0 : drawn, w, h, x, y);
     }
     return drawn;
 }

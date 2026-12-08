@@ -144,9 +144,16 @@ void save(std::vector<unsigned char>&& rgb, int width, int height) {
     else saveThread(job);
 }
 
-// Copies `rect` of the frame as RGB to dst (pitch in bytes).
-// widgets: Horizon's widgets chosen for photos ("Show in photos", host 0.4.3) drawn into the copy before it is read.
-bool readFrame(IDirect3DDevice9* device, IDirect3DSurface9* frame, const RECT& rect, unsigned char* dst, size_t pitch, bool widgets = false) {
+// Where Horizon's widgets chosen for photos ("Show in photos", host 0.4.3) go: the picture's rect in the frame. A hi-res
+// photo's tile shows a part of the whole picture (part): its corner lies outside the frame, the picture is the whole photo.
+struct WidgetRect {
+    int x, y, w, h;
+    bool part;
+};
+
+// Copies `rect` of the frame as RGB to dst (pitch in bytes). widgets: drawn into the copy before it is read (null: none).
+bool readFrame(IDirect3DDevice9* device, IDirect3DSurface9* frame, const RECT& rect, unsigned char* dst, size_t pitch,
+               const WidgetRect* widgets = nullptr) {
     D3DSURFACE_DESC desc{};
     frame->GetDesc(&desc);
     IDirect3DSurface9* copy = nullptr;
@@ -156,7 +163,8 @@ bool readFrame(IDirect3DDevice9* device, IDirect3DSurface9* frame, const RECT& r
               SUCCEEDED(device->StretchRect(frame, nullptr, copy, nullptr, D3DTEXF_POINT));
     if (ok && widgets) {
         hook::InternalScope internal; // the host's device calls are not the game's
-        horizon::drawWidgets(device, copy, 0, 0, static_cast<int>(desc.Width), static_cast<int>(desc.Height), horizon::kPhoto, -1);
+        if (widgets->part) horizon::drawWidgetsPart(device, copy, widgets->x, widgets->y, widgets->w, widgets->h, horizon::kPhoto, -1);
+        else horizon::drawWidgets(device, copy, widgets->x, widgets->y, widgets->w, widgets->h, horizon::kPhoto, -1);
     }
     ok = ok && SUCCEEDED(device->GetRenderTargetData(copy, readback));
     if (ok) {
@@ -444,7 +452,8 @@ void afterRender(IDirect3DDevice9* device, IDirect3DSurface9* frame) {
         g_job = Job::None;
         std::vector<unsigned char> rgb(static_cast<size_t>(desc.Width) * desc.Height * 3);
         const RECT all{0, 0, static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height)};
-        if (readFrame(device, frame, all, rgb.data(), static_cast<size_t>(desc.Width) * 3, true)) save(std::move(rgb), desc.Width, desc.Height);
+        const WidgetRect whole{0, 0, static_cast<int>(desc.Width), static_cast<int>(desc.Height), false};
+        if (readFrame(device, frame, all, rgb.data(), static_cast<size_t>(desc.Width) * 3, &whole)) save(std::move(rgb), desc.Width, desc.Height);
         else setStatus("Could not read the frame", 4);
         return;
     }
@@ -477,7 +486,11 @@ void afterRender(IDirect3DDevice9* device, IDirect3DSurface9* frame) {
     unsigned char* dst = g_rgb.data() + static_cast<size_t>(j) * g_innerH * pitch + static_cast<size_t>(i) * g_innerW * 3;
     const RECT inner{static_cast<LONG>(g_marginX), static_cast<LONG>(g_marginY), static_cast<LONG>(g_marginX + g_innerW),
                      static_cast<LONG>(g_marginY + g_innerH)};
-    if (!readFrame(device, frame, inner, dst, pitch)) {
+    // the widgets laid out on the whole photo (n tiles' inner parts a side), this tile's part of it: the photo's corner
+    // sits up and left of the tile's inner part by the tiles before it
+    const WidgetRect part{static_cast<int>(g_marginX) - i * static_cast<int>(g_innerW), static_cast<int>(g_marginY) - j * static_cast<int>(g_innerH),
+                          static_cast<int>(g_innerW) * n, static_cast<int>(g_innerH) * n, true};
+    if (!readFrame(device, frame, inner, dst, pitch, &part)) {
         cancel("could not read the frame");
         return;
     }

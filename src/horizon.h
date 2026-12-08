@@ -54,6 +54,9 @@ void release();
 // 0 none chosen, -1 no host with it or nothing possible now. Logged once per kind. Call it inside a hook::InternalScope.
 constexpr int kVideoFrame = 1, kPhoto = 2;
 int drawWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int y, int w, int h, int kind, int timeMs);
+// A part of a larger picture (a hi-res photo's tile; host 0.4.3 export HorizonHost_DrawVideoWidgetsPart): the widgets laid
+// out on a picture w x h whose top left corner is at x, y of `target` (outside it too); only what falls on it is drawn.
+int drawWidgetsPart(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int y, int w, int h, int kind, int timeMs);
 
 // TMVS 2.0 as Horizon modules (src/modules/hostbridge.cpp): the plugin API instead of the exports above.
 // uiState: what of Horizon is on screen (kMenuOpen ...); capture: the plugin capture flag
