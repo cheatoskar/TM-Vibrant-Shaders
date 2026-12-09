@@ -74,6 +74,8 @@ struct Theme {
 enum : int { kThemeStadium = 0, kThemeExchange = 1, kThemeClassic = 2 };
 // The game, for Exchange's colour (as on the Exchange website).
 enum class GameColour { Nations, United, Eswc, Sunrise, Original };
+// The game's colour for its engine::gameName() ("TrackMania United Forever", "...ESWC", ...).
+GameColour gameColourOf(const char* gameName);
 // The F8 menu's look for a theme: Horizon's colours with the menu's own fonts (Barlow embedded, Segoe UI).
 // Classic: kind None. After setupStyle.
 Theme ownTheme(int choice, GameColour game);

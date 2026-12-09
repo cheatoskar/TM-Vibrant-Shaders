@@ -3674,6 +3674,14 @@ void applyOwnLook(const Theme& t) {
 
 } // namespace
 
+GameColour gameColourOf(const char* name) {
+    if (strstr(name, "United")) return GameColour::United;
+    if (strstr(name, "ESWC")) return GameColour::Eswc;
+    if (strstr(name, "Sunrise")) return GameColour::Sunrise;
+    if (strstr(name, "Original")) return GameColour::Original;
+    return GameColour::Nations;
+}
+
 Theme ownTheme(int choice, GameColour game) {
     Theme t;
     const float s = g_scale;

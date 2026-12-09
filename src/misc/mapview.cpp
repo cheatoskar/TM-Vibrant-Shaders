@@ -566,8 +566,9 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen)
         ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(side, side), ImGuiCond_Always);
     }
+    const OverlayLook look = overlayLook();
     const PanelStyle panelStyle;
-    ImGui::SetNextWindowBgAlpha(0.45f * s.mapOpacity);
+    ImGui::SetNextWindowBgAlpha((look.themed() ? look.bgAlpha * 0.8f : 0.45f) * s.mapOpacity);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side * 0.015f, side * 0.015f));
     ImGui::Begin("Minimap##misc", nullptr, windowFlags(screen ? frame : Frame(), true));
     ImGui::PopStyleVar();
@@ -743,6 +744,34 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen)
     }
     ImGui::End();
 }
+
+#ifdef TMVS_OVERLAY_PREVIEW
+// The development preview's map (tools/menupreview.cpp --overlay): a loop of road on grass, 20 x 20 cells, as if read.
+void previewPicture() {
+    Picture& p = g_picture;
+    p.polled = GetTickCount();
+    if (p.read) return;
+    p.map = engine::currentMap();
+    p.read = true;
+    p.cellSize = kCellSize;
+    p.minX = p.minZ = 0;
+    p.sizeX = p.sizeZ = 20;
+    p.cells = 220;
+    p.track = true;
+    p.trackX0 = 3, p.trackZ0 = 3, p.trackX1 = 16, p.trackZ1 = 15;
+    p.width = p.height = 20 * kPixelsPerCell;
+    p.pixels.assign(static_cast<size_t>(p.width) * p.height, 0xFF35503Au);
+    auto cell = [&](int x, int z, uint32_t colour) {
+        for (int y = 0; y < kPixelsPerCell; y++)
+            for (int w = 0; w < kPixelsPerCell; w++) p.pixels[static_cast<size_t>(z * kPixelsPerCell + y) * p.width + x * kPixelsPerCell + w] = colour;
+    };
+    for (int x = 3; x <= 16; x++) cell(x, 3, 0xFFB4B8BEu), cell(x, 15, 0xFFB4B8BEu);
+    for (int z = 3; z <= 15; z++) cell(3, z, 0xFFB4B8BEu), cell(16, z, 0xFFB4B8BEu);
+    for (int i = 0; i < 8; i++) cell(8 + i / 2, 3 + i + 1, 0xFFB4B8BEu);
+    cell(3, 3, 0xFFE0A030u);
+    p.upload = true;
+}
+#endif
 
 } // namespace mapview
 } // namespace misc

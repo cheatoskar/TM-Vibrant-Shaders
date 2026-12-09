@@ -4,6 +4,8 @@
 #include "inifile.h"
 #include "log.h"
 #include "menu.h"
+#include "modules/hostbridge.h"
+#include "modules/modules.h"
 #include "photo.h"
 #include "backends/imgui_impl_dx9.h"
 #include <windows.h>
@@ -118,7 +120,91 @@ float textScale() {
     return font > 1.0f ? std::clamp(screenScale() * 17.0f * 1440.0f / 1080.0f / font, 0.4f, 2.0f) : 1.0f;
 }
 
+OverlayLook overlayLook() {
+    OverlayLook look;
+    // The F8 menu's theme; inside Horizon the host's (Classic while it can't tell: an older host, as its pages do).
+    int choice = Config::get().menuTheme;
+    if (modules::hosted()) {
+        const int host = hostbridge::hostThemeChoice();
+        choice = host >= 0 ? host : menu::kThemeClassic;
+    }
+    const menu::Theme t = menu::ownTheme(choice, menu::gameColourOf(engine::gameName()));
+    look.kind = t.kind;
+    if (!look.themed()) return look;
+    const float k = screenScale();
+    look.text = t.text, look.muted = t.muted, look.accent = t.accent;
+    look.ahead = ImVec4(0x7a / 255.0f, 0xb8 / 255.0f, 1.0f, 1.0f); // Horizon's split colours (WR Hunter): blue faster, red slower
+    look.body = t.fontBody ? t.fontBody : ImGui::GetFont();
+    look.label = t.fontLabel ? t.fontLabel : look.body;
+    look.title = t.fontDisplay ? t.fontDisplay : look.label;
+    if (t.kind == menu::Theme::Stadium) {
+        // The strip of Horizon's WR Hunter in TrackMania 2020's style: dark, see-through and square, the delta in a tab
+        // leaning right on a light band.
+        look.behind = ImVec4(1.0f, 0x7a / 255.0f, 0x6b / 255.0f, 1.0f);
+        look.line = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+        look.bg = ImVec4(21.0f / 255.0f, 29.0f / 255.0f, 32.0f / 255.0f, 1.0f);
+        look.bgAlpha = 0.62f;
+        look.band = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+        look.field = ImVec4(1.0f, 1.0f, 1.0f, 0.09f);
+        look.skew = 0.2493f;
+    } else {
+        // Exchange: flat grey, rounded a little, the game's colour as a line along the top.
+        look.behind = ImVec4(1.0f, 0x8a / 255.0f, 0x7a / 255.0f, 1.0f);
+        look.line = ImVec4(1.0f, 1.0f, 1.0f, 0.12f);
+        look.bg = ImVec4(0x30 / 255.0f, 0x30 / 255.0f, 0x30 / 255.0f, 1.0f);
+        look.bgAlpha = 0.88f;
+        look.band = ImVec4(0.0f, 0.0f, 0.0f, 0.30f);
+        look.field = ImVec4(0.0f, 0.0f, 0.0f, 0.35f);
+        look.radius = 6.0f * k;
+        look.radiusWidget = 4.0f * k;
+        look.border = 1.0f;
+    }
+    return look;
+}
+
 PanelStyle::PanelStyle() {
+    const OverlayLook look = overlayLook();
+    if (look.themed()) {
+        const float k = screenScale();
+        // The theme's own numbers, not the ImGui style's (that one is whatever the menu last set): compact, like the strips.
+        if (look.body) {
+            ImGui::PushFont(look.body);
+            font = true;
+        }
+        vars = 0;
+        const auto pair = [&](ImGuiStyleVar id, float x, float y) {
+            ImGui::PushStyleVar(id, ImVec2(x * k, y * k));
+            vars++;
+        };
+        const auto one = [&](ImGuiStyleVar id, float v) {
+            ImGui::PushStyleVar(id, v);
+            vars++;
+        };
+        pair(ImGuiStyleVar_WindowPadding, 11.0f, 10.0f);
+        pair(ImGuiStyleVar_ItemSpacing, 8.0f, 5.0f);
+        pair(ImGuiStyleVar_CellPadding, 5.0f, 3.0f);
+        pair(ImGuiStyleVar_FramePadding, 6.0f, 3.0f);
+        one(ImGuiStyleVar_WindowRounding, look.radius);
+        one(ImGuiStyleVar_ChildRounding, look.radiusWidget);
+        one(ImGuiStyleVar_FrameRounding, look.radiusWidget);
+        one(ImGuiStyleVar_WindowBorderSize, look.border);
+        one(ImGuiStyleVar_ChildBorderSize, 0.0f);
+        one(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        const auto colour = [&](ImGuiCol id, const ImVec4& c) {
+            ImGui::PushStyleColor(id, c);
+            colours++;
+        };
+        colour(ImGuiCol_Text, look.text);
+        colour(ImGuiCol_TextDisabled, look.muted);
+        colour(ImGuiCol_WindowBg, look.bg);
+        colour(ImGuiCol_Border, look.line);
+        colour(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        colour(ImGuiCol_FrameBg, look.field);
+        colour(ImGuiCol_PlotLines, ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.9f));
+        colour(ImGuiCol_PlotLinesHovered, look.accent);
+        colour(ImGuiCol_TableHeaderBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        return;
+    }
     const ImGuiStyle& style = ImGui::GetStyle();
     const float r = textScale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * r, style.WindowPadding.y * r));
@@ -128,7 +214,9 @@ PanelStyle::PanelStyle() {
 }
 
 PanelStyle::~PanelStyle() {
-    ImGui::PopStyleVar(4);
+    if (colours) ImGui::PopStyleColor(colours);
+    ImGui::PopStyleVar(vars);
+    if (font) ImGui::PopFont();
 }
 
 void WindowPlace::before(const Frame& frame, ImVec2 pos, ImVec2 size) {
@@ -216,12 +304,20 @@ int windowFlags(const Frame& frame, bool resizable) {
 
 float windowChrome(const Frame& frame, const char* title, bool resizable) {
     ImGui::SetWindowFontScale(textScale());
-    if (!frame.menuOpen) return 0.0f;
+    const OverlayLook look = overlayLook();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    // Exchange: the game's colour as a line along the top (also with the menu closed; the strip covers it when open).
+    if (look.kind == menu::Theme::Exchange) {
+        const float thick = std::max(1.0f, floorf(2.0f * screenScale() + 0.5f));
+        draw->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + thick), ImGui::GetColorU32(look.accent), ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundCornersTop);
+    }
+    if (!frame.menuOpen) return 0.0f;
     // Sizes from the text's height, so the strip keeps its proportions on every screen.
     const float t = ImGui::GetTextLineHeight(), h = t * 1.25f, w = std::max(1.0f, t * 0.08f);
-    const ImU32 strip = IM_COL32(255, 160, 60, 70), line = IM_COL32(255, 210, 160, 230);
+    // Themed: the accent as a see-through strip, the theme's text colour and label font; Classic: orange as always.
+    const ImU32 strip = look.themed() ? ImGui::GetColorU32(ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.30f)) : IM_COL32(255, 160, 60, 70);
+    const ImU32 line = look.themed() ? ImGui::GetColorU32(look.text) : IM_COL32(255, 210, 160, 230);
     draw->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + h), strip, ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundCornersTop);
     // The move symbol: a cross with four arrow heads.
     const float c = h * 0.5f, r = h * 0.32f, a = h * 0.12f;
@@ -232,7 +328,8 @@ float windowChrome(const Frame& frame, const char* title, bool resizable) {
     draw->AddTriangleFilled(ImVec2(m.x + r + a, m.y), ImVec2(m.x + r - a, m.y - a), ImVec2(m.x + r - a, m.y + a), line);
     draw->AddTriangleFilled(ImVec2(m.x, m.y - r - a), ImVec2(m.x - a, m.y - r + a), ImVec2(m.x + a, m.y - r + a), line);
     draw->AddTriangleFilled(ImVec2(m.x, m.y + r + a), ImVec2(m.x - a, m.y + r - a), ImVec2(m.x + a, m.y + r - a), line);
-    draw->AddText(ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
+    if (look.themed()) draw->AddText(look.label, t, ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
+    else draw->AddText(ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
     if (resizable) {
         // The grip: three diagonal lines in the lower right corner.
         const ImVec2 e(wp.x + ws.x - t * 0.18f, wp.y + ws.y - t * 0.18f);
