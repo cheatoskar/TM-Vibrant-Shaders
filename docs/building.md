@@ -64,6 +64,8 @@ Pixel noise check: `python tools/noisecheck.py [--passes] [200 215 ...]` renders
 
 Image faults: before bisecting the effects, look at the capture's own game image (the `.tmcap` colour, `--before`) and, with *Game HDR*, at `capture_NNN.hdr16`. Two faults on Nations ESWC took rounds of switching effects off and were in the game's image all along: the blue stair-stepped bands were the game's own shadow map (2.1.1, *Game shadows*), the bright tyre-mark shapes were the road's spec map above white in the float image, which the game's 8-bit target cuts (2.1.1, *Road highlight fix*). So first: is it in the game image, and does the float image hold values above 1 there?
 
+Batch jobs with a whole `settings.ini`: up to 2.1.1 the previewer read a batch line into 2 KB. A job with every setting of a `settings.ini` and long paths runs past that: the line was cut, the overrides at its end were never applied and its tail ran as a job of its own (files named `=1` or `gacyGameShadow=1`). Every such bisect then showed the same image for every switch. Lines may now be 64 KB, a longer one stops the batch. When a switch changes nothing, compare two jobs that must differ (`Exposure=2`) before believing it.
+
 GPU clocks vary between runs; compare benchmarks by their ratio to the `LinearDepth` pass, which does a fixed amount of work.
 
 ## Project layout
