@@ -23,6 +23,8 @@ struct Settings {
     float mapZoom = 1.0f;             // the auto zoom's scale: more is closer (0.5 - 2)
     bool mapRotate = true;            // the car's heading up instead of a fixed north
     bool mapTextured = true;          // "Real look": the blocks' meshes from above; off: squares
+    bool mapAttached = true;          // at the top right of the 3D view; off: at mapX, mapY (on screen; videos: top right)
+    float mapX = -1.0f, mapY = -1.0f;
     bool splits = false;
     bool splitAttached = true;        // top right; off: at splitX, splitY
     float splitX = -1.0f, splitY = -1.0f;
@@ -140,8 +142,9 @@ bool available();
 // Minimap (mapview.cpp), only in the replay editor and the video export's frames.
 namespace mapview {
 // Between NewFrame and Render (the screen's in the replay editor, the video's own): at the top right
-// of the area (pixels).
-void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax);
+// of the area (pixels). On screen (`screen`) it can be dragged away with the menu open, and stays where it
+// was put (Settings::mapAttached off); the video's is always at the top right.
+void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen);
 bool wanted();
 // At Present while a Stadium map is open with the minimap on (also while you drive, nothing shown):
 // the blocks read and the Real look picture filled in, so a replay starts with it; the cost lines.

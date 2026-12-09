@@ -503,32 +503,60 @@ double milliseconds() {
     return static_cast<double>(t.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
 }
 
-void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax);
+void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen);
 
-void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
+void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen) {
     // Its CPU time goes into the log's cost lines (prepare, topview::noteFrame).
     const double t0 = milliseconds();
-    drawWindow(frame, areaMin, areaMax);
+    drawWindow(frame, areaMin, areaMax, screen);
     g_drawMs += milliseconds() - t0;
 }
 
-void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
+void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen) {
     // The picture from above is drawn into at Present (prepare), while a replay plays.
     poll();
     upload(frame.device);
     g_device = frame.device;
     Picture& p = g_picture;
     Settings& s = settings();
-    // At the top right of the area (the replay editor's 3D view, the part of the frame the video shows).
+    // At the top right of the area (the replay editor's 3D view, the part of the frame the video shows). On
+    // screen, dragged away with the menu open: where it was put (MinimapX, MinimapY), until Top right is ticked
+    // again; a drag of its corner sets its size. The video's always at the top right, the size from the settings.
     const float side = s.mapSize * screenScale();
     const float margin = 16.0f * screenScale();
-    ImGui::SetNextWindowPos(ImVec2(areaMax.x - side - margin, areaMin.y + margin), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(side, side), ImGuiCond_Always);
+    ImVec2 pos(areaMax.x - side - margin, areaMin.y + margin);
+    static WindowPlace s_place;
+    if (screen) {
+        if (!s.mapAttached) {
+            if (s.mapX < 0.0f) { // just unticked on the page: it stays where it is
+                s.mapX = pos.x;
+                s.mapY = pos.y;
+            }
+            pos = ImVec2(s.mapX, s.mapY);
+        }
+        s_place.before(frame, pos, ImVec2(side, side));
+    } else {
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(side, side), ImGuiCond_Always);
+    }
     const PanelStyle panelStyle;
     ImGui::SetNextWindowBgAlpha(0.45f * s.mapOpacity);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side * 0.015f, side * 0.015f));
-    ImGui::Begin("Minimap##misc", nullptr, windowFlags(frame, true));
+    ImGui::Begin("Minimap##misc", nullptr, windowFlags(screen ? frame : Frame(), true));
     ImGui::PopStyleVar();
+    ImVec2 placed, size;
+    if (screen && s_place.after(frame, placed, size)) {
+        // Moved with its size kept: dragged away (it detaches). A changed size: resized (square, kept in place
+        // when attached).
+        const bool resized = fabsf(size.x - side) > 0.5f || fabsf(size.y - side) > 0.5f;
+        if (resized) s.mapSize = std::clamp(std::max(size.x, size.y) / std::max(screenScale(), 0.01f), 120.0f, 800.0f);
+        else s.mapAttached = false;
+        if (!s.mapAttached) {
+            s.mapX = placed.x;
+            s.mapY = placed.y;
+        }
+        settingsChanged();
+    }
     windowChrome(frame, "Minimap", true);
     const ImVec2 lo = ImGui::GetCursorScreenPos(), wp = ImGui::GetWindowPos();
     const ImVec2 hi = ImGui::GetWindowContentRegionMax();
