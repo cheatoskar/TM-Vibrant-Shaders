@@ -1,4 +1,5 @@
 #include "misc/internal.h"
+#include "misc/minimapblocks.h"
 #include "capwriter.h"
 #include "casters.h"
 #include "engine.h"
@@ -532,12 +533,12 @@ bool greyFormat(D3DFORMAT f) {
     return f == D3DFMT_L8 || f == D3DFMT_A8L8 || f == D3DFMT_A4L4 || f == D3DFMT_L16 || f == D3DFMT_A8;
 }
 
-// The material's colour when no colour texture is known: grass green, dirt brown, water blue, else grey.
+// The material's colour when no colour texture is known: grass green, dirt brown, water blue-green, else grey.
 void materialTint(engine::Material material, float out[4]) {
     switch (material) {
     case engine::Material::Grass: out[0] = 0.30f, out[1] = 0.46f, out[2] = 0.22f; break;
     case engine::Material::Dirt: out[0] = 0.48f, out[1] = 0.35f, out[2] = 0.22f; break;
-    case engine::Material::Water: out[0] = 0.20f, out[1] = 0.36f, out[2] = 0.55f; break;
+    case engine::Material::Water: out[0] = minimap::kWaterColour[0], out[1] = minimap::kWaterColour[1], out[2] = minimap::kWaterColour[2]; break;
     default: out[0] = 0.55f, out[1] = 0.55f, out[2] = 0.58f; break;
     }
     out[3] = 1.0f;
@@ -1216,8 +1217,9 @@ bool writeTarget(IDirect3DDevice9* device, IDirect3DSurface9* target, D3DFORMAT 
 // loads it is there at once, its heights and the meshes in it known. Only for a map told by its UID
 // (the high bit).
 constexpr uint32_t kDiskMagic = 0x4D4D5654; // "TVMM"
-constexpr uint32_t kDiskVersion = 4;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone);
-                                            // 4: the older games' ground by its class (3 had white grass on ESWC)
+constexpr uint32_t kDiskVersion = 5;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone);
+                                            // 4: the older games' ground by its class (3 had white grass on ESWC);
+                                            // 5: blue-green water, Sunrise's blocks by their own trees
 struct DiskHeader {
     uint32_t magic, version;
     int32_t width, height, drawn;

@@ -12,6 +12,17 @@ namespace minimap {
 
 enum Kind : uint8_t { kEmpty = 0, kOther = 1, kGround = 2, kTrack = 3 };
 
+// Water from above: a blue-green sea (the Real look's water material without a colour map, the sea around
+// Sunrise's blocks).
+constexpr float kWaterColour[3] = {0.12f, 0.34f, 0.40f};
+
+// Sunrise's environments by the sea (Island, Bay, Coast), from a block's name: the sea lies around and
+// under their blocks (my Bay test 2026-12-09: the water showed grey, the window behind the map).
+// Original's (Alpine, Rally, Speed) and Stadium have no sea.
+inline bool seaEnvironment(const std::string& name) {
+    return name.rfind("Island", 0) == 0 || name.rfind("Bay", 0) == 0 || name.rfind("Coast", 0) == 0;
+}
+
 // TrackMania Nations/United Forever and Nations ESWC (Stadium's block names): road, circuit, platform and
 // the like are track, grass, dirt and water ground, everything else (stands, lights, decoration) other.
 // A name that says checkpoint, start, finish or turbo is a road or platform like the rest: none of these

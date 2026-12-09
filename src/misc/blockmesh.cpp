@@ -279,6 +279,7 @@ std::string traceBlock(const meshread::Layout& a, uintptr_t block) {
     t.add(" class %08x", t.cls("solid", solid, a.classIdSlot));
     uint32_t tree = 0, solidModel = 0, useModel = 0;
     if (!t.get("solid tree", solid + a.solidTree, tree)) return t.text;
+    const uint32_t ownTree = tree;
     if (a.solidModel && (!t.get("solid model", solid + a.solidModel, solidModel) || !t.get("solid use model", solid + a.solidUseModel, useModel))) return t.text;
     t.add(" tree %08x (model %08x, use model %u)", tree, solidModel, useModel);
     if (useModel && solidModel) {
@@ -296,6 +297,12 @@ std::string traceBlock(const meshread::Layout& a, uintptr_t block) {
     const char* kind = countFn == a.treeChildCount && childFn == a.treeGetChild ? "plain" : countFn == a.mipChildCount && childFn == a.mipGetChild ? "mip" : "other";
     t.add(" class %08x (%s: %08x %08x) flags %08x, %u children", t.cls("tree", tree, a.classIdSlot), kind, countFn, childFn, flags, children);
     traceVisualChain(a, tree, t);
+    // The solid's own tree as well when its model's was read (my Sunrise test 2026-12-09: the model's visuals
+    // had no keeper; does the instance's own copy have them?).
+    if (ownTree && ownTree != tree && !t.stopped) {
+        t.add("; the solid's own tree %08x", ownTree);
+        traceVisualChain(a, ownTree, t);
+    }
     return t.text;
 }
 
@@ -345,6 +352,11 @@ void logDone() {
              c.corpusPlace, c.childMobils, c.otherLinks, c.unreadableAt[meshread::kStageBlock], c.unreadableAt[meshread::kStageLinks],
              c.unreadableAt[meshread::kStageItem], c.unreadableAt[meshread::kStageCorpus], c.unreadableAt[meshread::kStageTree],
              c.unreadableAt[meshread::kStageVisual], c.modelTrees, c.treePlaced, c.treeElsewhere);
+    // Why visuals weren't loaded (my Sunrise test 2026-12-09: 8000 that never filled in).
+    TMVS_LOG("misc: minimap: not loaded (pass %d): %u visuals without a keeper, %u with another visual's keeper, %u with a keeper but without its "
+             "vertex or index buffers; %u of them under a mip; %u mips drawn by another level than 0 (the one the game loaded); the solid's own tree "
+             "read where its model's had visuals not loaded: %u times, %u meshes kept from it",
+             g.passes, c.nlNoKeeper, c.nlOtherKeeper, c.nlNoBuffers, c.nlUnderMip, c.otherLevel, c.ownTreeTried, c.ownTreeMeshes);
 }
 
 topview::BlockMesh toTopview(const meshread::Mesh& m) {
