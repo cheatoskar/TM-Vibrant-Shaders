@@ -3324,6 +3324,7 @@ struct LegacyState {
     bool replayEditor = false;
     bool puzzleRace = false;         // the editor is the puzzle editor a race runs under: the race, not an editor
     bool clipViewer = false;         // a replay plays (watched or shot; ESWC's app clip viewer)
+    bool replayPlays = false;        // a ghost of the open replay replays, no race, no replay editor (Sunrise, Original: watched)
     DWORD clock = 0, starts = 0, respawns = 0;
     void* info = nullptr;            // the local player's
     DWORD infoStart = 0, infoState = 0, infoRespawns = 0;
@@ -3390,6 +3391,49 @@ const float* legacyLocationHeld(const void* car) {
     return s_iso;
 }
 
+// A replay watched without the replay editor: Sunrise and Original play it with no race and no clip viewer I
+// know (my Original test 2026-12-09: a replay from the replay list, the minimap never on screen). It plays when a
+// ghost of the open replay (CConstructionGame::ReplayRecord's Ghosts) replays: CGameGhost's core callback (+0x5c,
+// an object whose +0x1c is the function, +0x20 the ghost) holds the replay tick and the ghost, and the ghost has its
+// ReplayMobil (static RE 2026-12-08, the Horizon host's client-common/legacyreplay.h: the replay start stores the
+// callback, the ghost's stop clears it; recording my own run holds another function). The tick (ESWC 0x009e3140,
+// Sunrise 0x00521270, Original 0x00520d10) is checked by its first bytes (push esi; mov esi, ecx; mov ecx, [core];
+// mov eax, [ecx+14h]) before it is compared with. Inside __try.
+constexpr size_t kLegacyGhostCallback = 0x5c, kLegacyCallbackFunction = 0x1c, kLegacyCallbackObject = 0x20;
+uintptr_t legacyReplayTick() {
+    static uintptr_t s_tick = 0;
+    static bool s_checked = false;
+    if (s_checked) return s_tick;
+    s_checked = true;
+    const uintptr_t link = g_legacy->game == legacy::Game::Eswc ? 0x009e3140 : g_legacy->game == legacy::Game::Sunrise ? 0x00521270 : 0x00520d10;
+    const uintptr_t tick = rebase(link);
+    static const BYTE kHead[] = {0x56, 0x8b, 0xf1, 0x8b, 0x0d}, kNext[] = {0x8b, 0x41, 0x14};
+    const BYTE* code = reinterpret_cast<const BYTE*>(tick);
+    if (readable(code, 12) && memcmp(code, kHead, sizeof(kHead)) == 0 && memcmp(code + 9, kNext, sizeof(kNext)) == 0) s_tick = tick;
+    TMVS_LOG("engine (%s): the ghosts' replay tick at %08x %s", g_legacy->tag, static_cast<unsigned>(tick),
+             s_tick ? "is the code I read: a watched replay is found by its ghosts" : "is not the code I read: a watched replay only in the replay editor");
+    return s_tick;
+}
+
+bool legacyGhostsReplay(const LegacyEngine& e, const void* game) {
+    const uintptr_t tick = legacyReplayTick();
+    if (!tick) return false;
+    const void* record = legacyAt<const void*>(game, e.minimap.gameReplayRecord);
+    if (legacyClassId(record) != 0x2403f000) return false; // CConstructionReplayRecord
+    const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
+    const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+    if (!ghosts || count == 0 || count > 64) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        const BYTE* ghost = ghosts[i];
+        if (!legacyIs(ghost, kLegacyGhost)) continue;
+        const BYTE* callback = legacyAt<const BYTE*>(ghost, kLegacyGhostCallback);
+        if (callback && legacyAt<uintptr_t>(callback, kLegacyCallbackFunction) == tick && legacyAt<const void*>(callback, kLegacyCallbackObject) == ghost &&
+            legacyAt<const void*>(ghost, e.ghostMobil))
+            return true;
+    }
+    return false;
+}
+
 bool legacyRead(LegacyState& s) {
     s = LegacyState();
     const LegacyEngine& e = *g_legacy;
@@ -3404,6 +3448,7 @@ bool legacyRead(LegacyState& s) {
         s.replayEditor = s.editor == kLegacyReplayEditor.id;
         s.clipViewer = e.gameClipViewer && legacyIs(legacyAt<void*>(game, e.gameClipViewer), kLegacyClipViewer);
         void* race = legacyAt<void*>(game, e.gameRace);
+        if (!race && s.challenge && !s.replayEditor && !s.clipViewer) s.replayPlays = legacyGhostsReplay(e, game);
         if (!race) return true;
         const DWORD raceId = legacyClassId(race);
         for (int k = 0; k < static_cast<int>(sizeof(kLegacyRaces) / sizeof(kLegacyRaces[0])); k++) {
@@ -3659,6 +3704,10 @@ void legacyPoll() {
         if (s.clipViewer != last.clipViewer) {
             s_lines++;
             TMVS_LOG("engine (%s): %s", e.tag, s.clipViewer ? "a replay plays (the app's clip viewer: cinematic)" : "the replay's clip viewer is gone");
+        }
+        if (s.replayPlays != last.replayPlays) {
+            s_lines++;
+            TMVS_LOG("engine (%s): %s", e.tag, s.replayPlays ? "a ghost of the open replay replays: a replay is watched (cinematic)" : "no ghost of the open replay replays any more");
         }
     }
     legacyHideCars(s, g_hideCars);
@@ -5806,16 +5855,17 @@ bool legacyReplayShown() {
     // or any online race (CTrackManiaRaceNet*: a server's replay or podium is still the race, never the minimap).
     const bool online = s.race && s.raceKind >= 0 && strstr(kLegacyRaces[s.raceKind].c.name, "RaceNet") != nullptr;
     const bool driven = legacyRunningCar() != nullptr || (s.race && s.info && s.infoState == kLegacyStateRunning) || online;
-    const bool shown = misc::minimap::legacyShown(s.replayEditor, s.clipViewer, driven);
+    const bool watched = s.clipViewer || s.replayPlays;
+    const bool shown = misc::minimap::legacyShown(s.replayEditor, watched, driven);
     static int s_last = -1, s_lines = 0;
-    const int state = shown ? 1 : ((s.replayEditor || s.clipViewer) && driven ? 2 : 0);
+    const int state = shown ? 1 : ((s.replayEditor || watched) && driven ? 2 : 0);
     if (state != s_last && s_lines < 40) {
         s_last = state;
         s_lines++;
         static const char* const kStates[] = {"no replay shows: not on screen", "a replay shows: on screen",
                                               "a replay is open but a race's car is driven: not on screen"};
         TMVS_LOG("engine (%s): minimap: %s (replay editor %d, replay watched %d)", g_legacy->tag, kStates[state], s.replayEditor ? 1 : 0,
-                 s.clipViewer ? 1 : 0);
+                 watched ? 1 : 0);
     }
     return shown;
 }
@@ -5824,7 +5874,7 @@ bool legacyReplayCarPose(CarPose& pose) {
     pose = CarPose();
     if (!g_legacy) return false;
     const LegacyState& s = g_legacyState;
-    if (!s.game || !(s.replayEditor || s.clipViewer)) return false;
+    if (!s.game || !(s.replayEditor || s.clipViewer || s.replayPlays)) return false;
     float iso[12];
     int which = -1, ghosts = 0;
     const bool found = legacyReplayCarRead(s, iso, which, ghosts);
@@ -7073,7 +7123,7 @@ bool freeCamActive() {
 bool cinematicActive() {
     // TM Nations ESWC: watching is a replay played by the app's clip viewer (watched or shot) or the
     // replay editor; without its readers, as without hooks below.
-    if (g_legacy) return g_legacyState.clipViewer || g_legacyState.replayEditor;
+    if (g_legacy) return g_legacyState.clipViewer || g_legacyState.replayPlays || g_legacyState.replayEditor;
     // Without the hooks there is no way to tell: treat everything as cinematic, so the
     // settings behave as before.
     if (!g_tracksUpdate && !g_updateCams && !g_doShoot) return true;

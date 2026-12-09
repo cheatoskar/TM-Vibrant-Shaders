@@ -1,9 +1,12 @@
 #include "misc/internal.h"
+#include "misc/minimapblocks.h"
 #include "engine.h"
 #include "log.h"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -62,7 +65,8 @@ constexpr int kPerFrame = 300;          // meshes queued per frame at most
 constexpr double kFrameMs = 1.5;        // reading time per frame at most
 constexpr int kPasses = 4;              // passes over a list at most (the first and three more)
 constexpr DWORD kPassMs = 5000;         // between them
-constexpr int kTracedBlocks = 3;        // the 2006 engine: the first blocks' chains in the log
+constexpr int kTracedGround = 2;        // the 2006 engine: the first ground blocks' chains in the log
+constexpr int kTracedOther = 3;         // ... and the first others' (roads, platforms)
 
 // All meshes of one block into r.out; false: its memory couldn't be read.
 bool readBlockGuarded(meshread::Reader& r, uintptr_t block) {
@@ -93,63 +97,206 @@ bool readCoord(const meshread::Layout& a, uintptr_t block, int cell[3], uintptr_
     }
 }
 
-// The 2006 engine, the first blocks of a map: what each step of the chain held (class ids, the first
-// visual's keeper), so one test of mine tells where a chain ends. Plain data, read inside SEH.
-struct Trace {
-    uintptr_t mobil = 0, item = 0, solid = 0, tree = 0;
-    uint32_t itemClass = 0, solidClass = 0, treeClass = 0, corpora = 0, links = 0;
-    uintptr_t visual = 0, keeper = 0, loader = 0;
-    uint32_t keeperFlags = 0, process = 0, visualFlags = 0;
-};
-
-// The first visual found under a tree (its own, else its first child's, a few levels down).
-void traceVisual(const meshread::Layout& a, uintptr_t tree, Trace& t) {
-    for (int depth = 0; tree && depth < 6; depth++) {
-        const uintptr_t visual = meshread::rd(tree + a.treeVisual);
-        if (visual) {
-            t.visual = visual;
-            t.keeper = meshread::rd(visual + a.visualKeeper);
-            t.visualFlags = meshread::rd(visual + a.visualFlags);
-            if (t.keeper) {
-                t.loader = meshread::rd(t.keeper + a.keeperLoader);
-                t.keeperFlags = meshread::rd(t.keeper + a.keeperFlags);
-                t.process = meshread::rd(t.keeper + a.keeperProcess);
-            }
-            return;
-        }
-        const uint32_t count = meshread::rd(tree + a.treeChildren), data = meshread::rd(tree + a.treeChildren + 4);
-        tree = count && data ? meshread::rd(data) : 0;
-    }
-}
-
-bool traceBlock(const meshread::Layout& a, uintptr_t block, Trace& t) {
-    __try {
-        t.mobil = meshread::rd(block + a.blockMobil);
-        if (!t.mobil) return true;
-        t.links = meshread::rd(t.mobil + a.mobilLinks);
-        t.item = meshread::rd(t.mobil + a.mobilItem);
-        if (!t.item) return true;
-        t.itemClass = meshread::classId(t.item, a.classIdSlot);
-        t.corpora = meshread::rd(t.item + a.itemCorpora);
-        t.solid = meshread::rd(t.item + a.itemSolid);
-        if (!t.solid) return true;
-        t.solidClass = meshread::classId(t.solid, a.classIdSlot);
-        t.tree = meshread::rd(t.solid + a.solidTree);
-        if (!t.tree) return true;
-        t.treeClass = meshread::classId(t.tree, a.classIdSlot);
-        traceVisual(a, t.tree, t);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 const char* loaderName(const meshread::Layout& a, uintptr_t loader) {
     if (!loader) return "none";
     if (loader == a.geometryStatic) return "Static";
     if (loader == a.geometrySplits) return "StaticVisualSplits";
     if (loader == a.geometrySubVisuals) return "StaticSubVisuals";
     return "another";
+}
+
+// The 2006 engine, a few blocks of each map (the first ground blocks and the first others, a road among
+// them): every step of the chain with its raw pointers, class ids and counts, each read guarded on its
+// own, so one test of mine shows where a chain ends and what the memory held there.
+bool peek(uintptr_t address, uint32_t& value) {
+    __try {
+        value = meshread::rd(address);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool peekClass(uintptr_t nod, int slot, uint32_t& id) {
+    __try {
+        id = meshread::classId(nod, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct TraceLine {
+    std::string text;
+    bool stopped = false;
+    void add(const char* fmt, ...) {
+        char buf[256];
+        va_list args;
+        va_start(args, fmt);
+        vsnprintf(buf, sizeof(buf), fmt, args);
+        va_end(args);
+        text += buf;
+    }
+    // A dword of the game's memory; false (and the line says where) when it can't be read.
+    bool get(const char* what, uintptr_t address, uint32_t& value) {
+        if (stopped) return false;
+        if (peek(address, value)) return true;
+        add(" [%s at %08x unreadable]", what, static_cast<unsigned>(address));
+        stopped = true;
+        return false;
+    }
+    uint32_t cls(const char* what, uintptr_t nod, int slot) {
+        uint32_t id = 0;
+        if (stopped || !nod || !slot) return 0;
+        if (!peekClass(nod, slot, id)) {
+            add(" [%s class unreadable]", what);
+            stopped = true;
+        }
+        return id;
+    }
+};
+
+void traceVisualChain(const meshread::Layout& a, uintptr_t root, TraceLine& t) {
+    // The whole tree (children, a mip's level 0), up to 512 nodes: how many are shown, placed, hold a visual,
+    // and the first visual found with its keeper.
+    uintptr_t stack[64];
+    int top = 0, nodes = 0, shown = 0, placed = 0, visuals = 0, depthFirst = -1;
+    uintptr_t firstTree = 0, firstVisual = 0;
+    uint32_t firstFlags = 0;
+    float firstAt[3] = {};
+    stack[top++] = root;
+    while (top > 0 && nodes < 512 && !t.stopped) {
+        const uintptr_t tree = stack[--top];
+        nodes++;
+        uint32_t flags = 0, visual = 0, count = 0, data = 0, vtable = 0, countFn = 0;
+        if (!t.get("tree flags", tree + a.treeFlags, flags) || !t.get("tree visual", tree + a.treeVisual, visual) ||
+            !t.get("tree children", tree + a.treeChildren, count) || !t.get("tree children", tree + a.treeChildren + 4, data) || !t.get("tree vtable", tree, vtable) ||
+            !t.get("tree slot", vtable + 4 * a.treeCountSlot, countFn))
+            return;
+        if (flags & meshread::kTreeShown) shown++;
+        if (flags & meshread::kTreeHasLocation) placed++;
+        if (visual) {
+            visuals++;
+            if (!firstVisual) {
+                firstVisual = visual, firstTree = tree, firstFlags = flags, depthFirst = nodes;
+                if (flags & meshread::kTreeHasLocation) {
+                    uint32_t v[3] = {};
+                    for (int k = 0; k < 3; k++) t.get("tree location", tree + a.treeLocation + 0x24 + 4 * k, v[k]);
+                    memcpy(firstAt, v, sizeof(firstAt));
+                }
+            }
+        }
+        if (count && data && count <= meshread::kMaxChildren) {
+            for (uint32_t i = count; i-- > 0 && top < 64;) {
+                uint32_t child = 0;
+                if (!t.get("tree child", data + 4 * i, child)) return;
+                if (child) stack[top++] = child;
+            }
+        }
+        if (countFn == a.mipChildCount && top < 64) {
+            uint32_t levels = 0, levelData = 0, level0 = 0;
+            if (t.get("mip levels", tree + a.mipLevels, levels) && t.get("mip levels", tree + a.mipLevels + 4, levelData) && levels && levels < 16 && levelData &&
+                t.get("mip level 0", levelData, level0) && level0)
+                stack[top++] = level0;
+        }
+    }
+    if (t.stopped) return;
+    t.add("; the tree: %d nodes, %d shown, %d placed, %d with a visual", nodes, shown, placed, visuals);
+    if (!firstVisual) return;
+    const uintptr_t visual = firstVisual;
+    uint32_t shader = 0, split = 0;
+    t.get("tree shader", firstTree + a.treeShader, shader), t.get("tree split", firstTree + a.treeSplit, split);
+    if (t.stopped) return;
+    t.add("; first visual (node %d): tree %08x flags %08x at %.1f %.1f %.1f shader %08x split %08x visual %08x class %08x", depthFirst,
+          static_cast<unsigned>(firstTree), firstFlags, firstAt[0], firstAt[1], firstAt[2], shader, split, static_cast<unsigned>(visual),
+          t.cls("visual", visual, a.classIdSlot));
+    uint32_t keeper = 0, visualFlags = 0;
+    if (!t.get("visual keeper", visual + a.visualKeeper, keeper) || !t.get("visual flags", visual + a.visualFlags, visualFlags)) return;
+    t.add(" flags %08x keeper %08x", visualFlags, keeper);
+    if (!keeper) return;
+    uint32_t back = 0, flags = 0, loader = 0, process = 0, lines = 0, decl = 0, vbObject = 0, ibObject = 0;
+    if (!t.get("keeper visual", keeper + a.keeperVisual, back) || !t.get("keeper flags", keeper + a.keeperFlags, flags) ||
+        !t.get("keeper loader", keeper + a.keeperLoader, loader) || !t.get("keeper process", keeper + a.keeperProcess, process) ||
+        !t.get("keeper lines", keeper + a.keeperLines, lines) || !t.get("keeper decl", keeper + a.keeperDecl, decl) ||
+        !t.get("keeper geometry", keeper + a.keeperGeometry, vbObject) || !t.get("keeper indexation", keeper + a.keeperIndexation, ibObject))
+        return;
+    t.add(" (its visual %08x%s) flags %08x loader %08x %s process %u lines %u decl %08x vb object %08x ib object %08x", back, back == visual ? "" : " NOT this one",
+          flags, loader, loaderName(a, loader), process, lines, decl, vbObject, ibObject);
+}
+
+std::string traceBlock(const meshread::Layout& a, uintptr_t block) {
+    TraceLine t;
+    uint32_t mobil = 0;
+    uint32_t coord[3] = {};
+    t.add("block %08x", static_cast<unsigned>(block));
+    for (int k = 0; k < 3 && a.blockCoord; k++) t.get("block coord", block + a.blockCoord + 4 * k, coord[k]);
+    if (!t.get("block mobil", block + a.blockMobil, mobil)) return t.text;
+    t.add(" cell %d %d %d mobil %08x", static_cast<int>(coord[0]), static_cast<int>(coord[1]), static_cast<int>(coord[2]), mobil);
+    if (!mobil) return t.text;
+    uint32_t scene = 0, model = 0;
+    if (!t.get("mobil scene", mobil + 0x14, scene) || !t.get("mobil model", mobil + a.mobilItem + 4, model)) return t.text;
+    t.add(" class %08x (+0x14 %08x, model %08x)", t.cls("mobil", mobil, a.classIdSlot), scene, model);
+    uint32_t links = 0, linkData = 0;
+    if (!t.get("mobil links", mobil + a.mobilLinks, links) || !t.get("mobil links", mobil + a.mobilLinks + 4, linkData)) return t.text;
+    t.add(", %u links at %08x", links, linkData);
+    if (links && linkData && links <= 64) {
+        for (uint32_t k = 0; k < links && k < 4 && !t.stopped; k++) {
+            uint32_t link = 0, object = 0;
+            if (!t.get("link", linkData + 4 * k, link) || !link || !t.get("link object", link + a.linkObject, object)) continue;
+            t.add(" [link %08x object %08x class %08x]", link, object, t.cls("link object", object, a.classIdSlot));
+        }
+        if (t.stopped) return t.text;
+    }
+    uint32_t item = 0;
+    if (!t.get("mobil item", mobil + a.mobilItem, item)) return t.text;
+    t.add("; item %08x", item);
+    if (!item) return t.text;
+    t.add(" class %08x", t.cls("item", item, a.classIdSlot));
+    uint32_t corpora = 0, corpusData = 0, solid = 0;
+    if (!t.get("item corpora", item + a.itemCorpora, corpora) || !t.get("item corpora", item + a.itemCorpora + 4, corpusData) ||
+        !t.get("item solid", item + a.itemSolid, solid))
+        return t.text;
+    t.add(", %u corpora at %08x", corpora, corpusData);
+    if (corpora && corpusData) {
+        for (uint32_t i = 0; i < corpora && i < 3 && !t.stopped; i++) {
+            uint32_t corpus = 0, corpusItem = 0, dyna = 0, zone = 0;
+            if (!t.get("corpus", corpusData + 4 * i, corpus) || !corpus) continue;
+            if (!t.get("corpus item", corpus + a.corpusItem, corpusItem) || !t.get("corpus zone", corpus + 0x14, zone)) break;
+            if (a.corpusDyna && !t.get("corpus dyna", corpus + a.corpusDyna, dyna)) break;
+            uint32_t place[12] = {};
+            for (int k = 0; k < 12 && !t.stopped; k++) t.get("corpus place", corpus + a.corpusLocation + 4 * k, place[k]);
+            if (t.stopped) break;
+            float f[12];
+            memcpy(f, place, sizeof(f));
+            t.add(" [corpus %08x class %08x item %08x%s zone %08x dyna %08x rows %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f at %.1f %.1f %.1f]", corpus,
+                  t.cls("corpus", corpus, a.classIdSlot), corpusItem, corpusItem == item ? "" : " NOT this one", zone, dyna, f[0], f[1], f[2], f[3], f[4], f[5], f[6],
+                  f[7], f[8], f[9], f[10], f[11]);
+        }
+        if (t.stopped) return t.text;
+    }
+    t.add("; solid %08x", solid);
+    if (!solid) return t.text;
+    t.add(" class %08x", t.cls("solid", solid, a.classIdSlot));
+    uint32_t tree = 0, solidModel = 0, useModel = 0;
+    if (!t.get("solid tree", solid + a.solidTree, tree)) return t.text;
+    if (a.solidModel && (!t.get("solid model", solid + a.solidModel, solidModel) || !t.get("solid use model", solid + a.solidUseModel, useModel))) return t.text;
+    t.add(" tree %08x (model %08x, use model %u)", tree, solidModel, useModel);
+    if (useModel && solidModel) {
+        uint32_t modelTree = 0;
+        if (!t.get("model tree", solidModel + a.solidTree, modelTree)) return t.text;
+        t.add(" model class %08x tree %08x", t.cls("model", solidModel, a.classIdSlot), modelTree);
+        if (modelTree) tree = modelTree;
+    }
+    if (!tree) return t.text;
+    uint32_t vtable = 0, countFn = 0, childFn = 0, flags = 0, children = 0;
+    if (!t.get("tree vtable", tree, vtable) || !t.get("tree slot", vtable + 4 * a.treeCountSlot, countFn) ||
+        !t.get("tree slot", vtable + 4 * a.treeChildSlot, childFn) || !t.get("tree flags", tree + a.treeFlags, flags) ||
+        !t.get("tree children", tree + a.treeChildren, children))
+        return t.text;
+    const char* kind = countFn == a.treeChildCount && childFn == a.treeGetChild ? "plain" : countFn == a.mipChildCount && childFn == a.mipGetChild ? "mip" : "other";
+    t.add(" class %08x (%s: %08x %08x) flags %08x, %u children", t.cls("tree", tree, a.classIdSlot), kind, countFn, childFn, flags, children);
+    traceVisualChain(a, tree, t);
+    return t.text;
 }
 
 double now() {
@@ -168,7 +315,8 @@ struct State {
     uint32_t next = 0;
     bool done = false;
     bool sampleLogged = false;
-    int traced = 0;
+    int tracedGround = 0, tracedOther = 0;
+    uint32_t lastTraced = ~0u; // a block met again (the queue was full) isn't traced twice
     Counts total;
     unsigned frames = 0;
     double ms = 0.0;
@@ -188,9 +336,15 @@ void logDone() {
     TMVS_LOG("misc: minimap: blocks read (pass %d): %u blocks, %u meshes queued (%u unreadable) in %u frames, %.1f ms; of %u meshes found: %u already in the "
              "picture, %u outside the map's area, %u not usable; visuals skipped: %u not loaded by the game yet, %u of other kinds, %u without the "
              "game's declaration; %u blocks without a mesh found, %u tree nodes of other classes; chains ended: %u blocks without a mobil, %u mobils "
-             "without an item, %u items without a tree, %u without a corpus of theirs; %u child mobils",
+             "without an item, %u items without a tree, %u without a corpus of theirs (%u with none, %u with more than %u; corpora skipped: %u of "
+             "another item, %u moving, %u with a place that isn't one); %u child mobils, %u link objects that aren't mobils; unreadable at: %u block, "
+             "%u links, %u item, %u corpus, %u tree, %u visual; %u solids by their model's tree; items without a corpus placed by their tree: %u at "
+             "their block's cell, %u elsewhere (not drawn)",
              g.passes, c.blocks, c.queued, c.unreadable, g.frames, g.ms, c.meshes, c.known, c.outside, c.unusable, c.notLoaded, c.otherKind, c.noDecl, c.noMesh,
-             c.otherTree, c.noMobil, c.noItem, c.noTree, c.noCorpus, c.childMobils);
+             c.otherTree, c.noMobil, c.noItem, c.noTree, c.noCorpus, c.corporaNone, c.corporaMany, meshread::kMaxCorpora, c.corpusForeign, c.corpusMoving,
+             c.corpusPlace, c.childMobils, c.otherLinks, c.unreadableAt[meshread::kStageBlock], c.unreadableAt[meshread::kStageLinks],
+             c.unreadableAt[meshread::kStageItem], c.unreadableAt[meshread::kStageCorpus], c.unreadableAt[meshread::kStageTree],
+             c.unreadableAt[meshread::kStageVisual], c.modelTrees, c.treePlaced, c.treeElsewhere);
 }
 
 topview::BlockMesh toTopview(const meshread::Mesh& m) {
@@ -226,7 +380,7 @@ bool firstPassDone() {
     return (g.layoutTried && !g.layoutKnown) || g.done || g.passes > 1;
 }
 
-void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data) {
+void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSize) {
     if (!g.layoutTried) {
         g.layoutTried = true;
         g.layoutKnown = engine::meshLayout(g.layout);
@@ -243,7 +397,7 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data) {
         g.next = 0;
         g.done = false;
         g.sampleLogged = false;
-        g.traced = 0;
+        g.tracedGround = 0, g.tracedOther = 0, g.lastTraced = ~0u;
         g.total = Counts();
         g.frames = 0;
         g.ms = 0.0;
@@ -281,27 +435,29 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data) {
         r.out = g.meshes.data();
         r.max = kMaxMeshes;
         r.stack = g.stack.data();
+        r.cellSize = cellSize;
         uintptr_t block = 0;
-        if (!readBlockPointer(data, g.next, block) || !block || !readBlockGuarded(r, block)) {
+        const bool pointer = readBlockPointer(data, g.next, block) && block;
+        const bool readable = pointer && readBlockGuarded(r, block);
+        // The 2006 engine: a few blocks' chains, once per map, read or not (each step's raw values).
+        if (pointer && engine::legacy() && g.passes == 1 && g.next != g.lastTraced && (g.tracedGround < kTracedGround || g.tracedOther < kTracedOther)) {
+            const std::string name = engine::legacyBlockName(block);
+            const bool ground = minimap::legacyKindOf(name) == minimap::kGround;
+            int& traced = ground ? g.tracedGround : g.tracedOther;
+            if (traced < (ground ? kTracedGround : kTracedOther)) {
+                traced++;
+                g.lastTraced = g.next;
+                char result[96];
+                if (readable) snprintf(result, sizeof(result), "%d meshes", r.n);
+                else snprintf(result, sizeof(result), "unreadable at the %s step", meshread::stageName(r.stage));
+                TMVS_LOG("misc: minimap: block %u (%s), %s: %s", g.next, name.empty() ? "unnamed" : name.c_str(), result, traceBlock(g.layout, block).c_str());
+            }
+        }
+        if (!readable) {
             g.total.unreadable++;
+            if (pointer && r.stage >= 0 && r.stage < meshread::kStageCount) g.total.unreadableAt[r.stage]++;
             g.next++;
             continue;
-        }
-        // The 2006 engine: the first blocks' chains, once per map (what each step held).
-        if (engine::legacy() && g.passes == 1 && g.traced < kTracedBlocks) {
-            g.traced++;
-            Trace t;
-            const std::string name = engine::legacyBlockName(block);
-            if (traceBlock(g.layout, block, t)) {
-                TMVS_LOG("misc: minimap: block %u (%s): mobil %p (%u links), item %p class %08x (%u corpora), solid %p class %08x, tree %p class %08x; first "
-                         "visual %p flags %08x, keeper %p loader %s flags %08x process %u; %d meshes",
-                         g.next, name.empty() ? "unnamed" : name.c_str(), reinterpret_cast<void*>(t.mobil), t.links, reinterpret_cast<void*>(t.item),
-                         t.itemClass, t.corpora, reinterpret_cast<void*>(t.solid), t.solidClass, reinterpret_cast<void*>(t.tree), t.treeClass,
-                         reinterpret_cast<void*>(t.visual), t.visualFlags, reinterpret_cast<void*>(t.keeper), loaderName(g.layout, t.loader), t.keeperFlags,
-                         t.process, r.n);
-            } else {
-                TMVS_LOG("misc: minimap: block %u (%s): its chain is not readable", g.next, name.empty() ? "unnamed" : name.c_str());
-            }
         }
         // Into the picture's queue; a full queue stops here and the block comes again next frame
         // (what of it went in is known then).

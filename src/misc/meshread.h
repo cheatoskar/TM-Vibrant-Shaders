@@ -26,6 +26,7 @@ struct Layout {
     // Class ids told by the vtable's GetMwClassId (`mov eax, id; ret` at classIdSlot; 0: not checked).
     int classIdSlot = 0;
     uint32_t itemClass = 0, solidClass = 0;
+    uint32_t mobilClass = 0;      // a link's object is read as a mobil only when of this class (0: not checked)
     // CGameCtnBlock / CConstructionBlock
     size_t blockInfo = 0, blockCoord = 0, blockMobil = 0;
     size_t blockClipMobils = 0;   // {count, data} of a clip's mobils, 0: none
@@ -37,6 +38,8 @@ struct Layout {
     size_t itemSolid = 0, itemCorpora = 0;
     size_t itemMobil = 0;         // its mobil (points back), 0: told by the item's class instead
     size_t solidTree = 0;         // CPlugSolid
+    size_t solidModel = 0, solidUseModel = 0; // its Model (a CPlugSolid) and UseModel: the model's tree then (0: not read)
+    bool placeByTree = false;     // an item without a corpus: its tree's own places, kept when they lie at the block's cell
     // CHmsCorpus
     size_t corpusLocation = 0, corpusItem = 0;
     size_t corpusDyna = 0;        // a moving corpus' CHmsDyna (skipped), 0: not checked
@@ -80,7 +83,13 @@ inline Layout foreverLayout() {
 //    its mobil, cleared by the mobil's destructor 0x005999e0, its object at +0x18 as TMNF's
 //    CSceneObjectLink). CHmsItem (class 0x06003000): Solid +0x50, Corpuss +0x24 {count, data}; no pointer
 //    back to the mobil, so the item is told by its class. CHmsCorpus: Item +0x54, Location +0x18 (GmIso4).
-//    CPlugSolid (class 0x09005000): Tree +0x64. (Hide car reads the same chain: item +0x50 -> +0x64.)
+//    CPlugSolid (class 0x09005000): Tree +0x64 (the game's own mobil -> tree, 0x005f6730: +0x3c, +0x50, +0x64).
+//    Checked again 2026-12-09 after my first test showed no meshes: CHmsItem::AddCorpus 0x004410e0 appends
+//    to {+0x24 count, +0x28 data, +0x2c capacity}; CHmsZone's AddItem 0x004491e0 makes one CHmsCorpus per
+//    call (SetItem 0x0043e850 writes +0x54, SetLocation 0x0043ed00 copies 12 dwords to +0x18, +0x14 the
+//    zone); GetLocation 0x0043e7a0 reads the CHmsDyna at +0x48 first (a moving corpus: skipped, as in
+//    Forever). A link's object (CSceneObjectLink +0x18) is any scene object (lights, sounds): it is read as
+//    a mobil only when its class is CSceneMobil's (0x0a011000), else its +0x3c is no item.
 //  - CPlugTree: Childs +0x28 {count, data} (vtable 0x00adcd70 slot 35 0x004eba40 `mov eax, [ecx+0x28]`,
 //    slot 36 0x004eba50 GetChild), Location +0x5c, Visual +0x90, Shader +0x94, flags +0x9c (bit 8 shown,
 //    cleared by RenderVisual 0x007e4890 when the keeper can't be made; bit 4 its location), the split range
@@ -106,12 +115,13 @@ inline Layout eswcLayout() {
     l.treeCountSlot = 35, l.treeChildSlot = 36;
     l.treeChildCount = 0x004eba40, l.treeGetChild = 0x004eba50, l.mipChildCount = 0x00500350, l.mipGetChild = 0x00500360;
     l.geometryStatic = 0x00816ab0, l.geometrySplits = 0x00816b70, l.geometrySubVisuals = 0x00816830, l.declarations = 0x00cb1550;
-    l.classIdSlot = 2, l.itemClass = 0x06003000, l.solidClass = 0x09005000;
+    l.classIdSlot = 2, l.itemClass = 0x06003000, l.solidClass = 0x09005000, l.mobilClass = 0x0a011000;
     l.blockInfo = 0x24, l.blockCoord = 0x38, l.blockMobil = 0x34, l.blockClipMobils = 0;
     l.mobilItem = 0x3c, l.mobilLinks = 0x4c, l.linkObject = 0x18;
     l.itemSolid = 0x50, l.itemCorpora = 0x24, l.itemMobil = 0;
-    l.solidTree = 0x64;
-    l.corpusLocation = 0x18, l.corpusItem = 0x54, l.corpusDyna = 0;
+    l.solidTree = 0x64, l.solidModel = 0x68, l.solidUseModel = 0x70;
+    l.placeByTree = true;
+    l.corpusLocation = 0x18, l.corpusItem = 0x54, l.corpusDyna = 0x48;
     l.treeChildren = 0x28, l.treeSplit = 0x54, l.treeLocation = 0x5c, l.treeVisual = 0x90, l.treeShader = 0x94, l.treeFlags = 0x9c;
     l.mipLevels = 0xb0;
     l.visualKeeper = 0x14, l.visualFlags = 0x34, l.visualPolyGroups = 0x68, l.visualSplitTable = 0x38;
@@ -128,7 +138,8 @@ inline Layout eswcLayout() {
 // +0x54, CPlugSolid's Tree +0x68, CPlugTree's Location +0x60, Visual +0x94, Shader +0x98, flags +0xa0 (Show
 // sets bit 8 there, engine.cpp), the split range still +0x54 (the loaders read it there); the mip's levels
 // {+0xb4, +0xb8} (its slot 36: Sunrise 0x004a57c0, Original 0x004a5800). CConstructionBlock, CSceneMobil and
-// CHmsCorpus as ESWC's (Mobil +0x34, Item +0x3c, Links +0x48, the corpus' Item +0x54).
+// CHmsCorpus as ESWC's (Mobil +0x34, Item +0x3c, Links +0x48, the corpus' Item +0x54, its CHmsDyna +0x48:
+// GetLocation Sunrise 0x005ad990, Original 0x005ad4b0, the same code), CSceneMobil's class 0x0a011000.
 inline Layout sunriseLayout(bool original) {
     Layout l = eswcLayout();
     if (original) {
@@ -139,7 +150,7 @@ inline Layout sunriseLayout(bool original) {
         l.geometryStatic = 0x006fe3e0, l.geometrySplits = 0x006fe4a0, l.geometrySubVisuals = 0x006fe1a0, l.declarations = 0x00ba9940;
     }
     l.itemSolid = 0x54;
-    l.solidTree = 0x68;
+    l.solidTree = 0x68, l.solidModel = 0x6c, l.solidUseModel = 0x74;
     l.treeLocation = 0x60, l.treeVisual = 0x94, l.treeShader = 0x98, l.treeFlags = 0xa0;
     l.mipLevels = 0xb4;
     return l;
@@ -189,14 +200,30 @@ struct Counts {
     unsigned noMobil = 0;     // blocks without a mobil
     unsigned noItem = 0;      // mobils whose item isn't one
     unsigned noTree = 0;      // items without a solid and its tree
-    unsigned noCorpus = 0;    // items without a static corpus that is theirs
+    unsigned noCorpus = 0;    // items without a static corpus that is theirs, of them:
+    unsigned corporaNone = 0, corporaMany = 0; //   an empty list, more than kMaxCorpora
+    unsigned corpusForeign = 0, corpusMoving = 0, corpusPlace = 0; // corpora of another item, moving ones, places that aren't
     unsigned childMobils = 0; // mobils found through the links (a gate's checkpoint part)
+    unsigned otherLinks = 0;  // link objects that aren't mobils (lights, sounds)
+    unsigned modelTrees = 0;  // solids drawn by their model's tree (UseModel)
+    unsigned treePlaced = 0, treeElsewhere = 0; // items without a corpus: their tree's places at the block's cell, elsewhere
+    unsigned unreadableAt[8] = {}; // blocks whose memory couldn't be read, by the step it happened in (Stage)
     void add(const Counts& o) {
         blocks += o.blocks, unreadable += o.unreadable, noMesh += o.noMesh, meshes += o.meshes, queued += o.queued, known += o.known;
         outside += o.outside, unusable += o.unusable, notLoaded += o.notLoaded, otherKind += o.otherKind, noDecl += o.noDecl, otherTree += o.otherTree;
         noMobil += o.noMobil, noItem += o.noItem, noTree += o.noTree, noCorpus += o.noCorpus, childMobils += o.childMobils;
+        corporaNone += o.corporaNone, corporaMany += o.corporaMany, corpusForeign += o.corpusForeign, corpusMoving += o.corpusMoving;
+        corpusPlace += o.corpusPlace, otherLinks += o.otherLinks, modelTrees += o.modelTrees, treePlaced += o.treePlaced, treeElsewhere += o.treeElsewhere;
+        for (int i = 0; i < 8; i++) unreadableAt[i] += o.unreadableAt[i];
     }
 };
+
+// The step a block's reading is in (Reader::stage): a read the game's memory refuses is counted there.
+enum Stage : int { kStageBlock = 0, kStageLinks = 1, kStageItem = 2, kStageCorpus = 3, kStageTree = 4, kStageVisual = 5, kStageCount = 6 };
+inline const char* stageName(int s) {
+    static const char* const kNames[kStageCount] = {"block", "links", "item", "corpus", "tree", "visual"};
+    return s >= 0 && s < kStageCount ? kNames[s] : "?";
+}
 
 inline uint32_t rd(uintptr_t a) {
     return *reinterpret_cast<const uint32_t*>(a);
@@ -251,6 +278,11 @@ struct Reader {
     Mesh* out = nullptr;
     int max = 0, n = 0;
     Node* stack = nullptr; // kMaxNodes
+    int stage = kStageBlock;
+    // The block's cell (its grid coordinates times the map's cell size, m; cellSize 0: not known), for placeByTree.
+    float cellSize = 0.0f, cellHeight = 0.0f;
+    bool cellKnown = false;
+    float cellX = 0.0f, cellZ = 0.0f; // the cell's centre, m
     uint32_t lastFormat = 0;
     uintptr_t lastDecl = 0;
 };
@@ -275,6 +307,7 @@ inline uintptr_t declarationOf(Reader& r, uint32_t format) {
 // indexation, RenderVisualGeometry's switch), at `world`.
 inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world) {
     const Layout& a = r.a;
+    r.stage = kStageVisual;
     const uintptr_t keeper = rd(visual + a.visualKeeper);
     if (!keeper || rd(keeper + a.keeperVisual) != visual) {
         r.counts.notLoaded++;
@@ -429,7 +462,10 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
             world = compose(node.world, local);
         }
         const uintptr_t visual = rd(tree + a.treeVisual), shader = rd(tree + a.treeShader);
-        if (visual && shader) takeVisual(r, tree, visual, shader, world);
+        if (visual && shader) {
+            takeVisual(r, tree, visual, shader, world);
+            r.stage = kStageTree;
+        }
         const uintptr_t vtable = rd(tree);
         const uint32_t childCount = rd(vtable + a.treeCountSlot * 4), getChild = rd(vtable + a.treeChildSlot * 4);
         const bool plain = childCount == a.treeChildCount && getChild == a.treeGetChild;
@@ -453,6 +489,31 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
     }
 }
 
+// An item in no zone (the 2006 engine's map blocks, my tests 2026-12-09: their items hold no corpus): its tree
+// read with its own places only. Kept when its meshes lie at the block's cell (within two cells, the tree then
+// placed in the world by itself); else taken back and counted, so a model's local places never go on the map.
+inline void placeByTree(Reader& r, uintptr_t tree) {
+    const int before = r.n;
+    const unsigned meshesBefore = r.counts.meshes;
+    Iso identity = {{1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 0, 0}};
+    r.stage = kStageTree;
+    walkTree(r, tree, identity);
+    if (r.n == before) return;
+    const float reach = 2.0f * r.cellSize;
+    bool atCell = true;
+    for (int i = before; i < r.n && atCell; i++) {
+        const float dx = r.out[i].world[3][0] - r.cellX, dz = r.out[i].world[3][2] - r.cellZ;
+        atCell = fabsf(dx) <= reach && fabsf(dz) <= reach;
+    }
+    if (atCell) {
+        r.counts.treePlaced++;
+    } else {
+        r.counts.treeElsewhere++;
+        r.counts.meshes = meshesBefore;
+        r.n = before;
+    }
+}
+
 // A mobil's item, 0: not a mobil (Forever: its item points back at it; the 2006 engine: the item's class).
 inline uintptr_t mobilItem(const Layout& a, uintptr_t mobil) {
     const uintptr_t item = mobil ? rd(mobil + a.mobilItem) : 0;
@@ -462,9 +523,10 @@ inline uintptr_t mobilItem(const Layout& a, uintptr_t mobil) {
     return item;
 }
 
-// A mobil's meshes: its item's tree under each of the item's corpora.
+// A mobil's meshes: its item's tree under each of the item's static corpora (each a place of it in a zone).
 inline void takeMobil(Reader& r, uintptr_t mobil) {
     const Layout& a = r.a;
+    r.stage = kStageItem;
     const uintptr_t item = mobilItem(a, mobil);
     if (!item) {
         r.counts.noItem++;
@@ -475,32 +537,58 @@ inline void takeMobil(Reader& r, uintptr_t mobil) {
         r.counts.noTree++;
         return;
     }
-    const uintptr_t tree = solid ? rd(solid + a.solidTree) : 0;
-    const uint32_t corpora = rd(item + a.itemCorpora), data = rd(item + a.itemCorpora + 4);
+    uintptr_t tree = solid ? rd(solid + a.solidTree) : 0;
+    if (solid && a.solidModel && a.solidUseModel && rd(solid + a.solidUseModel)) {
+        // UseModel: the model solid's tree is the one drawn (when it is a solid with a tree).
+        const uintptr_t model = rd(solid + a.solidModel);
+        const uintptr_t modelTree = model && (!a.solidClass || classId(model, a.classIdSlot) == a.solidClass) ? rd(model + a.solidTree) : 0;
+        if (modelTree) tree = modelTree, r.counts.modelTrees++;
+    }
     if (!tree) {
         r.counts.noTree++;
         return;
     }
-    if (!data || corpora == 0 || corpora > kMaxCorpora) {
-        r.counts.noCorpus++;
+    r.stage = kStageCorpus;
+    const uint32_t corpora = rd(item + a.itemCorpora), data = rd(item + a.itemCorpora + 4);
+    if (!data || corpora == 0) {
+        r.counts.noCorpus++, r.counts.corporaNone++;
+        if (a.placeByTree && r.cellKnown) placeByTree(r, tree);
+        return;
+    }
+    if (corpora > kMaxCorpora) {
+        r.counts.noCorpus++, r.counts.corporaMany++;
         return;
     }
     bool placed = false;
     for (uint32_t i = 0; i < corpora; i++) {
+        r.stage = kStageCorpus;
         const uintptr_t corpus = rd(data + 4 * i);
-        // A static corpus (Forever: no CHmsDyna, its place is +0x18, CHmsCorpus::GetLocation); a moving one isn't a block's.
-        if (!corpus || rd(corpus + a.corpusItem) != item || (a.corpusDyna && rd(corpus + a.corpusDyna))) continue;
+        if (!corpus) continue;
+        // A static corpus (CHmsCorpus::GetLocation: its place +0x18 unless a CHmsDyna moves it); a moving one isn't a block's.
+        if (rd(corpus + a.corpusItem) != item) {
+            r.counts.corpusForeign++;
+            continue;
+        }
+        if (a.corpusDyna && rd(corpus + a.corpusDyna)) {
+            r.counts.corpusMoving++;
+            continue;
+        }
         Iso place;
         memcpy(&place, reinterpret_cast<const void*>(corpus + a.corpusLocation), sizeof(place));
-        if (!sane(place)) continue;
+        if (!sane(place)) {
+            r.counts.corpusPlace++;
+            continue;
+        }
         placed = true;
+        r.stage = kStageTree;
         walkTree(r, tree, place);
     }
     if (!placed) r.counts.noCorpus++;
 }
 
 // The mobils of a block: its own, a clip's, and their children (the gate's checkpoint part).
-inline int blockMobils(const Layout& a, uintptr_t block, uintptr_t* mobils, unsigned& children) {
+inline int blockMobils(Reader& r, uintptr_t block, uintptr_t* mobils) {
+    const Layout& a = r.a;
     int n = 0;
     const auto addMobil = [&](uintptr_t m) {
         if (!m || n >= kMaxMobils) return false;
@@ -510,6 +598,7 @@ inline int blockMobils(const Layout& a, uintptr_t block, uintptr_t* mobils, unsi
         mobils[n++] = m;
         return true;
     };
+    r.stage = kStageBlock;
     addMobil(rd(block + a.blockMobil));
     if (a.blockClipMobils) {
         const uint32_t clips = rd(block + a.blockClipMobils), clipData = rd(block + a.blockClipMobils + 4);
@@ -517,22 +606,37 @@ inline int blockMobils(const Layout& a, uintptr_t block, uintptr_t* mobils, unsi
             for (uint32_t i = 0; i < clips; i++) addMobil(rd(clipData + 4 * i));
         }
     }
+    r.stage = kStageLinks;
     for (int i = 0; i < n; i++) { // children found are looked at too (n grows)
         const uint32_t links = rd(mobils[i] + a.mobilLinks), linkData = rd(mobils[i] + a.mobilLinks + 4);
         if (!linkData || links > 64) continue;
         for (uint32_t k = 0; k < links; k++) {
             const uintptr_t link = rd(linkData + 4 * k);
             const uintptr_t object = link ? rd(link + a.linkObject) : 0;
-            if (object && mobilItem(a, object) && addMobil(object)) children++; // a mobil (its item is one)
+            if (!object) continue;
+            // Any scene object (a light, a sound): a mobil only when of its class (2006 engine), its item then checked.
+            if (a.mobilClass && classId(object, a.classIdSlot) != a.mobilClass) {
+                r.counts.otherLinks++;
+                continue;
+            }
+            if (mobilItem(a, object) && addMobil(object)) r.counts.childMobils++;
         }
     }
     return n;
 }
 
-// All meshes of one block into r.out (plain reads: the caller guards them).
+// All meshes of one block into r.out (plain reads: the caller guards them; r.stage says where one failed).
 inline void readBlock(Reader& r, uintptr_t block) {
     uintptr_t mobils[kMaxMobils];
-    const int n = blockMobils(r.a, block, mobils, r.counts.childMobils);
+    r.cellKnown = false;
+    if (r.a.placeByTree && r.a.blockCoord && r.cellSize > 0.0f) {
+        const int32_t x = static_cast<int32_t>(rd(block + r.a.blockCoord)), z = static_cast<int32_t>(rd(block + r.a.blockCoord + 8));
+        if (x >= 0 && x < 256 && z >= 0 && z < 256) {
+            r.cellKnown = true;
+            r.cellX = (x + 0.5f) * r.cellSize, r.cellZ = (z + 0.5f) * r.cellSize;
+        }
+    }
+    const int n = blockMobils(r, block, mobils);
     if (n == 0) r.counts.noMobil++;
     for (int i = 0; i < n; i++) takeMobil(r, mobils[i]);
 }
