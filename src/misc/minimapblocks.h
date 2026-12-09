@@ -79,6 +79,19 @@ inline bool legacyShown(bool replayEditor, bool replayWatched, bool carDriven) {
     return !carDriven && (replayEditor || replayWatched);
 }
 
+// The 2006 engine's IsA code (a class's vtable slot 3) names `id` (engine.cpp legacyIsKind): mov eax, [esp+4];
+// then per class up the chain cmp eax, id; jne +8; mov eax, 1; ret 4 (15 bytes each). Read, never run.
+inline bool legacyIsaHas(const unsigned char* p, uint32_t id) {
+    if (p[0] != 0x8b || p[1] != 0x44 || p[2] != 0x24 || p[3] != 0x04) return false;
+    p += 4;
+    for (int i = 0; i < 16 && p[0] == 0x3d; i++, p += 15) {
+        const uint32_t v = static_cast<uint32_t>(p[1]) | static_cast<uint32_t>(p[2]) << 8 | static_cast<uint32_t>(p[3]) << 16 | static_cast<uint32_t>(p[4]) << 24;
+        if (v == id) return true;
+        if (p[5] != 0x75 || p[6] != 0x08 || p[7] != 0xb8 || p[12] != 0xc2) return false;
+    }
+    return false;
+}
+
 // A replay that plays under a race (Sunrise: a replay with inputs from My Replays, my test 2026-12-09: a race
 // appears, no clip viewer; a ghost of the open replay replays). Watched only when that race's car is the replay
 // ghost's own car or there is none, and no player's run is going without it; never online. A race of mine against a

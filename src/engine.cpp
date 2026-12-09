@@ -3348,6 +3348,19 @@ bool legacyIs(const void* nod, const LegacyClass& c) {
     return nod && legacyClassId(nod) == c.id;
 }
 
+// The class or one it derives from (inside __try). The 2006 engine's IsA is the vtable's slot 3, one compare per
+// class up the chain: mov eax, [esp+4]; then for each, cmp eax, id; jne +8; mov eax, 1; ret 4 (15 bytes), the
+// last one (CMwNod) with sete. Read, never called. My RE 2026-12-09: CTrackManiaReplayRecord (0x2407e000, a replay
+// from My Replays on Sunrise; its IsA Sunrise 0x00785b60, Original 0x007849d0, ESWC 0x00664450) says 0x2407e000,
+// then CConstructionReplayRecord 0x2403f000, then CMwNod: the subclass, its members where the parent has them.
+bool legacyIsKind(const void* nod, DWORD id) {
+    if (!nod) return false;
+    if (legacyClassId(nod) == id) return true;
+    const uintptr_t* table = *static_cast<const uintptr_t* const*>(nod);
+    const BYTE* p = reinterpret_cast<const BYTE*>(table[3]);
+    return p && misc::minimap::legacyIsaHas(p, id);
+}
+
 template <typename T> T legacyAt(const void* p, size_t offset) {
     return *reinterpret_cast<const T*>(static_cast<const BYTE*>(p) + offset);
 }
@@ -3436,7 +3449,7 @@ const void* legacyGhostsReplay(const LegacyEngine& e, const void* game) {
     const uintptr_t tick = legacyReplayTick();
     if (!tick) return nullptr;
     const void* record = legacyAt<const void*>(game, e.minimap.gameReplayRecord);
-    if (legacyClassId(record) != 0x2403f000) return nullptr; // CConstructionReplayRecord
+    if (!legacyIsKind(record, 0x2403f000)) return nullptr; // CConstructionReplayRecord (My Replays': CTrackManiaReplayRecord)
     const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
     const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
     if (!ghosts || count == 0 || count > 64) return nullptr;
@@ -3463,7 +3476,8 @@ void legacyDescribeReplay(const LegacyEngine& e, const LegacyState& s, char* out
             static_cast<unsigned long>(s.editor), s.race, static_cast<unsigned>(tick));
         if (!game) return;
         const void* record = legacyAt<const void*>(game, e.minimap.gameReplayRecord);
-        add("; replay record %p class %08lx", record, static_cast<unsigned long>(legacyClassId(record)));
+        add("; replay record %p class %08lx (%s)", record, static_cast<unsigned long>(legacyClassId(record)),
+            legacyIsKind(record, 0x2403f000) ? "a CConstructionReplayRecord" : "not a CConstructionReplayRecord");
         if (!record) return;
         const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
         const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
@@ -5838,7 +5852,7 @@ bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& g
     __try {
         const BYTE* record = legacyAt<const BYTE*>(s.game, e.minimap.gameReplayRecord);
         reason = 1;
-        if (legacyClassId(record) != kLegacyReplayRecord) return false;
+        if (!legacyIsKind(record, kLegacyReplayRecord)) return false;
         const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
         const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
         reason = 2;

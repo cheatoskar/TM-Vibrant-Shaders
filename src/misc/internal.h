@@ -171,6 +171,9 @@ std::string describePanel(); // the split panel's last place on screen, for the 
 // frame to the next, the heights seen, and how often a drag of the player's changed the settings; then starts over.
 std::string takePanelChanges();
 bool wanted();
+// Once a frame after update(): whether wanted() changed since the frame before and which of its parts did, and
+// in frames without the panel while a race runs, why (the counts in takePanelChanges' line).
+void noteWanted();
 void drawPage(); // what to compare with (record, ghost, best run, replays) on the Misc page
 // The run just finished (once): its time and whether it beat your best (for the finish effect).
 bool takeFinish(int& time, bool& best);
