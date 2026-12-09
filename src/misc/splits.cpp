@@ -635,23 +635,25 @@ void fontEnd(float px) {
 // row's height never depends on it.
 float g_cellSize = 0.64f, g_headSize = 0.54f; // the digits' and the heads' size against the text line (the split panel has room for more)
 
-void cellText(const OverlayLook& look, const char* text, const ImVec4& colour, bool right, float spacing = 0.0f, float size = 0.0f) {
+void cellText(const OverlayLook& look, const char* text, const ImVec4& colour, bool right, float spacing = 0.0f, float size = 0.0f, ImFont* font = nullptr) {
     if (size <= 0.0f) size = g_cellSize;
+    if (!font) font = look.mono;
     const float line = ImGui::GetTextLineHeight(), px = floorf(line * size + 0.5f), avail = ImGui::GetContentRegionAvail().x;
     const size_t n = strlen(text);
     float w = spacing * (n > 1 ? static_cast<float>(n - 1) : 0.0f);
-    for (size_t i = 0; i < n; i++) w += look.mono->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x;
+    for (size_t i = 0; i < n; i++) w += font->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     float x = at.x + (right && avail > w ? avail - w : 0.0f);
-    const float y = at.y + (line - px) * 0.5f;
+    // On the baseline of the panel's own text (the labels beside it), whatever the cell font's size.
+    const float y = at.y + ImGui::GetFont()->Ascent * (line / ImGui::GetFont()->FontSize) - font->Ascent * (px / font->FontSize);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 col = ImGui::GetColorU32(colour);
     if (spacing <= 0.0f) {
-        dl->AddText(look.mono, px, ImVec2(floorf(x), floorf(y)), col, text);
+        dl->AddText(font, px, ImVec2(floorf(x), floorf(y)), col, text);
     } else {
         for (size_t i = 0; i < n; i++) {
-            dl->AddText(look.mono, px, ImVec2(floorf(x), floorf(y)), col, text + i, text + i + 1);
-            x += look.mono->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x + spacing;
+            dl->AddText(font, px, ImVec2(floorf(x), floorf(y)), col, text + i, text + i + 1);
+            x += font->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x + spacing;
         }
     }
     ImGui::Dummy(ImVec2(avail, line));
@@ -1022,7 +1024,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
         ImGui::TextDisabled("%s", label);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
         ImGui::TableNextColumn();
-        if (look.stadium()) cellText(look, value, colour ? *colour : look.text, true);
+        if (look.stadium()) cellText(look, value, colour ? *colour : look.text, true, 0.0f, 1.0f, look.body); // the label's size and font
         else if (colour) ImGui::TextColored(*colour, "%s", value);
         else ImGui::TextUnformatted(value);
     };
