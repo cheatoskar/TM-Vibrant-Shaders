@@ -6471,6 +6471,64 @@ bool materialTextures(const void* shader, wchar_t* out, size_t size) {
     return shader && size > 0 && textureFiles(shader, out, size);
 }
 
+namespace {
+// The shader's file name, lower case (no folders).
+std::wstring legacyShaderName(const void* shader) {
+    wchar_t file[160] = {};
+    if (!legacyMaterialFile(shader, file, 160)) return std::wstring();
+    const wchar_t* name = wcsrchr(file, L'\\');
+    std::wstring out = name ? name + 1 : file;
+    for (wchar_t& c : out) c = static_cast<wchar_t>(towlower(c));
+    return out;
+}
+} // namespace
+
+MinimapLook minimapLook(const void* shader) {
+    MinimapLook look;
+    if (!shader) return look;
+    if (!g_legacy) {
+        const Material m = materialClass(shader);
+        look.ground = m == Material::Grass ? MinimapLook::Grass : m == Material::Dirt ? MinimapLook::Dirt : m == Material::Water ? MinimapLook::Water
+                                                                                                                                  : MinimapLook::None;
+        return look;
+    }
+    // Once per material and map (the minimap reads a few thousand meshes of a few dozen materials).
+    static std::unordered_map<const void*, MinimapLook> s_known;
+    static LONG s_loads = -1;
+    if (s_loads != g_mapLoads) {
+        s_loads = g_mapLoads;
+        s_known.clear();
+    }
+    if (const auto it = s_known.find(shader); it != s_known.end()) return it->second;
+    const std::wstring name = legacyShaderName(shader);
+    // ESWC's shader names list their stages: "PDiff PDiff PA TOcc PX2 Grass PC3" (two projected colour maps
+    // blended by alpha), "TDiff_Spec_Nrm TOcc ..." (the road: the mesh's texture coordinates), "VDep Fence" (the
+    // grass blades). My ESWC test 2026-12-09: the grass came out white with StadiumGrass1 sampled at the mesh's
+    // coordinates, and grey where no colour map was found (Grass2).
+    const legacymaterials::ShaderNameLook byName = legacymaterials::shaderNameLook(name);
+    look.projected = byName.projected;
+    look.cutout = byName.cutout;
+    const legacymaterials::Match m = legacyClassifyShader(shader);
+    look.className = legacymaterials::className(m.cls);
+    switch (m.cls) {
+    case legacymaterials::LegacyClass::Grass: look.ground = MinimapLook::Grass; break;
+    case legacymaterials::LegacyClass::Dirt:
+    case legacymaterials::LegacyClass::DirtRoad: look.ground = MinimapLook::Dirt; break;
+    case legacymaterials::LegacyClass::Sand: look.ground = MinimapLook::Sand; break;
+    case legacymaterials::LegacyClass::Snow: look.ground = MinimapLook::Snow; break;
+    case legacymaterials::LegacyClass::Rock: look.ground = MinimapLook::Rock; break;
+    case legacymaterials::LegacyClass::Water: look.ground = MinimapLook::Water; break;
+    default:
+        // Not in the table (or not readable as the table reads it): its name says grass ("... Grass2 PC3").
+        if (byName.grass) {
+            look.ground = MinimapLook::Grass;
+            look.className = "Grass (by its name)";
+        }
+        break;
+    }
+    return s_known.emplace(shader, look).first->second;
+}
+
 IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t size) {
     if (file && size) file[0] = L'\0';
     if (!shader) return nullptr;

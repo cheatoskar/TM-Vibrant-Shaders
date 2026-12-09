@@ -128,5 +128,19 @@ private:
     unsigned m_hits = 0, m_misses = 0;
 };
 
+// The minimap's Real look by a material's shader name (its file name, lower case): ESWC's names list the
+// shader's stages. "pdiff": its colour map is projected (texture coordinates from the world position, not the
+// mesh's); "fence": a cut-out (the grass blades, alpha tested); "grass": grass where the table doesn't know it.
+struct ShaderNameLook {
+    bool projected = false, cutout = false, grass = false;
+};
+inline ShaderNameLook shaderNameLook(const std::wstring& lower) {
+    ShaderNameLook l;
+    l.projected = lower.find(L"pdiff") != std::wstring::npos;
+    l.cutout = lower.find(L"fence") != std::wstring::npos;
+    l.grass = lower.find(L"grass") != std::wstring::npos;
+    return l;
+}
+
 } // namespace legacymaterials
 } // namespace tmshaders

@@ -83,13 +83,16 @@ Out main(float4 pos : POSITION, float2 uv : TEXCOORD0) {
 const char* kTopPS = R"(
 sampler2D s_Texture : register(s0);
 float4 u_Params : register(c0); // x: 0 the tint alone, 1 a colour texture, 2 a grey texture times the tint;
-                                // y: lowest height (m), z: 1 / height range
+                                // y: lowest height (m), z: 1 / height range; w: 1 a cut-out (the grass
+                                // blades: what the texture's alpha leaves out isn't drawn)
 float4 u_Tint : register(c1);   // the material's colour (grass, dirt, water, the rest grey)
 struct PSOut { float4 colour : COLOR0; float4 height : COLOR1; }; // the height: the depth it wrote (kept with the copy)
 PSOut main(float2 uv : TEXCOORD0, float3 world : TEXCOORD1, float depth : TEXCOORD2) {
     float3 base = u_Tint.rgb;
-    if (u_Params.x > 1.5) base = u_Tint.rgb * (0.55 + 0.9 * tex2D(s_Texture, uv).r);
-    else if (u_Params.x > 0.5) base = tex2D(s_Texture, uv).rgb;
+    float4 t = tex2D(s_Texture, uv);
+    if (u_Params.w > 0.5 && u_Params.x > 0.5) clip(t.a - 0.5);
+    if (u_Params.x > 1.5) base = u_Tint.rgb * (0.55 + 0.9 * t.r);
+    else if (u_Params.x > 0.5) base = t.rgb;
     float3 n = normalize(cross(ddx(world), ddy(world)));
     if (n.y < 0.0) n = -n;
     float light = 0.62 + 0.38 * saturate(dot(n, normalize(float3(0.35, 1.0, 0.25))));
@@ -142,6 +145,7 @@ struct Job {
     bool texcoord = false;
     int mode = 0;          // 0 the tint, 1 a colour texture, 2 a grey texture times the tint
     float tint[4] = {0.55f, 0.55f, 0.58f, 1.0f};
+    bool cutout = false;   // the texture's alpha leaves parts out (grass blades)
     D3DPRIMITIVETYPE type = D3DPT_TRIANGLELIST;
     INT base = 0;
     UINT minIndex = 0, vertices = 0, start = 0, count = 0;
@@ -244,6 +248,8 @@ struct State {
     DWORD allowanceTick = 0;
     int materialLines = 0;  // materials logged this map (where their colour came from)
     std::unordered_set<uintptr_t> loggedMaterials; // material and how its colour came (once each)
+    int groundLines = 0;                           // ground materials logged this map
+    std::unordered_set<uintptr_t> loggedGround;
     // Placements read from the blocks (addBlockMesh): the camera's draws that find one are counted
     // (the log's check that both ways make the same keys).
     std::unordered_map<uint64_t, bool> blockKeys; // true: the camera found it
@@ -537,6 +543,19 @@ void materialTint(engine::Material material, float out[4]) {
     out[3] = 1.0f;
 }
 
+// The older games' ground by the material table's class (engine::minimapLook): grass as Forever's grass.
+void groundTint(engine::MinimapLook::Ground ground, engine::Material material, float out[4]) {
+    switch (ground) {
+    case engine::MinimapLook::Grass: materialTint(engine::Material::Grass, out); break;
+    case engine::MinimapLook::Dirt: materialTint(engine::Material::Dirt, out); break;
+    case engine::MinimapLook::Water: materialTint(engine::Material::Water, out); break;
+    case engine::MinimapLook::Sand: out[0] = 0.70f, out[1] = 0.62f, out[2] = 0.45f, out[3] = 1.0f; break;
+    case engine::MinimapLook::Snow: out[0] = 0.85f, out[1] = 0.87f, out[2] = 0.90f, out[3] = 1.0f; break;
+    case engine::MinimapLook::Rock: out[0] = 0.45f, out[1] = 0.42f, out[2] = 0.38f, out[3] = 1.0f; break;
+    default: materialTint(material, out); break;
+    }
+}
+
 const char* formatName(D3DFORMAT f) {
     switch (f) {
     case D3DFMT_A8R8G8B8: return "A8R8G8B8";
@@ -698,6 +717,8 @@ void forget() {
     g.buildLines = 0;
     g.materialLines = 0;
     g.loggedMaterials.clear();
+    g.groundLines = 0;
+    g.loggedGround.clear();
     g.allowance = 0.0f;
     g.build = Sums();
     g.blockKeys.clear();
@@ -1083,10 +1104,13 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
     if (placement.stored == kRejected || placement.stored == 4 || (!placement.stored && g.keys.size() >= kMaxKeys)) return BlockMeshResult::Known;
     // Its colour: the material's colour map, if its texture is one of the device's plain textures
     // (the class of a managed texture of ours; a pointer that isn't is left alone).
+    // The older games: a projected colour map (its coordinates from the world position, ESWC's "PDiff" grass)
+    // isn't sampled at the mesh's coordinates: the ground's colour instead (engine::minimapLook).
+    const engine::MinimapLook look = engine::minimapLook(m.shader);
     wchar_t diffuseFile[96] = L"";
     IDirect3DBaseTexture9* diffuse = j.texcoord ? engine::materialDiffuse(m.shader, diffuseFile, 96) : nullptr;
     const bool plain = diffuse && g.probe && sameClass(diffuse, g.probe);
-    const int rank = plain && usableTexture(diffuse) ? 4 : 1;
+    const int rank = plain && usableTexture(diffuse) && !look.projected ? 4 : 1;
     if (placement.stored && rank <= placement.stored) return BlockMeshResult::Known;
     if (!placement.stored) {
         float lo[3], hi[3];
@@ -1103,11 +1127,12 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
         j.texture = diffuse;
         j.texture->AddRef();
         j.mode = 1;
+        j.cutout = look.cutout;
         g.window.colour++;
         g.window.ownMap++;
     }
     const engine::Material material = engine::materialClass(m.shader);
-    materialTint(material, j.tint);
+    groundTint(look.ground, material, j.tint);
     g.keys[placement.key] = static_cast<uint64_t>(rank);
     g.blockKeys.emplace(placement.key, false);
     g.sinceCopy.push_back(placement.key);
@@ -1123,6 +1148,20 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
                  static_cast<int>(material), diffuseFile[0] ? diffuseFile : L"(none)",
                  diffuseFile[0] && !diffuse ? " (not loaded)" : diffuse && !plain ? " (not a plain texture)" : "",
                  rank == 4 ? "its colour map" : "the material's colour");
+    }
+    // The ground's materials (grass first: my ESWC test had it white), each once a map: where its colour came from.
+    if (look.ground != engine::MinimapLook::None && g.groundLines < 24 &&
+        g.loggedGround.insert(reinterpret_cast<uintptr_t>(m.shader)).second) {
+        g.groundLines++;
+        wchar_t file[160] = L"(unnamed)";
+        engine::materialFile(m.shader, file, 160);
+        const wchar_t* fileName = wcsrchr(file, L'\\');
+        static const char* const kGround[] = {"", "grass", "dirt", "sand", "snow", "rock", "water"};
+        TMVS_LOG("misc: minimap: ground material %ls (%s, class %s): colour from %s%s", fileName ? fileName + 1 : file,
+                 kGround[look.ground < 7 ? look.ground : 0], look.className,
+                 rank == 4 ? "its colour map " : look.projected ? "the ground's colour (its colour map is projected: the mesh has no coordinates for it)"
+                                                : "the ground's colour (no colour map)",
+                 rank == 4 ? (look.cutout ? "(a cut-out: its alpha leaves parts out)" : "") : "");
     }
     g.lowestSeen = std::min(g.lowestSeen, j.world[3][1]);
     g.queue.push_back(j);
@@ -1177,7 +1216,8 @@ bool writeTarget(IDirect3DDevice9* device, IDirect3DSurface9* target, D3DFORMAT 
 // loads it is there at once, its heights and the meshes in it known. Only for a map told by its UID
 // (the high bit).
 constexpr uint32_t kDiskMagic = 0x4D4D5654; // "TVMM"
-constexpr uint32_t kDiskVersion = 3;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone)
+constexpr uint32_t kDiskVersion = 4;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone);
+                                            // 4: the older games' ground by its class (3 had white grass on ESWC)
 struct DiskHeader {
     uint32_t magic, version;
     int32_t width, height, drawn;
@@ -1480,7 +1520,8 @@ void render(IDirect3DDevice9* device) {
             for (int s = 0; s < j.streams; s++) device->SetStreamSource(s, j.vb[s], j.offset[s], j.stride[s]);
             device->SetIndices(j.ib);
             device->SetTexture(0, j.texture);
-            const float params[8] = {static_cast<float>(j.texture ? j.mode : 0), g.ground, 1.0f / 120.0f, 0.0f, j.tint[0], j.tint[1], j.tint[2], 1.0f};
+            const float params[8] = {static_cast<float>(j.texture ? j.mode : 0), g.ground, 1.0f / 120.0f, j.cutout ? 1.0f : 0.0f,
+                                     j.tint[0], j.tint[1], j.tint[2], 1.0f};
             device->SetVertexShaderConstantF(0, &columns[0][0], 8);
             device->SetPixelShaderConstantF(0, params, 2);
             device->DrawIndexedPrimitive(j.type, j.base, j.minIndex, j.vertices, j.start, j.count);
