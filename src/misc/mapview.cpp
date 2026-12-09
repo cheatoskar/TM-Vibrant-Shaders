@@ -75,6 +75,7 @@ struct Picture {
     int blocks = 0, cells = 0, unreadable = 0;
     // The track's own cells (road, platform and the like), for the zoom: x0, z0, x1, z1 inclusive.
     bool track = false;
+    bool sea = false; // Sunrise's Island, Bay or Coast: water around and under the blocks
     int trackX0 = 0, trackZ0 = 0, trackX1 = 0, trackZ1 = 0;
     std::vector<uint32_t> pixels; // ARGB, row r = cell z minZ + r / kPixelsPerCell
     int width = 0, height = 0;
@@ -175,6 +176,7 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
     p.blocks = p.cells = 0;
     p.unreadable = read.unreadable;
     p.track = false;
+    p.sea = false;
     p.carChecked = false;
     if (read.blocks.empty()) {
         if (picture) topview::clearRegion();
@@ -185,7 +187,12 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
         int top = INT32_MIN; // the highest track cell (grid y)
     };
     std::vector<Kind> kinds(read.names.size());
-    for (size_t n = 0; n < read.names.size(); n++) kinds[n] = kindOf(read.names[n]);
+    int seaNames = 0;
+    for (size_t n = 0; n < read.names.size(); n++) {
+        kinds[n] = kindOf(read.names[n]);
+        if (legacy && !engine::eswc() && minimap::seaEnvironment(read.names[n])) seaNames++;
+    }
+    p.sea = seaNames * 2 > static_cast<int>(read.names.size());
     std::unordered_map<int64_t, Column> columns;
     int minX = INT32_MAX, maxX = INT32_MIN, minZ = INT32_MAX, maxZ = INT32_MIN, minY = INT32_MAX, maxY = INT32_MIN;
     for (const engine::LegacyMapBlocks::Block& b : read.blocks) {
@@ -246,13 +253,29 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
         return it == columns.end() ? nullptr : &it->second;
     };
     const float span = maxY > minY ? static_cast<float>(maxY - minY) : 1.0f;
+    // By the sea: the height most cells' track ends at, the sea's level with nothing built on it.
+    int seaLevel = INT32_MIN, seaCells = 0;
+    if (p.sea) {
+        std::unordered_map<int, int> tops;
+        int most = 0;
+        for (const auto& entry : columns) {
+            if (entry.second.kind != kTrack) continue;
+            const int n = ++tops[entry.second.top];
+            if (n > most || (n == most && entry.second.top < seaLevel)) most = n, seaLevel = entry.second.top;
+        }
+    }
     for (const auto& entry : columns) {
         const int x = static_cast<int>(entry.first >> 32), z = static_cast<int>(static_cast<int32_t>(entry.first & 0xffffffff));
         const Column& c = entry.second;
         const int cx = x - minX, cz = z - minZ;
         p.occupied[static_cast<size_t>(cz) * p.sizeX + cx] = 1;
         uint32_t fill = 0, edge = 0;
-        if (c.kind == kTrack) {
+        if (c.kind == kTrack && p.sea && c.top == seaLevel && maxY > minY) {
+            // By the sea, a cell with nothing above the sea's level (my Bay test 2026-12-09: these showed grey
+            // where the Real look had no mesh yet). The Real look draws roads and docks there over it.
+            fill = edge = argb(minimap::kWaterColour[0], minimap::kWaterColour[1], minimap::kWaterColour[2], 1.0f);
+            seaCells++;
+        } else if (c.kind == kTrack) {
             const float h = static_cast<float>(c.top - minY) / span;
             const float v = 0.52f + 0.45f * h;
             fill = argb(v, v, v * 1.02f, 1.0f);
@@ -265,7 +288,7 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
         // Track cells get a dark rim where the next cell isn't track: the road's outline.
         const Column* n[4] = {at(x - 1, z), at(x + 1, z), at(x, z - 1), at(x, z + 1)};
         bool open[4];
-        for (int k = 0; k < 4; k++) open[k] = c.kind == kTrack && (!n[k] || n[k]->kind != kTrack);
+        for (int k = 0; k < 4; k++) open[k] = c.kind == kTrack && fill != edge && (!n[k] || n[k]->kind != kTrack);
         for (int py = 0; py < kPixelsPerCell; py++) {
             for (int px = 0; px < kPixelsPerCell; px++) {
                 const bool rim = (open[0] && px == 0) || (open[1] && px == kPixelsPerCell - 1) || (open[2] && py == 0) ||
@@ -290,6 +313,10 @@ void build(const void* map, const engine::LegacyMapBlocks& read) {
                  "blocks; %zu block kinds, the first: %s",
                  engine::legacyName(), p.cellSize, p.cellHeight, read.originOnly, kindCount[kTrack], kindCount[kGround], kindCount[minimap::kOther],
                  read.names.size(), sample.c_str());
+        if (p.sea)
+            TMVS_LOG("misc: minimap: by the sea (%s): water around the blocks; %d of %d cells end at height %d (the sea's level, the most "
+                     "cells' top) and show as water where the Real look draws nothing",
+                     read.names.empty() ? "?" : read.names[0].c_str(), seaCells, p.cells, seaLevel == INT32_MIN ? 0 : seaLevel);
     }
 }
 
@@ -679,6 +706,11 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen)
         };
         draw->PushClipRect(a, b, true);
         const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255.0f * s.mapOpacity));
+        // By the sea: water under the squares and beyond the map's blocks, not the window's grey.
+        if (p.sea) {
+            const auto c = [](float v) { return static_cast<int>(v * 255.0f + 0.5f); };
+            draw->AddRectFilled(a, b, IM_COL32(c(minimap::kWaterColour[0]), c(minimap::kWaterColour[1]), c(minimap::kWaterColour[2]), static_cast<int>(255.0f * s.mapOpacity)));
+        }
         draw->AddImageQuad(reinterpret_cast<ImTextureID>(p.texture), toScreen(worldX0, worldZ0), toScreen(worldX1, worldZ0),
                            toScreen(worldX1, worldZ1), toScreen(worldX0, worldZ1), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
         // Real look: the blocks the game drew, from above, over the squares (blocks not seen yet stay squares).

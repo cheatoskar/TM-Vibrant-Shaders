@@ -198,7 +198,11 @@ struct Mesh {
 struct Counts {
     unsigned blocks = 0, unreadable = 0, noMesh = 0;   // blocks: read, not readable, without any mesh found
     unsigned meshes = 0, queued = 0, known = 0, outside = 0, unusable = 0;
-    unsigned notLoaded = 0;   // visuals without the game's keeper or buffers yet
+    unsigned notLoaded = 0;   // visuals without the game's keeper or buffers yet, of them:
+    unsigned nlNoKeeper = 0, nlOtherKeeper = 0, nlNoBuffers = 0; //   no keeper, one of another visual, a keeper without its buffers
+    unsigned nlUnderMip = 0;  //   (any of these) in a mip's level (the reader takes level 0)
+    unsigned otherLevel = 0;  // mips drawn by a level other than 0 (level 0 not loaded, that one loaded)
+    unsigned ownTreeTried = 0, ownTreeMeshes = 0; // model trees with nothing loaded: the solid's own tree read instead, its meshes
     unsigned otherKind = 0;   // geometry or primitive kinds the reader doesn't take (lines, sprites, dynamic, quads)
     unsigned noDecl = 0;      // no declaration made by the game for its vertex format yet
     unsigned otherTree = 0;   // tree classes whose children aren't read (generators and the like)
@@ -217,6 +221,8 @@ struct Counts {
     void add(const Counts& o) {
         blocks += o.blocks, unreadable += o.unreadable, noMesh += o.noMesh, meshes += o.meshes, queued += o.queued, known += o.known;
         outside += o.outside, unusable += o.unusable, notLoaded += o.notLoaded, otherKind += o.otherKind, noDecl += o.noDecl, otherTree += o.otherTree;
+        nlNoKeeper += o.nlNoKeeper, nlOtherKeeper += o.nlOtherKeeper, nlNoBuffers += o.nlNoBuffers, nlUnderMip += o.nlUnderMip;
+        ownTreeTried += o.ownTreeTried, ownTreeMeshes += o.ownTreeMeshes, otherLevel += o.otherLevel;
         noMobil += o.noMobil, noItem += o.noItem, noTree += o.noTree, noCorpus += o.noCorpus, childMobils += o.childMobils;
         corporaNone += o.corporaNone, corporaMany += o.corporaMany, corpusForeign += o.corpusForeign, corpusMoving += o.corpusMoving;
         corpusPlace += o.corpusPlace, otherLinks += o.otherLinks, modelTrees += o.modelTrees, treePlaced += o.treePlaced, treeElsewhere += o.treeElsewhere;
@@ -275,7 +281,8 @@ inline bool sane(const Iso& iso) {
 
 struct Node {
     uintptr_t tree;
-    Iso world; // the parent's (the node's own place is applied when it is taken)
+    Iso world;          // the parent's (the node's own place is applied when it is taken)
+    bool mip = false;   // in a mip's level
 };
 
 struct Reader {
@@ -311,12 +318,22 @@ inline uintptr_t declarationOf(Reader& r, uint32_t format) {
 
 // One tree node's visual as the game's renderer draws it (the static geometry loaders, the
 // indexation, RenderVisualGeometry's switch), at `world`.
-inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world) {
+inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world, bool underMip = false) {
     const Layout& a = r.a;
     r.stage = kStageVisual;
     const uintptr_t keeper = rd(visual + a.visualKeeper);
-    if (!keeper || rd(keeper + a.keeperVisual) != visual) {
+    // Not loaded: counted by why (the log's breakdown).
+    const auto notLoaded = [&](unsigned& why) {
         r.counts.notLoaded++;
+        why++;
+        if (underMip) r.counts.nlUnderMip++;
+    };
+    if (!keeper) {
+        notLoaded(r.counts.nlNoKeeper);
+        return;
+    }
+    if (rd(keeper + a.keeperVisual) != visual) {
+        notLoaded(r.counts.nlOtherKeeper);
         return;
     }
     const uint32_t flags = rd(keeper + a.keeperFlags), process = rd(keeper + a.keeperProcess), loader = rd(keeper + a.keeperLoader);
@@ -327,7 +344,7 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     const uintptr_t geometry = keeper + a.keeperGeometry + 12 * process;
     const uintptr_t vbObject = rd(geometry);
     if (!vbObject) {
-        r.counts.notLoaded++;
+        notLoaded(r.counts.nlNoBuffers);
         return;
     }
     const uint32_t stride = rd(vbObject + kVertexBufferStride);
@@ -335,7 +352,7 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     const uint32_t allVertices = rd(geometry + 8);
     uint32_t vertexOffset = rd(geometry + 4), vertexMin = 0, vertexCount = allVertices;
     if (!vb || stride == 0 || stride > 256 || allVertices == 0 || allVertices > (1u << 20)) {
-        r.counts.notLoaded++;
+        notLoaded(r.counts.nlNoBuffers);
         return;
     }
     const uint32_t first = rd16(tree + a.treeSplit), splitCount = rd16(tree + a.treeSplit + 2), splits = rd16(keeper + a.keeperSplits);
@@ -379,13 +396,13 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     }
     const uintptr_t ibObject = rd(keeper + a.keeperIndexation);
     if (!ibObject) {
-        r.counts.notLoaded++;
+        notLoaded(r.counts.nlNoBuffers);
         return;
     }
     const uint32_t allIndices = rd(ibObject + kIndexBufferSlots + 12 * process);
     const uintptr_t ib = rd(ibObject + kIndexBufferSlots + 12 * process + 8);
     if (!ib || allIndices == 0) {
-        r.counts.notLoaded++;
+        notLoaded(r.counts.nlNoBuffers);
         return;
     }
     uint32_t indexStart = 0, indexCount = allIndices;
@@ -449,12 +466,38 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     }
 }
 
-// A mesh tree under a corpus' place: each shown node's visual, its children (and a mip's level 0).
+// Whether the game has loaded a visual under a tree node (a short look: its first 64 nodes).
+inline bool treeLoaded(const Layout& a, uintptr_t root) {
+    uintptr_t stack[64];
+    int top = 0, visited = 0;
+    stack[top++] = root;
+    while (top > 0 && visited++ < 64) {
+        const uintptr_t tree = stack[--top];
+        const uintptr_t visual = rd(tree + a.treeVisual);
+        if (visual) {
+            const uintptr_t keeper = rd(visual + a.visualKeeper);
+            if (keeper && rd(keeper + a.keeperVisual) == visual) return true;
+        }
+        const uintptr_t vtable = rd(tree);
+        const uint32_t childCount = rd(vtable + a.treeCountSlot * 4), getChild = rd(vtable + a.treeChildSlot * 4);
+        if (!(childCount == a.treeChildCount && getChild == a.treeGetChild) && !(childCount == a.mipChildCount && getChild == a.mipGetChild)) continue;
+        const uint32_t count = rd(tree + a.treeChildren), data = rd(tree + a.treeChildren + 4);
+        if (!count || !data || count > kMaxChildren) continue;
+        for (uint32_t i = 0; i < count && top < 64; i++) {
+            const uintptr_t child = rd(data + 4 * i);
+            if (child) stack[top++] = child;
+        }
+    }
+    return false;
+}
+
+// A mesh tree under a corpus' place: each shown node's visual, its children (and a mip's level 0, or the
+// first level the game has loaded when level 0 isn't: it draws the level for the camera's distance).
 inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
     const Layout& a = r.a;
     Node* stack = r.stack;
     int top = 0, visited = 0;
-    stack[top++] = {root, place};
+    stack[top++] = {root, place, false};
     while (top > 0 && visited++ < kMaxNodes) {
         const Node node = stack[--top];
         const uintptr_t tree = node.tree;
@@ -469,7 +512,7 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
         }
         const uintptr_t visual = rd(tree + a.treeVisual), shader = rd(tree + a.treeShader);
         if (visual && shader) {
-            takeVisual(r, tree, visual, shader, world);
+            takeVisual(r, tree, visual, shader, world, node.mip);
             r.stage = kStageTree;
         }
         const uintptr_t vtable = rd(tree);
@@ -484,13 +527,23 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
         if (count && data && count <= kMaxChildren) {
             for (uint32_t i = count; i-- > 0 && top < kMaxNodes;) {
                 const uintptr_t child = rd(data + 4 * i);
-                if (child) stack[top++] = {child, world};
+                if (child) stack[top++] = {child, world, node.mip};
             }
         }
         if (mip && top < kMaxNodes) {
             const uint32_t levels = rd(tree + a.mipLevels), levelData = rd(tree + a.mipLevels + 4);
-            const uintptr_t level0 = levels && levelData ? rd(levelData) : 0;
-            if (level0) stack[top++] = {level0, world};
+            uintptr_t level = levels && levelData ? rd(levelData) : 0;
+            if (level && levels <= 16 && !treeLoaded(a, level)) {
+                for (uint32_t i = 1; i < levels; i++) {
+                    const uintptr_t other = rd(levelData + 4 * i);
+                    if (other && treeLoaded(a, other)) {
+                        level = other;
+                        r.counts.otherLevel++;
+                        break;
+                    }
+                }
+            }
+            if (level) stack[top++] = {level, world, true};
         }
     }
 }
@@ -543,13 +596,40 @@ inline void takeMobil(Reader& r, uintptr_t mobil) {
         r.counts.noTree++;
         return;
     }
-    uintptr_t tree = solid ? rd(solid + a.solidTree) : 0;
+    const uintptr_t ownTree = solid ? rd(solid + a.solidTree) : 0;
+    uintptr_t tree = ownTree;
     if (solid && a.solidModel && a.solidUseModel && rd(solid + a.solidUseModel)) {
         // UseModel: the model solid's tree is the one drawn (when it is a solid with a tree).
         const uintptr_t model = rd(solid + a.solidModel);
         const uintptr_t modelTree = model && (!a.solidClass || classId(model, a.classIdSlot) == a.solidClass) ? rd(model + a.solidTree) : 0;
         if (modelTree) tree = modelTree, r.counts.modelTrees++;
     }
+    // The model's tree read with visuals the game hasn't loaded: the solid's own tree read too, when it has
+    // another, and the one with more meshes kept. My Sunrise test 2026-12-09 (a Bay map): 8000 visuals of the
+    // model trees stayed without a keeper in four passes over 15 s of the replay, so the game draws other
+    // visuals for those blocks (Sunrise lights each block by itself: PreLight shaders, the instance's own
+    // copy of the tree); on ESWC the model's tree has them (its blocks all read).
+    const auto walkOrOwn = [&](auto&& walk) {
+        const int before = r.n;
+        const Counts start = r.counts;
+        walk(tree);
+        if (tree == ownTree || !ownTree || r.counts.notLoaded == start.notLoaded) return;
+        const int modelEnd = r.n;
+        const Counts model = r.counts;
+        r.counts = start;
+        walk(ownTree);
+        const int own = r.n - modelEnd, fromModel = modelEnd - before;
+        if (own > fromModel) {
+            memmove(r.out + before, r.out + modelEnd, sizeof(Mesh) * static_cast<size_t>(own));
+            r.n = before + own;
+            r.counts.meshes = start.meshes + static_cast<unsigned>(own);
+            r.counts.ownTreeMeshes += static_cast<unsigned>(own);
+        } else {
+            r.n = modelEnd;
+            r.counts = model;
+        }
+        r.counts.ownTreeTried++;
+    };
     if (!tree) {
         r.counts.noTree++;
         return;
@@ -558,7 +638,7 @@ inline void takeMobil(Reader& r, uintptr_t mobil) {
     const uint32_t corpora = rd(item + a.itemCorpora), data = rd(item + a.itemCorpora + 4);
     if (!data || corpora == 0) {
         r.counts.noCorpus++, r.counts.corporaNone++;
-        if (a.placeByTree && r.cellKnown) placeByTree(r, tree);
+        if (a.placeByTree && r.cellKnown) walkOrOwn([&](uintptr_t t) { placeByTree(r, t); });
         return;
     }
     if (corpora > kMaxCorpora) {
@@ -587,7 +667,7 @@ inline void takeMobil(Reader& r, uintptr_t mobil) {
         }
         placed = true;
         r.stage = kStageTree;
-        walkTree(r, tree, place);
+        walkOrOwn([&](uintptr_t t) { walkTree(r, t, place); });
     }
     if (!placed) r.counts.noCorpus++;
 }

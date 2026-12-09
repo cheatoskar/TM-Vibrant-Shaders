@@ -239,6 +239,69 @@ static void testBlockReading(int game) {
         CHECK(r.meshes.empty() && r.counts.notLoaded == 1);
     }
     {
+        // Why not loaded (the log's breakdown): no keeper, under the mip.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.visual, l.visualKeeper, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.counts.nlNoKeeper == 1 && r.counts.nlOtherKeeper == 0 && r.counts.nlNoBuffers == 0 && r.counts.nlUnderMip == 1);
+    }
+    {
+        // A keeper of another visual; a keeper without its vertex buffer.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.keeper, l.keeperVisual, 0x1234);
+        CHECK(readFake(l, f.block).counts.nlOtherKeeper == 1);
+        put(f.keeper, l.keeperVisual, u(f.visual));
+        put(f.keeper, l.keeperGeometry, 0);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.nlNoBuffers == 1 && r.counts.notLoaded == 1);
+    }
+    {
+        // A mip whose level 0 the game hasn't loaded (it draws the level for the camera's distance): the first
+        // level it has loaded instead.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t far0 = h.alloc(0x100), farVisual = h.alloc(0x100), levels = h.alloc(8);
+        put(far0, 0, u(treeVtable));
+        put(far0, l.treeFlags, mr::kTreeShown);
+        put(far0, l.treeVisual, u(farVisual)), put(far0, l.treeShader, u(f.shader));
+        put(levels, 0, u(far0)), put(levels, 4, u(f.level));
+        put(f.mip, l.mipLevels, 2), put(f.mip, l.mipLevels + 4, u(levels));
+        ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.otherLevel == 1 && r.counts.notLoaded == 0);
+        // Level 0 loaded: level 0, as before.
+        put(farVisual, l.visualKeeper, u(f.keeper));
+        put(f.keeper, l.keeperVisual, u(farVisual));
+        r = readFake(l, f.block);
+        CHECK(r.counts.otherLevel == 0);
+    }
+    if (game != 0) {
+        // UseModel: the model's tree with nothing loaded, the solid's own tree loaded (my Sunrise test 2026-12-09,
+        // Bay: 8000 model visuals without a keeper): the own tree's mesh, the model's misses not counted.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t model = h.alloc(0x100), modelTree = h.alloc(0x100), modelVisual = h.alloc(0x100);
+        // A copy of the block's visual (its flags and split table) without the keeper.
+        memcpy(reinterpret_cast<void*>(modelVisual), reinterpret_cast<const void*>(f.visual), 0x100);
+        put(modelVisual, l.visualKeeper, 0);
+        put(model, 0, u(classVtable(h, l.solidClass)));
+        put(model, l.solidTree, u(modelTree));
+        put(modelTree, 0, u(treeVtable));
+        put(modelTree, l.treeFlags, mr::kTreeShown);
+        put(modelTree, l.treeVisual, u(modelVisual)), put(modelTree, l.treeShader, u(f.shader));
+        put16(modelTree, l.treeSplit, 1), put16(modelTree, l.treeSplit + 2, 1);
+        put(f.solid, l.solidModel, u(model)), put(f.solid, l.solidUseModel, 1);
+        ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.modelTrees == 1 && r.counts.ownTreeTried == 1 && r.counts.ownTreeMeshes == 1);
+        CHECK(r.counts.notLoaded == 0 && r.counts.meshes == 1);
+        // The model's tree loaded: drawn by it, the own tree not read.
+        put(modelVisual, l.visualKeeper, u(f.keeper));
+        put(f.keeper, l.keeperVisual, u(modelVisual));
+        r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.ownTreeTried == 0 && r.counts.modelTrees == 1);
+        // Neither loaded: the model's misses counted, no mesh.
+        put(f.keeper, l.keeperVisual, 0);
+        r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.ownTreeTried == 1 && r.counts.ownTreeMeshes == 0 && r.counts.notLoaded == 1);
+    }
+    {
         // Another loader (dynamic, sprites): another kind.
         const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
         put(f.keeper, l.keeperLoader, 0x7777);
@@ -471,6 +534,10 @@ int main() {
     CHECK(legacyKindOf("AlpineRoadWood") == kTrack);
     CHECK(legacyKindOf("SpeedRoad") == kTrack);
     CHECK(legacyKindOf("") == kTrack);
+    // Sunrise's sea environments; Original's and Stadium have no sea.
+    CHECK(seaEnvironment("BayHarbor") && seaEnvironment("CoastRoad") && seaEnvironment("IslandHighWay"));
+    CHECK(!seaEnvironment("AlpineRoadWood") && !seaEnvironment("RallyGT3") && !seaEnvironment("SpeedRoad") && !seaEnvironment("StadiumRoadMain"));
+    CHECK(!seaEnvironment("") && !seaEnvironment("XBay"));
 
     // Names from the info's file name (the 2006 engine's census: "ConstructionBlockInfoRoad\StadiumRoadMain.TMEDRoad.Gbx").
     CHECK(blockName(L"StadiumRoadMain.TMEDRoad.Gbx") == "StadiumRoadMain");
