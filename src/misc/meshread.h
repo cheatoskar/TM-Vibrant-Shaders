@@ -22,6 +22,7 @@ struct Layout {
     uintptr_t treeChildCount = 0, treeGetChild = 0;    // CPlugTree's (its children only)
     uintptr_t mipChildCount = 0, mipGetChild = 0;      // CPlugTreeVisualMip's (the children, then the levels)
     uintptr_t geometryStatic = 0, geometrySplits = 0, geometrySubVisuals = 0; // the visual keeper's static loaders
+    uintptr_t geometryStreams = 0; // the 2006 engine's static loader with one or two vertex streams (0: none)
     uintptr_t declarations = 0;                        // the vertex declarations: {count, data} of {decl0, decl1, IDirect3DVertexDeclaration9*}
     // Class ids told by the vtable's GetMwClassId (`mov eax, id; ret` at classIdSlot; 0: not checked).
     int classIdSlot = 0;
@@ -52,6 +53,7 @@ struct Layout {
     // CDx9VisualKeeper
     size_t keeperVisual = 0, keeperFlags = 0, keeperSplits = 0, keeperDecl = 0, keeperLoader = 0, keeperGeometry = 0;
     size_t keeperIndexation = 0, keeperSplitTable = 0, keeperProcess = 0, keeperLines = 0;
+    size_t keeperStreams = 0;     // geometryStreams' vertex streams: a pointer each (0: not read)
 };
 
 // Forever (TMNF's symbols; TMUF the same offsets, every function used for them ported over 256 bytes; the
@@ -132,6 +134,12 @@ inline Layout eswcLayout() {
     l.visualKeeper = 0x2c, l.visualFlags = 0x34, l.visualPolyGroups = 0x68, l.visualSplitTable = 0x38;
     l.keeperVisual = 0x4, l.keeperFlags = 0xc, l.keeperSplits = 0x10, l.keeperDecl = 0x14, l.keeperLoader = 0x30, l.keeperGeometry = 0x34;
     l.keeperIndexation = 0x7c, l.keeperSplitTable = 0, l.keeperProcess = 0x90, l.keeperLines = 0x94;
+    // The static loader with vertex streams (ESWC 0x00816cc0, Sunrise 0x006fe5f0, Original 0x006fd850, the same code):
+    // keeper flags bit 29 says two streams; stream i's object at the keeper's +0x1c + 4 i, per process 16 bytes
+    // {+4 format, +8 stride, +0xc vertex count, +0x10 IDirect3DVertexBuffer9} (SetStreamSource(i, vb, 0, stride)),
+    // base vertex 0, the split range as StaticVisualSplits', the declaration by both formats. My tests 2026-12-09:
+    // Original's and Sunrise's blocks draw their own (pre-lit) tree's visuals with it, none loaded by the others.
+    l.geometryStreams = 0x00816cc0, l.keeperStreams = 0x1c;
     return l;
 }
 
@@ -151,9 +159,11 @@ inline Layout sunriseLayout(bool original) {
     if (original) {
         l.treeChildCount = 0x00448c30, l.treeGetChild = 0x00448c40, l.mipChildCount = 0x004a57f0, l.mipGetChild = 0x004a5800;
         l.geometryStatic = 0x006fd640, l.geometrySplits = 0x006fd700, l.geometrySubVisuals = 0x006fd400, l.declarations = 0x00ba4b90;
+        l.geometryStreams = 0x006fd850;
     } else {
         l.treeChildCount = 0x00448a40, l.treeGetChild = 0x00448a50, l.mipChildCount = 0x004a57b0, l.mipGetChild = 0x004a57c0;
         l.geometryStatic = 0x006fe3e0, l.geometrySplits = 0x006fe4a0, l.geometrySubVisuals = 0x006fe1a0, l.declarations = 0x00ba9940;
+        l.geometryStreams = 0x006fe5f0;
     }
     l.itemSolid = 0x54;
     l.solidTree = 0x68, l.solidModel = 0x6c, l.solidUseModel = 0x74;
@@ -167,6 +177,8 @@ constexpr uint32_t kTreeHasLocation = 0x4, kTreeShown = 0x8;
 constexpr uint32_t kVisualStaticIndices = 0x20;
 constexpr uint32_t kKeeperIndexKinds = 0x1c00000, kKeeperQuads = 0x1000000, kKeeperListKind0 = 0x8000000, kKeeperPolyGroupRange = 0x40000000;
 constexpr size_t kVertexBufferStride = 0x0, kVertexBufferD3D = 0x14;
+constexpr uint32_t kKeeperTwoStreams = 0x20000000;
+constexpr size_t kStreamPerProcess = 16, kStreamFormat = 0x4, kStreamStride = 0x8, kStreamVertices = 0xc, kStreamD3D = 0x10;
 constexpr size_t kIndexBufferSlots = 0x8;
 constexpr size_t kSplitSize = 0x28, kSplitFirstIndex = 0x18, kSplitFirstVertex = 0x1c;
 constexpr size_t kPolyGroupSize = 12;
@@ -186,6 +198,8 @@ struct Mesh {
     uintptr_t decl = 0;   // the game's IDirect3DVertexDeclaration9
     uintptr_t vb = 0;     // IDirect3DVertexBuffer9
     uint32_t stride = 0;
+    uintptr_t vb2 = 0;    // the second vertex stream's (0: one stream)
+    uint32_t stride2 = 0;
     uintptr_t ib = 0;     // IDirect3DIndexBuffer9
     int type = kTriangleList;
     int32_t base = 0;
@@ -201,8 +215,9 @@ struct Counts {
     unsigned notLoaded = 0;   // visuals without the game's keeper or buffers yet, of them:
     unsigned nlNoKeeper = 0, nlOtherKeeper = 0, nlNoBuffers = 0; //   no keeper, one of another visual, a keeper without its buffers
     unsigned nlUnderMip = 0;  //   (any of these) in a mip's level (the reader takes level 0)
+    unsigned streamVisuals = 0; // visuals the game loads with vertex streams (Sunrise's and Original's pre-lit blocks)
     unsigned otherLevel = 0;  // mips drawn by a level other than 0 (level 0 not loaded, that one loaded)
-    unsigned ownTreeTried = 0, ownTreeMeshes = 0; // model trees with nothing loaded: the solid's own tree read instead, its meshes
+    unsigned ownTreeTried = 0, ownTreeMeshes = 0, ownNotLoaded = 0; // model trees with visuals not loaded: the own tree read, its meshes kept, its misses where the model's tree was kept
     unsigned otherKind = 0;   // geometry or primitive kinds the reader doesn't take (lines, sprites, dynamic, quads)
     unsigned noDecl = 0;      // no declaration made by the game for its vertex format yet
     unsigned otherTree = 0;   // tree classes whose children aren't read (generators and the like)
@@ -222,7 +237,7 @@ struct Counts {
         blocks += o.blocks, unreadable += o.unreadable, noMesh += o.noMesh, meshes += o.meshes, queued += o.queued, known += o.known;
         outside += o.outside, unusable += o.unusable, notLoaded += o.notLoaded, otherKind += o.otherKind, noDecl += o.noDecl, otherTree += o.otherTree;
         nlNoKeeper += o.nlNoKeeper, nlOtherKeeper += o.nlOtherKeeper, nlNoBuffers += o.nlNoBuffers, nlUnderMip += o.nlUnderMip;
-        ownTreeTried += o.ownTreeTried, ownTreeMeshes += o.ownTreeMeshes, otherLevel += o.otherLevel;
+        ownTreeTried += o.ownTreeTried, ownTreeMeshes += o.ownTreeMeshes, otherLevel += o.otherLevel, streamVisuals += o.streamVisuals, ownNotLoaded += o.ownNotLoaded;
         noMobil += o.noMobil, noItem += o.noItem, noTree += o.noTree, noCorpus += o.noCorpus, childMobils += o.childMobils;
         corporaNone += o.corporaNone, corporaMany += o.corporaMany, corpusForeign += o.corpusForeign, corpusMoving += o.corpusMoving;
         corpusPlace += o.corpusPlace, otherLinks += o.otherLinks, modelTrees += o.modelTrees, treePlaced += o.treePlaced, treeElsewhere += o.treeElsewhere;
@@ -296,19 +311,20 @@ struct Reader {
     float cellSize = 0.0f, cellHeight = 0.0f;
     bool cellKnown = false;
     float cellX = 0.0f, cellZ = 0.0f; // the cell's centre, m
-    uint32_t lastFormat = 0;
+    uint32_t lastFormat = 0, lastFormat1 = 0;
     uintptr_t lastDecl = 0;
 };
 
 // The game's IDirect3DVertexDeclaration9 for a vertex format on stream 0 alone (0: not made yet).
-inline uintptr_t declarationOf(Reader& r, uint32_t format) {
-    if (format == r.lastFormat && r.lastDecl) return r.lastDecl;
+inline uintptr_t declarationOf(Reader& r, uint32_t format, uint32_t format1 = 0) {
+    if (format == r.lastFormat && format1 == r.lastFormat1 && r.lastDecl) return r.lastDecl;
     const uint32_t count = rd(r.a.declarations), data = rd(r.a.declarations + 4);
     if (!data || count > 4096) return 0;
     for (uint32_t i = 0; i < count; i++) {
         const uintptr_t e = data + 12 * i;
-        if (rd(e) == format && rd(e + 4) == 0) {
+        if (rd(e) == format && rd(e + 4) == format1) {
             r.lastFormat = format;
+            r.lastFormat1 = format1;
             r.lastDecl = rd(e + 8);
             return r.lastDecl;
         }
@@ -341,16 +357,41 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
         r.counts.otherKind++;
         return;
     }
-    const uintptr_t geometry = keeper + a.keeperGeometry + 12 * process;
-    const uintptr_t vbObject = rd(geometry);
-    if (!vbObject) {
-        notLoaded(r.counts.nlNoBuffers);
-        return;
+    uint32_t stride = 0, stride2 = 0, allVertices = 0, vertexOffset = 0, format0 = 0, format1 = 0;
+    uintptr_t vb = 0, vb2 = 0;
+    const bool streams = a.geometryStreams && loader == a.geometryStreams;
+    if (streams) {
+        // One or two vertex streams, each its own object; the last one's vertex count (the loader's).
+        const int n = (flags & kKeeperTwoStreams) ? 2 : 1;
+        for (int i = 0; i < n; i++) {
+            const uintptr_t object = rd(keeper + a.keeperStreams + 4 * i);
+            const uintptr_t e = object ? object + kStreamPerProcess * process : 0;
+            const uintptr_t d3d = e ? rd(e + kStreamD3D) : 0;
+            const uint32_t st = e ? rd(e + kStreamStride) : 0;
+            if (!d3d || st == 0 || st > 256) {
+                notLoaded(r.counts.nlNoBuffers);
+                return;
+            }
+            (i ? vb2 : vb) = d3d;
+            (i ? stride2 : stride) = st;
+            (i ? format1 : format0) = rd(e + kStreamFormat);
+            allVertices = rd(e + kStreamVertices);
+        }
+        r.counts.streamVisuals++;
+    } else {
+        const uintptr_t geometry = keeper + a.keeperGeometry + 12 * process;
+        const uintptr_t vbObject = rd(geometry);
+        if (!vbObject) {
+            notLoaded(r.counts.nlNoBuffers);
+            return;
+        }
+        stride = rd(vbObject + kVertexBufferStride);
+        vb = rd(vbObject + kVertexBufferD3D);
+        allVertices = rd(geometry + 8);
+        vertexOffset = rd(geometry + 4);
+        format0 = rd(keeper + a.keeperDecl);
     }
-    const uint32_t stride = rd(vbObject + kVertexBufferStride);
-    const uintptr_t vb = rd(vbObject + kVertexBufferD3D);
-    const uint32_t allVertices = rd(geometry + 8);
-    uint32_t vertexOffset = rd(geometry + 4), vertexMin = 0, vertexCount = allVertices;
+    uint32_t vertexMin = 0, vertexCount = allVertices;
     if (!vb || stride == 0 || stride > 256 || allVertices == 0 || allVertices > (1u << 20)) {
         notLoaded(r.counts.nlNoBuffers);
         return;
@@ -371,7 +412,7 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     }
     const uint32_t polyGroups = rd(visual + a.visualPolyGroups), polyData = rd(visual + a.visualPolyGroups + 4);
     const uint32_t group = rd(tree + a.treeSplit) & 0xfff;
-    if (loader == a.geometryStatic || loader == a.geometrySplits) {
+    if (loader == a.geometryStatic || loader == a.geometrySplits || streams) {
         if (splits) { // the tree's share of the visual's vertices (LoadAndPrepareGeometry_StaticVisualSplits)
             vertexMin = first ? rd(splitData + kSplitSize * first + kSplitFirstVertex) : 0;
             vertexCount = (first + splitCount < splits ? rd(splitData + kSplitSize * (first + splitCount) + kSplitFirstVertex) : allVertices) - vertexMin;
@@ -444,13 +485,15 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
         r.counts.otherKind++;
         return;
     }
-    m.decl = declarationOf(r, rd(keeper + a.keeperDecl));
+    m.decl = declarationOf(r, format0, format1);
     if (!m.decl) {
         r.counts.noDecl++;
         return;
     }
     m.vb = vb;
     m.stride = stride;
+    m.vb2 = vb2;
+    m.stride2 = stride2;
     m.ib = ib;
     m.base = static_cast<int32_t>(vertexOffset);
     m.vertices = vertexCount;
@@ -625,8 +668,10 @@ inline void takeMobil(Reader& r, uintptr_t mobil) {
             r.counts.meshes = start.meshes + static_cast<unsigned>(own);
             r.counts.ownTreeMeshes += static_cast<unsigned>(own);
         } else {
+            const unsigned ownMissed = r.counts.notLoaded - start.notLoaded;
             r.n = modelEnd;
             r.counts = model;
+            r.counts.ownNotLoaded += ownMissed;
         }
         r.counts.ownTreeTried++;
     };

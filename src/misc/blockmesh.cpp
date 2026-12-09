@@ -65,6 +65,11 @@ constexpr int kPerFrame = 300;          // meshes queued per frame at most
 constexpr double kFrameMs = 1.5;        // reading time per frame at most
 constexpr int kPasses = 4;              // passes over a list at most (the first and three more)
 constexpr DWORD kPassMs = 5000;         // between them
+// The older games: the game makes a visual's buffers when it first draws it, as the replay's camera comes
+// near (my Sunrise and Original tests 2026-12-09: most blocks still without them after four passes), so the
+// list is read again every 5 s for 10 minutes while some aren't; logged at the first four and when a pass
+// found new meshes.
+constexpr int kLegacyPasses = 120;
 constexpr int kTracedGround = 2;        // the 2006 engine: the first ground blocks' chains in the log
 constexpr int kTracedOther = 3;         // ... and the first others' (roads, platforms)
 
@@ -102,6 +107,7 @@ const char* loaderName(const meshread::Layout& a, uintptr_t loader) {
     if (loader == a.geometryStatic) return "Static";
     if (loader == a.geometrySplits) return "StaticVisualSplits";
     if (loader == a.geometrySubVisuals) return "StaticSubVisuals";
+    if (a.geometryStreams && loader == a.geometryStreams) return "Streams";
     return "another";
 }
 
@@ -222,6 +228,18 @@ void traceVisualChain(const meshread::Layout& a, uintptr_t root, TraceLine& t) {
         return;
     t.add(" (its visual %08x%s) flags %08x loader %08x %s process %u lines %u decl %08x vb object %08x ib object %08x", back, back == visual ? "" : " NOT this one",
           flags, loader, loaderName(a, loader), process, lines, decl, vbObject, ibObject);
+    // The loader with vertex streams: each stream's object and its format, stride, vertex count and buffer.
+    if (a.geometryStreams && loader == a.geometryStreams && process <= 1) {
+        for (int i = 0; i < ((flags & meshread::kKeeperTwoStreams) ? 2 : 1) && !t.stopped; i++) {
+            uint32_t object = 0, format = 0, stride = 0, count = 0, d3d = 0;
+            if (!t.get("keeper stream", keeper + a.keeperStreams + 4 * i, object)) return;
+            const uintptr_t e = object + meshread::kStreamPerProcess * process;
+            if (object && (!t.get("stream format", e + meshread::kStreamFormat, format) || !t.get("stream stride", e + meshread::kStreamStride, stride) ||
+                           !t.get("stream vertices", e + meshread::kStreamVertices, count) || !t.get("stream buffer", e + meshread::kStreamD3D, d3d)))
+                return;
+            t.add("; stream %d %08x: format %08x stride %u, %u vertices, buffer %08x", i, object, format, stride, count, d3d);
+        }
+    }
 }
 
 std::string traceBlock(const meshread::Layout& a, uintptr_t block) {
@@ -355,8 +373,10 @@ void logDone() {
     // Why visuals weren't loaded (my Sunrise test 2026-12-09: 8000 that never filled in).
     TMVS_LOG("misc: minimap: not loaded (pass %d): %u visuals without a keeper, %u with another visual's keeper, %u with a keeper but without its "
              "vertex or index buffers; %u of them under a mip; %u mips drawn by another level than 0 (the one the game loaded); the solid's own tree "
-             "read where its model's had visuals not loaded: %u times, %u meshes kept from it",
-             g.passes, c.nlNoKeeper, c.nlOtherKeeper, c.nlNoBuffers, c.nlUnderMip, c.otherLevel, c.ownTreeTried, c.ownTreeMeshes);
+             "read where its model's had visuals not loaded: %u times, %u meshes kept from it (where it wasn't kept, %u of its visuals not loaded "
+             "either); %u visuals loaded with vertex streams (the pre-lit blocks' loader)",
+             g.passes, c.nlNoKeeper, c.nlOtherKeeper, c.nlNoBuffers, c.nlUnderMip, c.otherLevel, c.ownTreeTried, c.ownTreeMeshes, c.ownNotLoaded,
+             c.streamVisuals);
 }
 
 topview::BlockMesh toTopview(const meshread::Mesh& m) {
@@ -364,6 +384,8 @@ topview::BlockMesh toTopview(const meshread::Mesh& m) {
     b.decl = reinterpret_cast<IDirect3DVertexDeclaration9*>(m.decl);
     b.vb = reinterpret_cast<IDirect3DVertexBuffer9*>(m.vb);
     b.stride = m.stride;
+    b.vb2 = reinterpret_cast<IDirect3DVertexBuffer9*>(m.vb2);
+    b.stride2 = m.stride2;
     b.ib = reinterpret_cast<IDirect3DIndexBuffer9*>(m.ib);
     b.type = static_cast<D3DPRIMITIVETYPE>(m.type);
     b.base = m.base;
@@ -418,11 +440,13 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSi
         g.queuedAll = 0;
         topview::takeBlockHits();
     }
-    if (g.done && g.passes < kPasses && g.total.notLoaded + g.total.noDecl + g.total.unreadable > 0 && GetTickCount() - g.doneTick > kPassMs) {
+    if (g.done && g.passes < (engine::legacy() ? kLegacyPasses : kPasses) && g.total.notLoaded + g.total.noDecl + g.total.unreadable > 0 && GetTickCount() - g.doneTick > kPassMs) {
         g.passes++;
         g.next = 0;
         g.done = false;
         g.total = Counts();
+        // The same blocks traced again at the last of the first passes (15 s on): did the game load their visuals?
+        if (g.passes == kPasses) g.tracedGround = 0, g.tracedOther = 0, g.lastTraced = ~0u;
         g.frames = 0;
         g.ms = 0.0;
     }
@@ -452,7 +476,7 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSi
         const bool pointer = readBlockPointer(data, g.next, block) && block;
         const bool readable = pointer && readBlockGuarded(r, block);
         // The 2006 engine: a few blocks' chains, once per map, read or not (each step's raw values).
-        if (pointer && engine::legacy() && g.passes == 1 && g.next != g.lastTraced && (g.tracedGround < kTracedGround || g.tracedOther < kTracedOther)) {
+        if (pointer && engine::legacy() && (g.passes == 1 || g.passes == kPasses) && g.next != g.lastTraced && (g.tracedGround < kTracedGround || g.tracedOther < kTracedOther)) {
             const std::string name = engine::legacyBlockName(block);
             const bool ground = minimap::legacyKindOf(name) == minimap::kGround;
             int& traced = ground ? g.tracedGround : g.tracedOther;
@@ -462,7 +486,8 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSi
                 char result[96];
                 if (readable) snprintf(result, sizeof(result), "%d meshes", r.n);
                 else snprintf(result, sizeof(result), "unreadable at the %s step", meshread::stageName(r.stage));
-                TMVS_LOG("misc: minimap: block %u (%s), %s: %s", g.next, name.empty() ? "unnamed" : name.c_str(), result, traceBlock(g.layout, block).c_str());
+                TMVS_LOG("misc: minimap: block %u (%s, pass %d), %s: %s", g.next, name.empty() ? "unnamed" : name.c_str(), g.passes, result,
+                         traceBlock(g.layout, block).c_str());
             }
         }
         if (!readable) {
@@ -513,7 +538,7 @@ void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSi
         g.done = true;
         g.doneTick = GetTickCount();
         g.queuedAll += g.total.queued;
-        logDone();
+        if (g.passes <= kPasses || g.total.queued > 0) logDone();
     }
 }
 

@@ -1086,12 +1086,19 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
     if (!ensureResources(device)) return BlockMeshResult::Unusable;
     if (!g.probe && FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g.probe, nullptr))) g.probe = nullptr;
     const DeclInfo info = declInfo(device, m.decl);
-    if (!info.own || info.streamCount != 1) return BlockMeshResult::Unusable;
+    if (!info.own || info.streamCount < 1) return BlockMeshResult::Unusable;
+    // The game's streams 0 and 1 (the mesh's buffers) to ours: the position's first, the texture coordinates' second.
+    const auto streamBuffer = [&](WORD s, IDirect3DVertexBuffer9*& vb, UINT& stride) {
+        vb = s == 0 ? m.vb : s == 1 ? m.vb2 : nullptr;
+        stride = s == 0 ? m.stride : s == 1 ? m.stride2 : 0;
+        return vb && stride;
+    };
     Job j;
     j.decl = info.own;
-    j.vb[0] = m.vb;
-    j.stride[0] = m.stride;
-    j.streams = 1;
+    j.streams = info.streamCount;
+    for (int i = 0; i < j.streams; i++) {
+        if (!streamBuffer(info.streams[i], j.vb[i], j.stride[i])) return BlockMeshResult::Unusable;
+    }
     j.ib = m.ib;
     j.texcoord = info.texcoord;
     j.type = m.type;
@@ -1123,6 +1130,7 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
         g.window.upgraded++;
     }
     j.vb[0]->AddRef();
+    if (j.vb[1]) j.vb[1]->AddRef();
     j.ib->AddRef();
     if (rank == 4) {
         j.texture = diffuse;
