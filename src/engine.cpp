@@ -3393,7 +3393,7 @@ const float* legacyLocationHeld(const void* car) {
     if (iso) {
         memcpy(s_iso, iso, sizeof(s_iso));
         s_car = car;
-        s_tick = GetTickCount() | 1;
+        s_tick = tickStamp();
         return iso;
     }
     if (!car || car != s_car || !s_tick || GetTickCount() - s_tick > 250) return nullptr;
@@ -3560,7 +3560,7 @@ const void* legacyRunningCar() {
     if (!g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
     if (g_legacyState.car) {
         s_last = g_legacyState.car;
-        s_lastTick = GetTickCount() | 1;
+        s_lastTick = tickStamp();
         return g_legacyState.car;
     }
     return s_last && g_legacyState.race && GetTickCount() - s_lastTick <= 250 ? s_last : nullptr;
@@ -3744,7 +3744,7 @@ void legacyPoll() {
     s.puzzleRace = s.editor == kLegacyEditorPuzzle && s.race;
     const LegacyState& last = g_legacyState;
     if (s.race && s.race == last.race) {
-        if (s.clock != last.clock) g_legacyClockTick = GetTickCount() | 1;
+        if (s.clock != last.clock) g_legacyClockTick = tickStamp();
         // ESWC counts the local player's starts and respawns on the race; Sunrise and Original don't:
         // there a start is the local info's run starting (its state to running, or a new start time
         // while running), a respawn its own respawn counter moving.

@@ -509,7 +509,7 @@ void update() {
     g.lastFrameTime = clock;
     g.timesValid = map && engine::raceTimes(g.times);
     if (!g.timesValid) return;
-    g.validTick = GetTickCount() | 1;
+    g.validTick = engine::tickStamp();
     const engine::RaceTimes& rt = g.times;
     // A restart (the clock or the count went back) or another race: a new run.
     if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime) {

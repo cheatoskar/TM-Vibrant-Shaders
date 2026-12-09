@@ -14,6 +14,15 @@
 namespace tmshaders {
 namespace engine {
 
+// A tick stamp that is never 0 (0 means none) and never ahead of GetTickCount(): `GetTickCount() | 1` was 1 ms
+// ahead on an even tick, and `GetTickCount() - stamp` then wrapped to 4294967295 for a whole tick (about 16 ms),
+// so a race read a frame ago looked older than 1 s or 5 s (the split panel flickered on ESWC and Original, my
+// test 2026-12-09: switched 488 times in a minute of driving).
+inline DWORD tickStamp() {
+    const DWORD now = GetTickCount();
+    return now ? now : 1;
+}
+
 struct Matrix4 {
     float m[4][4];
 };
