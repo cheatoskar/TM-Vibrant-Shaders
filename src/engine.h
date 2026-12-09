@@ -253,6 +253,19 @@ Material currentMaterial();
 // The class and shader file of a material (currentShader; false: no name). For F12's
 // material ids (capture_NNN.mat).
 Material materialClass(const void* shader);
+// How the minimap's Real look draws a material from above. The older games: the ground's class from the
+// material table (independent of LegacyMaterials), whether its colour texture is projected (the shader's name
+// has "PDiff": its texture coordinates come from the world position, not the mesh's, so the mesh's own would
+// sample one spot of it) and whether it is a cut-out (grass blades, "Fence": alpha tested). Forever: the
+// material's class alone.
+struct MinimapLook {
+    enum Ground : unsigned char { None = 0, Grass, Dirt, Sand, Snow, Rock, Water };
+    Ground ground = None;
+    bool projected = false;
+    bool cutout = false;
+    const char* className = "";   // the table's class name ("" none), for the log
+};
+MinimapLook minimapLook(const void* shader);
 // A booster pad: Stadium's turbo pads and the cycling TurboRoulette, decals the game draws over
 // the road that light themselves (the shader's or one of its textures' file names has "Turbo"
 // in it). Forever only; one look per material and map. currentSelfLit: the material being drawn.
