@@ -5757,15 +5757,21 @@ bool legacyReadPointer(uintptr_t at, uintptr_t& value) {
 // a CGameGhost); while the replay plays, each ghost's ReplayMobil is the car the game draws for it (the
 // CSceneToyVehicleTrackMania whose location legacyLocation reads, as the race's cars). The replay editor's
 // GhostRefIndex says which ghost it follows. Inside SEH: the car's GmIso4 into `iso`, which ghost.
-bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& ghostCount) {
+// Why no car was found (the log): 0 found, 1 no replay record, 2 no ghosts in it, 3 no ghost of its class,
+// 4 no ReplayMobil of the car's class (carClass: the last one met), 5 the car's place not readable, 6 not readable.
+bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& ghostCount, int& reason, DWORD& carClass) {
     const LegacyEngine& e = *g_legacy;
+    reason = 6;
     __try {
         const BYTE* record = legacyAt<const BYTE*>(s.game, e.minimap.gameReplayRecord);
+        reason = 1;
         if (legacyClassId(record) != kLegacyReplayRecord) return false;
         const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
         const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+        reason = 2;
         if (!ghosts || count == 0 || count > 64) return false;
         ghostCount = static_cast<int>(count);
+        reason = 3;
         int ref = -1;
         if (s.replayEditor) {
             const void* editor = legacyAt<const void*>(s.game, e.gameEditor);
@@ -5777,11 +5783,18 @@ bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& g
             const BYTE* ghost = ghosts[i];
             if (!legacyIs(ghost, kLegacyGhost)) continue;
             const void* car = legacyAt<const void*>(ghost, e.ghostMobil);
-            if (!legacyIs(car, kLegacyCar)) continue;
+            if (!legacyIs(car, kLegacyCar)) {
+                if (reason < 4) reason = 4, carClass = legacyClassId(car);
+                continue;
+            }
             const float* location = legacyLocation(car);
-            if (!location) continue;
+            if (!location) {
+                reason = 5;
+                continue;
+            }
             memcpy(iso, location, 12 * sizeof(float));
             which = i;
+            reason = 0;
             return true;
         }
         return false;
@@ -5876,14 +5889,23 @@ bool legacyReplayCarPose(CarPose& pose) {
     const LegacyState& s = g_legacyState;
     if (!s.game || !(s.replayEditor || s.clipViewer || s.replayPlays)) return false;
     float iso[12];
-    int which = -1, ghosts = 0;
-    const bool found = legacyReplayCarRead(s, iso, which, ghosts);
-    static int s_logged = -2, s_lines = 0;
-    if ((found ? which : -1) != s_logged && s_lines < 20) {
-        s_logged = found ? which : -1;
-        s_lines++;
-        if (found) TMVS_LOG("engine (%s): minimap: the replay's car is ghost %d of %d (its ReplayMobil)", g_legacy->tag, which, ghosts);
-        else TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d): the whole track", g_legacy->tag, ghosts);
+    int which = -1, ghosts = 0, reason = 0;
+    DWORD carClass = 0;
+    const bool found = legacyReplayCarRead(s, iso, which, ghosts, reason, carClass);
+    // Each change of what was found (the ghost, the reason, the ghosts' count: a replay's ghosts may come a moment
+    // after it starts), at most 30 lines.
+    static int s_which = -2, s_reason = -1, s_ghosts = -1, s_lines = 0;
+    if ((found ? which : -1) != s_which || reason != s_reason || ghosts != s_ghosts) {
+        s_which = found ? which : -1, s_reason = reason, s_ghosts = ghosts;
+        if (s_lines++ < 30) {
+            static const char* const kWhy[] = {"", "no replay record", "no ghosts in the replay record", "no ghost of its class",
+                                               "no ReplayMobil of the car's class", "the car's place not readable", "not readable"};
+            if (found) TMVS_LOG("engine (%s): minimap: the replay's car is ghost %d of %d (its ReplayMobil)", g_legacy->tag, which, ghosts);
+            else if (reason == 4) TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d: %s, class %08lx): the whole track", g_legacy->tag, ghosts,
+                                           kWhy[reason], static_cast<unsigned long>(carClass));
+            else TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d: %s): the whole track", g_legacy->tag, ghosts,
+                          reason >= 0 && reason <= 6 ? kWhy[reason] : "?");
+        }
     }
     if (!found) return false;
     memcpy(pose.position, iso + 9, sizeof(pose.position));

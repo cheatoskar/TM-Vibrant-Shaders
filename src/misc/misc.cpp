@@ -27,6 +27,39 @@ bool g_collect = false;
 // (never while you drive, TMX).
 bool g_mapOnScreen = false;
 
+// Once a minute while the minimap or the panels are wanted: how many frames asked for them and how many drew
+// them (an owner's test: panels that flicker, a minimap that a replay showed but nobody saw), so one log tells.
+struct FrameCounts {
+    unsigned frames = 0;        // wantsOverlay calls (one a Present that draws our overlay)
+    unsigned replay = 0;        // a replay showed (the minimap's rule)
+    unsigned mapHidden = 0;     // ... but the minimap was hidden (photo mode, a capture, Horizon's menu)
+    unsigned mapNoMap = 0;      // ... but no map was known to the minimap
+    unsigned mapOnScreen = 0, mapDrawn = 0;
+    unsigned splitsWanted = 0, splitsDrawn = 0, sessionDrawn = 0;
+    unsigned overlayDrawn = 0;  // drawOverlay calls
+    unsigned rendered = 0, retargeted = 0, openScene = 0, notRendered = 0; // noteRender
+};
+FrameCounts g_counts;
+DWORD g_countsSince = 0;
+
+void logCounts() {
+    const DWORD now = GetTickCount();
+    if (!g_countsSince) g_countsSince = now;
+    if (now - g_countsSince < 60000) return;
+    const FrameCounts& c = g_counts;
+    if (c.replay || c.splitsWanted || c.mapOnScreen) {
+        TMVS_LOG("misc: frames, the last %.0f s: %u presents with our overlay asked, %u drew it; minimap: a replay showed in %u (hidden by photo "
+                 "mode, a capture or Horizon's menu in %u, no map in %u), on screen in %u, drawn in %u; split panel wanted in %u, drawn in %u, "
+                 "session panel drawn in %u (the split panel at %s px); our windows reached the screen in %u frames (%u of them with the back "
+                 "buffer bound by us: the game had left another target bound, %u into a scene already open), not in %u",
+                 (now - g_countsSince) / 1000.0, c.frames, c.overlayDrawn, c.replay, c.mapHidden, c.mapNoMap, c.mapOnScreen, c.mapDrawn, c.splitsWanted,
+                 c.splitsDrawn, c.sessionDrawn, splits::describePanel().c_str(), c.rendered + c.retargeted + c.openScene, c.retargeted, c.openScene,
+                 c.notRendered);
+    }
+    g_counts = FrameCounts();
+    g_countsSince = now;
+}
+
 float iniFloat(const wchar_t* ini, const wchar_t* key, float fallback, float lo, float hi) {
     wchar_t text[32] = {};
     if (!GetPrivateProfileStringW(kSection, key, L"", text, 32, ini)) return fallback;
@@ -330,7 +363,27 @@ bool wantsOverlay(const Frame& frame) {
     if (g_collect) mapview::prepare(frame.device);
     // The older games: a replay shows (their replay editor, ESWC's replay viewer) and no race's car is
     // driven (engine::legacyReplayShown, misc/minimapblocks.h legacyShown).
-    g_mapOnScreen = g_collect && !frame.hide && (engine::legacy() ? engine::legacyReplayShown() : engine::replayEditorOpen());
+    // The replay rule asked every frame (also while hidden), so its log follows what the game shows.
+    const bool replay = g_settings.minimap && (engine::legacy() ? engine::legacyReplayShown() : engine::replayEditorOpen());
+    g_mapOnScreen = g_collect && !frame.hide && replay;
+    logCounts();
+    g_counts.frames++;
+    if (replay) {
+        g_counts.replay++;
+        if (frame.hide) g_counts.mapHidden++;
+        if (!g_collect) g_counts.mapNoMap++;
+        // A replay shows but the minimap doesn't: why, on each change (at most 20 lines).
+        static int s_why = -1, s_lines = 0;
+        const int why = g_mapOnScreen ? 0 : !g_collect ? 1 : 2;
+        if (why != s_why && s_lines < 20) {
+            s_why = why;
+            s_lines++;
+            static const char* const kWhy[] = {"on screen", "no map known to the minimap: not on screen",
+                                               "hidden (photo mode, a capture, the F12 screenshot or Horizon's menu)"};
+            TMVS_LOG("misc: minimap: a replay shows: %s", kWhy[why]);
+        }
+    }
+    if (g_mapOnScreen) g_counts.mapOnScreen++;
     // The race is followed also while nothing shows (the finish of a run, your best), but only for
     // the split times and the finish effect.
     if (g_settings.splits || g_settings.finishEffect > 0) splits::update();
@@ -339,12 +392,24 @@ bool wantsOverlay(const Frame& frame) {
     // A finish while hidden (photo mode, a screenshot) has no effect later.
     if (splits::takeFinish(time, best) && g_settings.finishEffect > 0 && !frame.hide) confetti::start(g_settings.finishEffect == 2, best);
     if (frame.hide) return false;
+    if (splits::wanted()) g_counts.splitsWanted++;
     return g_mapOnScreen || splits::wanted() || confetti::active();
+}
+
+void noteRender(Render how) {
+    switch (how) {
+    case Render::Drawn: g_counts.rendered++; break;
+    case Render::Retargeted: g_counts.retargeted++; break;
+    case Render::OpenScene: g_counts.openScene++; break;
+    case Render::NotDrawn: g_counts.notRendered++; break;
+    }
 }
 
 void drawOverlay(const Frame& frame) {
     if (frame.hide) return;
+    g_counts.overlayDrawn++;
     if (g_mapOnScreen) {
+        g_counts.mapDrawn++;
         // In the editor's 3D view (between its panels), else the whole screen; it can't be moved.
         const ImVec2 display = ImGui::GetIO().DisplaySize;
         RECT view{};
@@ -354,7 +419,10 @@ void drawOverlay(const Frame& frame) {
         mapview::draw(fixed, part ? ImVec2(static_cast<float>(view.left), static_cast<float>(view.top)) : ImVec2(0.0f, 0.0f),
                       part ? ImVec2(static_cast<float>(view.right), static_cast<float>(view.bottom)) : display);
     }
-    if (splits::wanted()) splits::draw(frame);
+    if (splits::wanted()) {
+        g_counts.splitsDrawn++;
+        if (splits::draw(frame)) g_counts.sessionDrawn++;
+    }
     confetti::draw(frame);
 }
 

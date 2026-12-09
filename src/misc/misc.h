@@ -24,6 +24,11 @@ void drawPage();
 bool wantsOverlay(const Frame& frame);
 // The split times and the finish effects (ImGui windows), between NewFrame and Render.
 void drawOverlay(const Frame& frame);
+// How the overlay's ImGui frame reached the screen (for the once-a-minute frame counts): drawn, drawn after the
+// back buffer was bound (the game had left another target bound at the Present), drawn into a scene already open
+// (BeginScene refused), or not drawn at all.
+enum class Render { Drawn, Retargeted, OpenScene, NotDrawn };
+void noteRender(Render how);
 // The video export's own frame, finished (`width` x `height`, `crop` the part the video shows, uv x,
 // y, w, h; `seconds` a video frame): the minimap drawn into it at its top right. Its only place: it
 // never shows on screen while you drive (TMX allows no minimap in the race).
@@ -43,6 +48,8 @@ inline void boot() {}
 inline void drawPage() {}
 inline bool wantsOverlay(const Frame&) { return false; }
 inline void drawOverlay(const Frame&) {}
+enum class Render { Drawn, Retargeted, OpenScene, NotDrawn };
+inline void noteRender(Render) {}
 inline void drawIntoVideo(IDirect3DDevice9*, IDirect3DSurface9*, UINT, UINT, const float*, float) {}
 inline void save(IniFile&) {}
 inline void sceneDraw(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT, const float*, const float*) {}
