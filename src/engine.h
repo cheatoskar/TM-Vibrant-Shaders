@@ -170,6 +170,9 @@ bool carDrawNow();
 void hideEditor(bool hide);
 // The replay editor (MediaTracker) is open: the app's editor is one (read only).
 bool replayEditorOpen();
+// Any editor is open (the app's editor slot holds one: the map editor, the replay editor, ...; on a server Horizon
+// Host sees one there all session). Not readable: true.
+bool editorOpen();
 void hideOverlay(bool hide);
 
 // Skips the game's own FX post-processing (bloom and colour filter, the launcher's "FX"
@@ -317,6 +320,10 @@ void legacyCensus(bool on);
 // snow and rock (no reflections there), Other for everything else. Its draw hooks are installed
 // at the first frame it is on. Ignored on every other game.
 void legacyMaterials(bool on);
+// The 2006 engine's draw hooks (the material of each draw) also for the minimap's Real look, which records the
+// game's draws (misc/topview.cpp needs currentShader): with LegacyMaterials off they were never installed and
+// Original's minimap got no draws at all (my test 2026-12-09). The hooks change nothing by themselves.
+void legacyDrawHooks(bool on);
 // LegacyWetDirtRoads (settings), once a frame: with LegacyMaterials, dirt roads answer Dirt (wet sheen and
 // puddles as on Forever's dirt, no dry mirror) instead of Grass (dry like the rest of the ground).
 void legacyWetDirtRoads(bool on);

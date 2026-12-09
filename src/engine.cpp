@@ -809,6 +809,7 @@ bool g_censusLogging = false;          // the census's draw hooks log (set by in
 // LegacyMaterials (settings, engine::legacyMaterials once a frame): the 2006 engine's draws tell their
 // material (materialOf). Its draw hooks are installed at the first frame it is wanted (or with the census).
 volatile bool g_legacyMaterialsWanted = false;
+volatile bool g_legacyDrawsWanted = false; // the minimap's Real look records the game's draws (legacyDrawHooks)
 volatile bool g_legacyWetDirtRoads = true; // LegacyWetDirtRoads: dirt roads Dirt (wet, puddles), else Grass
 bool g_legacyDrawHooksTried = false;
 bool g_shaderCensus = false;           // log every material once (dev: finding the lamp, glass, ... materials)
@@ -3162,7 +3163,7 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     legacyPoll(); // the race, its car and the map, before the plugin's frame begins
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
     // LegacyMaterials (set by the plugin's frameBegin just now): the draw hooks, between two frames.
-    if (g_legacyMaterialsWanted && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
+    if ((g_legacyMaterialsWanted || g_legacyDrawsWanted) && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
     if (g_censusLogging) legacyCensusLightsTick();
     return frameBeginTimed(self, edx);
 }
@@ -6473,6 +6474,18 @@ bool replayEditorOpen() {
     return currentMediaTracker() != nullptr;
 }
 
+bool editorOpen() {
+    if (g_legacy) return g_legacyState.editor != 0;
+    if (!g_build || !g_app) return true; // not readable: as if one were open (no watched replay then)
+    __try {
+        const BYTE* app = static_cast<const BYTE*>(g_app);
+        if (!readable(app + kAppEditorPointer, sizeof(void*))) return true;
+        return *reinterpret_cast<void* const*>(app + kAppEditorPointer) != nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
 void hideOverlay(bool hide) {
     if (hide == g_hideOverlay) return;
     g_hideOverlay = hide;
@@ -6521,6 +6534,10 @@ void legacyCensus(bool on) {
 
 void legacyMaterials(bool on) {
     g_legacyMaterialsWanted = on && g_legacy;
+}
+
+void legacyDrawHooks(bool on) {
+    g_legacyDrawsWanted = on && g_legacy;
 }
 
 void legacyWetDirtRoads(bool on) {

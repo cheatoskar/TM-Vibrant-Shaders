@@ -7,6 +7,7 @@
 #include "modules/hostbridge.h"
 #include "modules/modules.h"
 #include "photo.h"
+#include "photoauto.h"
 #include "backends/imgui_impl_dx9.h"
 #include <windows.h>
 #include <algorithm>
@@ -433,14 +434,13 @@ void drawPage() {
     bool changed = false;
     // Every game of this build has the minimap (TMX allows it only in replays and the video export); Real
     // look where the game's block meshes can be read (Forever, Nations ESWC, Sunrise and Original).
-    const bool legacy = engine::legacy();
     ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
     ImGui::Spacing();
 
     ImGui::SeparatorText("Minimap");
     changed |= ImGui::Checkbox("Minimap", &s.minimap);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(legacy ? "In replays and exported videos, never while you drive." : "In the replay editor and exported videos, never while you drive.");
+        ImGui::SetTooltip("In replays and exported videos, never while you drive.");
     if (s.minimap) {
         changed |= ImGui::SliderFloat("Size", &s.mapSize, 120.0f, 800.0f, "%.0f px");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("At 1440p; smaller screens scale it down.");
@@ -518,15 +518,46 @@ void releaseDevice() {
     topview::releaseDevice();
 }
 
+// Forever: a replay shows. The replay editor; or a replay watched from the menu (my test 2026-12-09: no minimap
+// there, unlike the older games): a map open with no race for 2 s and no editor, never after an online race
+// until something says offline for sure (photoauto.h's gate, the one auto photo mode uses). A race, also the
+// end-of-race replay and a server's spectator mode, is never one.
+bool foreverReplayShown() {
+    static photo::AutoGate s_gate;
+    const engine::RaceKind race = engine::raceKind();
+    photo::RaceKind kind = photo::RaceKind::Unknown;
+    switch (race) {
+    case engine::RaceKind::None: kind = photo::RaceKind::None; break;
+    case engine::RaceKind::Solo: kind = photo::RaceKind::Solo; break;
+    case engine::RaceKind::Net: kind = photo::RaceKind::Net; break;
+    case engine::RaceKind::Other: kind = photo::RaceKind::Other; break;
+    default: break;
+    }
+    const bool replayEditor = engine::replayEditorOpen();
+    const bool offline = s_gate.update(GetTickCount(), engine::mapOpen(), replayEditor, kind);
+    if (replayEditor) return true;
+    const bool watched = offline && race == engine::RaceKind::None && !engine::editorOpen();
+    static int s_last = -1, s_lines = 0;
+    if (static_cast<int>(watched) != s_last && s_lines < 20) {
+        s_last = watched;
+        s_lines++;
+        TMVS_LOG("misc: minimap: %s", watched ? "a replay watched (a map, no race for 2 s, no editor, offline)" : "no replay watched");
+    }
+    return watched;
+}
+
 bool wantsOverlay(const Frame& frame) {
     // Not tied to an open map: Shoot video closes and loads the map again, the picture stays.
     topview::setWanted(g_settings.minimap && g_settings.mapTextured && blockmesh::available());
+    engine::legacyDrawHooks(g_settings.minimap && g_settings.mapTextured);
     g_collect = mapview::wanted();
     if (g_collect) mapview::prepare(frame.device);
     // The older games: a replay shows (their replay editor, ESWC's replay viewer) and no race's car is
     // driven (engine::legacyReplayShown, misc/minimapblocks.h legacyShown).
     // The replay rule asked every frame (also while hidden), so its log follows what the game shows.
-    const bool replay = g_settings.minimap && (engine::legacy() ? engine::legacyReplayShown() : engine::replayEditorOpen());
+    // Forever's gate follows every frame, the minimap on or off, so a switch on mid-session knows an online race before.
+    const bool foreverShown = !engine::legacy() && foreverReplayShown();
+    const bool replay = g_settings.minimap && (engine::legacy() ? engine::legacyReplayShown() : foreverShown);
     g_mapOnScreen = g_collect && !frame.hide && replay;
     logCounts();
     g_counts.frames++;

@@ -15,6 +15,9 @@ bool eswc() { return false; }
 const char* legacyName() { return ""; }
 const char* gameName() { return "Nations Forever"; }
 bool replayEditorOpen() { return true; }
+bool editorOpen() { return true; }
+bool mapOpen() { return true; }
+void legacyDrawHooks(bool) {}
 bool legacyReplayShown() { return false; }
 bool stadium() { return true; }
 bool carPose(CarPose& pose) {
