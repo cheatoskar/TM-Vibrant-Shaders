@@ -831,12 +831,7 @@ struct Timings : menu::PassTimings {
 // What the menu's pages get from this game (the F8 menu, and a page shown in Horizon's menu).
 // The game, for the Exchange theme's colour.
 static menu::GameColour gameColour() {
-    const char* name = engine::gameName();
-    if (strstr(name, "United")) return menu::GameColour::United;
-    if (strstr(name, "ESWC")) return menu::GameColour::Eswc;
-    if (strstr(name, "Sunrise")) return menu::GameColour::Sunrise;
-    if (strstr(name, "Original")) return menu::GameColour::Original;
-    return menu::GameColour::Nations;
+    return menu::gameColourOf(engine::gameName());
 }
 
 // The Stadium theme's glass: the game behind the F8 menu, blurred. Horizon Host's own blur when it is there (the

@@ -7,15 +7,21 @@
 //   tmvs_menupreview.exe <out folder> [--size 1920x1080] [--tag name] [--background file.jpg]
 //                        [--repo <repo folder>] [--detached]
 //                        [--theme stadium|exchange] [--fonts <folder>] [--mouse x,y] [--click x,y ...]
+//                        [--overlay stadium|exchange|classic|all]
 // Files: <out>\<tag>_<nn>_<page>[_<scroll>].png
 // --theme: the pages inside a Horizon Host menu card in that theme (ABI 1.8), as drawPageForHost draws them there;
 // --fonts: the Barlow fonts (default: horizon-host-theme/assets/fonts beside the repo's folder); --mouse: where the
 // pointer rests (a row lit and explained in Stadium's help panel). Files: <out>\<tag>_<theme>_<nn>_<page>[_<scroll>].png
+// --overlay (with --size 2560x1440): the split times panel, the Session panel and the minimap's window in that theme,
+// the top right corner as split-<theme>[-finished|-menu].png (made-up race and map: src/misc previewState/previewPicture).
 #include "clips/clips.h"
 #include "config.h"
 #include "image.h"
 #include "log.h"
 #include "menu.h"
+#ifdef TMVS_OVERLAY_PREVIEW
+#include "misc/internal.h"
+#endif
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "backends/imgui_impl_dx9.h"
@@ -102,7 +108,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-bool savePng(const std::wstring& path, int w, int h) {
+// cx, cy, cw, ch: only that part of the picture (cw < 0: all of it).
+bool savePng(const std::wstring& path, int w, int h, int cx = 0, int cy = 0, int cw = -1, int ch = -1) {
     IDirect3DSurface9* back = nullptr;
     IDirect3DSurface9* mem = nullptr;
     bool ok = SUCCEEDED(g_device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) &&
@@ -110,18 +117,20 @@ bool savePng(const std::wstring& path, int w, int h) {
               SUCCEEDED(g_device->GetRenderTargetData(back, mem));
     D3DLOCKED_RECT r{};
     if (ok && SUCCEEDED(mem->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
-        std::vector<unsigned char> rgb(static_cast<size_t>(w) * h * 3);
-        for (int y = 0; y < h; y++) {
-            const BYTE* row = static_cast<const BYTE*>(r.pBits) + static_cast<size_t>(r.Pitch) * y;
-            for (int x = 0; x < w; x++) {
-                unsigned char* d = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+        if (cw < 0) cw = w, ch = h;
+        cw = std::min(cw, w - cx), ch = std::min(ch, h - cy);
+        std::vector<unsigned char> rgb(static_cast<size_t>(cw) * ch * 3);
+        for (int y = 0; y < ch; y++) {
+            const BYTE* row = static_cast<const BYTE*>(r.pBits) + static_cast<size_t>(r.Pitch) * (y + cy) + static_cast<size_t>(cx) * 4;
+            for (int x = 0; x < cw; x++) {
+                unsigned char* d = &rgb[(static_cast<size_t>(y) * cw + x) * 3];
                 d[0] = row[x * 4 + 2];
                 d[1] = row[x * 4 + 1];
                 d[2] = row[x * 4 + 0];
             }
         }
         mem->UnlockRect();
-        ok = image::writePng(path, rgb.data(), w, h);
+        ok = image::writePng(path, rgb.data(), cw, ch);
     } else {
         ok = false;
     }
@@ -302,6 +311,68 @@ ImGuiWindow* pageChild() {
     return page;
 }
 
+#ifdef TMVS_OVERLAY_PREVIEW
+// --overlay classic|stadium|exchange|all: the split times panel, the Session panel and the minimap's window (src/misc) in
+// the F8 menu's themes over the backdrop, as at 2560x1440 (the sizes' reference), the top right corner cut out:
+// split-<theme>.png (a run under way), split-<theme>-finished.png, split-<theme>-menu.png (the menu open: the windows'
+// strips and grips). Their place is the attached one, as the game draws them.
+void overlayScene(ImGuiIO& io, const std::wstring& out, int width, int height, const std::string& which, IDirect3DTexture9* backdrop) {
+    struct Look {
+        const char* name;
+        int choice;
+    };
+    const Look looks[] = {{"stadium", menu::kThemeStadium}, {"exchange", menu::kThemeExchange}, {"classic", menu::kThemeClassic}};
+    misc::Settings& s = misc::settings();
+    s.splits = s.session = s.minimap = true;
+    s.mapAutoZoom = false;
+    s.mapTextured = false;
+    int written = 0;
+    for (const Look& look : looks) {
+        if (which != "all" && which != look.name) continue;
+        Config::get().menuTheme = look.choice;
+        for (int variant = 0; variant < 3; variant++) {
+            const bool finished = variant == 1, menuOpen = variant == 2;
+            misc::splits::previewState(finished);
+            misc::Frame frame;
+            frame.device = g_device;
+            frame.menuOpen = menuOpen;
+            std::string settled;
+            // 40 frames: a window's height only shrinks after 30 (the one before this look may have been taller)
+            for (int i = 0; i < 40; i++) {
+                io.DeltaTime = i < 39 ? 1.0f / 60.0f : 1.0f;
+                ImGui_ImplDX9_NewFrame();
+                ImGui_ImplWin32_NewFrame();
+                io.DeltaTime = i < 39 ? 1.0f / 60.0f : 1.0f;
+                ImGui::NewFrame();
+                if (backdrop) ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(backdrop)), ImVec2(0, 0), io.DisplaySize);
+                misc::mapview::previewPicture();
+                misc::mapview::draw(frame, ImVec2(0.0f, 0.0f), io.DisplaySize, true);
+                misc::splits::draw(frame);
+                // The panel's place and size must not change from one frame to the next once it has settled.
+                if (i >= 34) {
+                    const std::string now = misc::splits::describePanel();
+                    if (i > 34 && now != settled) printf("%s %s: the split panel changed from %s to %s\n", look.name, variant == 0 ? "running" : (variant == 1 ? "finished" : "menu"), settled.c_str(), now.c_str());
+                    settled = now;
+                }
+                ImGui::EndFrame();
+                g_device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(40, 44, 52), 1.0f, 0);
+                if (SUCCEEDED(g_device->BeginScene())) {
+                    ImGui::Render();
+                    ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+                    g_device->EndScene();
+                }
+            }
+            wchar_t name[160];
+            swprintf(name, 160, L"\\split-%hs%ls.png", look.name, finished ? L"-finished" : (menuOpen ? L"-menu" : L""));
+            const int cx = width - 800, cy = 0;
+            if (savePng(out + name, width, height, cx, cy, 800, std::min(height, 1300))) written++;
+            else printf("could not write %ls\n", name);
+        }
+    }
+    printf("%d pictures in %ls\n", written, out.c_str());
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -319,7 +390,7 @@ int main(int argc, char** argv) {
     std::string tag = "1080p";
     std::wstring background;
     bool detached = false;
-    std::string themeName, ownName;
+    std::string themeName, ownName, overlayName;
     bool full = false; // --full: the F8 menu over the whole screen
     std::wstring fontDir;
     ImVec2 mouse(-FLT_MAX, -FLT_MAX);
@@ -338,6 +409,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--detached")) detached = true;
         else if (!strcmp(argv[i], "--theme") && i + 1 < argc) themeName = argv[++i];
         else if (!strcmp(argv[i], "--own") && i + 1 < argc) ownName = argv[++i];
+        else if (!strcmp(argv[i], "--overlay") && i + 1 < argc) overlayName = argv[++i];
         else if (!strcmp(argv[i], "--full")) full = true;
         else if (!strcmp(argv[i], "--fonts") && i + 1 < argc) fontDir = wide(argv[++i]);
         else if (!strcmp(argv[i], "--mouse") && i + 1 < argc) sscanf_s(argv[++i], "%f,%f", &mouse.x, &mouse.y);
@@ -390,6 +462,19 @@ int main(int argc, char** argv) {
     IDirect3DTexture9* backdrop = load(background);
     IDirect3DTexture9* logo = load(g_repo + L"\\packaging\\icons\\icon_a_64.png");
 
+#ifdef TMVS_OVERLAY_PREVIEW
+    if (!overlayName.empty()) {
+        overlayScene(io, out, width, height, overlayName, backdrop);
+        ImGui_ImplDX9_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+        if (backdrop) backdrop->Release();
+        g_device->Release();
+        d3d->Release();
+        DestroyWindow(window);
+        return 0;
+    }
+#endif
     FakeTimings timings;
     FakePacks packs;
     menu::Host host;

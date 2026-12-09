@@ -44,10 +44,32 @@ float screenScale();
 // The panels' text and spacing against the menu's (its font is made once for the screen at start and
 // never below 1080p): 1 on most screens, less in a small window, so everything keeps its proportions.
 float textScale();
-// Pushes the spacing scaled by textScale() for one window (around Begin and End).
+// The look of the overlay windows (split times, Session panel, minimap): the F8 menu's theme (Settings; inside Horizon
+// the host's own, read live). Kind 0 is Classic, the look the windows always had: nothing below is used then and the
+// windows take the ImGui style as it is. Sizes are pixels at 1440p, already scaled to this screen.
+struct OverlayLook {
+    int kind = 0; // menu::Theme::None (Classic), Stadium (1), Exchange (2)
+    bool themed() const { return kind != 0; }
+    ImVec4 text, muted, line, accent, ahead, behind; // ahead: faster than the reference (blue), behind: slower (red)
+    ImVec4 bg, band, field;      // the window's colour (its alpha is bgAlpha), the band behind the delta, bars and plots
+    ImVec4 headerBand;           // behind a table's head row (alpha 0: none)
+    float bgAlpha = 0.6f;
+    float skew = 0.0f;           // Stadium's tabs lean right (x shift per px of height)
+    float radius = 0.0f, radiusWidget = 0.0f, border = 0.0f; // window corners, tabs and bars, the window's border
+    ImFont* body = nullptr;      // never null once themed (the current font at worst)
+    ImFont* label = nullptr;     // table heads and the move strip (Stadium: Barlow Condensed Bold)
+    ImFont* title = nullptr;     // the big delta (Stadium: Barlow Condensed ExtraBold Italic)
+    ImFont* mono = nullptr;      // Stadium's table cells (digits in columns); null otherwise
+    bool stadium() const { return mono != nullptr; }
+};
+OverlayLook overlayLook();
+// Pushes the spacing scaled by textScale() for one window (around Begin and End). Themed: the theme's own padding,
+// rounding, colours and body font instead (the same numbers every frame: a window's height never depends on the frame).
 struct PanelStyle {
     PanelStyle();
     ~PanelStyle();
+    int vars = 4, colours = 0;
+    bool font = false;
 };
 
 // The overlay windows' place and size: from the settings with the menu closed, when it opens and
@@ -159,6 +181,9 @@ bool wanted();
 void prepare(IDirect3DDevice9* device);
 std::string describe(); // what the last drawing showed, for the log
 void drawPageInfo(); // a line about the map read
+#ifdef TMVS_OVERLAY_PREVIEW
+void previewPicture(); // tools/menupreview.cpp --overlay: a made-up map, once, kept current
+#endif
 } // namespace mapview
 
 // Split times and the session (splits.cpp).
@@ -177,6 +202,10 @@ void noteWanted();
 void drawPage(); // what to compare with (record, ghost, best run, replays) on the Misc page
 // The run just finished (once): its time and whether it beat your best (for the finish effect).
 bool takeFinish(int& time, bool& best);
+#ifdef TMVS_OVERLAY_PREVIEW
+// tools/menupreview.cpp --overlay: a made-up race (a run under way, or a finished one) for the overlay preview.
+void previewState(bool finished);
+#endif
 } // namespace splits
 
 // TMX (tmx.cpp): the map's world record replay. One request at a time, at least 20 s apart, never

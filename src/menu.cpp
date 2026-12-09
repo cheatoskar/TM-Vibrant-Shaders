@@ -3534,6 +3534,7 @@ struct ThemeFonts {
     ImFont* label = nullptr;
     ImFont* smallFont = nullptr;
     ImFont* display = nullptr;
+    ImFont* mono = nullptr;
 };
 ThemeFonts g_stadiumFonts, g_exchangeFonts;
 ImGuiStyle g_classicStyle; // setupStyle's
@@ -3574,6 +3575,7 @@ void loadThemeFonts(float s) {
     g_stadiumFonts.label = first(embeddedFont(2, 17.0f * s), systemFont("seguisb.ttf", 17.0f * s));
     g_stadiumFonts.title = first(embeddedFont(3, 30.0f * s), systemFont("seguisb.ttf", 30.0f * s));
     g_stadiumFonts.display = first(embeddedFont(3, 44.0f * s), g_stadiumFonts.title);
+    g_stadiumFonts.mono = systemFont("consola.ttf", 16.0f * s);
     g_exchangeFonts.body = systemFont("segoeui.ttf", 16.0f * s);
     g_exchangeFonts.smallFont = systemFont("segoeui.ttf", 13.0f * s);
     g_exchangeFonts.label = first(systemFont("seguisb.ttf", 15.0f * s), g_exchangeFonts.body);
@@ -3674,6 +3676,14 @@ void applyOwnLook(const Theme& t) {
 
 } // namespace
 
+GameColour gameColourOf(const char* name) {
+    if (strstr(name, "United")) return GameColour::United;
+    if (strstr(name, "ESWC")) return GameColour::Eswc;
+    if (strstr(name, "Sunrise")) return GameColour::Sunrise;
+    if (strstr(name, "Original")) return GameColour::Original;
+    return GameColour::Nations;
+}
+
 Theme ownTheme(int choice, GameColour game) {
     Theme t;
     const float s = g_scale;
@@ -3709,7 +3719,7 @@ Theme ownTheme(int choice, GameColour game) {
         t.field = ImVec4(1.0f, 1.0f, 1.0f, 0.07f), t.fieldBorder = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
         t.button = ImVec4(1.0f, 1.0f, 1.0f, 0.10f), t.buttonHover = ImVec4(1.0f, 1.0f, 1.0f, 0.16f);
         t.tint = ImVec4(6.0f / 255.0f, 12.0f / 255.0f, 16.0f / 255.0f, 0.62f);
-        t.fontBody = g_stadiumFonts.body, t.fontLabel = g_stadiumFonts.label, t.fontSmall = g_stadiumFonts.smallFont, t.fontDisplay = g_stadiumFonts.display;
+        t.fontBody = g_stadiumFonts.body, t.fontLabel = g_stadiumFonts.label, t.fontSmall = g_stadiumFonts.smallFont, t.fontDisplay = g_stadiumFonts.display, t.fontMono = g_stadiumFonts.mono;
     }
     return t;
 }

@@ -64,6 +64,7 @@ struct Theme {
     ImFont* fontLabel = nullptr; // labels, values, section headers (Stadium: Barlow Condensed Bold)
     ImFont* fontSmall = nullptr;
     ImFont* fontDisplay = nullptr; // big titles (ABI 1.9; null: the title font)
+    ImFont* fontMono = nullptr;    // monospaced digits (Stadium: Consolas, as Horizon's tables; null: none loaded)
     // The game's picture blurred, over the whole display (ABI 1.9 menu_blur, while the player has Blur on): drawn
     // behind the pages under the tint. 0: none, the tint alone. tint: the host's menu_tint (alpha 0: ours).
     ImTextureID blur = 0;
@@ -74,6 +75,8 @@ struct Theme {
 enum : int { kThemeStadium = 0, kThemeExchange = 1, kThemeClassic = 2 };
 // The game, for Exchange's colour (as on the Exchange website).
 enum class GameColour { Nations, United, Eswc, Sunrise, Original };
+// The game's colour for its engine::gameName() ("TrackMania United Forever", "...ESWC", ...).
+GameColour gameColourOf(const char* gameName);
 // The F8 menu's look for a theme: Horizon's colours with the menu's own fonts (Barlow embedded, Segoe UI).
 // Classic: kind None. After setupStyle.
 Theme ownTheme(int choice, GameColour game);

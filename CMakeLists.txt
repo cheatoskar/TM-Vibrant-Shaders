@@ -536,6 +536,15 @@ target_link_libraries(tmvs_menupreview PRIVATE tmvs_clips tmvs_core winhttp shel
 # The menu and ImGui as the plugin builds them; the tool itself at /W4.
 target_compile_options(tmvs_menupreview PRIVATE /EHsc /permissive- /utf-8)
 set_source_files_properties(tools/menupreview.cpp PROPERTIES COMPILE_OPTIONS /W4)
+option(TMVS_MISC_TOOLS_PREVIEW "Build the menu preview with the Misc page windows (--overlay)" ON)
+# --overlay: the Misc page's windows (src/misc) drawn offscreen too; what needs the game is stood in for by
+# tools/overlaypreview_stubs.cpp.
+if(TMVS_MISC_TOOLS_PREVIEW)
+  target_sources(tmvs_menupreview PRIVATE src/misc/misc.cpp src/misc/mapview.cpp src/misc/splits.cpp src/misc/replay.cpp tools/overlaypreview_stubs.cpp)
+  set_source_files_properties(src/misc/misc.cpp src/misc/mapview.cpp src/misc/splits.cpp src/misc/replay.cpp tools/overlaypreview_stubs.cpp
+    PROPERTIES COMPILE_DEFINITIONS TMVS_MISC_TOOLS=1)
+  target_compile_definitions(tmvs_menupreview PRIVATE TMVS_OVERLAY_PREVIEW=1)
+endif()
 
 # settings.ini writer test: the same bytes as WritePrivateProfileString, in one write (development tool).
 add_executable(tmvs_initest tools/initest.cpp)
