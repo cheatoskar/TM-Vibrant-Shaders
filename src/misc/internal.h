@@ -29,6 +29,7 @@ struct Settings {
     bool splitAttached = true;        // top right; off: at splitX, splitY
     float splitX = -1.0f, splitY = -1.0f;
     float splitWidth = 260.0f;
+    float splitOpacity = 1.0f; // the split and Session panels' background, times the theme's own (0.2 to 1)
     int splitCompare = kCompareBest;
     bool splitBar = true;             // the sector clock
     bool session = true;              // the Session panel (with the split times)
@@ -65,8 +66,10 @@ struct OverlayLook {
 OverlayLook overlayLook();
 // Pushes the spacing scaled by textScale() for one window (around Begin and End). Themed: the theme's own padding,
 // rounding, colours and body font instead (the same numbers every frame: a window's height never depends on the frame).
+// `opacity` scales the themed bands' backgrounds (the table header, the fields) with the window's (the split panels'
+// Opacity setting); the text stays as it is.
 struct PanelStyle {
-    PanelStyle();
+    explicit PanelStyle(float opacity = 1.0f);
     ~PanelStyle();
     int vars = 4, colours = 0;
     bool font = false;

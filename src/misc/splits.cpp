@@ -716,10 +716,12 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     // A fixed height: the reference line, the delta line, the sector clock and the table's header
     // (their height measured in the frame before, with the menu open and closed), then kVisibleRows
     // checkpoint rows that scroll (the newest at the bottom). Nothing in it changes the window's size.
+    const float opacity = settings().splitOpacity;
     g_look = overlayLook();
+    g_look.band.w *= opacity;
     const OverlayLook& look = g_look;
     const bool themed = look.themed();
-    const PanelStyle panelStyle;
+    const PanelStyle panelStyle(opacity);
     const ImGuiStyle& style = ImGui::GetStyle();
     const float r = textScale(), font = ImGui::GetFont()->FontSize * kFontScale * r;
     const float rowHeight = font + style.CellPadding.y * 2.0f, rowsHeight = kVisibleRows * rowHeight + 1.0f;
@@ -734,7 +736,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     static WindowPlace s_place;
     s_place.lockHeight = true;
     s_place.before(frame, pos, ImVec2(width, height));
-    ImGui::SetNextWindowBgAlpha(themed ? look.bgAlpha : 0.6f);
+    ImGui::SetNextWindowBgAlpha((themed ? look.bgAlpha : 0.6f) * opacity);
     ImGui::Begin("Split times##misc", nullptr, windowFlags(frame, true));
     ImVec2 p, size;
     if (s_place.after(frame, p, size)) {
@@ -993,13 +995,15 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
         s.sessionY = under.y;
     }
     const ImVec2 pos = s.sessionAttached ? under : ImVec2(s.sessionX, s.sessionY);
+    const float opacity = settings().splitOpacity;
     g_look = overlayLook();
+    g_look.band.w *= opacity;
     const OverlayLook& look = g_look;
     const bool themed = look.themed();
-    const PanelStyle panelStyle;
+    const PanelStyle panelStyle(opacity);
     static WindowPlace s_place;
     s_place.before(frame, pos, ImVec2(width, 0.0f));
-    ImGui::SetNextWindowBgAlpha(themed ? look.bgAlpha : 0.6f);
+    ImGui::SetNextWindowBgAlpha((themed ? look.bgAlpha : 0.6f) * opacity);
     ImGui::Begin("Session##misc", nullptr, windowFlags(frame, true));
     ImVec2 p, size;
     if (s_place.after(frame, p, size)) {

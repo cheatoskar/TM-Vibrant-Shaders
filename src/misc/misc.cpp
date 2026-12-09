@@ -164,7 +164,7 @@ OverlayLook overlayLook() {
     return look;
 }
 
-PanelStyle::PanelStyle() {
+PanelStyle::PanelStyle(float opacity) {
     const OverlayLook look = overlayLook();
     if (look.themed()) {
         const float k = screenScale();
@@ -201,10 +201,14 @@ PanelStyle::PanelStyle() {
         colour(ImGuiCol_WindowBg, look.bg);
         colour(ImGuiCol_Border, look.line);
         colour(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        colour(ImGuiCol_FrameBg, look.field);
+        const auto faded = [&](ImVec4 c) {
+            c.w *= opacity;
+            return c;
+        };
+        colour(ImGuiCol_FrameBg, faded(look.field));
         colour(ImGuiCol_PlotLines, ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.9f));
         colour(ImGuiCol_PlotLinesHovered, look.accent);
-        colour(ImGuiCol_TableHeaderBg, look.headerBand);
+        colour(ImGuiCol_TableHeaderBg, faded(look.headerBand));
         return;
     }
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -383,6 +387,7 @@ void boot() {
     s.splitX = iniFloat(ini, L"SplitTimesX", -1.0f, -1.0f, 16384.0f);
     s.splitY = iniFloat(ini, L"SplitTimesY", -1.0f, -1.0f, 16384.0f);
     s.splitWidth = iniFloat(ini, L"SplitTimesWidth", 260.0f, 160.0f, 800.0f);
+    s.splitOpacity = iniFloat(ini, L"SplitTimesOpacity", 1.0f, 0.2f, 1.0f);
     s.splitCompare = iniInt(ini, L"SplitCompare", kCompareBest, 0, 3);
     s.splitBar = iniInt(ini, L"SplitBar", 1, 0, 1) != 0;
     s.session = iniInt(ini, L"SessionPanel", 1, 0, 1) != 0;
@@ -413,6 +418,7 @@ void save(IniFile& ini) {
     setFloat(ini, L"SplitTimesX", s.splitX);
     setFloat(ini, L"SplitTimesY", s.splitY);
     setFloat(ini, L"SplitTimesWidth", s.splitWidth);
+    setFloat(ini, L"SplitTimesOpacity", s.splitOpacity);
     setInt(ini, L"SplitCompare", s.splitCompare);
     setInt(ini, L"SplitBar", s.splitBar ? 1 : 0);
     setInt(ini, L"SessionPanel", s.session ? 1 : 0);
@@ -463,6 +469,8 @@ void drawPage() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your time at each checkpoint against a reference, and each sector after the finish.");
     if (s.splits) {
         changed |= ImGui::SliderFloat("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px");
+        changed |= ImGui::SliderFloat("Opacity##splits", &s.splitOpacity, 0.2f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The background of the split times and the Session panel.");
         changed |= ImGui::Checkbox("Sector clock", &s.splitBar);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Time in the current sector against the reference's sector time.");
         if (ImGui::Checkbox("Top right", &s.splitAttached)) {
