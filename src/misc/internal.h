@@ -154,7 +154,8 @@ void drawPageInfo(); // a line about the map read
 namespace splits {
 // Once a frame (also with the windows hidden): follows the race, notes checkpoints and the finish.
 void update();
-void draw(const Frame& frame);
+bool draw(const Frame& frame); // true: the session panel was drawn too
+std::string describePanel(); // the split panel's last place on screen, for the log
 bool wanted();
 void drawPage(); // what to compare with (record, ghost, best run, replays) on the Misc page
 // The run just finished (once): its time and whether it beat your best (for the finish effect).

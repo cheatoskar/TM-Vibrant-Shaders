@@ -172,6 +172,66 @@ struct CleanFixedFunction {
     }
 };
 
+// The back buffer as render target 0 for our drawing (the game's targets and viewport given back afterwards).
+// ok: the back buffer is bound now; switched: it wasn't before. note() logs each change of what was found.
+struct ScreenTarget {
+    IDirect3DDevice9* device;
+    IDirect3DSurface9* back = nullptr;
+    IDirect3DSurface9* saved[4] = {};
+    IDirect3DSurface9* savedDepth = nullptr;
+    D3DVIEWPORT9 viewport = {};
+    bool ok = false, switched = false;
+
+    explicit ScreenTarget(IDirect3DDevice9* d) : device(d) {
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return;
+        for (DWORD i = 0; i < 4; i++) {
+            if (FAILED(device->GetRenderTarget(i, &saved[i]))) saved[i] = nullptr;
+        }
+        if (saved[0] == back) {
+            ok = true; // as usual: nothing to change
+            return;
+        }
+        device->GetViewport(&viewport);
+        if (FAILED(device->GetDepthStencilSurface(&savedDepth))) savedDepth = nullptr;
+        ok = SUCCEEDED(device->SetRenderTarget(0, back));
+        if (!ok) return;
+        switched = true;
+        for (DWORD i = 1; i < 4; i++) {
+            if (saved[i]) device->SetRenderTarget(i, nullptr);
+        }
+        device->SetDepthStencilSurface(nullptr); // the game's may be smaller than the screen (ImGui draws without depth)
+    }
+    ~ScreenTarget() {
+        if (switched) {
+            device->SetRenderTarget(0, saved[0]); // never null: render target 0 was there
+            for (DWORD i = 1; i < 4; i++) {
+                if (saved[i]) device->SetRenderTarget(i, saved[i]);
+            }
+            device->SetDepthStencilSurface(savedDepth);
+            device->SetViewport(&viewport);
+        }
+        for (IDirect3DSurface9* t : saved) {
+            if (t) t->Release();
+        }
+        if (savedDepth) savedDepth->Release();
+        if (back) back->Release();
+    }
+    void note(bool began) const {
+        static int s_last = -1, s_lines = 0;
+        const int state = (!ok ? 1 : switched ? 2 : 0) + (began ? 0 : 4);
+        if (state == s_last || s_lines >= 30) return;
+        s_last = state;
+        s_lines++;
+        D3DSURFACE_DESC desc = {};
+        if (switched && saved[0]) saved[0]->GetDesc(&desc);
+        TMVS_LOG("menu: drawn %s%s", !ok ? "nowhere (the back buffer could not be bound)"
+                                    : switched ? "onto the back buffer, bound by us (the game had left another target bound at its Present)"
+                                               : "onto the back buffer (the game's target at its Present)",
+                 began ? "" : ", into a scene that was still open (BeginScene refused)");
+        if (switched && saved[0]) TMVS_LOG("menu: the target the game had left bound: %ux%u format %d", desc.Width, desc.Height, static_cast<int>(desc.Format));
+    }
+};
+
 // Which button a mouse message is about (0 left, 1 right, 2 middle, 3/4 X1/X2), -1 for others;
 // up = it is the release.
 int mouseButton(UINT msg, WPARAM wparam, bool& up) {
@@ -950,7 +1010,14 @@ void draw(IDirect3DDevice9* device) {
         }
         if (ImGui::GetDrawData()->TotalVtxCount > 0 && (menu || pinned || g_splitBar)) SetPropW(g_hwnd, kTopOverlay, selfHandle());
         else if (!menu && !pinned && !g_splitBar) removeTop();
-    } else if (SUCCEEDED(device->BeginScene())) {
+    } else {
+        // Onto the back buffer, whatever the game left bound at its Present: drawn into another target, our
+        // windows would land in a texture nobody sees (Horizon Host binds the back buffer for its menu for that
+        // reason). And into a scene that is still open (BeginScene refused) rather than not at all, where the
+        // frame was lost before. Both suspects for my ESWC test of 2026-12-09 (the Misc page's panels flickered,
+        // the minimap of the replay after a race was never seen); the log's frame counts tell which it was.
+        ScreenTarget screen(device);
+        const bool began = SUCCEEDED(device->BeginScene());
         ImGui::Render();
         {
             CleanFixedFunction clean(device); // given back to the game at the end of this block
@@ -960,7 +1027,14 @@ void draw(IDirect3DDevice9* device) {
         // status line ignore it with the menu closed: the other mod keeps its place then).
         if (ImGui::GetDrawData()->TotalVtxCount > 0 && (menu || pinned || g_splitBar)) SetPropW(g_hwnd, kTopOverlay, selfHandle());
         else if (!menu && !pinned && !g_splitBar) removeTop();
-        device->EndScene();
+        if (began) device->EndScene();
+        if (toolsWanted) {
+            misc::noteRender(!screen.ok ? misc::Render::NotDrawn
+                             : !began   ? misc::Render::OpenScene
+                             : screen.switched ? misc::Render::Retargeted
+                                               : misc::Render::Drawn);
+        }
+        screen.note(began);
     }
 }
 

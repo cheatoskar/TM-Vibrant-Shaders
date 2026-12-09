@@ -94,6 +94,7 @@ struct State {
     // The race times read this frame.
     engine::RaceTimes times;
     bool timesValid = false;
+    DWORD validTick = 0; // the last frame the race times were read (0 none)
     // This map's session.
     int attempts = 0;
     std::vector<int> finishes;
@@ -402,6 +403,7 @@ void newRun() {
 
 void newMap(const void* map) {
     g.map = map;
+    g.validTick = 0;
     g.uid = map ? engine::currentMapUid() : std::string();
     g.record = Replay();
     g.file = Replay();
@@ -507,6 +509,7 @@ void update() {
     g.lastFrameTime = clock;
     g.timesValid = map && engine::raceTimes(g.times);
     if (!g.timesValid) return;
+    g.validTick = GetTickCount() | 1;
     const engine::RaceTimes& rt = g.times;
     // A restart (the clock or the count went back) or another race: a new run.
     if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime) {
@@ -590,7 +593,9 @@ bool takeFinish(int& time, bool& best) {
 
 bool wanted() {
     // Until the run restarts or the map changes, also once the race stopped checking its player.
-    return settings().splits && g.map && (g.timesValid || !g.run.cps.empty());
+    // A frame whose race times weren't readable (the 2006 engine: its race clock not moved since the frame before,
+    // a start time ahead of the clock) doesn't take the panel away for that frame: 1 s after the last good read.
+    return settings().splits && g.map && (g.timesValid || !g.run.cps.empty() || (g.validTick && GetTickCount() - g.validTick < 1000));
 }
 
 namespace {
@@ -952,10 +957,21 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
 
 } // namespace
 
-void draw(const Frame& frame) {
+ImVec2 g_panelPos, g_panelSize; // the split panel's last place on screen (the log)
+
+std::string describePanel() {
+    char text[96];
+    snprintf(text, sizeof(text), "%.0f, %.0f, %.0f x %.0f", g_panelPos.x, g_panelPos.y, g_panelSize.x, g_panelSize.y);
+    return text;
+}
+
+bool draw(const Frame& frame) {
     ImVec2 pos, size;
     drawSplitPanel(frame, pos, size);
-    if (settings().session && (g.attempts > 0 || !g.finishes.empty())) drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x);
+    g_panelPos = pos, g_panelSize = size;
+    if (!settings().session || (g.attempts == 0 && g.finishes.empty())) return false;
+    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x);
+    return true;
 }
 
 void drawPage() {
