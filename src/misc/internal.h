@@ -52,12 +52,15 @@ struct OverlayLook {
     bool themed() const { return kind != 0; }
     ImVec4 text, muted, line, accent, ahead, behind; // ahead: faster than the reference (blue), behind: slower (red)
     ImVec4 bg, band, field;      // the window's colour (its alpha is bgAlpha), the band behind the delta, bars and plots
+    ImVec4 headerBand;           // behind a table's head row (alpha 0: none)
     float bgAlpha = 0.6f;
     float skew = 0.0f;           // Stadium's tabs lean right (x shift per px of height)
     float radius = 0.0f, radiusWidget = 0.0f, border = 0.0f; // window corners, tabs and bars, the window's border
     ImFont* body = nullptr;      // never null once themed (the current font at worst)
     ImFont* label = nullptr;     // table heads and the move strip (Stadium: Barlow Condensed Bold)
     ImFont* title = nullptr;     // the big delta (Stadium: Barlow Condensed ExtraBold Italic)
+    ImFont* mono = nullptr;      // Stadium's table cells (digits in columns); null otherwise
+    bool stadium() const { return mono != nullptr; }
 };
 OverlayLook overlayLook();
 // Pushes the spacing scaled by textScale() for one window (around Begin and End). Themed: the theme's own padding,

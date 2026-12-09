@@ -142,11 +142,13 @@ OverlayLook overlayLook() {
         // leaning right on a light band.
         look.behind = ImVec4(1.0f, 0x7a / 255.0f, 0x6b / 255.0f, 1.0f);
         look.line = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
-        look.bg = ImVec4(21.0f / 255.0f, 29.0f / 255.0f, 32.0f / 255.0f, 1.0f);
-        look.bgAlpha = 0.62f;
-        look.band = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
-        look.field = ImVec4(1.0f, 1.0f, 1.0f, 0.09f);
+        look.bg = ImVec4(10.0f / 255.0f, 13.0f / 255.0f, 16.0f / 255.0f, 1.0f); // near-black, as WR Hunter's panel
+        look.bgAlpha = 0.93f;
+        look.band = ImVec4(0.0f, 0.0f, 0.0f, 0.40f);
+        look.field = ImVec4(1.0f, 1.0f, 1.0f, 0.07f);
+        look.headerBand = ImVec4(27.0f / 255.0f, 36.0f / 255.0f, 39.0f / 255.0f, 1.0f);
         look.skew = 0.2493f;
+        look.mono = t.fontMono ? t.fontMono : look.body;
     } else {
         // Exchange: flat grey, rounded a little, the game's colour as a line along the top.
         look.behind = ImVec4(1.0f, 0x8a / 255.0f, 0x7a / 255.0f, 1.0f);
@@ -182,7 +184,7 @@ PanelStyle::PanelStyle() {
         };
         pair(ImGuiStyleVar_WindowPadding, 11.0f, 10.0f);
         pair(ImGuiStyleVar_ItemSpacing, 8.0f, 5.0f);
-        pair(ImGuiStyleVar_CellPadding, 5.0f, 3.0f);
+        pair(ImGuiStyleVar_CellPadding, look.stadium() ? 4.0f : 5.0f, 3.0f);
         pair(ImGuiStyleVar_FramePadding, 6.0f, 3.0f);
         one(ImGuiStyleVar_WindowRounding, look.radius);
         one(ImGuiStyleVar_ChildRounding, look.radiusWidget);
@@ -202,7 +204,7 @@ PanelStyle::PanelStyle() {
         colour(ImGuiCol_FrameBg, look.field);
         colour(ImGuiCol_PlotLines, ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.9f));
         colour(ImGuiCol_PlotLinesHovered, look.accent);
-        colour(ImGuiCol_TableHeaderBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        colour(ImGuiCol_TableHeaderBg, look.headerBand);
         return;
     }
     const ImGuiStyle& style = ImGui::GetStyle();

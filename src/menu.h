@@ -64,6 +64,7 @@ struct Theme {
     ImFont* fontLabel = nullptr; // labels, values, section headers (Stadium: Barlow Condensed Bold)
     ImFont* fontSmall = nullptr;
     ImFont* fontDisplay = nullptr; // big titles (ABI 1.9; null: the title font)
+    ImFont* fontMono = nullptr;    // monospaced digits (Stadium: Consolas, as Horizon's tables; null: none loaded)
     // The game's picture blurred, over the whole display (ABI 1.9 menu_blur, while the player has Blur on): drawn
     // behind the pages under the tint. 0: none, the tint alone. tint: the host's menu_tint (alpha 0: ours).
     ImTextureID blur = 0;
