@@ -154,6 +154,7 @@ add_library(tmvs_core STATIC
   src/loopback.cpp
   src/gbufpatch.cpp
   src/msaa.cpp
+  src/shaderpatch.cpp
   src/horizon.cpp
   src/modules/modules.cpp
   ${TMVS_SHADER_HEADERS}
@@ -664,6 +665,12 @@ add_executable(tmvs_msaatest tools/msaatest.cpp)
 target_link_libraries(tmvs_msaatest PRIVATE tmvs_core)
 target_compile_options(tmvs_msaatest PRIVATE ${TMVS_OPTIONS})
 
+# Shader patch test (src/shaderpatch.h) on the real graphics card: the older games' block shaders with their colour
+# output cut at white (the Road highlight fix) are accepted by CreatePixelShader and cut at 1 when drawn.
+add_executable(tmvs_shaderpatchtest tools/shaderpatchtest.cpp)
+target_link_libraries(tmvs_shaderpatchtest PRIVATE tmvs_core)
+target_compile_options(tmvs_shaderpatchtest PRIVATE ${TMVS_OPTIONS})
+
 # --- TMVS 2.0 tests ------------------------------------------------------------------------------
 # Module test: the four plugins and tmvs-core.dll loaded by a fake Horizon Host on a D3D9 device in a
 # hidden window, one child process per scenario (load/unload, panels, hotkeys, settings, Reset, Capture
@@ -691,7 +698,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # resource packs, replaytest: the replays).
 set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
-  tmvs_readbacktest tmvs_perfcputest)
+  tmvs_readbacktest tmvs_perfcputest tmvs_shaderpatchtest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)
 endif()
@@ -722,7 +729,7 @@ if(Python3_FOUND)
   add_test(NAME scissororder COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
            "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
 endif()
-foreach(t msaatest planereadtest readbacktest topviewtest moduletest)
+foreach(t msaatest planereadtest readbacktest topviewtest moduletest shaderpatchtest)
   tmvs_add_test(${t})
   if(TEST ${t})
     set_tests_properties(${t} PROPERTIES LABELS gpu)

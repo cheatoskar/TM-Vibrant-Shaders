@@ -20,6 +20,7 @@
 #include "modpack.h"
 #include "modules/modules.h"
 #include "msaa.h"
+#include "shaderpatch.h"
 #include "overlay.h"
 #include "pipeline.h"
 #include "autoquality.h"
@@ -4910,9 +4911,16 @@ void gameShadowAfterDraw(IDirect3DDevice9* device) {
 // block draw of the main camera (not lamps, not cars: their light stays above white) runs a copy of the game's own
 // pixel shader whose colour output is saturated (_sat on every write to oC0, nothing else changed); the game's
 // shader goes back after the draw. Only while Game HDR's float target is in use.
+// The blocks are known by their pixel shader, not by the material: on the older games nearly no draw of the main
+// camera tells its material (my log 2026-12-08 21:01: 1.67 million draws, every one "no material", none clamped).
+// The blocks' shaders (TDiff_Spec_Nrm TOcc CSpecSoft PC3 and its Trans and Tween kin: road, kerbs, grates, pillars,
+// stands, printed banners) are the ones with the soft cube reflection: "ReflectSoft" in their constant table
+// (MapReflectSoft, In01Comp1PreMod_ReflectSoft; road_shader.txt). The cars (HemiSpec, CubeInvHemiReflec), the
+// grass, the sky, the clouds, the screens and the lamps have other shaders; additive draws are left out as well.
 struct ClampedShader {
-    IDirect3DPixelShader9* shader = nullptr; // ours (null: could not be made)
+    IDirect3DPixelShader9* shader = nullptr; // ours (null: could not be made or not a block's)
     bool tried = false;
+    bool block = false; // the blocks' shader family (ReflectSoft)
 };
 std::unordered_map<IDirect3DPixelShader9*, ClampedShader> g_clampedShaders;
 IDirect3DPixelShader9* g_clampSaved = nullptr; // the game's, held until put back
@@ -4920,7 +4928,7 @@ unsigned g_clampDraws = 0, g_clampFailed = 0;
 // Why a draw of the main camera was or wasn't clamped, for the log once a map (my session 2026-12-08 19:05 had the
 // float target but no clamp line: the log tells which test let the draws through).
 struct ClampCounts {
-    unsigned draws = 0, noHdr = 0, foreign = 0, noMaterial = 0, notBlock = 0, light = 0, noShader = 0, failed = 0, clamped = 0;
+    unsigned draws = 0, noHdr = 0, foreign = 0, noShader = 0, notBlock = 0, additive = 0, failed = 0, clamped = 0;
 } g_clampCounts;
 
 void releaseClampedShaders() {
@@ -4928,34 +4936,7 @@ void releaseClampedShaders() {
     g_clampedShaders.clear();
 }
 
-// The game's bytecode with _sat on every instruction that writes oC0 (ps_2_0 and up: each instruction token gives
-// its length). False when there is none or the code can't be read.
-bool saturateColourOutput(std::vector<DWORD>& code) {
-    if (code.size() < 2 || (code[0] & 0xFFFF0000u) != 0xFFFF0000u || ((code[0] >> 8) & 0xFF) < 2) return false;
-    bool patched = false;
-    for (size_t i = 1; i < code.size();) {
-        const DWORD token = code[i];
-        if (token == 0x0000FFFFu) break;
-        const DWORD opcode = token & 0xFFFF;
-        if (opcode == 0xFFFE) { // comment: its length in bits 16-30
-            i += 1 + ((token >> 16) & 0x7FFF);
-            continue;
-        }
-        const DWORD length = (token >> 24) & 0x0F;
-        // Not dcl (31), def (81), defi (48), defb (47): their first parameter is no output.
-        if (length >= 1 && i + 1 < code.size() && opcode != 31 && opcode != 81 && opcode != 47 && opcode != 48) {
-            DWORD& dst = code[i + 1];
-            const DWORD type = ((dst >> 28) & 0x7) | ((dst >> 8) & 0x18);
-            if (type == 8 /* D3DSPR_COLOROUT */) {
-                dst |= 1u << 20; // D3DSPDM_SATURATE
-                patched = true;
-            }
-        }
-        i += 1 + length;
-    }
-    return patched;
-}
-
+// The shader's clamped copy if it is one of the blocks' (null: not, or it can't be made). Read once per shader.
 IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixelShader9* game) {
     ClampedShader& c = g_clampedShaders[game];
     if (c.tried) return c.shader;
@@ -4965,13 +4946,22 @@ IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixel
     HRESULT hr = game->GetFunction(nullptr, &size);
     std::vector<DWORD> code(size >= 8 ? size / 4 : 0);
     if (SUCCEEDED(hr) && size >= 8) hr = game->GetFunction(code.data(), &size);
-    const DWORD version = code.empty() ? 0 : code[0];
-    if (FAILED(hr) || code.empty() || !saturateColourOutput(code)) {
+    if (FAILED(hr) || code.empty()) {
         g_clampFailed++;
         if (s_lines++ < 8)
-            TMVS_LOG("road: the highlight clamp can't take shader %p (GetFunction 0x%08lx, %u bytes, version 0x%08lx): %s", static_cast<void*>(game),
-                     static_cast<unsigned long>(hr), size, static_cast<unsigned long>(version),
-                     FAILED(hr) || code.empty() ? "its code can't be read" : "no write to the colour output found");
+            TMVS_LOG("road: the highlight clamp can't read shader %p (GetFunction 0x%08lx)", static_cast<void*>(game), static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+    c.block = shaderpatch::containsText(code, "ReflectSoft");
+    if (!c.block) return nullptr;
+    const DWORD version = code[0];
+    // Not _sat on the write to oC0 itself: the runtime refused those copies (D3DERR_INVALIDCALL, my log 2026-12-08
+    // 21:39). The writes go to a free temp, saturated and moved to oC0 at the end (src/shaderpatch.h).
+    if (!shaderpatch::saturateColourOutput(code)) {
+        g_clampFailed++;
+        if (s_lines++ < 8)
+            TMVS_LOG("road: the highlight clamp can't take block shader %p (version 0x%08lx, %u bytes): no write to the colour output or no free temp register",
+                     static_cast<void*>(game), static_cast<unsigned long>(version), size);
         return nullptr;
     }
     hook::InternalScope internal;
@@ -4981,8 +4971,8 @@ IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixel
         g_clampFailed++;
     }
     if (s_lines++ < 8)
-        TMVS_LOG("road: highlight clamp for shader %p (version 0x%08lx, %u bytes): %s (0x%08lx)", static_cast<void*>(game), static_cast<unsigned long>(version),
-                 size, c.shader ? "made" : "CreatePixelShader failed", static_cast<unsigned long>(hr));
+        TMVS_LOG("road: highlight clamp for block shader %p (version 0x%08lx, %u bytes): %s (0x%08lx)", static_cast<void*>(game),
+                 static_cast<unsigned long>(version), size, c.shader ? "made" : "CreatePixelShader failed", static_cast<unsigned long>(hr));
     return c.shader;
 }
 
@@ -4991,9 +4981,12 @@ void logClampCounts() {
     if (s_map == engine::mapLoads() || g_clampCounts.draws < 5000) return;
     s_map = engine::mapLoads();
     const ClampCounts& n = g_clampCounts;
-    TMVS_LOG("road: highlight clamp, main camera draws %u: clamped %u; not: no float target %u, another mod's %u, no material %u, "
-             "not a Stadium block %u, a light %u, no pixel shader %u, shader not clampable %u",
-             n.draws, n.clamped, n.noHdr, n.foreign, n.noMaterial, n.notBlock, n.light, n.noShader, n.failed);
+    unsigned blockShaders = 0;
+    for (const auto& entry : g_clampedShaders) blockShaders += entry.second.block ? 1 : 0;
+    TMVS_LOG("road: highlight clamp, main camera draws %u: clamped %u; not: no float target %u, another mod's %u, no pixel shader %u, "
+             "not a block shader %u, additive %u, shader not clampable %u (%u shaders seen, %u of the blocks')",
+             n.draws, n.clamped, n.noHdr, n.foreign, n.noShader, n.notBlock, n.additive, n.failed,
+             static_cast<unsigned>(g_clampedShaders.size()), blockShaders);
     g_clampCounts = ClampCounts();
 }
 
@@ -5013,19 +5006,6 @@ void hdrClampBeforeDraw(IDirect3DDevice9* device) {
         n.foreign++;
         return;
     }
-    const void* material = engine::currentShader();
-    if (!material) {
-        n.noMaterial++;
-        return;
-    }
-    if (!stadiumBlockMaterial(material)) {
-        n.notBlock++;
-        return;
-    }
-    if (engine::currentSelfLit() || engine::currentMaterial() == engine::Material::Light) {
-        n.light++;
-        return;
-    }
     IDirect3DPixelShader9* game = nullptr;
     device->GetPixelShader(&game);
     if (!game) { // fixed function: its output is cut by its own combiner
@@ -5034,7 +5014,18 @@ void hdrClampBeforeDraw(IDirect3DDevice9* device) {
     }
     IDirect3DPixelShader9* ours = clampedShaderFor(device, game);
     if (!ours) {
-        n.failed++;
+        const auto it = g_clampedShaders.find(game);
+        if (it != g_clampedShaders.end() && it->second.block) n.failed++;
+        else n.notBlock++;
+        game->Release();
+        return;
+    }
+    // Light added on top (dest ONE): what it adds is light, it stays.
+    DWORD blend = FALSE, dest = D3DBLEND_ZERO;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_DESTBLEND, &dest);
+    if (blend && dest == D3DBLEND_ONE) {
+        n.additive++;
         game->Release();
         return;
     }
