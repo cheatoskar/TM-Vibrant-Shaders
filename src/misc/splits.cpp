@@ -600,6 +600,8 @@ bool wanted() {
 
 namespace {
 
+unsigned g_panelWrites = 0; // settings changed by a drag of the player's (the log once a minute)
+
 void setWidth(float pixels) {
     settings().splitWidth = std::clamp(pixels / screenScale(), 160.0f, 800.0f);
 }
@@ -633,10 +635,13 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     const float r = textScale(), font = ImGui::GetFont()->FontSize * kFontScale * r;
     const float rowHeight = font + style.CellPadding.y * 2.0f, rowsHeight = kVisibleRows * rowHeight + 1.0f;
     const float frameHeight = font + style.FramePadding.y * 2.0f;
+    // The top's height kept steady (it shrinks only after 30 frames smaller): a line a pixel taller one frame and
+    // shorter the next would make the window and the session panel under it jump (my ESWC test 2026-12-09).
     static float s_top[2] = {};
-    float& top = s_top[frame.menuOpen ? 1 : 0];
-    if (top <= 0.0f) top = style.WindowPadding.y + 6.0f * rowHeight; // a guess for the first frame
-    const float height = top + rowsHeight + style.WindowPadding.y;
+    static int s_topShrink[2] = {};
+    const int menu = frame.menuOpen ? 1 : 0;
+    float& top = s_top[menu];
+    const float height = (top > 0.0f ? top : style.WindowPadding.y + 6.0f * rowHeight) + rowsHeight + style.WindowPadding.y; // a guess at first
     static WindowPlace s_place;
     s_place.lockHeight = true;
     s_place.before(frame, pos, ImVec2(width, height));
@@ -651,6 +656,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
             s.splitY = p.y;
         }
         settingsChanged();
+        g_panelWrites++;
     }
     windowChrome(frame, "Split times", true);
     ImGui::SetWindowFontScale(kFontScale * textScale());
@@ -739,7 +745,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
         }
         ImGui::EndTable();
     }
-    top = ImGui::GetCursorPosY();
+    top = steadyHeight(top, ImGui::GetCursorPosY(), s_topShrink[menu], 30);
     ImGui::BeginChild("rows", ImVec2(0.0f, rowsHeight), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | (frame.menuOpen ? 0 : ImGuiWindowFlags_NoInputs));
     ImGui::SetWindowFontScale(kFontScale * textScale());
     if (ImGui::BeginTable("cps", 4, ImGuiTableFlags_SizingStretchProp)) {
@@ -803,7 +809,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     ImGui::End();
 }
 
-void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
+void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& shownPos, ImVec2& shownSize) {
     Settings& s = settings();
     const float k = screenScale();
     // Attached right under the split times with their width (moving or resizing them takes it
@@ -827,6 +833,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
             s.sessionY = p.y;
         }
         settingsChanged();
+        g_panelWrites++;
     }
     windowChrome(frame, "Session", true);
     ImGui::SetWindowFontScale(kFontScale * textScale());
@@ -952,6 +959,8 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
     }
     ImGui::SetWindowFontScale(1.0f);
     s_place.end();
+    shownPos = ImGui::GetWindowPos();
+    shownSize = ImGui::GetWindowSize();
     ImGui::End();
 }
 
@@ -959,18 +968,68 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
 
 ImVec2 g_panelPos, g_panelSize; // the split panel's last place on screen (the log)
 
+// Frame-to-frame changes of a panel's place and size (the log once a minute).
+struct PanelChanges {
+    unsigned frames = 0, moved = 0, resized = 0;
+    float minHeight = 0.0f, maxHeight = 0.0f, minWidth = 0.0f, maxWidth = 0.0f;
+    bool have = false;
+    ImVec2 pos, size;
+    void note(ImVec2 p, ImVec2 s) {
+        if (have && frames) {
+            if (fabsf(p.x - pos.x) > 0.5f || fabsf(p.y - pos.y) > 0.5f) moved++;
+            if (fabsf(s.x - size.x) > 0.5f || fabsf(s.y - size.y) > 0.5f) resized++;
+        }
+        if (!frames) minHeight = maxHeight = s.y, minWidth = maxWidth = s.x;
+        minHeight = std::min(minHeight, s.y), maxHeight = std::max(maxHeight, s.y);
+        minWidth = std::min(minWidth, s.x), maxWidth = std::max(maxWidth, s.x);
+        frames++;
+        have = true;
+        pos = p, size = s;
+    }
+    void describe(std::string& out, const char* name) const {
+        char text[200];
+        if (!frames) snprintf(text, sizeof(text), "%s not drawn", name);
+        else
+            snprintf(text, sizeof(text), "%s drawn in %u frames, moved in %u, resized in %u (%.0f..%.0f px wide, %.0f..%.0f px high)", name, frames, moved,
+                     resized, minWidth, maxWidth, minHeight, maxHeight);
+        out += text;
+    }
+};
+PanelChanges g_splitChanges, g_sessionChanges;
+
 std::string describePanel() {
     char text[96];
     snprintf(text, sizeof(text), "%.0f, %.0f, %.0f x %.0f", g_panelPos.x, g_panelPos.y, g_panelSize.x, g_panelSize.y);
     return text;
 }
 
+std::string takePanelChanges() {
+    std::string out = "misc: split panels, the last 60 s: ";
+    g_splitChanges.describe(out, "split panel");
+    out += "; ";
+    g_sessionChanges.describe(out, "session panel");
+    char text[96];
+    snprintf(text, sizeof(text), "; settings changed by a drag of mine %u times", g_panelWrites);
+    out += text;
+    const bool any = g_splitChanges.frames || g_sessionChanges.frames;
+    g_splitChanges.frames = g_sessionChanges.frames = 0;
+    g_splitChanges.moved = g_splitChanges.resized = g_sessionChanges.moved = g_sessionChanges.resized = 0;
+    g_panelWrites = 0;
+    return any ? out : std::string();
+}
+
 bool draw(const Frame& frame) {
     ImVec2 pos, size;
     drawSplitPanel(frame, pos, size);
     g_panelPos = pos, g_panelSize = size;
-    if (!settings().session || (g.attempts == 0 && g.finishes.empty())) return false;
-    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x);
+    g_splitChanges.note(pos, size);
+    if (!settings().session || (g.attempts == 0 && g.finishes.empty())) {
+        g_sessionChanges.have = false;
+        return false;
+    }
+    ImVec2 sessionPos, sessionSize;
+    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x, sessionPos, sessionSize);
+    g_sessionChanges.note(sessionPos, sessionSize);
     return true;
 }
 

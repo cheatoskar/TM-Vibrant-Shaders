@@ -70,26 +70,28 @@ struct FakeBlock {
     uintptr_t block, mobil, item, solid, corpus, mip, level, visual, keeper, vbObject, ibObject, splits, shader, declarations;
     uintptr_t treeVtable, mipVtable;
 };
-static const uintptr_t kVb = 0x0aaa0000, kIb = 0x0bbb0000, kDecl = 0x0ddd0000;
-static const uint32_t kFormat = 0x1234;
+static const uintptr_t kVb = 0x0aaa0000, kIb = 0x0bbb0000, kDecl = 0x0ddd0000, kVb2 = 0x0aab0000, kDecl2 = 0x0dde0000;
+static const uint32_t kFormat = 0x1234, kFormat2 = 0x0801;
 
 static mr::Layout testLayout(int game, Heap& h, uintptr_t& treeVtable, uintptr_t& mipVtable) {
     mr::Layout l = game == 0 ? mr::foreverLayout() : game == 1 ? mr::eswcLayout() : mr::sunriseLayout(false);
     // The code addresses only compared: tokens of this test's own.
     l.treeChildCount = 0x1001, l.treeGetChild = 0x1002, l.mipChildCount = 0x1003, l.mipGetChild = 0x1004;
     l.geometryStatic = 0x2001, l.geometrySplits = 0x2002, l.geometrySubVisuals = 0x2003;
+    if (l.geometryStreams) l.geometryStreams = 0x2004;
     treeVtable = h.alloc(64 * 4);
     mipVtable = h.alloc(64 * 4);
     put(treeVtable, 4 * l.treeCountSlot, u(l.treeChildCount));
     put(treeVtable, 4 * l.treeChildSlot, u(l.treeGetChild));
     put(mipVtable, 4 * l.treeCountSlot, u(l.mipChildCount));
     put(mipVtable, 4 * l.treeChildSlot, u(l.mipGetChild));
-    // The declarations: another format first, then the mesh's (stream 0 alone).
+    // The declarations: another format first, then the mesh's (stream 0 alone), then two streams'.
     l.declarations = h.alloc(8);
-    const uintptr_t entries = h.alloc(24);
+    const uintptr_t entries = h.alloc(36);
     put(entries, 0, 0x9999), put(entries, 8, 0x0eee0000);
     put(entries, 12, kFormat), put(entries, 16, 0), put(entries, 20, u(kDecl));
-    put(l.declarations, 0, 2), put(l.declarations, 4, u(entries));
+    put(entries, 24, kFormat), put(entries, 28, kFormat2), put(entries, 32, u(kDecl2));
+    put(l.declarations, 0, 3), put(l.declarations, 4, u(entries));
     return l;
 }
 
@@ -300,6 +302,38 @@ static void testBlockReading(int game) {
         put(f.keeper, l.keeperVisual, 0);
         r = readFake(l, f.block);
         CHECK(r.meshes.empty() && r.counts.ownTreeTried == 1 && r.counts.ownTreeMeshes == 0 && r.counts.notLoaded == 1);
+    }
+    if (game != 0) {
+        // The loader with vertex streams (Sunrise's and Original's pre-lit blocks, my tests 2026-12-09): two
+        // streams' objects, base vertex 0, the split range, the declaration by both formats.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t s0 = h.alloc(0x40), s1 = h.alloc(0x40);
+        put(f.keeper, l.keeperLoader, u(l.geometryStreams));
+        put(f.keeper, l.keeperFlags, (2u << 16) | 0x400000u | mr::kKeeperTwoStreams);
+        put(f.keeper, l.keeperGeometry, 0); // the other loaders' slot stays empty
+        put(f.keeper, l.keeperStreams, u(s0)), put(f.keeper, l.keeperStreams + 4, u(s1));
+        put(s0, mr::kStreamFormat, kFormat), put(s0, mr::kStreamStride, 24), put(s0, mr::kStreamVertices, 100), put(s0, mr::kStreamD3D, u(kVb));
+        put(s1, mr::kStreamFormat, kFormat2), put(s1, mr::kStreamStride, 8), put(s1, mr::kStreamVertices, 100), put(s1, mr::kStreamD3D, u(kVb2));
+        ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.streamVisuals == 1 && r.counts.notLoaded == 0);
+        if (r.meshes.size() == 1) {
+            const mr::Mesh& m = r.meshes[0];
+            CHECK(m.vb == kVb && m.stride == 24 && m.vb2 == kVb2 && m.stride2 == 8 && m.decl == kDecl2 && m.ib == kIb);
+            CHECK(m.base == 0 && m.minIndex == 20 && m.vertices == 30 && m.start == 60 && m.count == 30 && m.type == mr::kTriangleList);
+        }
+        // One stream: stream 0 alone, its own declaration.
+        put(f.keeper, l.keeperFlags, (2u << 16) | 0x400000u);
+        r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.meshes[0].vb2 == 0 && r.meshes[0].decl == kDecl);
+        // The second process (the keeper's +0x90): its 16 bytes further on, not made yet.
+        put(f.keeper, l.keeperProcess, 1);
+        r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.nlNoBuffers == 1);
+        put(f.keeper, l.keeperProcess, 0);
+        // The buffer not made yet: not loaded.
+        put(s0, mr::kStreamD3D, 0);
+        r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.nlNoBuffers == 1);
     }
     {
         // Another loader (dynamic, sprites): another kind.
@@ -556,10 +590,23 @@ int main() {
         }
     }
 
+    // A replay under a race (Sunrise's My Replays with inputs): watched only when the race's car is the replay's own
+    // or there is none and no run of the player's is going; never online, never with the player's own car (TMX).
+    CHECK(legacyReplayUnderRace(0x1000, false, 0x1000, true));   // the race's car is the replay's
+    CHECK(legacyReplayUnderRace(0x1000, false, 0, false));       // no car in the race, no run going
+    CHECK(!legacyReplayUnderRace(0x1000, false, 0, true));       // a run is going without a car found: driven
+    CHECK(!legacyReplayUnderRace(0x1000, false, 0x2000, false)); // my car against the replay's ghost
+    CHECK(!legacyReplayUnderRace(0x1000, true, 0x1000, false));  // online: never
+    CHECK(!legacyReplayUnderRace(0, false, 0, false));           // no ghost of the open replay replays
+
     // The Real look's block reading, Forever's layout and Nations ESWC's.
     testBlockReading(0);
     testBlockReading(1);
     testBlockReading(2); // Sunrise (Original: the same members)
+    // The loader with vertex streams found in each 2006 game (the same code); Forever has none here.
+    CHECK(mr::eswcLayout().geometryStreams == 0x00816cc0 && mr::sunriseLayout(false).geometryStreams == 0x006fe5f0);
+    CHECK(mr::sunriseLayout(true).geometryStreams == 0x006fd850 && mr::foreverLayout().geometryStreams == 0);
+    CHECK(mr::sunriseLayout(true).keeperStreams == 0x1c);
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

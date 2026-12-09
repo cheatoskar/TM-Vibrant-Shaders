@@ -58,7 +58,10 @@ struct WindowPlace {
     bool wasOpen = false;
     bool autoHeight = false;
     bool lockHeight = false;    // the height is the caller's alone (only the width can be dragged)
-    float contentHeight = 0.0f; // the content's height last frame (autoHeight)
+    float contentHeight = 0.0f; // the content's height (autoHeight): grows at once, shrinks after kShrinkFrames frames
+    int shrinkFrames = 0;
+    bool dragging = false;      // the player pressed the mouse on it (the menu open): only then is a change theirs
+    ImVec2 heldPos{-1.0f, -1.0f}, heldSize{0.0f, 0.0f}; // its place the frame before, while the mouse is held
     // Before Begin. size.y <= 0: only the width is the window's, its height follows the content.
     void before(const Frame& frame, ImVec2 pos, ImVec2 size);
     // After Begin: true when the player moved or resized it; pos and size are then the new ones.
@@ -66,6 +69,9 @@ struct WindowPlace {
     // Before End: notes the content's height (autoHeight).
     void end();
 };
+// A height that only shrinks after it stayed smaller for `frames` frames (grows at once): a window whose content
+// is a pixel taller one frame and shorter the next keeps its size instead of jumping (the split panels' flicker).
+float steadyHeight(float shown, float measured, int& shrinkFrames, int frames);
 // The window flags for an overlay window (movable and resizable only with the menu open).
 int windowFlags(const Frame& frame, bool resizable);
 // With the menu open: a strip at the top with a move symbol and the window's name, and a grip in
@@ -93,6 +99,8 @@ struct BlockMesh {
     IDirect3DVertexDeclaration9* decl = nullptr;
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT stride = 0;
+    IDirect3DVertexBuffer9* vb2 = nullptr; // the game's stream 1 (the older games' pre-lit blocks), null: one stream
+    UINT stride2 = 0;
     IDirect3DIndexBuffer9* ib = nullptr;
     D3DPRIMITIVETYPE type = D3DPT_TRIANGLELIST;
     INT base = 0;
@@ -159,6 +167,9 @@ namespace splits {
 void update();
 bool draw(const Frame& frame); // true: the session panel was drawn too
 std::string describePanel(); // the split panel's last place on screen, for the log
+// Once a minute (with the frames line): how often the split and session panels moved or changed size from one
+// frame to the next, the heights seen, and how often a drag of the player's changed the settings; then starts over.
+std::string takePanelChanges();
 bool wanted();
 void drawPage(); // what to compare with (record, ghost, best run, replays) on the Misc page
 // The run just finished (once): its time and whether it beat your best (for the finish effect).

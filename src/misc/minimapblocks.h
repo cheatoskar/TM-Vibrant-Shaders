@@ -79,6 +79,17 @@ inline bool legacyShown(bool replayEditor, bool replayWatched, bool carDriven) {
     return !carDriven && (replayEditor || replayWatched);
 }
 
+// A replay that plays under a race (Sunrise: a replay with inputs from My Replays, my test 2026-12-09: a race
+// appears, no clip viewer; a ghost of the open replay replays). Watched only when that race's car is the replay
+// ghost's own car or there is none, and no player's run is going without it; never online. A race of mine against a
+// ghost has my car, another one: driven, no minimap (TMX). raceCar: the race's local car (0 none), replayCar: the
+// replaying ghost's ReplayMobil (0: no ghost of the open replay replays).
+inline bool legacyReplayUnderRace(uintptr_t replayCar, bool online, uintptr_t raceCar, bool runRunning) {
+    if (!replayCar || online) return false;
+    if (raceCar) return raceCar == replayCar;
+    return !runRunning;
+}
+
 } // namespace minimap
 } // namespace misc
 } // namespace tmshaders

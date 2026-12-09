@@ -56,6 +56,8 @@ void logCounts() {
                  c.splitsDrawn, c.sessionDrawn, splits::describePanel().c_str(), c.rendered + c.retargeted + c.openScene, c.retargeted, c.openScene,
                  c.notRendered);
     }
+    const std::string panels = splits::takePanelChanges();
+    if (!panels.empty()) TMVS_LOG("%s", panels.c_str());
     g_counts = FrameCounts();
     g_countsSince = now;
 }
@@ -150,18 +152,58 @@ void WindowPlace::before(const Frame& frame, ImVec2 pos, ImVec2 size) {
 }
 
 bool WindowPlace::after(const Frame& frame, ImVec2& pos, ImVec2& size) {
-    if (!frame.menuOpen || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return false;
+    if (!frame.menuOpen) {
+        dragging = false;
+        heldPos = ImVec2(-1.0f, -1.0f);
+        return false;
+    }
+    // A change is the player's only when the mouse was pressed on this window (its strip, its grip): a size
+    // ImGui rounded or a height that followed the content is never written to the settings (my ESWC test
+    // 2026-12-09: settings.ini written again and again, the panel flickering).
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        // Pressed on it, or it moves or changes width while the mouse is held (an edge grabbed just outside it).
+        const ImVec2 nowPos = ImGui::GetWindowPos(), nowSize = ImGui::GetWindowSize();
+        if ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) ||
+            (heldPos.x >= 0.0f && (apart(nowPos, heldPos) || fabsf(nowSize.x - heldSize.x) > 0.5f)))
+            dragging = true;
+        heldPos = nowPos, heldSize = nowSize;
+        return false;
+    }
+    heldPos = ImVec2(-1.0f, -1.0f);
+    const bool player = dragging;
+    dragging = false;
     pos = ImGui::GetWindowPos();
     size = ImGui::GetWindowSize();
     const bool resized = fabsf(size.x - appliedSize.x) > 0.5f || (!autoHeight && fabsf(size.y - appliedSize.y) > 0.5f);
     if (!apart(pos, applied) && !resized) return false;
+    if (!player) return false; // the settings' place is set again next frame (before: it differs from what ImGui has)
     applied = pos;
     appliedSize = ImVec2(size.x, autoHeight ? appliedSize.y : size.y);
     return true;
 }
 
+float steadyHeight(float shown, float measured, int& shrinkFrames, int frames) {
+    if (shown <= 0.0f || measured > shown + 0.5f) {
+        shrinkFrames = 0;
+        return measured;
+    }
+    if (measured < shown - 0.5f) {
+        if (++shrinkFrames >= frames) {
+            shrinkFrames = 0;
+            return measured;
+        }
+        return shown;
+    }
+    shrinkFrames = 0;
+    return shown;
+}
+
 void WindowPlace::end() {
-    if (autoHeight) contentHeight = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
+    if (autoHeight) {
+        const float measured = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
+        contentHeight = steadyHeight(contentHeight, measured, shrinkFrames, 30);
+    }
 }
 
 int windowFlags(const Frame& frame, bool resizable) {
