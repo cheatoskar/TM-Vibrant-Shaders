@@ -74,7 +74,7 @@ static const uintptr_t kVb = 0x0aaa0000, kIb = 0x0bbb0000, kDecl = 0x0ddd0000;
 static const uint32_t kFormat = 0x1234;
 
 static mr::Layout testLayout(int game, Heap& h, uintptr_t& treeVtable, uintptr_t& mipVtable) {
-    mr::Layout l = game == 0 ? mr::foreverLayout() : game >= 1 ? mr::eswcLayout() : mr::sunriseLayout(false);
+    mr::Layout l = game == 0 ? mr::foreverLayout() : game == 1 ? mr::eswcLayout() : mr::sunriseLayout(false);
     // The code addresses only compared: tokens of this test's own.
     l.treeChildCount = 0x1001, l.treeGetChild = 0x1002, l.mipChildCount = 0x1003, l.mipGetChild = 0x1004;
     l.geometryStatic = 0x2001, l.geometrySplits = 0x2002, l.geometrySubVisuals = 0x2003;
@@ -202,6 +202,15 @@ static void testBlockReading(int game) {
             CHECK(nearly(m.world[0][0], 1.0f) && nearly(m.world[1][1], 1.0f) && nearly(m.world[2][2], 1.0f));
         }
         CHECK(r.counts.meshes == 1 && r.counts.notLoaded == 0 && r.counts.otherKind == 0 && r.counts.noDecl == 0);
+    }
+    if (game != 0) {
+        // The older games: the keeper at the visual's +0x2c (0x007e7d71 on ESWC). +0x14 holds floats there (my ESWC
+        // test 2026-12-09: 16.0, 96.0), which the first layout took for the keeper on every block.
+        CHECK(l.visualKeeper == 0x2c);
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.visual, 0x14, 0x41800000u);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.notLoaded == 0);
     }
     {
         // The corpus turned a quarter about y: the tree's offset (1, 2, 3) turns with it.

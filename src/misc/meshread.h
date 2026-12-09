@@ -95,7 +95,12 @@ inline Layout foreverLayout() {
 //    cleared by RenderVisual 0x007e4890 when the keeper can't be made; bit 4 its location), the split range
 //    +0x54/+0x56. CPlugTreeVisualMip (vtable 0x00add3e8): slot 35 0x00500350 (children + levels), slot 36
 //    0x00500360, the levels {+0xb0, +0xb4}.
-//  - CPlugVisual: its keeper +0x14 (made on demand by 0x007ea940), flags +0x34 (bit 0x20 static indices,
+//  - CPlugVisual: its keeper +0x2c, made on demand: RenderVisual 0x007e4890 takes the visual (tree +0x90) and the
+//    shader (0x007e57d0), and when the visual's +0x2c is 0 calls its slot 0x190 (0x007e7d10), which allocates the
+//    keeper (0x98 bytes), builds it (0x0080d3d0; its +0x4 the visual, 0x00417210) and stores it at +0x2c
+//    (0x007e7d71). Until the game has drawn the visual once, +0x2c is 0: "not loaded by the game yet". (My first
+//    reading took +0x14 from 0x007ea940, but that one is handed the shader, not the visual: my ESWC test
+//    2026-12-09 read floats there, 16.0 and 96.0, on all 1042 blocks.) Flags +0x34 (bit 0x20 static indices,
 //    LoadAndPrepareIndexation 0x008176f0 at 0x00817838; bit 8 static geometry, the loader choice 0x0080d88e),
 //    the splits {+0x38, +0x3c} (0x28 bytes each, +0x18 first index, +0x1c first vertex: 0x00816c75,
 //    0x00817e92), the poly groups {+0x68, +0x6c} (12 bytes: first vertex, first index, index count:
@@ -124,7 +129,7 @@ inline Layout eswcLayout() {
     l.corpusLocation = 0x18, l.corpusItem = 0x54, l.corpusDyna = 0x48;
     l.treeChildren = 0x28, l.treeSplit = 0x54, l.treeLocation = 0x5c, l.treeVisual = 0x90, l.treeShader = 0x94, l.treeFlags = 0x9c;
     l.mipLevels = 0xb0;
-    l.visualKeeper = 0x14, l.visualFlags = 0x34, l.visualPolyGroups = 0x68, l.visualSplitTable = 0x38;
+    l.visualKeeper = 0x2c, l.visualFlags = 0x34, l.visualPolyGroups = 0x68, l.visualSplitTable = 0x38;
     l.keeperVisual = 0x4, l.keeperFlags = 0xc, l.keeperSplits = 0x10, l.keeperDecl = 0x14, l.keeperLoader = 0x30, l.keeperGeometry = 0x34;
     l.keeperIndexation = 0x7c, l.keeperSplitTable = 0, l.keeperProcess = 0x90, l.keeperLines = 0x94;
     return l;
@@ -133,8 +138,9 @@ inline Layout eswcLayout() {
 // TrackMania Sunrise and Original (Original is built on Sunrise's code: the same members, other addresses).
 // The visual, its keeper, the vertex and index buffers, the loaders' choice (Sunrise 0x006f5b90, Original
 // 0x006f4df0), the indexation and RenderVisualGeometry's switch (the same jump table) are ESWC's code
-// instruction for instruction with other globals; the keeper is made into the visual's +0x14 (Sunrise
-// 0x006d5398). The objects above it are 4 bytes longer from the middle on (reflection): CHmsItem's Solid
+// instruction for instruction with other globals; the keeper is made into the visual's +0x2c as on ESWC
+// (allocated with 0x98 bytes and stored at Sunrise 0x006d2811, Original 0x006d1b91; built by Sunrise 0x006f5700,
+// Original 0x006f4960, whose init reads the visual's +0x34, +0x38 and +0x68 as ESWC's). The objects above it are 4 bytes longer from the middle on (reflection): CHmsItem's Solid
 // +0x54, CPlugSolid's Tree +0x68, CPlugTree's Location +0x60, Visual +0x94, Shader +0x98, flags +0xa0 (Show
 // sets bit 8 there, engine.cpp), the split range still +0x54 (the loaders read it there); the mip's levels
 // {+0xb4, +0xb8} (its slot 36: Sunrise 0x004a57c0, Original 0x004a5800). CConstructionBlock, CSceneMobil and

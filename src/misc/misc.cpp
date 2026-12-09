@@ -234,6 +234,9 @@ void boot() {
     s.mapZoom = iniFloat(ini, L"MinimapZoom", 1.0f, 0.5f, 2.0f);
     s.mapRotate = iniInt(ini, L"MinimapRotate", 1, 0, 1) != 0;
     s.mapTextured = iniInt(ini, L"MinimapTextured", 1, 0, 1) != 0;
+    s.mapAttached = iniInt(ini, L"MinimapAttached", 1, 0, 1) != 0;
+    s.mapX = iniFloat(ini, L"MinimapX", -1.0f, -1.0f, 16384.0f);
+    s.mapY = iniFloat(ini, L"MinimapY", -1.0f, -1.0f, 16384.0f);
     s.splits = iniInt(ini, L"SplitTimes", 0, 0, 1) != 0;
     s.splitAttached = iniInt(ini, L"SplitTimesAttached", 1, 0, 1) != 0;
     s.splitX = iniFloat(ini, L"SplitTimesX", -1.0f, -1.0f, 16384.0f);
@@ -261,6 +264,9 @@ void save(IniFile& ini) {
     setFloat(ini, L"MinimapZoom", s.mapZoom);
     setInt(ini, L"MinimapRotate", s.mapRotate ? 1 : 0);
     setInt(ini, L"MinimapTextured", s.mapTextured ? 1 : 0);
+    setInt(ini, L"MinimapAttached", s.mapAttached ? 1 : 0);
+    setFloat(ini, L"MinimapX", s.mapX);
+    setFloat(ini, L"MinimapY", s.mapY);
     setInt(ini, L"SplitTimes", s.splits ? 1 : 0);
     setInt(ini, L"SplitTimesAttached", s.splitAttached ? 1 : 0);
     setFloat(ini, L"SplitTimesX", s.splitX);
@@ -292,6 +298,11 @@ void drawPage() {
         changed |= ImGui::SliderFloat("Size", &s.mapSize, 120.0f, 800.0f, "%.0f px");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("At 1440p; smaller screens scale it down.");
         changed |= ImGui::SliderFloat("Opacity", &s.mapOpacity, 0.2f, 1.0f, "%.2f");
+        if (ImGui::Checkbox("Top right##minimap", &s.mapAttached)) {
+            s.mapX = s.mapY = -1.0f; // unticked: it stays where it is
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: where you drag it. Videos keep it top right.");
         if (blockmesh::available()) {
             changed |= ImGui::Checkbox("Real look", &s.mapTextured);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
@@ -410,14 +421,13 @@ void drawOverlay(const Frame& frame) {
     g_counts.overlayDrawn++;
     if (g_mapOnScreen) {
         g_counts.mapDrawn++;
-        // In the editor's 3D view (between its panels), else the whole screen; it can't be moved.
+        // At the top right of the editor's 3D view (between its panels), else of the whole screen; with the
+        // menu open it can be dragged away (the owner's wish 2026-12-09, as the split panel).
         const ImVec2 display = ImGui::GetIO().DisplaySize;
         RECT view{};
         const bool part = photo::viewArea(static_cast<UINT>(display.x), static_cast<UINT>(display.y), view);
-        Frame fixed;
-        fixed.device = frame.device;
-        mapview::draw(fixed, part ? ImVec2(static_cast<float>(view.left), static_cast<float>(view.top)) : ImVec2(0.0f, 0.0f),
-                      part ? ImVec2(static_cast<float>(view.right), static_cast<float>(view.bottom)) : display);
+        mapview::draw(frame, part ? ImVec2(static_cast<float>(view.left), static_cast<float>(view.top)) : ImVec2(0.0f, 0.0f),
+                      part ? ImVec2(static_cast<float>(view.right), static_cast<float>(view.bottom)) : display, true);
     }
     if (splits::wanted()) {
         g_counts.splitsDrawn++;
@@ -460,7 +470,7 @@ void drawIntoVideo(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT wid
     ImGui::NewFrame();
     Frame frame;
     frame.device = device;
-    mapview::draw(frame, ImVec2(crop[0] * width, crop[1] * height), ImVec2((crop[0] + crop[2]) * width, (crop[1] + crop[3]) * height));
+    mapview::draw(frame, ImVec2(crop[0] * width, crop[1] * height), ImVec2((crop[0] + crop[2]) * width, (crop[1] + crop[3]) * height), false);
     ImGui::Render();
     // Every 5 s of video: what it shows (I can't see the export; F12 doesn't work while it runs).
     static unsigned s_frames = 0;
