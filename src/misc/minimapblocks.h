@@ -62,7 +62,7 @@ inline std::string blockName(const wchar_t* fileName) {
 }
 
 // The older games: the minimap shows on screen only while a replay shows (the replay editor, or a replay
-// watched: Nations ESWC's clip viewer; Sunrise and Original watch replays in the editor) and no race's car
+// watched: Nations ESWC's clip viewer; Sunrise and Original: a ghost of the open replay replays) and no race's car
 // is driven. TMX allows no minimap in the race: driving wins over everything, online and offline.
 inline bool legacyShown(bool replayEditor, bool replayWatched, bool carDriven) {
     return !carDriven && (replayEditor || replayWatched);

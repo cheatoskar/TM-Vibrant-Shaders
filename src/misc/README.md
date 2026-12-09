@@ -218,3 +218,21 @@ class, solid, tree, first visual, its keeper and loader`) and `misc: minimap: bl
 chains ended. What only the game can prove: that the chains are there in a replay (the block lines), that
 the meshes land on their squares (`first block read: ... at cell ..., the first at ...`) and that the colour
 maps are bound (`misc: minimap: material ...`).
+
+My first tests (2026-12-09: ESWC A-2 and D-2, Original Alpine and Rally, Sunrise Bay) showed no meshes. What the
+logs and the code say: the map blocks' items hold no corpus (Original: `0 corpora` on every block; Sunrise:
+250 of 375), and most blocks' reads failed (ESWC 1033 of 1050, Sunrise 2171). Checked again in ESWC's code:
+the item's corpora {+0x24, +0x28} and the corpus' item +0x54, place +0x18 are right (CHmsItem::AddCorpus
+0x004410e0, the zone's AddItem 0x004491e0 / 0x0043b7e0, SetItem 0x0043e850, SetLocation 0x0043ed00,
+GetLocation 0x0043e7a0 with the CHmsDyna at +0x48, the same code in Sunrise and Original); a mobil gets its
+corpus when the scene adds it (CScene's AddMobil 0x00598670 / 0x005a0570: zone->AddItem(mobil->item, place)),
+so the blocks' own mobils are not the ones in the scene. Changed: a link's object is read as a mobil only when
+of CSceneMobil's class (any scene object hangs there; its +0x3c read as an item faulted the whole block), a
+moving corpus is skipped, a solid with UseModel is drawn by its model's tree (CPlugSolid Model/UseModel
++0x68/+0x70, Sunrise and Original +0x6c/+0x74), and an item without a corpus is read with its tree's own places
+and kept only when they lie within two cells of its block (else counted, nothing drawn). The log now says per
+block where a failed read stopped (`unreadable at: ... links, ... item, ...`), why corpora were skipped, and
+traces two ground blocks and three others per map with every raw pointer, class id, count and place of the
+chain (`misc: minimap: block N (name), M meshes: block ... cell ... mobil ... item ... corpora ... solid ...
+tree ...; the tree: nodes, shown, placed, with a visual; first visual ... keeper ... loader`), each read
+guarded on its own.

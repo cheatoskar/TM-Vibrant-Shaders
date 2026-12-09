@@ -65,7 +65,7 @@ static const float kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 static const float kTurn90[9] = {0, 0, 1, 0, 1, 0, -1, 0, 0}; // a quarter turn about y (rows)
 
 // One block with one mobil, its item, solid, a mip tree whose level 0 is a tree with a visual drawn by
-// the StaticVisualSplits loader as a triangle list with the split range [1, 2). `game` 0 Forever, 1 ESWC.
+// the StaticVisualSplits loader as a triangle list with the split range [1, 2). `game` 0 Forever, 1 ESWC, 2 Sunrise.
 struct FakeBlock {
     uintptr_t block, mobil, item, solid, corpus, mip, level, visual, keeper, vbObject, ibObject, splits, shader, declarations;
     uintptr_t treeVtable, mipVtable;
@@ -74,7 +74,7 @@ static const uintptr_t kVb = 0x0aaa0000, kIb = 0x0bbb0000, kDecl = 0x0ddd0000;
 static const uint32_t kFormat = 0x1234;
 
 static mr::Layout testLayout(int game, Heap& h, uintptr_t& treeVtable, uintptr_t& mipVtable) {
-    mr::Layout l = game == 0 ? mr::foreverLayout() : mr::eswcLayout();
+    mr::Layout l = game == 0 ? mr::foreverLayout() : game >= 1 ? mr::eswcLayout() : mr::sunriseLayout(false);
     // The code addresses only compared: tokens of this test's own.
     l.treeChildCount = 0x1001, l.treeGetChild = 0x1002, l.mipChildCount = 0x1003, l.mipGetChild = 0x1004;
     l.geometryStatic = 0x2001, l.geometrySplits = 0x2002, l.geometrySubVisuals = 0x2003;
@@ -112,7 +112,7 @@ static FakeBlock makeBlock(const mr::Layout& l, int game, Heap& h, uintptr_t tre
     f.vbObject = h.alloc(0x40), f.ibObject = h.alloc(0x40), f.splits = h.alloc(3 * mr::kSplitSize), f.shader = h.alloc(0x40);
     put(f.block, l.blockMobil, u(f.mobil));
     put(f.mobil, l.mobilItem, u(f.item));
-    if (game == 1) {
+    if (game >= 1) {
         put(f.item, 0, u(classVtable(h, l.itemClass)));
         put(f.solid, 0, u(classVtable(h, l.solidClass)));
     } else {
@@ -267,7 +267,7 @@ static void testBlockReading(int game) {
     {
         // An item that isn't the mobil's (Forever: it doesn't point back; ESWC: not of the item's class).
         const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
-        if (game == 1) put(f.item, 0, u(classVtable(h, 0x0a011000)));
+        if (game >= 1) put(f.item, 0, u(classVtable(h, 0x0a011000)));
         else put(f.item, l.itemMobil, 0);
         const ReadResult r = readFake(l, f.block);
         CHECK(r.meshes.empty() && r.counts.noItem == 1);
@@ -277,7 +277,36 @@ static void testBlockReading(int game) {
         const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
         put(f.corpus, l.corpusItem, 0);
         const ReadResult r = readFake(l, f.block);
-        CHECK(r.meshes.empty() && r.counts.noCorpus == 1);
+        CHECK(r.meshes.empty() && r.counts.noCorpus == 1 && r.counts.corpusForeign == 1);
+    }
+    {
+        // A moving corpus (a CHmsDyna places it, CHmsCorpus::GetLocation): not a block's place.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.corpus, l.corpusDyna, 0x1234);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noCorpus == 1 && r.counts.corpusMoving == 1);
+    }
+    {
+        // An item without corpora, and one with more than a block's: told apart in the log.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.item, l.itemCorpora, 0);
+        ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noCorpus == 1 && r.counts.corporaNone == 1);
+        put(f.item, l.itemCorpora, mr::kMaxCorpora + 1);
+        r = readFake(l, f.block);
+        CHECK(r.meshes.empty() && r.counts.noCorpus == 1 && r.counts.corporaMany == 1);
+    }
+    {
+        // Two corpora of the item (it is in two zones): both places drawn, the second turned.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t second = h.alloc(0x100), corpora = h.alloc(8);
+        put(second, l.corpusItem, u(f.item));
+        putIso(second, l.corpusLocation, kTurn90, 300.0f, 9.0f, 400.0f);
+        put(corpora, 0, u(f.corpus)), put(corpora, 4, u(second));
+        put(f.item, l.itemCorpora, 2), put(f.item, l.itemCorpora + 4, u(corpora));
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 2);
+        if (r.meshes.size() == 2) CHECK(nearly(r.meshes[1].world[3][0], 303.0f) && nearly(r.meshes[1].world[3][2], 399.0f));
     }
     {
         // A block without its mobil.
@@ -294,8 +323,73 @@ static void testBlockReading(int game) {
         put(link, l.linkObject, u(child.mobil));
         put(links, 0, u(link)), put(links, 4, u(link));
         put(f.mobil, l.mobilLinks, 2), put(f.mobil, l.mobilLinks + 4, u(links));
+        if (game >= 1) put(child.mobil, 0, u(classVtable(h, l.mobilClass)));
         const ReadResult r = readFake(l, f.block);
         CHECK(r.meshes.size() == 2 && r.counts.childMobils == 1);
+    }
+    if (game >= 1) {
+        // ESWC: a link's object that isn't a mobil (a light): its +0x3c isn't read as an item. Here that
+        // word holds an address that can't be read; reading it would fail the whole block.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t light = h.alloc(0x100), link = h.alloc(0x40), links = h.alloc(4);
+        put(light, 0, u(classVtable(h, 0x0a005000)));
+        put(light, l.mobilItem, 0x10); // the first page: never readable
+        put(link, l.linkObject, u(light));
+        put(links, 0, u(link));
+        put(f.mobil, l.mobilLinks, 1), put(f.mobil, l.mobilLinks + 4, u(links));
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.otherLinks == 1 && r.counts.childMobils == 0);
+    }
+    if (game >= 1) {
+        // ESWC, Sunrise, Original: a map block's item in no zone (no corpus). Its tree's own places are taken when
+        // they lie at the block's cell (the mesh at 1, 2, 3 m: cell 0, 0 of 32 m cells), else nothing is drawn.
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        put(f.item, l.itemCorpora, 0);
+        mr::Reader r;
+        std::vector<mr::Mesh> out(4);
+        static std::vector<mr::Node> stack(mr::kMaxNodes);
+        r.a = l, r.out = out.data(), r.max = 4, r.stack = stack.data(), r.cellSize = 32.0f;
+        mr::readBlock(r, f.block);
+        CHECK(r.n == 1 && r.counts.treePlaced == 1 && r.counts.corporaNone == 1 && r.counts.meshes == 1);
+        if (r.n == 1) CHECK(nearly(out[0].world[3][0], 1.0f) && nearly(out[0].world[3][2], 3.0f));
+        put(f.block, l.blockCoord, 10), put(f.block, l.blockCoord + 8, 10);
+        mr::Reader r2;
+        r2.a = l, r2.out = out.data(), r2.max = 4, r2.stack = stack.data(), r2.cellSize = 32.0f;
+        mr::readBlock(r2, f.block);
+        CHECK(r2.n == 0 && r2.counts.treeElsewhere == 1 && r2.counts.meshes == 0);
+        // No cell size known: not placed at all.
+        mr::Reader r3;
+        r3.a = l, r3.out = out.data(), r3.max = 4, r3.stack = stack.data();
+        mr::readBlock(r3, f.block);
+        CHECK(r3.n == 0 && r3.counts.treePlaced == 0 && r3.counts.treeElsewhere == 0);
+    }
+    if (game >= 1) {
+        // UseModel: the model solid's tree is drawn (here the solid's own tree is hidden, the model's is the mesh's).
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        const uintptr_t model = h.alloc(0x100), hidden = h.alloc(0x100);
+        put(model, 0, u(classVtable(h, l.solidClass)));
+        put(model, l.solidTree, u(f.mip));
+        put(hidden, 0, u(treeVtable));
+        put(f.solid, l.solidTree, u(hidden));
+        put(f.solid, l.solidModel, u(model)), put(f.solid, l.solidUseModel, 1);
+        const ReadResult r = readFake(l, f.block);
+        CHECK(r.meshes.size() == 1 && r.counts.modelTrees == 1);
+    }
+    {
+        // Where a read stopped: the reader's step at each point (the guard counts a failure there).
+        const FakeBlock f = makeBlock(l, game, h, treeVtable, mipVtable);
+        mr::Reader r;
+        std::vector<mr::Mesh> out(4);
+        static std::vector<mr::Node> stack(mr::kMaxNodes);
+        r.a = l, r.out = out.data(), r.max = 4, r.stack = stack.data();
+        mr::readBlock(r, f.block);
+        CHECK(r.n == 1 && r.stage == mr::kStageTree); // the last step: the tree after its visual
+        put(f.item, l.itemCorpora, 0);
+        mr::Reader r2 = r;
+        r2.n = 0, r2.stage = mr::kStageBlock;
+        mr::readBlock(r2, f.block);
+        CHECK(r2.n == 0 && r2.stage == mr::kStageCorpus);
+        CHECK(std::string(mr::stageName(mr::kStageLinks)) == "links" && std::string(mr::stageName(99)) == "?");
     }
 }
 
@@ -389,6 +483,7 @@ int main() {
     // The Real look's block reading, Forever's layout and Nations ESWC's.
     testBlockReading(0);
     testBlockReading(1);
+    testBlockReading(2); // Sunrise (Original: the same members)
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

@@ -127,7 +127,7 @@ namespace blockmesh {
 // a frame; a new list (another map, the editor's changes) starts over.
 // The picture starting over (topview::epoch changed: a new map or area, a device reset, the
 // setting off and on) starts the reading over too; what the picture holds already is skipped.
-void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data);
+void read(IDirect3DDevice9* device, uint32_t count, uintptr_t data, float cellSize); // cellSize: m, the map's
 // The map's blocks were read once (or can't be in this build): the camera's draws may come in now.
 // Before, they wait, so every mesh a block has comes from the block (the same texture coordinates and
 // colour everywhere; the camera's grass came out coarser) and the camera only adds what no block has.

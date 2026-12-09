@@ -475,7 +475,7 @@ void prepare(IDirect3DDevice9* device) {
     if (settings().mapTextured && blockmesh::available()) {
         // The blocks' meshes read at once (a share a frame), then what is queued drawn.
         const Picture& p = g_picture;
-        if (p.read && p.cells > 0) blockmesh::read(device, p.count, p.data);
+        if (p.read && p.cells > 0) blockmesh::read(device, p.count, p.data, p.cellSize);
         topview::render(device);
     }
     topview::noteFrame(g_drawMs);
