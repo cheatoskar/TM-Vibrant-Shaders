@@ -590,6 +590,17 @@ int main() {
         }
     }
 
+    // CTrackManiaReplayRecord's IsA (Sunrise 0x00785b60, the same bytes in Original and ESWC): itself, then
+    // CConstructionReplayRecord; the last compare (CMwNod, with sete) isn't read.
+    {
+        static const unsigned char kIsa[] = {0x8b, 0x44, 0x24, 0x04, 0x3d, 0x00, 0xe0, 0x07, 0x24, 0x75, 0x08, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc2, 0x04, 0x00,
+                                             0x3d, 0x00, 0xf0, 0x03, 0x24, 0x75, 0x08, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc2, 0x04, 0x00,
+                                             0x33, 0xc9, 0x3d, 0x00, 0x10, 0x00, 0x01, 0x0f, 0x94, 0xc1};
+        CHECK(legacyIsaHas(kIsa, 0x2407e000) && legacyIsaHas(kIsa, 0x2403f000));
+        CHECK(!legacyIsaHas(kIsa, 0x01001000) && !legacyIsaHas(kIsa, 0x2401b000));
+        static const unsigned char kOther[] = {0xb8, 0x00, 0xf0, 0x03, 0x24, 0xc3};
+        CHECK(!legacyIsaHas(kOther, 0x2403f000));
+    }
     // A replay under a race (Sunrise's My Replays with inputs): watched only when the race's car is the replay's own
     // or there is none and no run of the player's is going; never online, never with the player's own car (TMX).
     CHECK(legacyReplayUnderRace(0x1000, false, 0x1000, true));   // the race's car is the replay's

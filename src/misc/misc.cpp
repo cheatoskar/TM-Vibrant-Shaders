@@ -401,8 +401,10 @@ void drawPage() {
 
 void sceneDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start, UINT count,
                const float view[16], const float projection[16]) {
-    // The older games: no camera draws (their material is mostly unknown there), only the blocks.
-    if (g_collect && !engine::legacy() && blockmesh::firstPassDone()) topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
+    // The older games: Sunrise's and Original's camera draws fill in what their blocks don't give (my Original test
+    // 2026-12-09: 1051 of 1070 blocks without a mesh found); ESWC's blocks give theirs, its camera isn't used.
+    if (g_collect && !(engine::legacy() && engine::eswc()) && blockmesh::firstPassDone())
+        topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
 }
 
 void releaseDevice() {
@@ -440,6 +442,7 @@ bool wantsOverlay(const Frame& frame) {
     // The race is followed also while nothing shows (the finish of a run, your best), but only for
     // the split times and the finish effect.
     if (g_settings.splits || g_settings.finishEffect > 0) splits::update();
+    splits::noteWanted();
     int time = 0;
     bool best = false;
     // A finish while hidden (photo mode, a screenshot) has no effect later.

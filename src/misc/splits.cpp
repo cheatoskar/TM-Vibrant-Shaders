@@ -997,21 +997,74 @@ struct PanelChanges {
 };
 PanelChanges g_splitChanges, g_sessionChanges;
 
+// wanted() and its parts frame by frame (an owner's test 2026-12-09: the panel flickers while driving on Original).
+struct WantedChanges {
+    enum Part { Setting, Map, Times, Cps, Recent, Parts };
+    unsigned frames = 0, shown = 0, flips = 0;
+    unsigned byPart[Parts] = {};  // flips with this part changed since the frame before
+    unsigned raceFrames = 0;      // frames with a race running (engine::raceKind)
+    unsigned offInRace[Parts] = {}; // ... without the panel: the setting off, no map, the times not read (no checkpoint yet, none read for 1 s)
+    bool have = false, last = false;
+    bool parts[Parts] = {};
+};
+WantedChanges g_wanted;
+
 std::string describePanel() {
     char text[96];
     snprintf(text, sizeof(text), "%.0f, %.0f, %.0f x %.0f", g_panelPos.x, g_panelPos.y, g_panelSize.x, g_panelSize.y);
     return text;
 }
 
+void noteWanted() {
+    WantedChanges& w = g_wanted;
+    const bool parts[WantedChanges::Parts] = {settings().splits, g.map != nullptr, g.timesValid, !g.run.cps.empty(),
+                                              g.validTick && GetTickCount() - g.validTick < 1000};
+    const bool now = parts[0] && parts[1] && (parts[2] || parts[3] || parts[4]);
+    w.frames++;
+    w.shown += now;
+    if (w.have && now != w.last) {
+        w.flips++;
+        for (int i = 0; i < WantedChanges::Parts; i++) w.byPart[i] += parts[i] != w.parts[i];
+    }
+    const engine::RaceKind race = engine::raceKind();
+    if (race != engine::RaceKind::None && race != engine::RaceKind::Unknown) {
+        w.raceFrames++;
+        if (!now) {
+            if (!parts[0]) w.offInRace[WantedChanges::Setting]++;
+            else if (!parts[1]) w.offInRace[WantedChanges::Map]++;
+            else w.offInRace[WantedChanges::Times]++;
+        }
+    }
+    w.have = true;
+    w.last = now;
+    memcpy(w.parts, parts, sizeof(parts));
+}
+
 std::string takePanelChanges() {
     std::string out = "misc: split panels, the last 60 s: ";
+    WantedChanges& w = g_wanted;
+    char wantedText[400];
+    snprintf(wantedText, sizeof(wantedText),
+             "wanted in %u of %u frames, changed %u times (with the setting changed %u, the map %u, the race times read %u, a checkpoint "
+             "passed %u, a read within 1 s %u); a race ran in %u frames, without the panel in %u of them (setting off %u, no map %u, the "
+             "race times not read for 1 s and no checkpoint yet %u); ",
+             w.shown, w.frames, w.flips, w.byPart[0], w.byPart[1], w.byPart[2], w.byPart[3], w.byPart[4], w.raceFrames,
+             w.offInRace[0] + w.offInRace[1] + w.offInRace[2], w.offInRace[0], w.offInRace[1], w.offInRace[2]);
+    out += wantedText;
+    const bool wantedAny = w.flips || w.raceFrames;
+    const bool have = w.have, last = w.last;
+    bool lastParts[WantedChanges::Parts];
+    memcpy(lastParts, w.parts, sizeof(lastParts));
+    w = WantedChanges();
+    w.have = have, w.last = last; // the next minute's first frame compares with this one's last
+    memcpy(w.parts, lastParts, sizeof(lastParts));
     g_splitChanges.describe(out, "split panel");
     out += "; ";
     g_sessionChanges.describe(out, "session panel");
     char text[96];
     snprintf(text, sizeof(text), "; settings changed by a drag of mine %u times", g_panelWrites);
     out += text;
-    const bool any = g_splitChanges.frames || g_sessionChanges.frames;
+    const bool any = g_splitChanges.frames || g_sessionChanges.frames || wantedAny;
     g_splitChanges.frames = g_sessionChanges.frames = 0;
     g_splitChanges.moved = g_splitChanges.resized = g_sessionChanges.moved = g_sessionChanges.resized = 0;
     g_panelWrites = 0;
