@@ -6772,6 +6772,76 @@ void grassReachSee(void* mip) {
         TMVS_LOG("engine: grass reach: grass mip %p, %d levels, far distance %.1f -> %.1f (the game's %.1f)", mip, count, current[0], out[0], state.game[0]);
 }
 
+// GrassReach's reach and cost in the log (the 2006 engine): each frame the grass mips that picked their blades
+// (a level before the empty last one) and the farthest of them, by the distance the level choice measured
+// (ESWC's mip: the level at its far distances + 8, that distance at + 12, the block detail scale in it).
+// Over kGrassStatFrames frames with grass, logged once after each reach change and each map: what 3x costs
+// against Game, and whether blades are picked out to the far distance (my ESWC capture 460, a car's view:
+// the ground from 32 to 64 m lies in 44 rows of 1440, from 64 to 96 m in 17, near the horizon).
+constexpr int kGrassStatFrames = 600;
+std::unordered_set<const void*> g_grassBladesFrame; // the mips with blades this frame (once each: several cameras)
+float g_grassFarthestFrame = 0.0f;
+struct GrassStats {
+    int frames = 0;
+    unsigned long long blades = 0;
+    unsigned most = 0;
+    float farthest = 0.0f;
+    bool logged = false;
+};
+GrassStats g_grassStats;
+
+bool readGrassLevel(const void* mip, uint32_t& levels, uint32_t& level, float& distance) {
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        levels = *reinterpret_cast<const uint32_t*>(m + g_legacy->grass.mipLevels);
+        level = *reinterpret_cast<const uint32_t*>(m + g_legacy->grass.mipFarZ + 8);
+        distance = *reinterpret_cast<const float*>(m + g_legacy->grass.mipFarZ + 12);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// After a mip's level choice: counted when it is grass and picked its blades.
+void grassCountLevel(const void* mip) {
+    if (!g_legacy || !g_grassSeen || !treeKind(mip).grass) return;
+    uint32_t levels = 0, level = 0;
+    float distance = 0.0f;
+    if (!readGrassLevel(mip, levels, level, distance) || !levels || level + 1 >= levels) return;
+    if (g_grassBladesFrame.size() < 4096) g_grassBladesFrame.insert(mip);
+    if (std::isfinite(distance) && distance > g_grassFarthestFrame) g_grassFarthestFrame = distance;
+}
+
+// Once a frame (grassReach): the frame's counts into the sums, the line after kGrassStatFrames frames with grass.
+void grassStatsFrame(int level) {
+    static int s_level = -1;
+    static LONG s_map = -1;
+    if (level != s_level || s_map != g_mapLoads) {
+        g_grassStats = GrassStats{};
+        s_level = level;
+        s_map = g_mapLoads;
+    }
+    const unsigned blades = static_cast<unsigned>(g_grassBladesFrame.size());
+    const float farthest = g_grassFarthestFrame;
+    g_grassBladesFrame.clear();
+    g_grassFarthestFrame = 0.0f;
+    if (!g_legacy || !g_grassSeen || g_grassStats.logged || blades == 0) return;
+    GrassStats& s = g_grassStats;
+    s.frames++;
+    s.blades += blades;
+    s.most = std::max(s.most, blades);
+    s.farthest = std::max(s.farthest, farthest);
+    if (s.frames < kGrassStatFrames) return;
+    s.logged = true;
+    float farZ = 0.0f;
+    for (const auto& [mip, state] : g_grassMips) farZ = std::max(farZ, state.game[0] * g_grassReach);
+    const float scale = g_mipScaleZ && *g_mipScaleZ > 0.0f ? *g_mipScaleZ : 1.0f;
+    TMVS_LOG("engine: grass reach %s: over %d frames with grass %.1f grass mips a frame drew their blades (at most %u; %zu known), "
+             "the farthest at %.1f against the far distance %.1f (as the level choice measures, block detail scale %.3f taken out)",
+             grassreach::kName[std::clamp(level, 0, grassreach::kLevels - 1)], s.frames, static_cast<double>(s.blades) / s.frames, s.most,
+             g_grassMips.size(), s.farthest / scale, farZ);
+}
+
 // A cell's trees (at most `max`) and their count; false: not readable.
 bool cellTrees(const void* cell, const void** out, unsigned max, unsigned& count) {
     count = 0;
@@ -6808,7 +6878,9 @@ RoadCell cellKind(const void* cell) {
 unsigned __fastcall roadQualityDetour(void* mip, void* edx, float minZ) {
     grassReachSee(mip);
     if (g_roadFactor != 1.0f && roadTree(mip)) minZ *= g_roadFactor;
-    return g_setQuality(mip, edx, minZ);
+    const unsigned level = g_setQuality(mip, edx, minZ);
+    grassCountLevel(mip);
+    return level;
 }
 
 float* cellThreshold(void* cell) {
@@ -6854,6 +6926,7 @@ uintptr_t __fastcall legacyCellDetour(void* zone, void* edx, void* cell, uintptr
 void __fastcall legacyRenderBeforeDetour(void* mip, void* edx, void* a, void* b, void* c, void* d, void* e, uintptr_t f) {
     grassReachSee(mip);
     g_legacyRenderBefore(mip, edx, a, b, c, d, e, f);
+    grassCountLevel(mip);
 }
 
 bool callsTo(uintptr_t site, uintptr_t callee) {
@@ -7088,6 +7161,7 @@ void grassReach(int level) {
         s_level = level;
     }
     g_grassReach = g_grassSeen ? grassreach::reach(level) : 1.0f;
+    grassStatsFrame(level);
 }
 
 void restoreGrassReach() {
