@@ -74,6 +74,10 @@ void testClasses() {
                       L"Texture\\StadiumControlO.Texture.gbx", L"Texture\\DefaultCubeReflectHardSpecA.Texture.gbx"}) == LegacyClass::Glass);
     // Not in the table (the grass blades' render texture, a menu): as without the setting.
     CHECK(cls(kEswc, {L"Texture\\RenderGrassVDep.Texture.Gbx"}) == LegacyClass::Unknown);
+    // The detail grass's blades (VDep Fence: the render texture, the fence's own, its shade): grass, as
+    // Forever's (my capture 436: as decoration they darkened the grass round the car).
+    CHECK(cls(kEswc, {L"Texture\\RenderGrassVDep.Texture.Gbx", L"Texture\\StadiumGrassFenceD.Texture.gbx", L"Texture\\FenceShadeXZ.Texture.gbx"}) ==
+          LegacyClass::Grass);
     CHECK(cls(kEswc, {L"Texture\\CardBgNations.Texture.gbx"}) == LegacyClass::Unknown);
     CHECK(cls(kEswc, {}) == LegacyClass::Unknown);
     CHECK(cls(kEswc, {L"(no file, class 09011000)"}) == LegacyClass::Unknown);
@@ -197,6 +201,18 @@ void testDelayedChoice() {
     CHECK(!useTreeShader(stencilClass(LegacyClass::Rock), grass));
 }
 
+// The minimap's look by the shader's name (the names from my ESWC log 2026-12-09, lower case).
+void testShaderNameLook() {
+    const ShaderNameLook grass = shaderNameLook(L"pdiff pdiff pa tocc px2 grass pc3.shader.gbx?55");
+    CHECK(grass.projected && !grass.cutout && grass.grass);
+    const ShaderNameLook grass2 = shaderNameLook(L"pdiff pdiff pa px2 grass2 pc3.shader.gbx");
+    CHECK(grass2.projected && grass2.grass);
+    const ShaderNameLook road = shaderNameLook(L"tdiff_spec_nrm tocc cspecsoft pc3.shader.gbx?63");
+    CHECK(!road.projected && !road.cutout && !road.grass);
+    const ShaderNameLook blades = shaderNameLook(L"vdep fence pc3.shader.gbx");
+    CHECK(blades.cutout && !blades.projected);
+}
+
 } // namespace
 
 int main() {
@@ -206,6 +222,7 @@ int main() {
     testCache();
     testDelayedChoice();
     testWetDirtRoads();
+    testShaderNameLook();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

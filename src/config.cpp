@@ -39,7 +39,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("GameSunColor", "Game sun colour", "Lighting", Float, gameSunColor, 0.0f, 1.0f),
         TMVS_FIELD("SkyColor", "Sky colour", "Lighting", Color, skyColor, 0.0f, 1.0f),
         TMVS_FIELD("SunElevation", "Sun height", "Lighting", Float, sunElevationOverride, -1.0f, 90.0f),
-        TMVS_FIELD("SunAzimuth", "Sun direction", "Lighting", Float, sunAzimuthOverride, 0.0f, 360.0f),
+        TMVS_FIELD("SunAzimuth", "Sun direction", "Lighting", Float, sunAzimuthOverride, -1.0f, 360.0f),
 
         TMVS_FIELD("SkyMode", "Sky", "Sky", Int, skyMode, 0.0f, 5.0f),
         TMVS_FIELD("SkyEnhance", "Sky enhancement", "Sky", Float, skyEnhance, 0.0f, 1.0f),
@@ -195,9 +195,12 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("DisableGameFX", "Turn off game FX", "Game integration", Bool, disableGameFx, 0.0f, 1.0f),
         TMVS_FIELD("ViewDistance", "View distance", "Game integration", Int, viewDistance, 0.0f, 4.0f),
         TMVS_FIELD("BlockDetail", "Block detail", "Game integration", Int, blockDetail, 0.0f, 4.0f),
+        TMVS_FIELD("GrassReach", "Grass reach", "Game integration", Int, grassReach, 0.0f, 3.0f),
         TMVS_FIELD("DisableGameMSAA", "Turn off game MSAA", "Game integration", Bool, disableGameMSAA, 0.0f, 1.0f),
         TMVS_FIELD("GameMaterials", "Game materials", "Game integration", Bool, gameMaterials, 0.0f, 1.0f),
         TMVS_FIELD("LegacyMaterials", "Ground materials", "Game integration", Bool, legacyMaterials, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyGameShadows", "Game shadows", "Game integration", Bool, legacyGameShadows, 0.0f, 1.0f),
+        TMVS_FIELD("LegacyHdrClamp", "Road highlight fix", "Game integration", Bool, legacyHdrClamp, 0.0f, 1.0f),
         TMVS_FIELD("LegacyWetDirtRoads", "Wet dirt roads", "Game integration", Bool, legacyWetDirtRoads, 0.0f, 1.0f),
         TMVS_FIELD("LegacyGloss", "Road gloss", "Game integration", Float, legacyGloss, 0.0f, 1.0f),
         TMVS_FIELD("GameGBuffer", "Game normals", "Game integration", Bool, gameGBuffer, 0.0f, 1.0f),
@@ -451,7 +454,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.vignette, 0.3f, 0.4f, 0.48f);
             break;
         case Preset::GoldenHour:
-            at(s.fogDensity, 0.2f, 0.35f, 0.45f); // the formula left a haze at Low
+            at(s.fogDensity, 0.1f, 0.2f, 0.26f); // the formula left a haze at Low (Extreme 0.3 since 2.1.1)
             break;
         case Preset::Dreamy:
             at(s.fogDensity, 0.15f, 0.35f, 0.55f);
@@ -459,8 +462,8 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.lift, 0.0f, 0.01f, 0.02f);
             break;
         case Preset::ReplayCinema:
-            at(s.fogDensity, 0.1f, 0.4f, 0.7f);
-            at(s.godRays, 0.5f, 1.0f, 1.3f);
+            at(s.fogDensity, 0.08f, 0.2f, 0.3f); // Extreme 0.4 since 2.1.1 (was 1.0)
+            at(s.godRays, 0.3f, 0.55f, 0.75f);   // Extreme 0.9 (was 1.6)
             break;
         default:
             break; // Competition, Performance: the formula above
@@ -481,7 +484,8 @@ void applyLegacyIntensity(Settings& s, Preset preset, Intensity level) {
     auto push = [m](float& v, float neutral, float lo, float hi) {
         v = std::clamp(neutral + m * (v - neutral), lo, hi);
     };
-    push(s.vignette, 0.0f, 0.0f, 0.55f);
+    // Not the vignette (2.1.1): pushed to its 0.55 at High and Extreme it darkened the ground along the screen's
+    // bottom edge and in the corners, grey under the haze (my ESWC test 2026-12-07, captures 437, 438, 443). It is no light.
     push(s.bloom, 0.0f, 0.0f, 0.35f);
     push(s.volumetricLight, 0.0f, 0.0f, 2.0f);
     push(s.fogDensity, 0.0f, 0.0f, 8.0f);
@@ -592,7 +596,7 @@ std::string presetFromText(const std::wstring& text, const std::string& fallback
 bool isSystemField(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "DisableGameMSAA") || !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "AutoQuality") ||
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || !strcmp(f.key, "GrassReach") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -1703,11 +1707,14 @@ void applyPreset(Settings& s, Preset preset) {
     s.msaaSamples = keepVideo.msaaSamples;
     s.anisotropy = keepVideo.anisotropy;
     s.roadSheenFix = keepVideo.roadSheenFix;
+    s.legacyGameShadows = keepVideo.legacyGameShadows;
+    s.legacyHdrClamp = keepVideo.legacyHdrClamp;
     s.msaaAlphaToCoverage = keepVideo.msaaAlphaToCoverage;
     // View distance and block detail are machine settings too: without these two lines every start (the load
     // applies the preset) and every preset change put them back to the game's (my test 2026-12-01: 1.5x gone).
     s.viewDistance = keepVideo.viewDistance;
     s.blockDetail = keepVideo.blockDetail;
+    s.grassReach = keepVideo.grassReach;
     s.taaOverlayFix = keepTaaOverlayFix;
     s.taaNoFxaa = keepTaaNoFxaa;
     s.taaRawSamples = keepTaaRaw;
@@ -1779,14 +1786,25 @@ void applyPreset(Settings& s, Preset preset) {
             s.skyMode = 1;
             s.cloudAmount = 0.6f;
             // My test of 2026-11-29: a little less orange and haze, longer and stronger shafts at Extreme.
-            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.78f; s.sunColor[2] = 0.52f;
+            // 2.1.1 (my ESWC test 2026-12-07, screen 445: creamy, the same orange everywhere): the warmth comes
+            // from the sun's light on what it lights, not from a white balance over the whole image; the
+            // shadows stay cool, the haze lies mostly toward the sun. Was: sun 1/0.78/0.52 at 0.75, haze 0.55
+            // (scatter 1.4), vibrance 0.3, temperature 0.8, split toning 0.4.
+            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.74f; s.sunColor[2] = 0.46f;
             s.gameSunColor = 0.3f;
+            // A low sun (my test 2026-12-07: SunElevation 15 in the game): our light, shadows and shafts from 15
+            // degrees in the game's own compass direction (-1; the game's baked shading keeps its sun), and the
+            // sky's colours as for 8 degrees, the orange I liked at that height, without its long shadows (7.5
+            // was too pink, my test 2026-12-08).
+            s.sunElevationOverride = 15.0f;
+            s.sunAzimuthOverride = -1.0f;
+            s.skyColorDrop = 7.0f;
             s.skyColor[0] = 0.5f; s.skyColor[1] = 0.62f; s.skyColor[2] = 1.0f;
-            s.sunLight = 0.75f;
+            s.sunLight = 1.0f;
             s.ambientTint = 0.65f;
             s.shadowStrength = 0.75f;
-            s.fogDensity = 0.55f;
-            s.fogSunScatter = 1.4f;
+            s.fogDensity = 0.3f;
+            s.fogSunScatter = 1.8f;
             s.godRays = 1.9f;
             s.godRayDecay = 0.93f;
             s.sunGlow = 1.0f;
@@ -1795,9 +1813,9 @@ void applyPreset(Settings& s, Preset preset) {
             s.reflections = 0.5f;
             s.contrast = 1.1f;
             s.saturation = 1.0f;   // 1.1 and temperature 0.75 until my test of 2026-10-17
-            s.vibrance = 0.3f;
-            s.temperature = 0.8f;
-            s.shadowTint = 0.4f;
+            s.vibrance = 0.15f;
+            s.temperature = 0.25f;
+            s.shadowTint = 0.55f;
             s.vignette = 0.3f;
             break;
         case Preset::Dreamy:
@@ -1981,27 +1999,36 @@ void applyPreset(Settings& s, Preset preset) {
             s.vignette = 0.35f;
             break;
         case Preset::ReplayCinema:
-            s.volumetricLight = 1.0f;
+            // 2.1.1, a film look instead of an effect stack (my test 2026-12-07: oversaturated and harsh,
+            // above all on ESWC's saturated textures): highlights that roll off softly (the curve's shoulder
+            // from 0.4) instead of hard contrast, less colour, warm light against cool shadows, a little haze
+            // and light shafts, a light vignette, fine grain, no colour fringes. Motion blur as a 180 degree
+            // shutter (half the frame's motion) and a light depth of field, both only in replays, intros and
+            // the video export (CinematicOnlyInReplays).
+            s.volumetricLight = 0.6f;
             s.aoStrength = 1.2f;
             s.sunLight = 0.7f;
             s.ambientTint = 0.7f;
-            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.82f; s.sunColor[2] = 0.58f;
-            s.fogDensity = 1.0f;
+            s.sunColor[0] = 1.0f; s.sunColor[1] = 0.86f; s.sunColor[2] = 0.68f;
+            s.fogDensity = 0.4f;
             s.fogSunScatter = 1.2f;
-            s.godRays = 1.6f;
+            s.godRays = 0.9f;
             s.godRayDecay = 0.985f;
-            s.bloom = 0.1f;
-            s.lensFlare = 0.35f;
+            s.bloom = 0.08f;
+            s.lensFlare = 0.15f;
             s.reflections = 0.35f;
-            s.motionBlur = 0.1f;
-            s.depthOfField = 0.08f; // meant for replays: while driving, the auto focus sits on your car
+            s.motionBlur = 0.5f;
+            s.depthOfField = 0.05f; // meant for replays: while driving, the auto focus sits on your car
             s.bokehSize = 10.0f;
-            s.vignette = 0.4f;
-            s.contrast = 1.12f;
-            s.temperature = 0.1f;
-            s.shadowTint = 0.45f;
-            s.filmGrain = 0.025f;
-            s.chromaticAberration = 0.1f;
+            s.vignette = 0.18f;
+            s.contrast = 1.02f;
+            s.saturation = 0.9f;
+            s.vibrance = 0.0f;
+            s.toneKnee = 0.4f;
+            s.temperature = 0.05f;
+            s.shadowTint = 0.35f;
+            s.filmGrain = 0.015f;
+            s.chromaticAberration = 0.0f;
             break;
         case Preset::Storm:
             s.lensDrops = true;
@@ -2359,9 +2386,12 @@ void Config::load() {
     settings.msaaSamples = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"MSAASamples", 4, ini)), 0, 8);
     settings.anisotropy = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"TextureFiltering", 0, ini)), 0, 16);
     settings.roadSheenFix = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"RoadSheenFix", 1, ini)), 0, 1);
+    settings.legacyGameShadows = GetPrivateProfileIntW(L"Settings", L"LegacyGameShadows", 0, ini) != 0;
+    settings.legacyHdrClamp = GetPrivateProfileIntW(L"Settings", L"LegacyHdrClamp", 1, ini) != 0;
     settings.msaaAlphaToCoverage = GetPrivateProfileIntW(L"Settings", L"MSAAAlphaToCoverage", 1, ini) != 0;
     settings.viewDistance = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"ViewDistance", 0, ini)), 0, 4);
     settings.blockDetail = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"BlockDetail", 0, ini)), 0, 4);
+    settings.grassReach = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Settings", L"GrassReach", 0, ini)), 0, 3);
     settings.taaOverlayFix = GetPrivateProfileIntW(L"Settings", L"TAAOverlayFix", 1, ini) != 0;
     settings.taaNoFxaa = GetPrivateProfileIntW(L"Settings", L"TAANoFXAA", 1, ini) != 0;
     settings.taaRawSamples = GetPrivateProfileIntW(L"Settings", L"TAARawSamples", 0, ini) != 0;

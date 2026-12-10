@@ -1,4 +1,5 @@
 #include "misc/internal.h"
+#include "misc/minimapblocks.h"
 #include "capwriter.h"
 #include "casters.h"
 #include "engine.h"
@@ -58,6 +59,7 @@ constexpr float kLowest = -64.0f;       // m: the depth range of the picture (hi
 constexpr float kHighest = 2048.0f;
 constexpr float kMargin = 16.0f;        // m a mesh may reach past the grid area
 constexpr unsigned kStride = 16;        // after the build-up: one draw in 16 looked at per frame
+constexpr unsigned kLegacyPerFrame = 1500; // Sunrise, Original: camera draws looked at per frame at most
 constexpr unsigned kNewPerFrame = 48;  // new meshes measured per frame (their vertices are read: ~20 us each)
 constexpr float kCell = 4.0f;          // m: the place's rounding in the key (the camera's jitter moves it ~1 m)
 constexpr float kNewPerSecond = 40.0f; // after the build-up: new meshes admitted per second at most (a replay's
@@ -83,13 +85,16 @@ Out main(float4 pos : POSITION, float2 uv : TEXCOORD0) {
 const char* kTopPS = R"(
 sampler2D s_Texture : register(s0);
 float4 u_Params : register(c0); // x: 0 the tint alone, 1 a colour texture, 2 a grey texture times the tint;
-                                // y: lowest height (m), z: 1 / height range
+                                // y: lowest height (m), z: 1 / height range; w: 1 a cut-out (the grass
+                                // blades: what the texture's alpha leaves out isn't drawn)
 float4 u_Tint : register(c1);   // the material's colour (grass, dirt, water, the rest grey)
 struct PSOut { float4 colour : COLOR0; float4 height : COLOR1; }; // the height: the depth it wrote (kept with the copy)
 PSOut main(float2 uv : TEXCOORD0, float3 world : TEXCOORD1, float depth : TEXCOORD2) {
     float3 base = u_Tint.rgb;
-    if (u_Params.x > 1.5) base = u_Tint.rgb * (0.55 + 0.9 * tex2D(s_Texture, uv).r);
-    else if (u_Params.x > 0.5) base = tex2D(s_Texture, uv).rgb;
+    float4 t = tex2D(s_Texture, uv);
+    if (u_Params.w > 0.5 && u_Params.x > 0.5) clip(t.a - 0.5);
+    if (u_Params.x > 1.5) base = u_Tint.rgb * (0.55 + 0.9 * t.r);
+    else if (u_Params.x > 0.5) base = t.rgb;
     float3 n = normalize(cross(ddx(world), ddy(world)));
     if (n.y < 0.0) n = -n;
     float light = 0.62 + 0.38 * saturate(dot(n, normalize(float3(0.35, 1.0, 0.25))));
@@ -142,6 +147,7 @@ struct Job {
     bool texcoord = false;
     int mode = 0;          // 0 the tint, 1 a colour texture, 2 a grey texture times the tint
     float tint[4] = {0.55f, 0.55f, 0.58f, 1.0f};
+    bool cutout = false;   // the texture's alpha leaves parts out (grass blades)
     D3DPRIMITIVETYPE type = D3DPT_TRIANGLELIST;
     INT base = 0;
     UINT minIndex = 0, vertices = 0, start = 0, count = 0;
@@ -179,8 +185,32 @@ struct Sums {
     unsigned fromBlocks = 0; // of the new ones: read from the map's blocks (blockmesh.cpp)
 };
 
+// Sunrise's and Original's camera draws (the fallback for blocks whose meshes the reader doesn't find: my Original
+// test 2026-12-09, 1051 of 1070 blocks without one): what became of them, for the log every 60 s.
+struct LegacyDraws {
+    unsigned recorded = 0;   // the main camera's indexed draws seen
+    unsigned overCap = 0;    // past the per-frame cap (looked at in a later frame)
+    unsigned noShader = 0;   // outside the game's shader calls
+    unsigned carMaterial = 0; // a car's or glass material
+    unsigned notOpaque = 0;  // blended, alpha-tested, no depth write (sky, particles, glass, the HUD's 3D parts)
+    unsigned notStatic = 0;  // buffers not in the managed pool (rebuilt each frame)
+    unsigned noPlace = 0;    // no world place from the game's constants (another camera)
+    unsigned nearCar = 0;    // within 12 m of the replay's car (the car, its wheels, its shadow)
+    unsigned waiting = 0;    // not yet seen at the same place 1 s apart (something that moves never is)
+    unsigned noTexture = 0;  // no texture bound (depth, shadow passes)
+    unsigned outside = 0;    // outside the map's area
+    unsigned accepted = 0;   // into the picture
+    unsigned own = 0, stage0 = 0, tint = 0; // ... with the material's colour map, the texture on stage 0, a tint
+};
+
 struct State {
     bool wanted = false;
+    LegacyDraws legacyDraws;
+    std::unordered_map<uint64_t, DWORD> legacySeen; // placement -> when first seen (the 1 s check)
+    std::unordered_map<const void*, bool> legacyCars; // material -> its file is a car's (Vehicles), looked up once
+    unsigned legacyFrame = 0, legacyThisFrame = 0;
+    bool legacyCarKnown = false;
+    float legacyCar[3] = {};
     uint64_t map = 0; // the map's identity (its UID's hash): the same map loaded again keeps the picture
     bool region = false;
     float x0 = 0, z0 = 0, x1 = 1, z1 = 1, top = kHighest;
@@ -244,6 +274,8 @@ struct State {
     DWORD allowanceTick = 0;
     int materialLines = 0;  // materials logged this map (where their colour came from)
     std::unordered_set<uintptr_t> loggedMaterials; // material and how its colour came (once each)
+    int groundLines = 0;                           // ground materials logged this map
+    std::unordered_set<uintptr_t> loggedGround;
     // Placements read from the blocks (addBlockMesh): the camera's draws that find one are counted
     // (the log's check that both ways make the same keys).
     std::unordered_map<uint64_t, bool> blockKeys; // true: the camera found it
@@ -526,15 +558,28 @@ bool greyFormat(D3DFORMAT f) {
     return f == D3DFMT_L8 || f == D3DFMT_A8L8 || f == D3DFMT_A4L4 || f == D3DFMT_L16 || f == D3DFMT_A8;
 }
 
-// The material's colour when no colour texture is known: grass green, dirt brown, water blue, else grey.
+// The material's colour when no colour texture is known: grass green, dirt brown, water blue-green, else grey.
 void materialTint(engine::Material material, float out[4]) {
     switch (material) {
     case engine::Material::Grass: out[0] = 0.30f, out[1] = 0.46f, out[2] = 0.22f; break;
     case engine::Material::Dirt: out[0] = 0.48f, out[1] = 0.35f, out[2] = 0.22f; break;
-    case engine::Material::Water: out[0] = 0.20f, out[1] = 0.36f, out[2] = 0.55f; break;
+    case engine::Material::Water: out[0] = minimap::kWaterColour[0], out[1] = minimap::kWaterColour[1], out[2] = minimap::kWaterColour[2]; break;
     default: out[0] = 0.55f, out[1] = 0.55f, out[2] = 0.58f; break;
     }
     out[3] = 1.0f;
+}
+
+// The older games' ground by the material table's class (engine::minimapLook): grass as Forever's grass.
+void groundTint(engine::MinimapLook::Ground ground, engine::Material material, float out[4]) {
+    switch (ground) {
+    case engine::MinimapLook::Grass: materialTint(engine::Material::Grass, out); break;
+    case engine::MinimapLook::Dirt: materialTint(engine::Material::Dirt, out); break;
+    case engine::MinimapLook::Water: materialTint(engine::Material::Water, out); break;
+    case engine::MinimapLook::Sand: out[0] = 0.70f, out[1] = 0.62f, out[2] = 0.45f, out[3] = 1.0f; break;
+    case engine::MinimapLook::Snow: out[0] = 0.85f, out[1] = 0.87f, out[2] = 0.90f, out[3] = 1.0f; break;
+    case engine::MinimapLook::Rock: out[0] = 0.45f, out[1] = 0.42f, out[2] = 0.38f, out[3] = 1.0f; break;
+    default: materialTint(material, out); break;
+    }
 }
 
 const char* formatName(D3DFORMAT f) {
@@ -698,10 +743,14 @@ void forget() {
     g.buildLines = 0;
     g.materialLines = 0;
     g.loggedMaterials.clear();
+    g.groundLines = 0;
+    g.loggedGround.clear();
     g.allowance = 0.0f;
     g.build = Sums();
     g.blockKeys.clear();
     g.bounds.clear(); // the next map's buffers may sit at the same addresses
+    g.legacySeen.clear();
+    g.legacyCars.clear();
     g.epoch++;
 }
 
@@ -870,9 +919,38 @@ void clearRegion() {
     g.map = 0;
 }
 
+// The older games: a material whose file lies under Vehicles (the cars, their wheels and lights; once per material).
+static bool legacyCarShader(const void* shader) {
+    auto it = g.legacyCars.find(shader);
+    if (it != g.legacyCars.end()) return it->second;
+    wchar_t file[260] = L"";
+    const bool car = engine::materialFile(shader, file, 260) && (wcsstr(file, L"Vehicle") || wcsstr(file, L"vehicle"));
+    g.legacyCars.emplace(shader, car);
+    return car;
+}
+
 void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start, UINT count,
             const float view[16], const float projection[16]) {
     if (!g.wanted || !g.region || g.failed || count == 0) return;
+    // Sunrise and Original: the camera's draws fill in what the blocks didn't give (at most kLegacyPerFrame
+    // looked at per frame, the car and anything that moves left out, see LegacyDraws).
+    const bool legacy = engine::legacy();
+    LegacyDraws& L = g.legacyDraws;
+    if (legacy) {
+        L.recorded++;
+        if (g.legacyFrame != g.frame) {
+            g.legacyFrame = g.frame;
+            g.legacyThisFrame = 0;
+            engine::CarPose pose;
+            g.legacyCarKnown = engine::legacyReplayCarPose(pose);
+            if (g.legacyCarKnown) memcpy(g.legacyCar, pose.position, sizeof(g.legacyCar));
+        }
+        if (g.legacyThisFrame >= kLegacyPerFrame) {
+            L.overCap++;
+            return;
+        }
+        g.legacyThisFrame++;
+    }
     // After the build-up one draw in kStride is looked at per frame (a different one each frame); the
     // others cost a counter (not timed: the clock would cost more than they do).
     const unsigned index = g.drawIndex++;
@@ -890,17 +968,24 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
     const void* shader = engine::currentShader();
     if (!shader) {
         g.window.noShader++;
+        L.noShader += legacy;
         return;
     }
     const engine::Material material = engine::currentMaterial();
-    if (material == engine::Material::Car || material == engine::Material::Glass) return; // cars, ghosts, windows
+    if (material == engine::Material::Car || material == engine::Material::Glass || (legacy && legacyCarShader(shader))) { // cars, ghosts, windows
+        L.carMaterial += legacy;
+        return;
+    }
     DWORD z = FALSE, zwrite = FALSE, blend = FALSE, alphaTest = FALSE, colorWrite = 0;
     device->GetRenderState(D3DRS_ZENABLE, &z);
     device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
     device->GetRenderState(D3DRS_COLORWRITEENABLE, &colorWrite);
-    if (!z || !zwrite || blend || alphaTest || !colorWrite) return;
+    if (!z || !zwrite || blend || alphaTest || !colorWrite) {
+        L.notOpaque += legacy;
+        return;
+    }
     g.window.checked++;
     IDirect3DVertexDeclaration9* decl = nullptr;
     device->GetVertexDeclaration(&decl);
@@ -929,13 +1014,24 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
     // The game's static meshes only (the managed pool): what is rebuilt every frame (particles,
     // the HUD's 3D parts) is left out.
     if (!ok || !j.ib || !managed(j.vb[0]) || !managed(j.ib)) {
+        L.notStatic += legacy;
         releaseJob(j);
         return;
     }
     // Its place: from the game's constants. Not this camera's: left out.
-    if (!casters::drawWorld(device, view, projection, j.world)) {
+    if (!casters::drawWorld(device, view, projection, j.world, legacy)) {
+        L.noPlace += legacy;
         releaseJob(j);
         return;
+    }
+    // The older games: nothing near the replay's car (its body, wheels and shadow move with it).
+    if (legacy && g.legacyCarKnown) {
+        const float dx = j.world[3][0] - g.legacyCar[0], dz = j.world[3][2] - g.legacyCar[2];
+        if (dx * dx + dz * dz < 12.0f * 12.0f) {
+            L.nearCar++;
+            releaseJob(j);
+            return;
+        }
     }
     // The placement's key (findPlacement), the same for a mesh read from the blocks.
     const Placement placement = findPlacement(j);
@@ -952,6 +1048,19 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
     if (stored == kRejected || stored == 4 || (!stored && g.keys.size() >= kMaxKeys)) {
         releaseJob(j);
         return;
+    }
+    // The older games: a placement only once it was seen at the same place at least 1 s apart (a moving car or
+    // ghost never is; the replay's start, where it stands, is covered by the 12 m around the car).
+    if (legacy && !stored) {
+        const DWORD tick = GetTickCount() | 1;
+        if (g.legacySeen.size() >= 50000) g.legacySeen.clear();
+        DWORD& first = g.legacySeen[key];
+        if (!first || tick - first < 1000) {
+            if (!first) first = tick;
+            L.waiting++;
+            releaseJob(j);
+            return;
+        }
     }
     const uint64_t textures = boundTextures(device);
     if (stored && (textures == seen[0] || textures == seen[1])) { // looked at with these textures already
@@ -977,6 +1086,9 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
         names = it->second.names.empty() ? "(none)" : it->second.names.c_str();
         ps->Release();
     }
+    // The older games: the colour map on stage 0 when the shader names none (a pre-lit block's lightmap, on a
+    // later stage, can be the larger texture: my Original test 2026-12-09, wrong textures).
+    if (legacy && named < 0) named = 0;
     wchar_t diffuseFile[96] = L"";
     IDirect3DBaseTexture9* diffuse = engine::materialDiffuse(shader, diffuseFile, 96);
     D3DSURFACE_DESC desc{};
@@ -985,8 +1097,16 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
     int rank = chooseTexture(device, diffuse, named, j.texture, stage, desc, own);
     if (rank == 0) { // nothing bound: not the colour pass (depth, shadows)
         g.window.noTexture++;
+        L.noTexture += legacy;
         releaseJob(j);
         return;
+    }
+    // The older games: a projected colour map (from the world position) isn't sampled at the mesh's coordinates.
+    const engine::MinimapLook look = legacy ? engine::minimapLook(shader) : engine::MinimapLook();
+    if (legacy && look.projected && rank > 1) {
+        gfx::release(j.texture);
+        rank = 1;
+        own = false;
     }
     if (!j.texcoord && rank > 1) { // no texture coordinates to read it with
         gfx::release(j.texture);
@@ -1019,6 +1139,7 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
         float lo[3], hi[3];
         if (!meshBounds(j, info.positionOffset, lo, hi) || !insideMap(j, lo, hi)) {
             g.keys[key] = kRejected; // looked at once
+            L.outside += legacy;
             releaseJob(j);
             return;
         }
@@ -1031,6 +1152,12 @@ void onDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minI
     j.mode = rank >= 3 ? 1 : rank == 2 ? 2 : 0;
     if (!j.mode) gfx::release(j.texture);
     materialTint(material, j.tint);
+    if (legacy) {
+        if (look.ground != engine::MinimapLook::None) groundTint(look.ground, material, j.tint);
+        if (j.mode == 1) j.cutout = look.cutout;
+        L.accepted++;
+        (own ? L.own : j.mode ? L.stage0 : L.tint)++;
+    }
     (j.mode == 1 ? g.window.colour : g.window.grey) += j.mode != 0 ? 1 : 0;
     g.window.ownMap += own ? 1 : 0;
     g.window.added++;
@@ -1064,12 +1191,19 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
     if (!ensureResources(device)) return BlockMeshResult::Unusable;
     if (!g.probe && FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g.probe, nullptr))) g.probe = nullptr;
     const DeclInfo info = declInfo(device, m.decl);
-    if (!info.own || info.streamCount != 1) return BlockMeshResult::Unusable;
+    if (!info.own || info.streamCount < 1) return BlockMeshResult::Unusable;
+    // The game's streams 0 and 1 (the mesh's buffers) to ours: the position's first, the texture coordinates' second.
+    const auto streamBuffer = [&](WORD s, IDirect3DVertexBuffer9*& vb, UINT& stride) {
+        vb = s == 0 ? m.vb : s == 1 ? m.vb2 : nullptr;
+        stride = s == 0 ? m.stride : s == 1 ? m.stride2 : 0;
+        return vb && stride;
+    };
     Job j;
     j.decl = info.own;
-    j.vb[0] = m.vb;
-    j.stride[0] = m.stride;
-    j.streams = 1;
+    j.streams = info.streamCount;
+    for (int i = 0; i < j.streams; i++) {
+        if (!streamBuffer(info.streams[i], j.vb[i], j.stride[i])) return BlockMeshResult::Unusable;
+    }
     j.ib = m.ib;
     j.texcoord = info.texcoord;
     j.type = m.type;
@@ -1083,10 +1217,13 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
     if (placement.stored == kRejected || placement.stored == 4 || (!placement.stored && g.keys.size() >= kMaxKeys)) return BlockMeshResult::Known;
     // Its colour: the material's colour map, if its texture is one of the device's plain textures
     // (the class of a managed texture of ours; a pointer that isn't is left alone).
+    // The older games: a projected colour map (its coordinates from the world position, ESWC's "PDiff" grass)
+    // isn't sampled at the mesh's coordinates: the ground's colour instead (engine::minimapLook).
+    const engine::MinimapLook look = engine::minimapLook(m.shader);
     wchar_t diffuseFile[96] = L"";
     IDirect3DBaseTexture9* diffuse = j.texcoord ? engine::materialDiffuse(m.shader, diffuseFile, 96) : nullptr;
     const bool plain = diffuse && g.probe && sameClass(diffuse, g.probe);
-    const int rank = plain && usableTexture(diffuse) ? 4 : 1;
+    const int rank = plain && usableTexture(diffuse) && !look.projected ? 4 : 1;
     if (placement.stored && rank <= placement.stored) return BlockMeshResult::Known;
     if (!placement.stored) {
         float lo[3], hi[3];
@@ -1098,16 +1235,18 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
         g.window.upgraded++;
     }
     j.vb[0]->AddRef();
+    if (j.vb[1]) j.vb[1]->AddRef();
     j.ib->AddRef();
     if (rank == 4) {
         j.texture = diffuse;
         j.texture->AddRef();
         j.mode = 1;
+        j.cutout = look.cutout;
         g.window.colour++;
         g.window.ownMap++;
     }
     const engine::Material material = engine::materialClass(m.shader);
-    materialTint(material, j.tint);
+    groundTint(look.ground, material, j.tint);
     g.keys[placement.key] = static_cast<uint64_t>(rank);
     g.blockKeys.emplace(placement.key, false);
     g.sinceCopy.push_back(placement.key);
@@ -1123,6 +1262,20 @@ BlockMeshResult addBlockMesh(IDirect3DDevice9* device, const BlockMesh& m) {
                  static_cast<int>(material), diffuseFile[0] ? diffuseFile : L"(none)",
                  diffuseFile[0] && !diffuse ? " (not loaded)" : diffuse && !plain ? " (not a plain texture)" : "",
                  rank == 4 ? "its colour map" : "the material's colour");
+    }
+    // The ground's materials (grass first: my ESWC test had it white), each once a map: where its colour came from.
+    if (look.ground != engine::MinimapLook::None && g.groundLines < 24 &&
+        g.loggedGround.insert(reinterpret_cast<uintptr_t>(m.shader)).second) {
+        g.groundLines++;
+        wchar_t file[160] = L"(unnamed)";
+        engine::materialFile(m.shader, file, 160);
+        const wchar_t* fileName = wcsrchr(file, L'\\');
+        static const char* const kGround[] = {"", "grass", "dirt", "sand", "snow", "rock", "water"};
+        TMVS_LOG("misc: minimap: ground material %ls (%s, class %s): colour from %s%s", fileName ? fileName + 1 : file,
+                 kGround[look.ground < 7 ? look.ground : 0], look.className,
+                 rank == 4 ? "its colour map " : look.projected ? "the ground's colour (its colour map is projected: the mesh has no coordinates for it)"
+                                                : "the ground's colour (no colour map)",
+                 rank == 4 ? (look.cutout ? "(a cut-out: its alpha leaves parts out)" : "") : "");
     }
     g.lowestSeen = std::min(g.lowestSeen, j.world[3][1]);
     g.queue.push_back(j);
@@ -1177,7 +1330,9 @@ bool writeTarget(IDirect3DDevice9* device, IDirect3DSurface9* target, D3DFORMAT 
 // loads it is there at once, its heights and the meshes in it known. Only for a map told by its UID
 // (the high bit).
 constexpr uint32_t kDiskMagic = 0x4D4D5654; // "TVMM"
-constexpr uint32_t kDiskVersion = 3;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone)
+constexpr uint32_t kDiskVersion = 5;        // 2: with the heights; 3: the blocks read first (older ones were the camera's alone);
+                                            // 4: the older games' ground by its class (3 had white grass on ESWC);
+                                            // 5: blue-green water, Sunrise's blocks by their own trees
 struct DiskHeader {
     uint32_t magic, version;
     int32_t width, height, drawn;
@@ -1480,7 +1635,8 @@ void render(IDirect3DDevice9* device) {
             for (int s = 0; s < j.streams; s++) device->SetStreamSource(s, j.vb[s], j.offset[s], j.stride[s]);
             device->SetIndices(j.ib);
             device->SetTexture(0, j.texture);
-            const float params[8] = {static_cast<float>(j.texture ? j.mode : 0), g.ground, 1.0f / 120.0f, 0.0f, j.tint[0], j.tint[1], j.tint[2], 1.0f};
+            const float params[8] = {static_cast<float>(j.texture ? j.mode : 0), g.ground, 1.0f / 120.0f, j.cutout ? 1.0f : 0.0f,
+                                     j.tint[0], j.tint[1], j.tint[2], 1.0f};
             device->SetVertexShaderConstantF(0, &columns[0][0], 8);
             device->SetPixelShaderConstantF(0, params, 2);
             device->DrawIndexedPrimitive(j.type, j.base, j.minIndex, j.vertices, j.start, j.count);
@@ -1514,6 +1670,7 @@ void render(IDirect3DDevice9* device) {
 }
 
 void noteFrame(double drawMs) {
+    if (g.legacyCars.size() > 4096) g.legacyCars.clear();
     g.window.frames++;
     g.window.drawMs += drawMs;
     collectGpu();
@@ -1545,6 +1702,16 @@ void noteFrame(double drawMs) {
     g.window = Sums();
     if (tick - g.windowStart >= kReportMs) {
         logSums("the last 60 s", s_running, (tick - g.windowStart) / 1000.0);
+        const LegacyDraws& L = g.legacyDraws;
+        if (engine::legacy() && L.recorded) {
+            TMVS_LOG("misc: minimap: the game's draws, the last 60 s: %u recorded, %u over the cap of %u a frame; left out: %u outside the game's "
+                     "shader calls, %u a car's or glass material, %u not opaque (sky, particles, glass), %u not static, %u without a place from the "
+                     "game's constants, %u within 12 m of the replay's car, %u not yet seen at the same place 1 s apart, %u without a texture, %u "
+                     "outside the map's area; %u into the picture (%u with the material's colour map, %u with the texture on stage 0, %u tinted)",
+                     L.recorded, L.overCap, kLegacyPerFrame, L.noShader, L.carMaterial, L.notOpaque, L.notStatic, L.noPlace, L.nearCar, L.waiting,
+                     L.noTexture, L.outside, L.accepted, L.own, L.stage0, L.tint);
+        }
+        g.legacyDraws = LegacyDraws();
         s_running = Sums();
         g.windowStart = tick;
     }

@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 
+struct IDirect3DDevice9;
+struct IDirect3DSurface9;
+
 // Horizon Host (TM Horizon's in-game mod menu: horizon\host.dll from its dinput8 loader, or the
 // ModLoader product's HorizonHost.dll) draws its menu and bar in its own hook of the device's Present.
 // Its hook sits in front of ours, so whatever reads the back buffer at our Present finds Horizon's
@@ -42,6 +45,18 @@ void photoMode(bool on);
 bool photoModeOn();
 // Shutdown: a capture still on ends.
 void release();
+
+// Horizon widgets in videos and photos (host ABI 1.13, export HorizonHost_DrawVideoWidgets): the widgets the player chose
+// ("Show in videos" / "Show in photos") drawn by the host into `target` (a render target), into its rect x, y, w, h (the
+// part the picture shows), laid out as on screen at the picture's height. Our captures read before the host draws at the
+// Present, so without this no widget is ever in them. kind: kVideoFrame (timeMs: the video's clock) or kPhoto (timeMs -1).
+// Standalone next to the host and as its modules alike (the export is looked up in its module). Returns the widgets drawn,
+// 0 none chosen, -1 no host with it or nothing possible now. Logged once per kind. Call it inside a hook::InternalScope.
+constexpr int kVideoFrame = 1, kPhoto = 2;
+int drawWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int y, int w, int h, int kind, int timeMs);
+// A part of a larger picture (a hi-res photo's tile; host 0.4.3 export HorizonHost_DrawVideoWidgetsPart): the widgets laid
+// out on a picture w x h whose top left corner is at x, y of `target` (outside it too); only what falls on it is drawn.
+int drawWidgetsPart(IDirect3DDevice9* device, IDirect3DSurface9* target, int x, int y, int w, int h, int kind, int timeMs);
 
 // TMVS 2.0 as Horizon modules (src/modules/hostbridge.cpp): the plugin API instead of the exports above.
 // uiState: what of Horizon is on screen (kMenuOpen ...); capture: the plugin capture flag

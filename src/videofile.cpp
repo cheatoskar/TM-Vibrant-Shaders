@@ -255,6 +255,7 @@ bool videoFrame(void* file, const void* pixels) {
         // The game's frame (bottom-up rows): the crop is the middle rows, which lie together.
         const size_t stride = static_cast<size_t>(e->width) * e->bpp;
         const int skip = (e->height - e->own.height) / 2;
+        if (g_source.gameImage) g_source.gameImage(const_cast<void*>(pixels), e->width, e->height, e->bpp, skip, e->own.height);
         e->encoder->pushBgr(static_cast<const uint8_t*>(pixels) + stride * skip, e->bpp);
         e->fromGame++;
     }
@@ -403,6 +404,9 @@ void install() {
     hooks.audioData = audioData;
     hooks.closed = closed;
     hooks.ownFrameReady = ownFrameReady;
+    hooks.gameImage = [](void* pixels, int width, int height, int bpp) {
+        if (g_source.gameImage) g_source.gameImage(pixels, width, height, bpp, 0, height);
+    };
     engine::setVideoFileHooks(hooks);
 }
 

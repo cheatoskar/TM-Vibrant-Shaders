@@ -247,8 +247,16 @@ struct LoadedCapture {
 bool readBatch(const char* path, const Job& defaults, std::vector<Job>& jobs) {
     FILE* f = fopen(path, "r");
     if (!f) return false;
-    char line[2048];
+    // A whole settings.ini on one line runs past 2 KB: a shorter buffer cut the line, its end (the
+    // overrides) became a job of its own and the overrides were never applied.
+    static char line[1 << 16];
     while (fgets(line, sizeof(line), f)) {
+        const size_t length = strlen(line);
+        if (length == sizeof(line) - 1 && line[length - 1] != '\n' && !feof(f)) {
+            fprintf(stderr, "batch line longer than %u bytes\n", static_cast<unsigned>(sizeof(line) - 1));
+            fclose(f);
+            return false;
+        }
         std::vector<std::string> words;
         for (char* tok = strtok(line, " \t\r\n"); tok; tok = strtok(nullptr, " \t\r\n")) words.push_back(tok);
         if (words.empty() || words[0][0] == '#') continue;

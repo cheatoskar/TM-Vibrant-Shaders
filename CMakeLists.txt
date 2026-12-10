@@ -154,6 +154,7 @@ add_library(tmvs_core STATIC
   src/loopback.cpp
   src/gbufpatch.cpp
   src/msaa.cpp
+  src/shaderpatch.cpp
   src/horizon.cpp
   src/modules/modules.cpp
   ${TMVS_SHADER_HEADERS}
@@ -535,6 +536,15 @@ target_link_libraries(tmvs_menupreview PRIVATE tmvs_clips tmvs_core winhttp shel
 # The menu and ImGui as the plugin builds them; the tool itself at /W4.
 target_compile_options(tmvs_menupreview PRIVATE /EHsc /permissive- /utf-8)
 set_source_files_properties(tools/menupreview.cpp PROPERTIES COMPILE_OPTIONS /W4)
+option(TMVS_MISC_TOOLS_PREVIEW "Build the menu preview with the Misc page windows (--overlay)" ON)
+# --overlay: the Misc page's windows (src/misc) drawn offscreen too; what needs the game is stood in for by
+# tools/overlaypreview_stubs.cpp.
+if(TMVS_MISC_TOOLS_PREVIEW)
+  target_sources(tmvs_menupreview PRIVATE src/misc/misc.cpp src/misc/mapview.cpp src/misc/splits.cpp src/misc/replay.cpp tools/overlaypreview_stubs.cpp)
+  set_source_files_properties(src/misc/misc.cpp src/misc/mapview.cpp src/misc/splits.cpp src/misc/replay.cpp tools/overlaypreview_stubs.cpp
+    PROPERTIES COMPILE_DEFINITIONS TMVS_MISC_TOOLS=1)
+  target_compile_definitions(tmvs_menupreview PRIVATE TMVS_OVERLAY_PREVIEW=1)
+endif()
 
 # settings.ini writer test: the same bytes as WritePrivateProfileString, in one write (development tool).
 add_executable(tmvs_initest tools/initest.cpp)
@@ -580,6 +590,17 @@ target_compile_options(tmvs_photoautotest PRIVATE ${TMVS_OPTIONS})
 add_executable(tmvs_blockdetailtest tools/blockdetailtest.cpp)
 target_include_directories(tmvs_blockdetailtest PRIVATE src)
 target_compile_options(tmvs_blockdetailtest PRIVATE ${TMVS_OPTIONS})
+
+# GrassReach: the grass mips' far distances times the reach, the game's back exactly (src/grassreach.h).
+add_executable(tmvs_grassreachtest tools/grassreachtest.cpp)
+target_include_directories(tmvs_grassreachtest PRIVATE src)
+target_compile_options(tmvs_grassreachtest PRIVATE ${TMVS_OPTIONS})
+
+# The minimap's rules without a game: block kinds (no waypoint block told apart from its road), block names, and
+# on the older games never on screen while a car is driven (src/misc/minimapblocks.h).
+add_executable(tmvs_minimaptest tools/minimaptest.cpp)
+target_include_directories(tmvs_minimaptest PRIVATE src)
+target_compile_options(tmvs_minimaptest PRIVATE ${TMVS_OPTIONS})
 
 # Share code test: every preset round-trips, garbage is refused, the clipboard (development tool).
 add_executable(tmvs_sharetest tools/sharetest.cpp)
@@ -653,6 +674,12 @@ add_executable(tmvs_msaatest tools/msaatest.cpp)
 target_link_libraries(tmvs_msaatest PRIVATE tmvs_core)
 target_compile_options(tmvs_msaatest PRIVATE ${TMVS_OPTIONS})
 
+# Shader patch test (src/shaderpatch.h) on the real graphics card: the older games' block shaders with their colour
+# output cut at white (the Road highlight fix) are accepted by CreatePixelShader and cut at 1 when drawn.
+add_executable(tmvs_shaderpatchtest tools/shaderpatchtest.cpp)
+target_link_libraries(tmvs_shaderpatchtest PRIVATE tmvs_core)
+target_compile_options(tmvs_shaderpatchtest PRIVATE ${TMVS_OPTIONS})
+
 # --- TMVS 2.0 tests ------------------------------------------------------------------------------
 # Module test: the four plugins and tmvs-core.dll loaded by a fake Horizon Host on a D3D9 device in a
 # hidden window, one child process per scenario (load/unload, panels, hotkeys, settings, Reset, Capture
@@ -680,7 +707,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # resource packs, replaytest: the replays).
 set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
-  tmvs_readbacktest tmvs_perfcputest)
+  tmvs_readbacktest tmvs_perfcputest tmvs_shaderpatchtest)
 if(TMVS_MISC_TOOLS)
   list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)
 endif()
@@ -703,7 +730,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest sharetest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest initest keystest
           inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
   tmvs_add_test(${t})
 endforeach()
@@ -711,7 +738,7 @@ if(Python3_FOUND)
   add_test(NAME scissororder COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_scissor_order.py"
            "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
 endif()
-foreach(t msaatest planereadtest readbacktest topviewtest moduletest)
+foreach(t msaatest planereadtest readbacktest topviewtest moduletest shaderpatchtest)
   tmvs_add_test(${t})
   if(TEST ${t})
     set_tests_properties(${t} PROPERTIES LABELS gpu)

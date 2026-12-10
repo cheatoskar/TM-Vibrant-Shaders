@@ -281,7 +281,7 @@ const Field* findField(const char* key) {
 bool isMachineSetting(const Field& f) {
     return !strcmp(f.key, "NeonTrail") || !strncmp(f.key, "Trail", 5) || !strcmp(f.key, "AutoQuality") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "DisableGameMSAA") ||
            !strcmp(f.key, "ReadableGameDepth") || !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
-           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
+           !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || !strcmp(f.key, "GrassReach") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
            !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
@@ -449,7 +449,7 @@ const char* tooltipFor(const char* key) {
         {"GlobalIllumination", "Sunlit surfaces light their surroundings."},
         {"GameSunColor", "How much of the sun's colour comes from the map instead of the preset."},
         {"SunElevation", "Overrides the sun's height in degrees. -1 uses the game's sun."},
-        {"SunAzimuth", "Overrides the compass direction of the sun."},
+        {"SunAzimuth", "Overrides the compass direction of the sun. -1 keeps the game's."},
         {"SkyNight", "How dark the sky gets at night. -1 picks it from the map."},
         {"SkyEffectSize", "0 turns the black hole off. Above 3 the camera is close to it. With the aurora: how strong it shines."},
         {"NightDepth", "How dark the night gets when Night darkening is automatic. 1 is a real night."},
@@ -500,8 +500,11 @@ const char* tooltipFor(const char* key) {
         {"MSAASamples", "Higher is smoother but slower. 4x is the best balance."},
         {"TextureFiltering", "Sharper road and kerbs far away. Higher values can show more fine lines on the road."},
         {"RoadSheenFix", "Removes the light bands along the kerbs that move with the view."},
+        {"LegacyGameShadows", "The game's own sun shadows. Ours replace them."},
+        {"LegacyHdrClamp", "Stops bright tyre-mark shapes on the road with Game HDR."},
         {"ViewDistance", "Draws less of huge maps for more FPS. Far blocks disappear. Not in photo mode or video export."},
         {"BlockDetail", "Keeps curves round further away. Roads get twice the distance, Max keeps everything round."},
+        {"GrassReach", "Draws the grass blades further from the camera."},
         {"TAA", "Smooths edges by blending frames. Costs a little sharpness."},
         {"TAAJitter", "Shifts the image by sub-pixels each frame for finer edges."},
         {"TAAOverlayFix", "Keeps changing digits on the car (CenterSpeed) from smearing."},
@@ -1046,6 +1049,9 @@ bool drawFieldRow(const Field& f, Settings& s, const char* label) {
             } else if (!strcmp(f.key, "BlockDetail")) {
                 static const char* kDetails[] = {"Game", "1.5x, roads 3x", "2x, roads 4x", "4x, roads 8x", "Max"};
                 changed |= pick(label, value, kDetails, IM_ARRAYSIZE(kDetails));
+            } else if (!strcmp(f.key, "GrassReach")) {
+                static const char* kReaches[] = {"Game", "1.5x", "2x", "3x"};
+                changed |= pick(label, value, kReaches, IM_ARRAYSIZE(kReaches));
             } else if (!strcmp(f.key, "Quality")) {
                 static const char* kQualities[] = {"Low (fast)", "Medium", "High"};
                 changed |= pick(label, value, kQualities, IM_ARRAYSIZE(kQualities));
@@ -3212,7 +3218,7 @@ const char* pageTitle(const PageDef& page) {
     return page.title;
 }
 
-// The tab's tooltip; Misc names what this game's page has (no minimap in TM Nations ESWC and TrackMania 2).
+// The tab's tooltip; Misc names what this game's page has (no minimap in TrackMania 2).
 const char* pageHint(const PageDef& page) {
     if (page.id == kMisc && !g_host->miscMinimap) return "Split times, finish effects";
     return page.hint;
@@ -3528,6 +3534,7 @@ struct ThemeFonts {
     ImFont* label = nullptr;
     ImFont* smallFont = nullptr;
     ImFont* display = nullptr;
+    ImFont* mono = nullptr;
 };
 ThemeFonts g_stadiumFonts, g_exchangeFonts;
 ImGuiStyle g_classicStyle; // setupStyle's
@@ -3568,6 +3575,7 @@ void loadThemeFonts(float s) {
     g_stadiumFonts.label = first(embeddedFont(2, 17.0f * s), systemFont("seguisb.ttf", 17.0f * s));
     g_stadiumFonts.title = first(embeddedFont(3, 30.0f * s), systemFont("seguisb.ttf", 30.0f * s));
     g_stadiumFonts.display = first(embeddedFont(3, 44.0f * s), g_stadiumFonts.title);
+    g_stadiumFonts.mono = systemFont("consola.ttf", 16.0f * s);
     g_exchangeFonts.body = systemFont("segoeui.ttf", 16.0f * s);
     g_exchangeFonts.smallFont = systemFont("segoeui.ttf", 13.0f * s);
     g_exchangeFonts.label = first(systemFont("seguisb.ttf", 15.0f * s), g_exchangeFonts.body);
@@ -3668,6 +3676,14 @@ void applyOwnLook(const Theme& t) {
 
 } // namespace
 
+GameColour gameColourOf(const char* name) {
+    if (strstr(name, "United")) return GameColour::United;
+    if (strstr(name, "ESWC")) return GameColour::Eswc;
+    if (strstr(name, "Sunrise")) return GameColour::Sunrise;
+    if (strstr(name, "Original")) return GameColour::Original;
+    return GameColour::Nations;
+}
+
 Theme ownTheme(int choice, GameColour game) {
     Theme t;
     const float s = g_scale;
@@ -3703,7 +3719,7 @@ Theme ownTheme(int choice, GameColour game) {
         t.field = ImVec4(1.0f, 1.0f, 1.0f, 0.07f), t.fieldBorder = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
         t.button = ImVec4(1.0f, 1.0f, 1.0f, 0.10f), t.buttonHover = ImVec4(1.0f, 1.0f, 1.0f, 0.16f);
         t.tint = ImVec4(6.0f / 255.0f, 12.0f / 255.0f, 16.0f / 255.0f, 0.62f);
-        t.fontBody = g_stadiumFonts.body, t.fontLabel = g_stadiumFonts.label, t.fontSmall = g_stadiumFonts.smallFont, t.fontDisplay = g_stadiumFonts.display;
+        t.fontBody = g_stadiumFonts.body, t.fontLabel = g_stadiumFonts.label, t.fontSmall = g_stadiumFonts.smallFont, t.fontDisplay = g_stadiumFonts.display, t.fontMono = g_stadiumFonts.mono;
     }
     return t;
 }

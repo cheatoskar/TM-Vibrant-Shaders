@@ -20,6 +20,7 @@
 #include "modpack.h"
 #include "modules/modules.h"
 #include "msaa.h"
+#include "shaderpatch.h"
 #include "overlay.h"
 #include "pipeline.h"
 #include "autoquality.h"
@@ -448,6 +449,19 @@ void showOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT widt
     }
 }
 
+// Horizon's widgets in a video frame (horizon::drawWidgets) into `target` of width x height, into its part crop (uv: x, y,
+// w, h), at the video's clock (ms since the export started).
+void drawHorizonWidgets(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height, const float crop[4]) {
+    const int x = static_cast<int>(std::lround(crop[0] * static_cast<float>(width)));
+    const int y = static_cast<int>(std::lround(crop[1] * static_cast<float>(height)));
+    const int w = static_cast<int>(std::lround(crop[2] * static_cast<float>(width)));
+    const int h = static_cast<int>(std::lround(crop[3] * static_cast<float>(height)));
+    const double clock = g_videoClock >= 0.0 ? g_videoClock - g_exportStats.clockStart : -1.0;
+    hook::InternalScope internal; // the host's device calls are not the game's
+    horizon::drawWidgets(device, target, x, y, std::min(w, static_cast<int>(width) - x), std::min(h, static_cast<int>(height) - y), horizon::kVideoFrame,
+                         clock >= 0.0 ? static_cast<int>(clock * 1000.0 + 0.5) : -1);
+}
+
 // The frame's last sample is shaded into g_own.frame: preview, then the encoder's planes.
 void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT width, UINT height) {
     videofile::OwnFormat format;
@@ -458,6 +472,9 @@ void finishOwnFrame(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT wi
     // The Misc page's minimap: only here, in the video's frames.
     misc::drawIntoVideo(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop,
                         g_export.fps > 0.0f ? 1.0f / g_export.fps : 0.0f);
+    // Horizon's widgets chosen for videos (Input Display, the run widgets ...), drawn by the host into the part the video
+    // shows, at the video's clock.
+    drawHorizonWidgets(device, g_own.frame.surface, g_own.frame.width, g_own.frame.height, format.crop);
     // Half a step of dither: enough to break the bands of a dark sky, while a full step of noise
     // on every pixel cost the encoder bits everywhere.
     if (!g_pipeline.exportPlanes(device, g_own.frame.texture, static_cast<UINT>(format.width), static_cast<UINT>(format.height), format.crop, tenBit,
@@ -878,7 +895,16 @@ bool isMainTarget(IDirect3DDevice9* device, IDirect3DSurface9* rt) {
 bool sunDirection(const Settings& s, float out[3]) {
     if (s.sunElevationOverride >= 0.0f) {
         const float el = s.sunElevationOverride * 3.14159265f / 180.0f;
-        const float az = s.sunAzimuthOverride * 3.14159265f / 180.0f;
+        float az = s.sunAzimuthOverride * 3.14159265f / 180.0f;
+        // Below 0 (Golden Hour): the game's light's compass direction, so our shadows fall the way its baked
+        // ones do; without a game light 0 as before.
+        if (s.sunAzimuthOverride < 0.0f) {
+            az = 0.0f;
+            if (g_scene.haveLight) {
+                const float x = -g_scene.lightDirection[0], z = -g_scene.lightDirection[2];
+                if (x * x + z * z > 1e-8f) az = atan2f(z, x);
+            }
+        }
         out[0] = cosf(el) * cosf(az);
         out[1] = sinf(el);
         out[2] = cosf(el) * sinf(az);
@@ -4784,6 +4810,240 @@ IDirect3DCubeTexture9* dampedCube(IDirect3DDevice9* device, IDirect3DBaseTexture
     return g_cubeCopy.damped;
 }
 
+// Game shadows (LegacyGameShadows, the older games, 2.1.1; Off by default): ESWC, Sunrise and Original multiply the
+// sunlight of the road and the blocks by the game's own shadow map (road_shader.txt: MapGbxShadow0, texldp, lerp
+// from GbxShadowInShaderRgb1 to 1; in trace_0.txt a 4096x4096 D16 depth texture, the depth compare is the
+// sampling). Coarse and stair-stepped, it laid blue-grey bands beside the pipes and arches over the road that crawl
+// while driving (my screens 453/454; in the game's own image before any effect, the grade made them stronger).
+// Our sun shadows do that job. Off: in the main camera every stage holding a depth texture of the game's (not our
+// INTZ ones; lightmaps and every colour texture are never touched) gets a white texture instead, and the game's goes
+// back after the draw. Effects on only: F7 stays the game's image. The log says once a map what was replaced.
+IDirect3DTexture9* g_whiteTexture = nullptr;
+struct GameShadowSaved {
+    unsigned mask = 0;
+    IDirect3DBaseTexture9* texture[16] = {};
+} g_gameShadow;
+
+bool gameDepthTexture(IDirect3DBaseTexture9* base, D3DSURFACE_DESC& desc) {
+    if (!base || base->GetType() != D3DRTYPE_TEXTURE) return false;
+    if (FAILED(static_cast<IDirect3DTexture9*>(base)->GetLevelDesc(0, &desc))) return false;
+    if (!(desc.Usage & D3DUSAGE_DEPTHSTENCIL)) return false;
+    return desc.Format == D3DFMT_D16 || desc.Format == D3DFMT_D24S8 || desc.Format == D3DFMT_D24X8 || desc.Format == D3DFMT_D32;
+}
+
+IDirect3DTexture9* whiteTexture(IDirect3DDevice9* device) {
+    if (g_whiteTexture) return g_whiteTexture;
+    IDirect3DTexture9* t = nullptr;
+    if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr)) || !t) return nullptr;
+    D3DLOCKED_RECT lr{};
+    if (FAILED(t->LockRect(0, &lr, nullptr, 0))) {
+        t->Release();
+        return nullptr;
+    }
+    *static_cast<DWORD*>(lr.pBits) = 0xffffffffu;
+    t->UnlockRect(0);
+    g_whiteTexture = t;
+    return t;
+}
+
+void releaseWhiteTexture() {
+    if (g_whiteTexture) g_whiteTexture->Release();
+    g_whiteTexture = nullptr;
+}
+
+void gameShadowBeforeDraw(IDirect3DDevice9* device) {
+    g_gameShadow.mask = 0;
+    if (!engine::legacy() || !g_scene.inMainCamera || hook::foreignDrawCaller()) return;
+    const Settings& s = Config::get().settings;
+    if (!s.enabled || s.legacyGameShadows) return;
+    // Once a map: each kind of texture replaced (size, format, stage), a few lines at most.
+    static int s_map = -1, s_lines = 0;
+    static std::set<std::tuple<UINT, UINT, DWORD>> s_seen;
+    if (s_map != engine::mapLoads()) {
+        s_map = engine::mapLoads();
+        s_seen.clear();
+        s_lines = 0;
+    }
+    IDirect3DTexture9* white = nullptr;
+    for (DWORD stage = 0; stage < 16; stage++) {
+        IDirect3DBaseTexture9* base = nullptr;
+        if (FAILED(device->GetTexture(stage, &base)) || !base) continue;
+        D3DSURFACE_DESC desc{};
+        if (!gameDepthTexture(base, desc)) {
+            base->Release();
+            continue;
+        }
+        if (!white) white = whiteTexture(device);
+        if (!white) {
+            base->Release();
+            break;
+        }
+        if (s_lines < 6 && s_seen.insert({desc.Width, static_cast<UINT>(desc.Format), stage}).second) {
+            s_lines++;
+            TMVS_LOG("shadow: the game's shadow map (%ux%u %s) at stage %lu left out of the main camera (Game shadows off)", desc.Width, desc.Height,
+                     tracer::formatName(desc.Format), stage);
+        }
+        hook::InternalScope internal;
+        g_gameShadow.texture[stage] = base; // keeps the reference until put back
+        g_gameShadow.mask |= 1u << stage;
+        device->SetTexture(stage, white);
+    }
+}
+
+void gameShadowAfterDraw(IDirect3DDevice9* device) {
+    if (!g_gameShadow.mask) return;
+    hook::InternalScope internal;
+    for (DWORD stage = 0; stage < 16; stage++) {
+        if (!(g_gameShadow.mask & (1u << stage))) continue;
+        device->SetTexture(stage, g_gameShadow.texture[stage]);
+        g_gameShadow.texture[stage]->Release();
+        g_gameShadow.texture[stage] = nullptr;
+    }
+    g_gameShadow.mask = 0;
+}
+
+// Road highlight clamp (LegacyHdrClamp, the older games, 2.1.1; on by default): with Game HDR the game draws into a
+// float target, which keeps what its block shaders write above white. On ESWC the road's own sky reflection and sun
+// glint (its spec map, tyre-mark patterns and the grates' mesh in it) add up past 1 (capture_454.hdr16: 102 000 pixels
+// of the Stadium blocks above 1, up to 1.6); the game's 8-bit target cuts them at white, so in the game they hardly
+// show. Taken as real light by the tone curve, they came out as bright tyre-mark shapes beside the dark marks, at
+// kerbs and grates most, stronger while driving (my test 2026-12-08: all gone with Game HDR off). On: each Stadium
+// block draw of the main camera (not lamps, not cars: their light stays above white) runs a copy of the game's own
+// pixel shader whose colour output is saturated (_sat on every write to oC0, nothing else changed); the game's
+// shader goes back after the draw. Only while Game HDR's float target is in use.
+// The blocks are known by their pixel shader, not by the material: on the older games nearly no draw of the main
+// camera tells its material (my log 2026-12-08 21:01: 1.67 million draws, every one "no material", none clamped).
+// The blocks' shaders (TDiff_Spec_Nrm TOcc CSpecSoft PC3 and its Trans and Tween kin: road, kerbs, grates, pillars,
+// stands, printed banners) are the ones with the soft cube reflection: "ReflectSoft" in their constant table
+// (MapReflectSoft, In01Comp1PreMod_ReflectSoft; road_shader.txt). The cars (HemiSpec, CubeInvHemiReflec), the
+// grass, the sky, the clouds, the screens and the lamps have other shaders; additive draws are left out as well.
+struct ClampedShader {
+    IDirect3DPixelShader9* shader = nullptr; // ours (null: could not be made or not a block's)
+    bool tried = false;
+    bool block = false; // the blocks' shader family (ReflectSoft)
+};
+std::unordered_map<IDirect3DPixelShader9*, ClampedShader> g_clampedShaders;
+IDirect3DPixelShader9* g_clampSaved = nullptr; // the game's, held until put back
+unsigned g_clampDraws = 0, g_clampFailed = 0;
+// Why a draw of the main camera was or wasn't clamped, for the log once a map (my session 2026-12-08 19:05 had the
+// float target but no clamp line: the log tells which test let the draws through).
+struct ClampCounts {
+    unsigned draws = 0, noHdr = 0, foreign = 0, noShader = 0, notBlock = 0, additive = 0, failed = 0, clamped = 0;
+} g_clampCounts;
+
+void releaseClampedShaders() {
+    for (auto& entry : g_clampedShaders) gfx::release(entry.second.shader);
+    g_clampedShaders.clear();
+}
+
+// The shader's clamped copy if it is one of the blocks' (null: not, or it can't be made). Read once per shader.
+IDirect3DPixelShader9* clampedShaderFor(IDirect3DDevice9* device, IDirect3DPixelShader9* game) {
+    ClampedShader& c = g_clampedShaders[game];
+    if (c.tried) return c.shader;
+    c.tried = true;
+    static int s_lines = 0;
+    UINT size = 0;
+    HRESULT hr = game->GetFunction(nullptr, &size);
+    std::vector<DWORD> code(size >= 8 ? size / 4 : 0);
+    if (SUCCEEDED(hr) && size >= 8) hr = game->GetFunction(code.data(), &size);
+    if (FAILED(hr) || code.empty()) {
+        g_clampFailed++;
+        if (s_lines++ < 8)
+            TMVS_LOG("road: the highlight clamp can't read shader %p (GetFunction 0x%08lx)", static_cast<void*>(game), static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+    c.block = shaderpatch::containsText(code, "ReflectSoft");
+    if (!c.block) return nullptr;
+    const DWORD version = code[0];
+    // Not _sat on the write to oC0 itself: the runtime refused those copies (D3DERR_INVALIDCALL, my log 2026-12-08
+    // 21:39). The writes go to a free temp, saturated and moved to oC0 at the end (src/shaderpatch.h).
+    if (!shaderpatch::saturateColourOutput(code)) {
+        g_clampFailed++;
+        if (s_lines++ < 8)
+            TMVS_LOG("road: the highlight clamp can't take block shader %p (version 0x%08lx, %u bytes): no write to the colour output or no free temp register",
+                     static_cast<void*>(game), static_cast<unsigned long>(version), size);
+        return nullptr;
+    }
+    hook::InternalScope internal;
+    hr = device->CreatePixelShader(code.data(), &c.shader);
+    if (FAILED(hr)) {
+        c.shader = nullptr;
+        g_clampFailed++;
+    }
+    if (s_lines++ < 8)
+        TMVS_LOG("road: highlight clamp for block shader %p (version 0x%08lx, %u bytes): %s (0x%08lx)", static_cast<void*>(game),
+                 static_cast<unsigned long>(version), size, c.shader ? "made" : "CreatePixelShader failed", static_cast<unsigned long>(hr));
+    return c.shader;
+}
+
+void logClampCounts() {
+    static int s_map = -1;
+    if (s_map == engine::mapLoads() || g_clampCounts.draws < 5000) return;
+    s_map = engine::mapLoads();
+    const ClampCounts& n = g_clampCounts;
+    unsigned blockShaders = 0;
+    for (const auto& entry : g_clampedShaders) blockShaders += entry.second.block ? 1 : 0;
+    TMVS_LOG("road: highlight clamp, main camera draws %u: clamped %u; not: no float target %u, another mod's %u, no pixel shader %u, "
+             "not a block shader %u, additive %u, shader not clampable %u (%u shaders seen, %u of the blocks')",
+             n.draws, n.clamped, n.noHdr, n.foreign, n.noShader, n.notBlock, n.additive, n.failed,
+             static_cast<unsigned>(g_clampedShaders.size()), blockShaders);
+    g_clampCounts = ClampCounts();
+}
+
+void hdrClampBeforeDraw(IDirect3DDevice9* device) {
+    g_clampSaved = nullptr;
+    if (!engine::legacy() || !g_scene.inMainCamera) return;
+    const Settings& s = Config::get().settings;
+    if (!s.enabled || !s.legacyHdrClamp) return;
+    ClampCounts& n = g_clampCounts;
+    n.draws++;
+    logClampCounts();
+    if (!g_hdrGame) {
+        n.noHdr++;
+        return;
+    }
+    if (hook::foreignDrawCaller()) {
+        n.foreign++;
+        return;
+    }
+    IDirect3DPixelShader9* game = nullptr;
+    device->GetPixelShader(&game);
+    if (!game) { // fixed function: its output is cut by its own combiner
+        n.noShader++;
+        return;
+    }
+    IDirect3DPixelShader9* ours = clampedShaderFor(device, game);
+    if (!ours) {
+        const auto it = g_clampedShaders.find(game);
+        if (it != g_clampedShaders.end() && it->second.block) n.failed++;
+        else n.notBlock++;
+        game->Release();
+        return;
+    }
+    // Light added on top (dest ONE): what it adds is light, it stays.
+    DWORD blend = FALSE, dest = D3DBLEND_ZERO;
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device->GetRenderState(D3DRS_DESTBLEND, &dest);
+    if (blend && dest == D3DBLEND_ONE) {
+        n.additive++;
+        game->Release();
+        return;
+    }
+    hook::InternalScope internal;
+    g_clampSaved = game; // the reference GetPixelShader took, given back after the draw
+    device->SetPixelShader(ours);
+    g_clampDraws++;
+    n.clamped++;
+}
+
+void hdrClampAfterDraw(IDirect3DDevice9* device) {
+    if (!g_clampSaved) return;
+    hook::InternalScope internal;
+    device->SetPixelShader(g_clampSaved);
+    g_clampSaved->Release();
+    g_clampSaved = nullptr;
+}
+
 void sheenBeforeDraw(IDirect3DDevice9* device) {
     g_sheenStage = -1;
     if (!g_scene.inMainCamera || hook::foreignDrawCaller()) return;
@@ -4893,6 +5153,8 @@ void onDrawDone(IDirect3DDevice9* device) {
     sheenAfterDraw(device);
     waterAfterDraw(device);
     anisoAfterDraw(device);
+    gameShadowAfterDraw(device);
+    hdrClampAfterDraw(device);
     overlapBiasDone(device);
     ghostDrawDone(device);
     screenDrawDone(device); // RenderScale: the game's vertex state back after a draw in screen pixels
@@ -6284,6 +6546,8 @@ void onFrameBegin() {
     }
     // Block detail: the game's mesh distance scale (each frame: the game sets it again with its display settings).
     engine::blockDetail(Config::get().settings.blockDetail);
+    // Grass reach: the grass mips' far distances (each mip changed when it is next drawn).
+    engine::grassReach(Config::get().settings.grassReach);
     updateLens();
     updateJitter();
     g_cameraIndex = 0;
@@ -6696,6 +6960,8 @@ void onDraw(IDirect3DDevice9* device) {
     msaaBeforeDraw(device); // after onDrawAdded: an additive draw is blended, no alpha to coverage
     ghostBeforeDraw(device);
     anisoBeforeDraw(device);
+    gameShadowBeforeDraw(device);
+    hdrClampBeforeDraw(device);
     sheenBeforeDraw(device);
     waterCalmBeforeDraw(device);
     waterMirrorBeforeDraw(device);
@@ -6958,7 +7224,9 @@ void onDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UI
     if (material == engine::Material::Car || material == engine::Material::Glass || material == engine::Material::Water) return;
     // Stadium's detail grass (alpha-tested Grass: blades a hand high, only around the camera): in the
     // near map it shaded the grass under it in a dark, speckled patch; the flat ground is kept.
-    if (alphaTest && material == engine::Material::Grass && !engine::legacy()) return;
+    // The 2006 engine's (ESWC's StadiumGrassFence, by the table's Grass class) the same: kept as a caster,
+    // its blades darkened the grass round the car down to a quarter (my ESWC capture 436).
+    if (alphaTest && material == engine::Material::Grass && (!engine::legacy() || engine::legacyGrassDraw())) return;
     // The 2006 engine's car by its material (LegacyMaterials: its stencil class stays Other, the Car class
     // comes from the table); the 4 m around the car (castersTick) stays for cars the table doesn't know.
     if (engine::legacy() && engine::legacyCarDraw()) return;
@@ -7124,6 +7392,72 @@ void writeScreenshot(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
 // Host's menu and bar) has drawn nothing yet, nor has our own menu.
 bool g_frameEndThisFrame = false; // this frame's back buffer was read here (until the next Present)
 
+// The game's own video frames (its AVI with the codec dialog, the MP4 from its image when the mod's frames are off or not
+// ready): Horizon's widgets composited into the image the game writes, after it read the frame back. What the game reads
+// (TMNF 0x009a44ac..0x009a4531, RenderFrameEnd of a flagged frame): its viewport's colour buffer 0 (+0x9fc, +0x10), through
+// its resolve surface (+0x160c) when multisampled, by GetRenderTargetData into +0x1608, then bottom-up BGR into the image
+// VideoStreamWrite gets. Drawing into that surface at the frame end would also put the widgets on screen (the frame is
+// presented, and Horizon draws its own widgets over it: twice, the window's opacity twice), so the frame stays as it is: the
+// host draws the widgets into a clear layer of the image's size, read back and blended into the image here. With the
+// game's motion blur (sub-frames) only the last sub-frame's write gets here, with the finished average in it: the widgets
+// go in once, at full strength, never averaged.
+struct WidgetLayer {
+    IDirect3DSurface9* target = nullptr;   // A8R8G8B8 render target, the image's size (default pool)
+    IDirect3DSurface9* readback = nullptr; // system memory
+    UINT width = 0, height = 0;
+    bool failedLogged = false;
+} g_widgetLayer;
+
+void releaseWidgetLayer() {
+    if (g_widgetLayer.target) g_widgetLayer.target->Release();
+    if (g_widgetLayer.readback) g_widgetLayer.readback->Release();
+    g_widgetLayer.target = g_widgetLayer.readback = nullptr;
+    g_widgetLayer.width = g_widgetLayer.height = 0;
+}
+
+void horizonWidgetsIntoGameImage(void* pixels, int width, int height, int bpp, int top, int count) {
+    if (!g_exporting || !g_device || !pixels || width < 16 || height < 16 || (bpp != 3 && bpp != 4) || count < 16 || top < 0 || top + count > height) return;
+    if (g_device->TestCooperativeLevel() != D3D_OK) return;
+    hook::InternalScope internal; // the host's device calls and ours are not the game's
+    WidgetLayer& l = g_widgetLayer;
+    if (l.width != static_cast<UINT>(width) || l.height != static_cast<UINT>(height) || !l.target || !l.readback) {
+        releaseWidgetLayer();
+        if (FAILED(g_device->CreateRenderTarget(width, height, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &l.target, nullptr)) ||
+            FAILED(g_device->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &l.readback, nullptr))) {
+            releaseWidgetLayer();
+            if (!l.failedLogged) TMVS_LOG("horizon: no widgets in the game's video frames: no %dx%d layer", width, height);
+            l.failedLogged = true;
+            return;
+        }
+        l.width = static_cast<UINT>(width);
+        l.height = static_cast<UINT>(height);
+    }
+    if (FAILED(g_device->ColorFill(l.target, nullptr, D3DCOLOR_ARGB(0, 0, 0, 0)))) return;
+    // the rows the video shows (the MP4's crop: the middle rows), at the video's clock
+    const double clock = g_videoClock >= 0.0 ? g_videoClock - g_exportStats.clockStart : -1.0;
+    const int drawn = horizon::drawWidgets(g_device, l.target, 0, top, width, count, horizon::kVideoFrame,
+                                           clock >= 0.0 ? static_cast<int>(clock * 1000.0 + 0.5) : -1);
+    if (drawn <= 0) return; // none chosen, or the host could not: the image as the game read it
+    D3DLOCKED_RECT locked{};
+    if (FAILED(g_device->GetRenderTargetData(l.target, l.readback)) || FAILED(l.readback->LockRect(&locked, nullptr, D3DLOCK_READONLY))) return;
+    // the layer: colour premultiplied (ImGui's blend over a clear target), alpha its coverage; the image bottom-up
+    const size_t stride = static_cast<size_t>(width) * bpp;
+    for (int row = top; row < top + count; row++) {
+        const uint8_t* src = static_cast<const uint8_t*>(locked.pBits) + static_cast<size_t>(row) * locked.Pitch;
+        uint8_t* dst = static_cast<uint8_t*>(pixels) + static_cast<size_t>(height - 1 - row) * stride;
+        for (int px = 0; px < width; px++, src += 4, dst += bpp) {
+            const unsigned a = src[3];
+            if (a == 0 && src[0] == 0 && src[1] == 0 && src[2] == 0) continue;
+            const unsigned keep = 255u - a;
+            for (int c = 0; c < 3; c++) {
+                const unsigned v = src[c] + (dst[c] * keep + 127u) / 255u; // B, G, R in both
+                dst[c] = static_cast<uint8_t>(v > 255u ? 255u : v);
+            }
+        }
+    }
+    l.readback->UnlockRect();
+}
+
 void onFrameEnd() {
     tracer::event("## RenderFrameEnd");
     // The VR mod draws into its own targets: its frames stay with the Present.
@@ -7165,6 +7499,7 @@ void onDeviceCreated(IDirect3DDevice9* device) {
 }
 
 void onPreReset() {
+    releaseWidgetLayer(); // its target is in the default pool
     g_mirror.ours = nullptr; // the game's keeper releases it now (SharpWaterMirror)
     g_mirror.previous = nullptr;
     releaseMirrorMs();       // ... and its multisampled camera target (ours)
@@ -7177,6 +7512,8 @@ void onPreReset() {
     releaseFresnelCopy();
     releaseCubeCopy();
     releaseCalmCopies();
+    releaseWhiteTexture();
+    releaseClampedShaders();
     if (g_device) coverageAfterDraw(g_device);
     coverageRelease(); // video memory: made again after the Reset
     releaseCarQueries();
@@ -7883,6 +8220,7 @@ void bootOnce() {
     frames.written = ownWritten;
     frames.ready = ownReady;
     frames.flush = ownFlushAll;
+    frames.gameImage = horizonWidgetsIntoGameImage;
     videofile::setFrameSource(frames);
     engine::setMoonAtLoad(moonAtLoad);
     engine::setModPackChooser(modPackAnswer);
@@ -8034,6 +8372,7 @@ void shutdown() {
     overlay::shutdown();
     audio::shutdown();
     engine::restoreBlockDetail();
+    engine::restoreGrassReach();
     hook::remove();
 }
 

@@ -1,7 +1,9 @@
 #pragma once
 #include <d3d9.h>
+#include <cstdint>
 #include <string>
 #include <vector>
+#include "misc/meshread.h"
 
 // Hooks into the TrackMania Forever "Vision" engine (CVisionViewportDx9).
 //
@@ -11,6 +13,15 @@
 // the engine untouched and the plugin falls back to Present-time rendering.
 namespace tmshaders {
 namespace engine {
+
+// A tick stamp that is never 0 (0 means none) and never ahead of GetTickCount(): `GetTickCount() | 1` was 1 ms
+// ahead on an even tick, and `GetTickCount() - stamp` then wrapped to 4294967295 for a whole tick (about 16 ms),
+// so a race read a frame ago looked older than 1 s or 5 s (the split panel flickered on ESWC and Original, my
+// test 2026-12-09: switched 488 times in a minute of driving).
+inline DWORD tickStamp() {
+    const DWORD now = GetTickCount();
+    return now ? now : 1;
+}
 
 struct Matrix4 {
     float m[4][4];
@@ -76,6 +87,7 @@ int legacyGame();
 struct LegacyFeatures {
     bool viewDistance = false; // CHmsCamera::ZClipCompute hooked (ViewDistance)
     bool blockDetail = false;  // CPlugTreeVisualMip::s_ScaleZ found (BlockDetail)
+    bool grassReach = false;   // the grass mips' level choice found (GrassReach; ESWC)
     bool gameFx = false;       // the game's bloom / colour FX CanActive patched (DisableGameFX)
     bool freeCam = false;      // the free camera's switch hooked (auto photo mode)
 };
@@ -158,6 +170,9 @@ bool carDrawNow();
 void hideEditor(bool hide);
 // The replay editor (MediaTracker) is open: the app's editor is one (read only).
 bool replayEditorOpen();
+// Any editor is open (the app's editor slot holds one: the map editor, the replay editor, ...; on a server Horizon
+// Host sees one there all session). Not readable: true.
+bool editorOpen();
 void hideOverlay(bool hide);
 
 // Skips the game's own FX post-processing (bloom and colour filter, the launcher's "FX"
@@ -181,6 +196,13 @@ void viewDistanceLimit(float metres);
 void blockDetail(int level);
 // The mod unloads: the block meshes' distance scale back to the game's (nothing when BlockDetail never wrote it).
 void restoreBlockDetail();
+// GrassReach: 0 the game's detail grass (the blades around the camera), 1/2/3 to 1.5x/2x/3x its distance. The
+// grass mips' own far distances (CPlugTreeVisualMip::LevelsFarZ, which the level choice and the fence shader
+// both read), multiplied when each is next drawn; Game puts the game's values back the same way. Called each
+// frame. Visual only. TMNF, TMUF and Nations ESWC.
+void grassReach(int level);
+// The mod unloads: the game's far distances back on every grass mip still holding ours.
+void restoreGrassReach();
 
 // The game's material (CPlugShader) of the draw call being made, null between draws and
 // without the hooks. A first step towards per-material masks (lamps, glass, water).
@@ -243,6 +265,19 @@ Material currentMaterial();
 // The class and shader file of a material (currentShader; false: no name). For F12's
 // material ids (capture_NNN.mat).
 Material materialClass(const void* shader);
+// How the minimap's Real look draws a material from above. The older games: the ground's class from the
+// material table (independent of LegacyMaterials), whether its colour texture is projected (the shader's name
+// has "PDiff": its texture coordinates come from the world position, not the mesh's, so the mesh's own would
+// sample one spot of it) and whether it is a cut-out (grass blades, "Fence": alpha tested). Forever: the
+// material's class alone.
+struct MinimapLook {
+    enum Ground : unsigned char { None = 0, Grass, Dirt, Sand, Snow, Rock, Water };
+    Ground ground = None;
+    bool projected = false;
+    bool cutout = false;
+    const char* className = "";   // the table's class name ("" none), for the log
+};
+MinimapLook minimapLook(const void* shader);
 // A booster pad: Stadium's turbo pads and the cycling TurboRoulette, decals the game draws over
 // the road that light themselves (the shader's or one of its textures' file names has "Turbo"
 // in it). Forever only; one look per material and map. currentSelfLit: the material being drawn.
@@ -262,17 +297,14 @@ IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t
 // would upload that copy into the slot's texture). Forever only. SharpWaterMirror swaps the
 // sea's mirror texture there (plugin.cpp).
 IDirect3DBaseTexture9** materialTextureSlot(const void* shader, const wchar_t* name);
-// The game's code addresses (rebased to this process) the minimap's block reading compares its
-// reads against: never called, only compared (a mesh tree's class by its vtable's child functions,
-// a visual's geometry kind by its keeper's loader). False on an unknown build.
-struct MeshReadAddresses {
-    uintptr_t treeChildCount, treeGetChild; // CPlugTree's vtable slots 31 and 32 (its children at +0x28)
-    uintptr_t mipChildCount, mipGetChild;   // CPlugTreeVisualMip's (children at +0x28, then its levels at +0xac)
-    // CDx9VisualKeeper::LoadAndPrepareGeometry_Static, _StaticVisualSplits, _StaticSubVisuals
-    uintptr_t geometryStatic, geometrySplits, geometrySubVisuals;
-    uintptr_t declarations; // CDx9VertexDeclaration::s_Declarations: CFastBuffer of {SStreamDecl, SStreamDecl, IDirect3DVertexDeclaration9*}
-};
-bool meshReadAddresses(MeshReadAddresses& out);
+// Where the minimap's block reading (misc/blockmesh.cpp, misc/meshread.h) finds a block's meshes in
+// this game: the members' offsets and the game's code addresses (rebased to this process) it compares
+// its reads against, never called (a mesh tree's class by its vtable's child functions, a visual's
+// geometry kind by its keeper's loader). Forever and the three 2006 engine games (meshread.h:
+// foreverLayout, eswcLayout, sunriseLayout); false on an unknown build.
+bool meshLayout(misc::meshread::Layout& out);
+// The 2006 engine: a CConstructionBlock's name (its info's file name without the extension), for the log.
+std::string legacyBlockName(uintptr_t block);
 // The draws' materials are known and their textures can be read: the neon strips are told by
 // their material (Material::Neon), not by their colour. False on an unknown build, without the
 // draw hooks, or while no texture had a file name yet.
@@ -288,6 +320,10 @@ void legacyCensus(bool on);
 // snow and rock (no reflections there), Other for everything else. Its draw hooks are installed
 // at the first frame it is on. Ignored on every other game.
 void legacyMaterials(bool on);
+// The 2006 engine's draw hooks (the material of each draw) also for the minimap's Real look, which records the
+// game's draws (misc/topview.cpp needs currentShader): with LegacyMaterials off they were never installed and
+// Original's minimap got no draws at all (my test 2026-12-09). The hooks change nothing by themselves.
+void legacyDrawHooks(bool on);
 // LegacyWetDirtRoads (settings), once a frame: with LegacyMaterials, dirt roads answer Dirt (wet sheen and
 // puddles as on Forever's dirt, no dry mirror) instead of Grass (dry like the rest of the ground).
 void legacyWetDirtRoads(bool on);
@@ -295,6 +331,9 @@ void legacyWetDirtRoads(bool on);
 bool legacyMaterialsActive();
 // The draw being made is a car's (the table's Car class, by its textures; false without LegacyMaterials).
 bool legacyCarDraw();
+// The draw being made is grass by the table (its Grass class, not dirt roads that answer Grass; false
+// without LegacyMaterials).
+bool legacyGrassDraw();
 
 // The free camera (cam 7 in replays, the editor's) is on. False without the hook.
 bool freeCamActive();
@@ -368,6 +407,36 @@ const void* currentMap();
 std::string idText(const void* id);
 // The map's UID (its CMwId at challenge +0xdc), "" none.
 std::string currentMapUid();
+// The 2006 engine (ESWC, Sunrise, Original), for the minimap (src/misc/mapview.cpp), read only. The open
+// map's block list as it stands (its count and storage: a change means the editor changed the blocks),
+// false: no map or not readable.
+bool legacyMapBlockList(uint32_t& count, uintptr_t& data);
+// The open map's blocks: each block's name (its info's file name without the extension, e.g.
+// "StadiumRoadMain"), the grid cells it takes (its own units, already turned with it) and the map's cell
+// size from its collection (Stadium 32 x 8 m). Every object told by its class before it is read; a block or
+// unit that doesn't look like the game's is left out and counted.
+struct LegacyMapBlocks {
+    float cellSize = 0.0f, cellHeight = 0.0f; // m (the collection's SquareSize, SquareHeight)
+    uint32_t count = 0;                       // blocks in the map's list
+    uintptr_t data = 0;                       // the list's storage
+    int unreadable = 0;                       // not a block, or its units not readable
+    int originOnly = 0;                       // no units: only the block's own cell
+    struct Block {
+        int name = 0;                         // index into names
+        int firstCell = 0, cellCount = 0;     // into cells (x, y, z each)
+    };
+    std::vector<std::string> names;
+    std::vector<Block> blocks;
+    std::vector<int> cells;
+};
+bool legacyMapBlocks(LegacyMapBlocks& out);
+// The 2006 engine: a replay shows (the replay editor, or Nations ESWC's clip viewer: a replay watched or shot
+// as a video) and no race's car is driven (misc/minimapblocks.h: legacyShown). The minimap's only screen.
+bool legacyReplayShown();
+// The 2006 engine: the car of the replay that shows (the app's ReplayRecord: the ghost the replay editor
+// follows, else its first ghost with a car; its ReplayMobil, where the game draws it), source 2. False
+// without a replay or when nothing there looks like the game's.
+bool legacyReplayCarPose(CarPose& pose);
 // The local player's race as the game's HUD keeps it (CTrackManiaPlayerInfo, the same layout in
 // both builds): its clock and the race time at each checkpoint. False when no race checked its
 // player within the last few seconds (a finished race stops checking soon after the finish).
@@ -436,6 +505,10 @@ struct VideoFileHooks {
     // videoFrame will take the mod's own frame, so the game skips reading its image back
     // (GetRenderTargetData and the conversion); videoFrame then gets the last image it did read.
     bool (*ownFrameReady)(void* file) = nullptr;
+    // The game's own image goes into its AVI (videoFrame did not take it): bottom-up rows of width x height x bytesPerPixel,
+    // read back from the frame (its viewport's colour surface, after the motion blur's average and the overlay). The mod
+    // may draw on it before it is written (Horizon's widgets). Not called when the header does not look like one.
+    void (*gameImage)(void* pixels, int width, int height, int bytesPerPixel) = nullptr;
 };
 void setVideoFileHooks(const VideoFileHooks& hooks);
 bool videoFileHooked(); // false: another build, the game's AVI as always

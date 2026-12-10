@@ -752,7 +752,10 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[24][2] = s.focusDistance;
     c[24][3] = s.bokehSize;
     c[25][0] = s.grassDetail;
-    c[25][1] = s.mowingStripes;
+    // Not on the older games: their grass has the game's own mowing stripes (ESWC's StadiumGrassStripe), and ours
+    // (8 m along world x) laid a second, regular set over them: a grid of light and dark stripes over the whole
+    // field, from high up and while driving (my ESWC test 2026-12-08, screen 448).
+    c[25][1] = in.legacy ? 0.0f : s.mowingStripes;
     c[25][2] = s.wind;
     c[25][3] = s.reflections;
     c[26][0] = s.volumetricClouds;
@@ -824,6 +827,16 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     device->SetPixelShaderConstantF(39, snow, 1);
     const float sky3[4] = {s.auroraSpeed, s.lensDrops ? fminf(s.snow, 1.5f) : 0.0f, s.reflectionBlur, 1.0f / fmaxf(s.hazeDistance, 0.1f)};
     device->SetPixelShaderConstantF(41, sky3, 1);
+    // SkyColorDrop (Golden Hour): our clear sky's colours as for a lower sun, not below 8 degrees (or the sun's
+    // own height, when that is lower): the sky never goes to dusk under a sun that lights the day (my test
+    // 2026-12-08: my own Sun height 7.3 put Golden Hour's sky at 5 degrees, salmon).
+    float skyLook[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (s.skyColorDrop > 0.0f && s.skyMode == 1 && sunKnown) {
+        const float sunDegrees = asinf(fminf(fmaxf(sw[1], -1.0f), 1.0f)) * 180.0f / 3.14159265f;
+        const float skyDegrees = fmaxf(sunDegrees - s.skyColorDrop, fminf(sunDegrees, 8.0f));
+        skyLook[0] = sinf(skyDegrees * 3.14159265f / 180.0f) + 2.0f;
+    }
+    device->SetPixelShaderConstantF(61, skyLook, 1);
     const float lensEye[4] = {in.lensEyeShift, 0.0f, 0.0f, 0.0f};
     device->SetPixelShaderConstantF(43, lensEye, 1);
     // Day-for-night: how much of the game's baked sun comes out, and where that sun is (the
@@ -3266,7 +3279,13 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     m_materialTexture = in.materialMask ? in.materialMask : m_materials.texture;
     // z: a night sky replaces the game's, its sunset clouds and their mirror image in the sea go.
     const float gameSkyOut = skyReplacesSun(s) && !s.gameSkyClouds ? 1.0f : 0.0f;
-    const float materialConstants[4] = {materials ? 1.0f : 0.0f, 0.0f, gameSkyOut, s.toneKnee};
+    // w: where the tone curve's shoulder starts. The older games (ESWC, Sunrise, Original) draw their day
+    // bright, most of the ground at 0.6-0.8 of white: from 0.5 on the shoulder pressed the concrete and the
+    // start blocks' green together, a flat, washed-out ground with the game's HDR (my ESWC captures 437, 438,
+    // 443: the image's contrast 0.14-0.18 against the game's 0.22-0.27). There it starts halfway to white
+    // (Highlight roll-off 0.5 -> 0.75; the setting still moves it). Forever and TrackMania 2 as before.
+    const float toneKnee = in.legacy ? 0.5f + 0.5f * s.toneKnee : s.toneKnee;
+    const float materialConstants[4] = {materials ? 1.0f : 0.0f, 0.0f, gameSkyOut, toneKnee};
     device->SetPixelShaderConstantF(44, materialConstants, 1);
     // x 8: the scale of the car test in the lighting pass (saves an instruction there, it is at the limit).
     // zw: lamps by their material glow from 0.4 to 0.8 of the game's white, only with GameHdr.
@@ -4313,7 +4332,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     bind(device, 13, materials ? m_materialTexture : nullptr, false);
     // Where the depth of field blurs, the lamps aren't put back sharp: s9 = its focus distance.
     if (dofFocus) bind(device, 9, dofFocus, false);
-    const float finalMaterials[4] = {materials ? 1.0f : 0.0f, dofFocus ? 1.0f : 0.0f, gameSkyOut, s.toneKnee};
+    const float finalMaterials[4] = {materials ? 1.0f : 0.0f, dofFocus ? 1.0f : 0.0f, gameSkyOut, toneKnee};
     device->SetPixelShaderConstantF(44, finalMaterials, 1);
     const float lutConstants[4] = {lut ? (in.lut > 1.0f ? 1.0f : in.lut) : 0.0f, (n - 1.0f) / n, 0.5f / n, mapNight ? 1.0f : 0.0f};
     device->SetPixelShaderConstantF(42, lutConstants, 1);

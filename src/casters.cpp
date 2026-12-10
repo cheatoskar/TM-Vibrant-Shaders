@@ -1018,11 +1018,12 @@ void mapInfo(const LightMap& m, MapInfo& out) {
 
 } // namespace
 
-bool drawWorld(IDirect3DDevice9* device, const float view[16], const float projection[16], float world[4][3]) {
+bool drawWorld(IDirect3DDevice9* device, const float view[16], const float projection[16], float world[4][3], bool guessC0) {
     IDirect3DVertexShader9* vs = nullptr;
     device->GetVertexShader(&vs);
     if (!vs) return false;
-    const int reg = cameraRegister(vs);
+    int reg = cameraRegister(vs);
+    if (reg < 0 && guessC0) reg = 0;
     vs->Release();
     float c[4][4];
     if (reg < 0 || FAILED(device->GetVertexShaderConstantF(reg, &c[0][0], 4)) || !inverseView(view)) return false;

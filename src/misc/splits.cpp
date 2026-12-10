@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -94,6 +96,7 @@ struct State {
     // The race times read this frame.
     engine::RaceTimes times;
     bool timesValid = false;
+    DWORD validTick = 0; // the last frame the race times were read (0 none)
     // This map's session.
     int attempts = 0;
     std::vector<int> finishes;
@@ -226,12 +229,16 @@ void deltaText(char* out, size_t size, int ms) {
     snprintf(out, size, "%c%s", ms > 0 ? '+' : (ms < 0 ? '-' : ' '), t);
 }
 
+OverlayLook g_look; // the look of the panel being drawn (kind 0: Classic, the colours below)
+
 ImVec4 deltaColour(int ms) {
+    if (g_look.themed()) return ms > 0 ? g_look.behind : (ms < 0 ? g_look.ahead : g_look.text);
     return ms > 0 ? ImVec4(1.0f, 0.38f, 0.32f, 1.0f) : (ms < 0 ? ImVec4(0.35f, 0.75f, 1.0f, 1.0f) : ImVec4(0.9f, 0.9f, 0.9f, 1.0f));
 }
 
 // Faster is better: blue for more speed than the reference.
 ImVec4 speedColour(float kmh) {
+    if (g_look.themed()) return kmh < -0.5f ? g_look.behind : (kmh > 0.5f ? g_look.ahead : g_look.text);
     return kmh < -0.5f ? ImVec4(1.0f, 0.38f, 0.32f, 1.0f) : (kmh > 0.5f ? ImVec4(0.35f, 0.75f, 1.0f, 1.0f) : ImVec4(0.9f, 0.9f, 0.9f, 1.0f));
 }
 
@@ -402,6 +409,7 @@ void newRun() {
 
 void newMap(const void* map) {
     g.map = map;
+    g.validTick = 0;
     g.uid = map ? engine::currentMapUid() : std::string();
     g.record = Replay();
     g.file = Replay();
@@ -507,6 +515,7 @@ void update() {
     g.lastFrameTime = clock;
     g.timesValid = map && engine::raceTimes(g.times);
     if (!g.timesValid) return;
+    g.validTick = engine::tickStamp();
     const engine::RaceTimes& rt = g.times;
     // A restart (the clock or the count went back) or another race: a new run.
     if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime) {
@@ -590,10 +599,14 @@ bool takeFinish(int& time, bool& best) {
 
 bool wanted() {
     // Until the run restarts or the map changes, also once the race stopped checking its player.
-    return settings().splits && g.map && (g.timesValid || !g.run.cps.empty());
+    // A frame whose race times weren't readable (the 2006 engine: its race clock not moved since the frame before,
+    // a start time ahead of the clock) doesn't take the panel away for that frame: 1 s after the last good read.
+    return settings().splits && g.map && (g.timesValid || !g.run.cps.empty() || (g.validTick && GetTickCount() - g.validTick < 1000));
 }
 
 namespace {
+
+unsigned g_panelWrites = 0; // settings changed by a drag of the player's (the log once a minute)
 
 void setWidth(float pixels) {
     settings().splitWidth = std::clamp(pixels / screenScale(), 160.0f, 800.0f);
@@ -603,6 +616,86 @@ void setWidth(float pixels) {
 // (an edge on the left moves the window too) and keeps it attached.
 bool draggedAway(ImVec2 before, ImVec2 placed, ImVec2 size, float width) {
     return fabsf(size.x - width) <= 0.5f && (fabsf(placed.x - before.x) > 0.5f || fabsf(placed.y - before.y) > 0.5f);
+}
+
+// Themed panels: `font` at exactly `px` for the next items. Every font at the same pixel size has the same line height,
+// so a themed font never changes a window's height; fontEnd puts the panel's own text size back.
+void fontBegin(ImFont* font, float px) {
+    ImGui::PushFont(font);
+    ImGui::SetWindowFontScale(px / font->FontSize);
+}
+
+void fontEnd(float px) {
+    ImGui::PopFont();
+    ImGui::SetWindowFontScale(px / ImGui::GetFont()->FontSize);
+}
+
+// Stadium's table cells (Horizon's tables): the theme's monospaced font, right-aligned (the digits stand in columns) or
+// left, with letter spacing for the heads. The cell is as high as the panel's own text line, whatever the font, so a
+// row's height never depends on it.
+float g_cellSize = 0.64f, g_headSize = 0.54f; // the digits' and the heads' size against the text line (the split panel has room for more)
+
+void cellText(const OverlayLook& look, const char* text, const ImVec4& colour, bool right, float spacing = 0.0f, float size = 0.0f, ImFont* font = nullptr) {
+    if (size <= 0.0f) size = g_cellSize;
+    if (!font) font = look.mono;
+    const float line = ImGui::GetTextLineHeight(), px = floorf(line * size + 0.5f), avail = ImGui::GetContentRegionAvail().x;
+    const size_t n = strlen(text);
+    float w = spacing * (n > 1 ? static_cast<float>(n - 1) : 0.0f);
+    for (size_t i = 0; i < n; i++) w += font->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    float x = at.x + (right && avail > w ? avail - w : 0.0f);
+    // On the baseline of the panel's own text (the labels beside it), whatever the cell font's size.
+    const float y = at.y + ImGui::GetFont()->Ascent * (line / ImGui::GetFont()->FontSize) - font->Ascent * (px / font->FontSize);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 col = ImGui::GetColorU32(colour);
+    if (spacing <= 0.0f) {
+        dl->AddText(font, px, ImVec2(floorf(x), floorf(y)), col, text);
+    } else {
+        for (size_t i = 0; i < n; i++) {
+            dl->AddText(font, px, ImVec2(floorf(x), floorf(y)), col, text + i, text + i + 1);
+            x += font->CalcTextSizeA(px, FLT_MAX, 0.0f, text + i, text + i + 1).x + spacing;
+        }
+    }
+    ImGui::Dummy(ImVec2(avail, line));
+}
+
+// A table cell: tone 0 plain, 1 muted, 2 in `colour`. Stadium: monospaced and (right) aligned; the others as ImGui draws text.
+void put(const OverlayLook& look, const char* text, int tone, const ImVec4& colour, bool right) {
+    if (look.stadium()) {
+        cellText(look, text, tone == 1 ? look.muted : (tone == 2 ? colour : look.text), right);
+        return;
+    }
+    if (tone == 1) ImGui::TextDisabled("%s", text);
+    else if (tone == 2) ImGui::TextColored(colour, "%s", text);
+    else ImGui::TextUnformatted(text);
+}
+
+// A table head: Stadium's are upper case, light grey, spaced letters in the monospaced font, as WR Hunter's.
+void head(const OverlayLook& look, const char* text, bool right) {
+    if (!look.stadium()) {
+        ImGui::TextDisabled("%s", text);
+        return;
+    }
+    char upper[32];
+    size_t i = 0;
+    for (; text[i] && i + 1 < sizeof(upper); i++) upper[i] = static_cast<char>(toupper(static_cast<unsigned char>(text[i])));
+    upper[i] = 0;
+    cellText(look, upper, look.muted, right, ImGui::GetTextLineHeight() * 0.05f, g_headSize);
+}
+
+// Stadium's headings: the title font in capitals, as WR Hunter's map name.
+void heading(const OverlayLook& look, const char* text, float px) {
+    char upper[64];
+    size_t i = 0;
+    for (; text[i] && i + 1 < sizeof(upper); i++) upper[i] = static_cast<char>(toupper(static_cast<unsigned char>(text[i])));
+    upper[i] = 0;
+    fontBegin(look.title, px * 1.2f);
+    ImGui::TextUnformatted(upper);
+    fontEnd(px);
+}
+
+ImVec4 darker(const ImVec4& c, float by, float alpha) {
+    return ImVec4(c.x * (1.0f - by), c.y * (1.0f - by), c.z * (1.0f - by), alpha);
 }
 
 void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
@@ -623,19 +716,27 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     // A fixed height: the reference line, the delta line, the sector clock and the table's header
     // (their height measured in the frame before, with the menu open and closed), then kVisibleRows
     // checkpoint rows that scroll (the newest at the bottom). Nothing in it changes the window's size.
-    const PanelStyle panelStyle;
+    const float opacity = settings().splitOpacity;
+    g_look = overlayLook();
+    g_look.band.w *= opacity;
+    const OverlayLook& look = g_look;
+    const bool themed = look.themed();
+    const PanelStyle panelStyle(opacity);
     const ImGuiStyle& style = ImGui::GetStyle();
     const float r = textScale(), font = ImGui::GetFont()->FontSize * kFontScale * r;
     const float rowHeight = font + style.CellPadding.y * 2.0f, rowsHeight = kVisibleRows * rowHeight + 1.0f;
     const float frameHeight = font + style.FramePadding.y * 2.0f;
+    // The top's height kept steady (it shrinks only after 30 frames smaller): a line a pixel taller one frame and
+    // shorter the next would make the window and the session panel under it jump (my ESWC test 2026-12-09).
     static float s_top[2] = {};
-    float& top = s_top[frame.menuOpen ? 1 : 0];
-    if (top <= 0.0f) top = style.WindowPadding.y + 6.0f * rowHeight; // a guess for the first frame
-    const float height = top + rowsHeight + style.WindowPadding.y;
+    static int s_topShrink[2] = {};
+    const int menu = frame.menuOpen ? 1 : 0;
+    float& top = s_top[menu];
+    const float height = (top > 0.0f ? top : style.WindowPadding.y + 6.0f * rowHeight) + rowsHeight + style.WindowPadding.y; // a guess at first
     static WindowPlace s_place;
     s_place.lockHeight = true;
     s_place.before(frame, pos, ImVec2(width, height));
-    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::SetNextWindowBgAlpha((themed ? look.bgAlpha : 0.6f) * opacity);
     ImGui::Begin("Split times##misc", nullptr, windowFlags(frame, true));
     ImVec2 p, size;
     if (s_place.after(frame, p, size)) {
@@ -646,6 +747,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
             s.splitY = p.y;
         }
         settingsChanged();
+        g_panelWrites++;
     }
     windowChrome(frame, "Split times", true);
     ImGui::SetWindowFontScale(kFontScale * textScale());
@@ -665,33 +767,94 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
         ImGui::TextDisabled("  Respawns: %d", run.respawns);
     }
     // 2. The finish, or the last checkpoint's delta (big), until the run restarts.
-    ImGui::SetWindowFontScale(kBigScale * textScale());
-    if (run.finished) {
-        timeText(text, sizeof(text), run.cps.back().time);
-        ImGui::TextUnformatted(text);
-        if (ref.times.size() >= run.cps.size() && !ref.times.empty()) {
-            const int total = run.cps.back().time - ref.times[run.cps.size() - 1];
-            deltaText(text, sizeof(text), total);
-            ImGui::SameLine();
-            ImGui::TextColored(deltaColour(total), "%s", text);
+    if (themed) {
+        // Horizon's WR Hunter strip: a band the width of the panel with the delta in a coloured tab (Stadium: leaning
+        // right), the speed and the checkpoint beside it. The band's height is the same in every state.
+        const float bigPx = font * kBigScale / kFontScale;
+        const float padY = 0.16f * bigPx, boxH = bigPx + 2.0f * padY, gap = 0.4f * bigPx, tabPad = 0.3f * bigPx;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float bandWidth = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(at, ImVec2(at.x + bandWidth, at.y + boxH), ImGui::GetColorU32(look.band), look.radiusWidget);
+        const float y0 = at.y + padY * 0.5f, y1 = at.y + boxH - padY * 0.5f, lean = (y1 - y0) * look.skew;
+        float x = at.x + tabPad;
+        // A delta in its tab at x; x moves to the tab's right end.
+        const auto tab = [&](const char* label, const ImVec4& colour) {
+            const ImVec2 size = ImGui::CalcTextSize(label);
+            const float w = size.x + 2.0f * tabPad + lean;
+            const ImU32 fill = ImGui::GetColorU32(darker(colour, 0.32f, 0.92f));
+            if (look.skew > 0.0f) {
+                const ImVec2 p[4] = {ImVec2(x + lean, y0), ImVec2(x + w, y0), ImVec2(x + w - lean, y1), ImVec2(x, y1)};
+                dl->AddConvexPolyFilled(p, 4, fill);
+            } else {
+                dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, y1), fill, look.radiusWidget);
+            }
+            ImGui::SetCursorScreenPos(ImVec2(x + tabPad + lean * 0.5f, at.y + padY));
+            ImGui::TextUnformatted(label);
+            x += w + gap;
+        };
+        // A line of the panel's own text size, centred in the band, at x.
+        const auto beside = [&](const ImVec4& colour, const char* label) {
+            fontEnd(font);
+            ImGui::SetCursorScreenPos(ImVec2(x, at.y + padY + (bigPx - font) * 0.5f));
+            ImGui::TextColored(colour, "%s", label);
+            x += ImGui::GetItemRectSize().x + gap;
+            fontBegin(look.title, bigPx);
+        };
+        fontBegin(look.title, bigPx);
+        if (run.finished) {
+            timeText(text, sizeof(text), run.cps.back().time);
+            ImGui::SetCursorScreenPos(ImVec2(x, at.y + padY));
+            ImGui::TextUnformatted(text);
+            x += ImGui::GetItemRectSize().x + gap;
+            if (ref.times.size() >= run.cps.size() && !ref.times.empty()) {
+                const int total = run.cps.back().time - ref.times[run.cps.size() - 1];
+                deltaText(text, sizeof(text), total);
+                tab(text, deltaColour(total));
+            }
+            if (g.finishedIsBest) beside(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "best");
+        } else if (g.haveDelta) {
+            deltaText(text, sizeof(text), g.delta);
+            tab(text, deltaColour(g.delta));
+            if (g.haveSpeedDelta) {
+                snprintf(speedText, sizeof(speedText), "%+.0f km/h", g.speedDelta);
+                beside(speedColour(g.speedDelta), speedText);
+            }
+            snprintf(speedText, sizeof(speedText), "CP %d", g.deltaIndex + 1);
+            beside(look.muted, speedText);
         }
-        if (g.finishedIsBest) {
-            ImGui::SetWindowFontScale(kFontScale * textScale());
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "best");
-        }
-    } else if (g.haveDelta) {
-        deltaText(text, sizeof(text), g.delta);
-        ImGui::TextColored(deltaColour(g.delta), "%s", text);
-        ImGui::SetWindowFontScale(kFontScale * textScale());
-        if (g.haveSpeedDelta) {
-            ImGui::SameLine();
-            ImGui::TextColored(speedColour(g.speedDelta), "%+.0f km/h", g.speedDelta);
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("CP %d", g.deltaIndex + 1);
+        fontEnd(font);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + boxH));
+        ImGui::Dummy(ImVec2(bandWidth, 0.0f));
     } else {
-        ImGui::TextDisabled(" ");
+        ImGui::SetWindowFontScale(kBigScale * textScale());
+        if (run.finished) {
+            timeText(text, sizeof(text), run.cps.back().time);
+            ImGui::TextUnformatted(text);
+            if (ref.times.size() >= run.cps.size() && !ref.times.empty()) {
+                const int total = run.cps.back().time - ref.times[run.cps.size() - 1];
+                deltaText(text, sizeof(text), total);
+                ImGui::SameLine();
+                ImGui::TextColored(deltaColour(total), "%s", text);
+            }
+            if (g.finishedIsBest) {
+                ImGui::SetWindowFontScale(kFontScale * textScale());
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "best");
+            }
+        } else if (g.haveDelta) {
+            deltaText(text, sizeof(text), g.delta);
+            ImGui::TextColored(deltaColour(g.delta), "%s", text);
+            ImGui::SetWindowFontScale(kFontScale * textScale());
+            if (g.haveSpeedDelta) {
+                ImGui::SameLine();
+                ImGui::TextColored(speedColour(g.speedDelta), "%+.0f km/h", g.speedDelta);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("CP %d", g.deltaIndex + 1);
+        } else {
+            ImGui::TextDisabled(" ");
+        }
     }
     ImGui::SetWindowFontScale(kFontScale * textScale());
     // 3. The sector clock: time since the last checkpoint against the reference's sector (an empty
@@ -701,7 +864,8 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
         const int start = passed ? run.cps[passed - 1].time : 0, refSector = ref.times[passed] - (passed ? ref.times[passed - 1] : 0);
         const int elapsed = std::max(0, rt.time - start);
         const float fraction = refSector > 0 ? static_cast<float>(elapsed) / static_cast<float>(refSector) : 0.0f;
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, fraction <= 1.0f ? ImVec4(0.30f, 0.70f, 1.0f, 0.9f) : ImVec4(1.0f, 0.35f, 0.30f, 0.9f));
+        if (themed) ImGui::PushStyleColor(ImGuiCol_PlotHistogram, darker(fraction <= 1.0f ? look.ahead : look.behind, 0.32f, 0.92f));
+        else ImGui::PushStyleColor(ImGuiCol_PlotHistogram, fraction <= 1.0f ? ImVec4(0.30f, 0.70f, 1.0f, 0.9f) : ImVec4(1.0f, 0.35f, 0.30f, 0.9f));
         snprintf(text, sizeof(text), "%.1f / %.1f s", elapsed / 1000.0f, refSector / 1000.0f);
         ImGui::ProgressBar(std::min(fraction, 1.0f), ImVec2(-1.0f, frameHeight), text);
         ImGui::PopStyleColor();
@@ -716,29 +880,44 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     //    keeps a click from the game.
     static size_t s_rows = 0;
     static const float kWeights[] = {0.8f, 1.2f, 1.2f, 1.2f};
+    static const float kWeightsThemed[] = {1.0f, 1.2f, 1.2f, 1.2f}; // the themed fonts are wider: "Finish" fits
     static const char* const kRunning[] = {"CP", "Time", "vs ref", "km/h"};
     static const char* const kRunningTips[] = {"Checkpoint", "Race time at the checkpoint", "Behind (red, plus) or ahead (blue, minus) of the reference",
                                                "Your speed at the checkpoint and the difference to the reference's"};
     static const char* const kFinished[] = {"Sector", "Time", "Best", "Ref"};
     static const char* const kFinishedTips[] = {"From one checkpoint to the next", "Your time in this sector, red or blue against the reference",
                                                 "Your best time in this sector ever, blue where it beats the reference", "The reference's time in this sector"};
+    if (look.stadium()) g_cellSize = 0.72f, g_headSize = 0.6f;
+    static const float kWeightsStadium[] = {1.2f, 1.2f, 1.2f, 1.2f}; // monospaced digits are wide: equal columns
+    const float* const weights = look.stadium() ? kWeightsStadium : (themed ? kWeightsThemed : kWeights);
     const char* const* names = run.finished ? kFinished : kRunning;
     const char* const* tips = run.finished ? kFinishedTips : kRunningTips;
+    if (themed && !look.stadium()) fontBegin(look.label, font);
     if (ImGui::BeginTable("head", 4, ImGuiTableFlags_SizingStretchProp)) {
-        for (int c = 0; c < 4; c++) ImGui::TableSetupColumn(names[c], ImGuiTableColumnFlags_WidthStretch, kWeights[c]);
+        for (int c = 0; c < 4; c++) ImGui::TableSetupColumn(names[c], ImGuiTableColumnFlags_WidthStretch, weights[c]);
         ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
         for (int c = 0; c < 4; c++) {
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", names[c]);
+            head(look, names[c], c > 0);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tips[c]);
         }
         ImGui::EndTable();
     }
-    top = ImGui::GetCursorPosY();
+    if (themed) {
+        if (!look.stadium()) fontEnd(font);
+        // A hairline under the heads.
+        const ImVec2 c = ImGui::GetCursorScreenPos(), wp = ImGui::GetWindowPos();
+        const float y = floorf(c.y - style.ItemSpacing.y * 0.5f);
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(wp.x + style.WindowPadding.x, y), ImVec2(wp.x + ImGui::GetWindowWidth() - style.WindowPadding.x, y),
+                                            ImGui::GetColorU32(look.line));
+    }
+    top = steadyHeight(top, ImGui::GetCursorPosY(), s_topShrink[menu], 30);
     ImGui::BeginChild("rows", ImVec2(0.0f, rowsHeight), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | (frame.menuOpen ? 0 : ImGuiWindowFlags_NoInputs));
-    ImGui::SetWindowFontScale(kFontScale * textScale());
+    // (A child's text size is its own scale times the window's: Classic's rows come out a tenth smaller than the heads;
+    // themed, they are the panel's size, which is what the five rows' height above counts.)
+    ImGui::SetWindowFontScale(themed ? 1.0f : kFontScale * textScale());
     if (ImGui::BeginTable("cps", 4, ImGuiTableFlags_SizingStretchProp)) {
-        for (int c = 0; c < 4; c++) ImGui::TableSetupColumn(names[c], ImGuiTableColumnFlags_WidthStretch, kWeights[c]);
+        for (int c = 0; c < 4; c++) ImGui::TableSetupColumn(names[c], ImGuiTableColumnFlags_WidthStretch, weights[c]);
         const std::vector<int> refSectors = sectorsOf(ref.times);
         const std::vector<int>& mine = bestSectors();
         const size_t last = std::min(run.cps.size(), kMaxRows);
@@ -746,43 +925,50 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
             const Checkpoint& cp = run.cps[i];
             const int sector = cp.time - (i ? run.cps[i - 1].time : 0);
             ImGui::TableNextRow();
+            const bool finishRow = run.finished && i + 1 == run.cps.size();
+            // Stadium: the newest row on WR Hunter's blue band (the finish on its red one); no row changes its height.
+            if (look.stadium() && i + 1 == last)
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(finishRow ? ImVec4(look.behind.x, look.behind.y, look.behind.z, 0.22f)
+                                                                                                : ImVec4(57.0f / 255.0f, 135.0f / 255.0f, 229.0f / 255.0f, 0.35f)));
             ImGui::TableNextColumn();
-            if (run.finished && i + 1 == run.cps.size()) ImGui::TextDisabled("Finish");
-            else ImGui::TextDisabled("%zu", i + 1);
+            if (finishRow) snprintf(text, sizeof(text), "Finish");
+            else snprintf(text, sizeof(text), "%zu", i + 1);
+            put(look, text, look.stadium() ? 2 : 1, finishRow ? look.behind : look.ahead, false);
             if (run.finished) {
                 ImGui::TableNextColumn();
                 timeText(text, sizeof(text), sector);
-                if (i < refSectors.size()) ImGui::TextColored(deltaColour(sector - refSectors[i]), "%s", text);
-                else ImGui::TextUnformatted(text);
+                if (i < refSectors.size()) put(look, text, 2, deltaColour(sector - refSectors[i]), true);
+                else put(look, text, 0, ImVec4(), true);
                 ImGui::TableNextColumn();
                 if (i < mine.size()) {
                     timeText(text, sizeof(text), mine[i]);
-                    if (i < refSectors.size() && mine[i] < refSectors[i]) ImGui::TextColored(deltaColour(-1), "%s", text);
-                    else ImGui::TextUnformatted(text);
+                    if (i < refSectors.size() && mine[i] < refSectors[i]) put(look, text, 2, deltaColour(-1), true);
+                    else put(look, text, 0, ImVec4(), true);
                 }
                 ImGui::TableNextColumn();
                 if (i < refSectors.size()) {
                     timeText(text, sizeof(text), refSectors[i]);
-                    ImGui::TextDisabled("%s", text);
+                    put(look, text, 1, ImVec4(), true);
                 }
             } else {
                 ImGui::TableNextColumn();
                 timeText(text, sizeof(text), cp.time);
-                ImGui::TextUnformatted(text);
+                put(look, text, 0, ImVec4(), true);
                 ImGui::TableNextColumn();
                 if (i < ref.times.size()) {
                     const int d = cp.time - ref.times[i];
                     deltaText(text, sizeof(text), d);
-                    ImGui::TextColored(deltaColour(d), "%s", text);
+                    put(look, text, 2, deltaColour(d), true);
                 }
                 ImGui::TableNextColumn();
                 if (cp.speed >= 0.0f) {
                     if (i < ref.speeds.size() && ref.speeds[i] >= 0.0f) {
                         const float d = (cp.speed - ref.speeds[i]) * 3.6f;
                         snprintf(speedText, sizeof(speedText), "%.0f %+.0f", cp.speed * 3.6f, d);
-                        ImGui::TextColored(speedColour(d), "%s", speedText);
+                        put(look, speedText, 2, speedColour(d), true);
                     } else {
-                        ImGui::TextDisabled("%.0f", cp.speed * 3.6f);
+                        snprintf(speedText, sizeof(speedText), "%.0f", cp.speed * 3.6f);
+                        put(look, speedText, 1, ImVec4(), true);
                     }
                 }
             }
@@ -791,6 +977,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
         ImGui::EndTable();
     }
     s_rows = std::min(run.cps.size(), kMaxRows);
+    g_cellSize = 0.64f, g_headSize = 0.54f;
     ImGui::EndChild();
     ImGui::SetWindowFontScale(1.0f);
     shownPos = ImGui::GetWindowPos();
@@ -798,7 +985,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     ImGui::End();
 }
 
-void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
+void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& shownPos, ImVec2& shownSize) {
     Settings& s = settings();
     const float k = screenScale();
     // Attached right under the split times with their width (moving or resizing them takes it
@@ -808,10 +995,15 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
         s.sessionY = under.y;
     }
     const ImVec2 pos = s.sessionAttached ? under : ImVec2(s.sessionX, s.sessionY);
-    const PanelStyle panelStyle;
+    const float opacity = settings().splitOpacity;
+    g_look = overlayLook();
+    g_look.band.w *= opacity;
+    const OverlayLook& look = g_look;
+    const bool themed = look.themed();
+    const PanelStyle panelStyle(opacity);
     static WindowPlace s_place;
     s_place.before(frame, pos, ImVec2(width, 0.0f));
-    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::SetNextWindowBgAlpha((themed ? look.bgAlpha : 0.6f) * opacity);
     ImGui::Begin("Session##misc", nullptr, windowFlags(frame, true));
     ImVec2 p, size;
     if (s_place.after(frame, p, size)) {
@@ -822,18 +1014,22 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
             s.sessionY = p.y;
         }
         settingsChanged();
+        g_panelWrites++;
     }
     windowChrome(frame, "Session", true);
     ImGui::SetWindowFontScale(kFontScale * textScale());
     char a[32], b[64];
+    const float panelPx = ImGui::GetFont()->FontSize * kFontScale * textScale();
+    if (look.stadium()) heading(look, "Session", panelPx); // its own name, like the strips' map name
     // Labelled lines: what it is on the left (with a tooltip), the number on the right.
-    const auto row = [](const char* label, const char* tip, const char* value, const ImVec4* colour) {
+    const auto row = [&look](const char* label, const char* tip, const char* value, const ImVec4* colour) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", label);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
         ImGui::TableNextColumn();
-        if (colour) ImGui::TextColored(*colour, "%s", value);
+        if (look.stadium()) cellText(look, value, colour ? *colour : look.text, true, 0.0f, 1.0f, look.body); // the label's size and font
+        else if (colour) ImGui::TextColored(*colour, "%s", value);
         else ImGui::TextUnformatted(value);
     };
     // Your best sectors (all your runs and replays of this map) and the reference's.
@@ -909,53 +1105,184 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width) {
     // The last finished run, sector by sector.
     const Run& run = g.lastFinished;
     if (!run.cps.empty()) {
-        ImGui::TextDisabled("Last run, sector by sector");
+        if (look.stadium()) heading(look, "Last run, sector by sector", panelPx);
+        else ImGui::TextDisabled("Last run, sector by sector");
         if (ImGui::BeginTable("sectors", 5, ImGuiTableFlags_SizingStretchProp)) {
+            if (look.stadium()) {
+                static const float kSectorWeights[] = {1.3f, 1.15f, 1.25f, 0.75f, 0.75f}; // monospaced digits are wide
+                for (int c = 0; c < 5; c++) ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch, kSectorWeights[c]);
+            }
             // Short heads: the column is narrow in a minimap-wide panel ("Top km/h" was cut off).
             static const char* const kNames[] = {"Sector", "Time", "vs best", "Top", "Avg"};
             static const char* const kTips[] = {"From one checkpoint to the next", "Your time in this sector",
                                                 "Against your best time in this sector (plus: slower)", "Your top speed in this sector, km/h",
                                                 "Your average speed in this sector, km/h"};
             ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            if (themed && !look.stadium()) fontBegin(look.label, panelPx);
             for (int c = 0; c < 5; c++) {
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", kNames[c]);
+                head(look, kNames[c], c > 0);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTips[c]);
             }
+            if (themed && !look.stadium()) fontEnd(panelPx);
             for (size_t i = 0; i < run.cps.size() && i < kMaxRows; i++) {
                 const int sector = run.cps[i].time - (i ? run.cps[i - 1].time : 0);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                if (i + 1 == run.cps.size()) ImGui::TextDisabled("Finish");
-                else ImGui::TextDisabled("%zu", i + 1);
+                const bool finishRow = i + 1 == run.cps.size();
+                if (finishRow) snprintf(a, sizeof(a), "Finish");
+                else snprintf(a, sizeof(a), "%zu", i + 1);
+                put(look, a, look.stadium() ? 2 : 1, finishRow ? look.behind : look.ahead, false);
                 ImGui::TableNextColumn();
                 timeText(a, sizeof(a), sector);
-                ImGui::TextUnformatted(a);
+                put(look, a, 0, ImVec4(), true);
                 ImGui::TableNextColumn();
                 if (i < mine.size()) {
                     deltaText(a, sizeof(a), sector - mine[i]);
-                    ImGui::TextColored(deltaColour(sector - mine[i]), "%s", a);
+                    put(look, a, 2, deltaColour(sector - mine[i]), true);
                 }
                 const SectorSpeed sp = i < run.sectors.size() ? run.sectors[i] : SectorSpeed();
                 ImGui::TableNextColumn();
-                if (sp.seconds > 0.0f) ImGui::Text("%.0f", sp.top * 3.6f);
+                if (sp.seconds > 0.0f) {
+                    snprintf(a, sizeof(a), "%.0f", sp.top * 3.6f);
+                    put(look, a, 0, ImVec4(), true);
+                }
                 ImGui::TableNextColumn();
-                if (sp.seconds > 0.0f) ImGui::Text("%.0f", sp.sum / sp.seconds * 3.6f);
+                if (sp.seconds > 0.0f) {
+                    snprintf(a, sizeof(a), "%.0f", sp.sum / sp.seconds * 3.6f);
+                    put(look, a, 0, ImVec4(), true);
+                }
             }
             ImGui::EndTable();
         }
     }
     ImGui::SetWindowFontScale(1.0f);
     s_place.end();
+    shownPos = ImGui::GetWindowPos();
+    shownSize = ImGui::GetWindowSize();
     ImGui::End();
 }
 
 } // namespace
 
-void draw(const Frame& frame) {
+ImVec2 g_panelPos, g_panelSize; // the split panel's last place on screen (the log)
+
+// Frame-to-frame changes of a panel's place and size (the log once a minute).
+struct PanelChanges {
+    unsigned frames = 0, moved = 0, resized = 0;
+    float minHeight = 0.0f, maxHeight = 0.0f, minWidth = 0.0f, maxWidth = 0.0f;
+    bool have = false;
+    ImVec2 pos, size;
+    void note(ImVec2 p, ImVec2 s) {
+        if (have && frames) {
+            if (fabsf(p.x - pos.x) > 0.5f || fabsf(p.y - pos.y) > 0.5f) moved++;
+            if (fabsf(s.x - size.x) > 0.5f || fabsf(s.y - size.y) > 0.5f) resized++;
+        }
+        if (!frames) minHeight = maxHeight = s.y, minWidth = maxWidth = s.x;
+        minHeight = std::min(minHeight, s.y), maxHeight = std::max(maxHeight, s.y);
+        minWidth = std::min(minWidth, s.x), maxWidth = std::max(maxWidth, s.x);
+        frames++;
+        have = true;
+        pos = p, size = s;
+    }
+    void describe(std::string& out, const char* name) const {
+        char text[200];
+        if (!frames) snprintf(text, sizeof(text), "%s not drawn", name);
+        else
+            snprintf(text, sizeof(text), "%s drawn in %u frames, moved in %u, resized in %u (%.0f..%.0f px wide, %.0f..%.0f px high)", name, frames, moved,
+                     resized, minWidth, maxWidth, minHeight, maxHeight);
+        out += text;
+    }
+};
+PanelChanges g_splitChanges, g_sessionChanges;
+
+// wanted() and its parts frame by frame (an owner's test 2026-12-09: the panel flickers while driving on Original).
+struct WantedChanges {
+    enum Part { Setting, Map, Times, Cps, Recent, Parts };
+    unsigned frames = 0, shown = 0, flips = 0;
+    unsigned byPart[Parts] = {};  // flips with this part changed since the frame before
+    unsigned raceFrames = 0;      // frames with a race running (engine::raceKind)
+    unsigned offInRace[Parts] = {}; // ... without the panel: the setting off, no map, the times not read (no checkpoint yet, none read for 1 s)
+    bool have = false, last = false;
+    bool parts[Parts] = {};
+};
+WantedChanges g_wanted;
+
+std::string describePanel() {
+    char text[96];
+    snprintf(text, sizeof(text), "%.0f, %.0f, %.0f x %.0f", g_panelPos.x, g_panelPos.y, g_panelSize.x, g_panelSize.y);
+    return text;
+}
+
+void noteWanted() {
+    WantedChanges& w = g_wanted;
+    const bool parts[WantedChanges::Parts] = {settings().splits, g.map != nullptr, g.timesValid, !g.run.cps.empty(),
+                                              g.validTick && GetTickCount() - g.validTick < 1000};
+    const bool now = parts[0] && parts[1] && (parts[2] || parts[3] || parts[4]);
+    w.frames++;
+    w.shown += now;
+    if (w.have && now != w.last) {
+        w.flips++;
+        for (int i = 0; i < WantedChanges::Parts; i++) w.byPart[i] += parts[i] != w.parts[i];
+    }
+    const engine::RaceKind race = engine::raceKind();
+    if (race != engine::RaceKind::None && race != engine::RaceKind::Unknown) {
+        w.raceFrames++;
+        if (!now) {
+            if (!parts[0]) w.offInRace[WantedChanges::Setting]++;
+            else if (!parts[1]) w.offInRace[WantedChanges::Map]++;
+            else w.offInRace[WantedChanges::Times]++;
+        }
+    }
+    w.have = true;
+    w.last = now;
+    memcpy(w.parts, parts, sizeof(parts));
+}
+
+std::string takePanelChanges() {
+    std::string out = "misc: split panels, the last 60 s: ";
+    WantedChanges& w = g_wanted;
+    char wantedText[400];
+    snprintf(wantedText, sizeof(wantedText),
+             "wanted in %u of %u frames, changed %u times (with the setting changed %u, the map %u, the race times read %u, a checkpoint "
+             "passed %u, a read within 1 s %u); a race ran in %u frames, without the panel in %u of them (setting off %u, no map %u, the "
+             "race times not read for 1 s and no checkpoint yet %u); ",
+             w.shown, w.frames, w.flips, w.byPart[0], w.byPart[1], w.byPart[2], w.byPart[3], w.byPart[4], w.raceFrames,
+             w.offInRace[0] + w.offInRace[1] + w.offInRace[2], w.offInRace[0], w.offInRace[1], w.offInRace[2]);
+    out += wantedText;
+    const bool wantedAny = w.flips || w.raceFrames;
+    const bool have = w.have, last = w.last;
+    bool lastParts[WantedChanges::Parts];
+    memcpy(lastParts, w.parts, sizeof(lastParts));
+    w = WantedChanges();
+    w.have = have, w.last = last; // the next minute's first frame compares with this one's last
+    memcpy(w.parts, lastParts, sizeof(lastParts));
+    g_splitChanges.describe(out, "split panel");
+    out += "; ";
+    g_sessionChanges.describe(out, "session panel");
+    char text[96];
+    snprintf(text, sizeof(text), "; settings changed by a drag of mine %u times", g_panelWrites);
+    out += text;
+    const bool any = g_splitChanges.frames || g_sessionChanges.frames || wantedAny;
+    g_splitChanges.frames = g_sessionChanges.frames = 0;
+    g_splitChanges.moved = g_splitChanges.resized = g_sessionChanges.moved = g_sessionChanges.resized = 0;
+    g_panelWrites = 0;
+    return any ? out : std::string();
+}
+
+bool draw(const Frame& frame) {
     ImVec2 pos, size;
     drawSplitPanel(frame, pos, size);
-    if (settings().session && (g.attempts > 0 || !g.finishes.empty())) drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x);
+    g_panelPos = pos, g_panelSize = size;
+    g_splitChanges.note(pos, size);
+    if (!settings().session || (g.attempts == 0 && g.finishes.empty())) {
+        g_sessionChanges.have = false;
+        return false;
+    }
+    ImVec2 sessionPos, sessionSize;
+    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x, sessionPos, sessionSize);
+    g_sessionChanges.note(sessionPos, sessionSize);
+    return true;
 }
 
 void drawPage() {
@@ -1032,6 +1359,71 @@ void drawPage() {
     }
     if (changed) settingsChanged();
 }
+
+#ifdef TMVS_OVERLAY_PREVIEW
+// The development preview's race (tools/menupreview.cpp --overlay): a map with seven checkpoints and the finish, your best
+// run, and either a run under way (four checkpoints passed) or a finished one, with a session of a few runs.
+void previewState(bool finished) {
+    static const int kBest[] = {9412, 21870, 33105, 47690, 58320, 71004, 83512, 95240};
+    static const int kRun[] = {9627, 21762, 33455, 47402, 58811, 70664, 83890, 95612};
+    g = State();
+    g.map = &g;
+    g.uid = "preview";
+    g.best.assign(kBest, kBest + 8);
+    for (int i = 0; i < 8; i++) g.bestSpeeds.push_back((38.0f + 3.0f * i) / 1.0f);
+    g.bestSectors = sectorsOf(g.best);
+    g.bestSectors[2] -= 140;
+    g.bestSectors[5] -= 90;
+    g.timesValid = true;
+    g.validTick = GetTickCount();
+    const int passed = finished ? 8 : 4;
+    Run& run = g.run;
+    run.started = true;
+    run.finished = finished;
+    run.respawns = finished ? 0 : 1;
+    for (int i = 0; i < passed; i++) {
+        Checkpoint cp;
+        cp.time = kRun[i];
+        cp.speed = (37.0f + 3.2f * i) + (i % 3 == 1 ? -1.4f : 0.9f);
+        run.cps.push_back(cp);
+        SectorSpeed sp;
+        sp.top = cp.speed + 6.0f;
+        sp.seconds = 10.0f;
+        sp.sum = (cp.speed + 2.0f) * sp.seconds;
+        run.sectors.push_back(sp);
+    }
+    g.times.started = true;
+    g.times.finished = finished;
+    g.times.passed = passed;
+    g.times.time = finished ? kRun[7] : 55100;
+    g.haveDelta = true;
+    g.delta = kRun[passed - 1] - kBest[passed - 1];
+    g.deltaIndex = passed - 1;
+    g.haveSpeedDelta = true;
+    g.speedDelta = (run.cps[passed - 1].speed - g.bestSpeeds[passed - 1]) * 3.6f;
+    g.attempts = 12;
+    g.finishes = {96210, 95902, 95612, 97344};
+    g.sectorTimes = {sectorsOf(std::vector<int>(kRun, kRun + 8)), sectorsOf(std::vector<int>(kBest, kBest + 8))};
+    g.lastFinished = run;
+    if (!finished) {
+        // The last finished run of this session, for the Session panel.
+        g.lastFinished = Run();
+        for (int i = 0; i < 8; i++) {
+            Checkpoint cp;
+            cp.time = kRun[i] + 300;
+            cp.speed = 40.0f + 3.0f * i;
+            g.lastFinished.cps.push_back(cp);
+            SectorSpeed sp;
+            sp.top = cp.speed + 5.0f;
+            sp.seconds = 10.0f;
+            sp.sum = (cp.speed + 1.0f) * sp.seconds;
+            g.lastFinished.sectors.push_back(sp);
+        }
+    }
+    g.finishedReference = fromBest(nullptr);
+    g.finishedIsBest = false;
+}
+#endif
 
 } // namespace splits
 } // namespace misc

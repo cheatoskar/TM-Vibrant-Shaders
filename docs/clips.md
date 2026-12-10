@@ -18,6 +18,7 @@ Not in TrackMania 2 yet. In TrackMania Nations ESWC only in TM Vibrant Shaders (
 - Records the game's picture and sound into a buffer in memory (60 s by default, or longer on long maps, see [Adaptive buffer](#adaptive-buffer)). Nothing is written to disk until you save.
 - After a finish it saves the run from 3 s before the start to 3 s after the finish, within about a second. By default only after a personal best. A restart starts a new run, a respawn at a checkpoint doesn't.
 - On a key it saves the last 30 seconds, the last finished run, or the run you are driving now.
+- With Horizon Client 0.4.3 inside TM Vibrant Shaders: the Horizon widgets set to *Show in videos* (right-click on a widget; Input Display and WR Hunter's run widgets by default) are in the clips too, drawn by Horizon into each clip frame at the clip's size. Not with *Without HUD*, and not in the standalone TM Clips (it takes the picture at its own Present, where Horizon may have drawn already).
 - No replay is saved, nothing is rendered again, and the game isn't changed. I read the race (start, finish, race time, map) from the game's memory and write nothing, so it is fine online.
 
 ## Install
