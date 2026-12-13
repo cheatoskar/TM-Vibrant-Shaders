@@ -80,6 +80,7 @@ float4 u_FarU      : register(c54); // the same for the whole-track map in s4
 float4 u_FarV      : register(c55);
 float4 u_FarD      : register(c56);
 float4 u_Far       : register(c57);
+float4 u_SkyLook   : register(c61); // x: SkyColorElevation, sin of it + 2 (above 1.5: our clear sky's colours as for a sun that high; else the sun's own)
 float4 u_ShadowFilter : register(c60); // x: ShadowFilter, 1 = New (stable long shadows, grass as ground, strength before the blur), 0 = Old (as 1.6)
 
 sampler2D s0 : register(s0);
@@ -1632,24 +1633,53 @@ float3 auroraCurtains(float3 rd, float slices, float jitter, float pixAngle) {
     return acc * 0.2 * smoothstep(0.0, 0.06, rd.y);
 }
 
-// Procedural daytime atmosphere with drifting clouds (sky mode 1).
-float3 clearSky(float3 rd) {
-    float3 sun = u_SunWorld.xyz;
-    float elev = sun.y;
+// The clear sky without its clouds and stars: the gradient from the horizon to the zenith and the sun with
+// its glow, coloured as for a sun at height elev (sin). warm: SkyColorElevation is set (Golden Hour): the
+// sun and its glow take the low sun's orange too.
+float3 clearSkyBase(float3 rd, float3 sun, float elev, bool warm) {
     float y = max(rd.y, 0.0);
     float day = saturate(elev * 4.0 + 0.3);
     float3 zenith = lerp(float3(0.02, 0.03, 0.08), float3(0.12, 0.3, 0.75), day);
     float3 horizon = lerp(float3(0.9, 0.45, 0.25), float3(0.6, 0.78, 1.0), saturate(elev * 3.0));
+    float rise = 0.45;
+    if (warm) {
+        // Orange, not salmon (my ESWC test 2026-12-08, screen 448): the plain mix of the low sun's orange and the
+        // day's pale blue is pink at the horizon and mauve above it. A deeper orange that gives way to the blue
+        // later (squared), a slightly warmer zenith, and the horizon's colour reaching higher up. Still peach in my
+        // screen 450: a tick more yellow in the horizon (green up, blue down) and less blue and red above, where
+        // the two mixed to mauve (previewer 450: upper sky R/B 1.08 -> 1.13, G/B 0.99 -> 1.05).
+        // That went yellow (my screens 455/456): the green back down, the lower blue kept (horizon hue about 25 degrees).
+        float t = saturate(elev * 3.0);
+        horizon = lerp(float3(1.0, 0.53, 0.2), float3(0.6, 0.78, 1.0), t * t);
+        zenith *= float3(1.15, 1.0, 0.78);
+        rise = 0.65;
+    }
     horizon *= lerp(0.15, 1.0, day);
-    float3 col = lerp(horizon, zenith, pow(y, 0.45));
+    float3 col = lerp(horizon, zenith, pow(y, rise));
     float mu = dot(rd, sun);
+    float3 sunCol = u_SunColor.rgb * (warm ? lerp(float3(1.0, 0.62, 0.38), 1.0, saturate(elev * 3.0)) : 1.0);
     // The glow around the sun follows Sun glow (1 = as it always was; only Golden Hour picks this sky).
-    col += u_SunColor.rgb * (henyeyGreenstein(mu, 0.75) * 0.25 + pow(saturate(mu), 8.0) * 0.4) * day * u_Rays.z;
+    col += sunCol * (henyeyGreenstein(mu, 0.75) * 0.25 + pow(saturate(mu), 8.0) * 0.4) * day * u_Rays.z;
     // The sun as the game draws it: a soft bright core that blooms into a wide glow, no disc
     // with an edge (my vanilla screen, 2026-10-17). pow(mu, n) ~ exp(-n a^2 / 2): the core
     // falls to half at about 1.7 degrees, the glow at about 4.3; bright enough to bloom.
     float sunMu = saturate(mu);
-    col += u_SunColor.rgb * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5 * u_Rays.z) * day;
+    col += sunCol * (pow(sunMu, 1500.0) * 16.0 + pow(sunMu, 250.0) * 2.5 * u_Rays.z) * day;
+    return col;
+}
+
+// SkyColorElevation (Golden Hour, 2.1.1): our sky's colours as for a lower sun than the one that lights the
+// scene (the sun stands where it stands). Not in the environment (the reflections) and not in the haze's and
+// the ambient light's colour (PS_SkyAverage takes the difference back out): only the sky you see.
+bool skyColourShifted() { return u_SkyLook.x > 1.5; }
+
+// Procedural daytime atmosphere with drifting clouds (sky mode 1).
+float3 clearSky(float3 rd) {
+    float3 sun = u_SunWorld.xyz;
+    bool shifted = skyColourShifted() && !g_skyEnv;
+    float elev = shifted ? u_SkyLook.x - 2.0 : sun.y;
+    float day = saturate(elev * 4.0 + 0.3);
+    float3 col = clearSkyBase(rd, sun, elev, shifted);
     // Clouds on a plane.
     if (rd.y > 0.01) {
         float2 cp = rd.xz / rd.y * 2.0 + float2(u_Proj2.z * 0.01, u_Proj2.z * 0.004);
@@ -2080,6 +2110,11 @@ float4 PS_SkyAverage(float2 uv : TEXCOORD0) : COLOR0 {
                 float3 rd = viewToWorldDir(normalize(viewPosition(suv, 1.0)));
                 float w = exp(-max(rd.y, 0.0) * 6.0); // favour the horizon
                 float3 skyCol = u_Sky.x > 0.5 ? tex2Dlod(s2, float4(suv, 0, 0)).rgb : toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb);
+                // SkyColorElevation: the haze and the ambient light keep the colour of the sky as the sun lights it.
+                [branch] if (u_Sky.x > 0.5 && u_Sky.x < 1.5 && skyColourShifted()) {
+                    float3 sun = u_SunWorld.xyz;
+                    skyCol = max(skyCol + (clearSkyBase(rd, sun, sun.y, false) - clearSkyBase(rd, sun, u_SkyLook.x - 2.0, true)) * u_Sky.w, 0.0);
+                }
                 sum += skyCol * w;
                 wsum += w;
             }
@@ -3075,8 +3110,13 @@ float emissiveAmount(float2 uv, float3 c, float3 nWorld, float3 rd, float dist, 
     surround /= 8.0;
     // Clearly brighter than the surroundings (lamps at night) ...
     float contrast = saturate((peak - surround) * 3.0) * pow(smoothstep(0.75, 1.0, peak), 2.0);
-    // ... or a strongly coloured bright strip (neon), which glows in daylight too.
-    float neon = smoothstep(0.5, 0.8, sat) * smoothstep(low, low + 0.35, peak);
+    // The older games (u_Neon.z) on a day map: white is paint, not a lamp. The white letters of the ad banners and
+    // the checkerboards stood out of their dark surroundings and glowed (Game HDR off, my screen 457). Only
+    // coloured light counts there (tail lights, the start lamps), at half its strength; night maps as before.
+    if (u_Neon.z > 0.5 && u_Light2.y > -0.5) contrast *= 0.5 * smoothstep(0.35, 0.7, sat);
+    // ... or a strongly coloured bright strip (neon), which glows in daylight too. Not on the older games
+    // (u_Neon.z): they have no neon strips, only blue banners and boards (neonStripAt).
+    float neon = u_Neon.z > 0.5 ? 0.0 : smoothstep(0.5, 0.8, sat) * smoothstep(low, low + 0.35, peak);
     float amount = max(contrast, neon * 0.75);
     // The sun's glare is a reflection, not a light: white, and either on the road (facing
     // up) or on any surface that mirrors the sun towards the camera (roofs, glass).
@@ -3093,7 +3133,8 @@ float emissiveAmount(float2 uv, float3 c, float3 nWorld, float3 rd, float dist, 
 // The game bakes its sun into the image: lit sides, and white specular glare where a
 // surface mirrors the sun. Day-for-night (a night sky over a day map) takes it back out.
 //   Returns the factor for the colour.
-float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night) {
+//   around = the older games: the surface's brightness around the pixel (linear luma; luma(c) where unknown)
+float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night, float around) {
     if (night <= 0.0 || u_Light2.y < 0.5) return 1.0;
     float3 sun = u_SunWorld.xyz;
     float above = saturate(sun.y * 6.0 + 0.4);
@@ -3108,7 +3149,12 @@ float removeGameSun(float3 c, float3 nWorld, float3 rd, float sat, float night) 
     // dark patches. Moonlight is flat: what's still bright gets compressed.
     float l = luma(c) * k;
     float cap = lerp(1.0, min(1.0, 0.11 / max(l, 1e-3)), saturate(glare * 2.0) * night);
-    float flatten = 1.0 / (1.0 + 2.5 * night * l * cap);
+    // The older games (u_Neon.z): flattened by the brightness around the pixel, not its own. Keyed to each pixel it
+    // took the most off the concrete's bright parts and the least off its marks: the night road lost a fifth of its
+    // contrast (my screen 456, previewer: relative contrast 0.235 without the night, 0.185 with it). One factor for a
+    // patch of road keeps its texture; the patch gets about as dark as before.
+    float lf = (u_Neon.z > 0.5 ? around * k : l) * cap;
+    float flatten = 1.0 / (1.0 + 2.5 * night * lf);
     return k * cap * flatten;
 }
 
@@ -3145,26 +3191,15 @@ float neonBand(float3 c, float dist, float4 mat) {
     return smoothstep(0.25, 0.45, blue) * smoothstep(low, low + 0.4, peak) * (mat.g < 0.1 ? 1.0 : 0.0);
 }
 
-// The older games (u_Neon.z): their strips are known by their colour alone, and the blue banners at the
-// stadium's edge (Nations ESWC's "ESWORLDCUP.COM") are as blue and bright: they glowed like neon with Neon
-// strip glow (my test 2026-12-04, screen_390). A strip is a line: around a strip pixel at most the samples
-// along it are strip blue too, around a banner pixel nearly all of a ring are. Far strips stay lines; a
-// strip right in front of the camera, wider than the ring, may glow less.
-float neonLine(float2 uv, float dist, float4 mat) {
-    float hits = 0.0;
-    float2 r = float2(0.012 * u_Screen.y * u_Screen.z, 0.012);
-    [loop] for (int k = 0; k < 8; k++) {
-        float a = k * (PI / 4.0) + 0.39;
-        float3 sc = toLinear(tex2Dlod(s0, float4(uv + float2(cos(a), sin(a)) * r, 0, 0)).rgb);
-        hits += step(0.5, neonStrip(sc, dist, mat));
-    }
-    return 1.0 - smoothstep(2.5, 5.0, hits);
-}
-
+// The older games (u_Neon.z): no neon by colour. Their stadium has no neon strips: in my ESWC captures (437-454)
+// all bright, deeply saturated blue is ad banners and screens (Advertising\Ad8x1*), the start logo, flags and
+// car skins, and with the presets that glow strips (Performance, Vibrant, Neon) every blue banner and ESWC board
+// glowed (my screens 455/456, 2026-12-08). Before, a line test (a ring of 8 samples) kept the wide banners out,
+// not the narrow boards. Only a material may say what glows (u_Neon.x), as on Forever; the 2006 engine's table
+// has none, so there nothing glows as neon. Lamps still glow by their brightness (the contrast test).
 float neonStripAt(float2 uv, float3 c, float dist, float4 mat) {
-    float n = neonStrip(c, dist, mat);
-    [branch] if (u_Neon.z > 0.5 && n > 0.0) n *= neonLine(uv, dist, mat);
-    return n;
+    [branch] if (u_Neon.z > 0.5 && u_Neon.x < 0.5) return 0.0;
+    return neonStrip(c, dist, mat);
 }
 
 // GameLight: how much of a surface's light is the game's lamps, from the light the game's own
@@ -3316,17 +3351,43 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // them and the tame with the average - a checkered dither over the stands and walls far away (my
     // screens 215, 217, 235; the tame halves its strength over two steps of its ramp).
     float glare = 0.0;
+    float flatAround = luma(c); // the older games' night flattening (removeGameSun): the plane's brightness around
     if (engine) {
         float around = luma(c);
         [branch] if (u_Clean.x > 0.5) {
             float centre = luma(cGame);
             float2 sum = float2(centre, 1.0);
+            float2 wide = sum; // the older games: every tap on the plane, whatever its brightness
             float2 step = float2(u_Screen.y * u_Screen.z, 1.0) * 0.022; // a circle on screen
             float2 dir = float2(0.92387953, 0.38268343); // 22.5 degrees, turned by 45 each tap
-            [loop] for (int k = 0; k < 8; k++) {
-                float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
-                sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4));
-                dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
+            // The older games (u_Neon.z, the 2006 engine): only taps on the pixel's own surface. A pillar, pole
+            // or car in front of the road is no part of "around": counted by brightness alone, a darker pillar
+            // 30 % under the concrete still weighed in by half, the average round it came out darker, the tame
+            // weaker, and the road kept a lighter halo 30 px wide on both sides of the pillar, up the wall behind
+            // it too (my ESWC captures 434/435: up to +13 of 255 beside the pillar, flat in the game). Forever
+            // and TrackMania 2 keep the loop as it was (2.1.0's look, unchanged to the bit).
+            [branch] if (u_Neon.z > 0.5) {
+                [loop] for (int k = 0; k < 8; k++) {
+                    float2 tuv = uv + dir * step;
+                    float t = luma(tex2Dlod(s0, float4(tuv, 0, 0)).rgb);
+                    // The depth the pixel's plane would have there, against the depth there (within 3-6 %). A
+                    // height above the plane let the pillar through: seen from 2-3 m up, its side next to the
+                    // road 25 m nearer is only 1-2 m above it.
+                    float3 tr = viewPosition(tuv, 1.0);
+                    float tz = tex2Dlod(s1, float4(tuv, 0, 0)).w;
+                    float pz = dot(p, nLight) / min(dot(tr, nLight), -1e-4); // behind or edge-on: far off, out
+                    float onPlane = saturate(2.0 - abs(tz - pz) / (0.03 * tz));
+                    sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4)) * onPlane;
+                    wide += float2(t, 1.0) * onPlane;
+                    dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
+                }
+                flatAround = toLinear(wide.x / wide.y).x * (luma(c) / max(toLinear(centre).x, 1e-4));
+            } else {
+                [loop] for (int k = 0; k < 8; k++) {
+                    float t = luma(tex2Dlod(s0, float4(uv + dir * step, 0, 0)).rgb);
+                    sum += float2(t, 1.0) * saturate((centre * 0.5 - abs(t - centre)) / (centre * 0.35 + 1e-4));
+                    dir = float2(dir.x - dir.y, dir.x + dir.y) * 0.70710678;
+                }
             }
             around = toLinear(sum.x / sum.y).x; // grey: its luma
         }
@@ -3338,7 +3399,11 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
         glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, around) * (1.0 - smoothstep(0.25, 0.5, sat)) *
                 (1.0 - saturate(mat.g * 2.0 - 1.0));
     } else {
-        glare = smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
+        // The older games (u_Neon.z): none. Keyed to each pixel the damping took the most off the bright concrete and
+        // the least off its stains and tyre marks, and the sunlit road came out flat (Game HDR off, my screen 457:
+        // previewer relative contrast 0.045, the game's 0.087; without it 0.10). With Game HDR the ring average
+        // above keeps the contrast; here there is no slot left for it.
+        glare = u_Neon.z > 0.5 ? 0.0 : smoothstep(0.6, 0.9, nWorld.y) * (1.0 - emissive) * smoothstep(0.18, 0.55, luma(c)) * (1.0 - smoothstep(0.25, 0.5, sat));
     }
     // Clean highlights: only where the game baked a sun. Night maps (and day maps lit at
     // midnight) have none: floodlit white got x0.6 wherever the lamp guess said "no lamp" and
@@ -3346,7 +3411,7 @@ SurfaceOut lightingSurface(float2 uv, float2 vpos, uniform bool engine, uniform 
     // the start ramp).
     if (u_Clean.x > 0.5 && u_Light2.y < -0.5) glare = 0.0;
     c *= lerp(1.0, 0.6, glare);
-    c *= removeGameSun(c, nWorld, rd, sat, u_Sky.y);
+    c *= removeGameSun(c, nWorld, rd, sat, u_Sky.y, flatAround);
 
     // --- Grass ---
     float grass = grassMask(c, nWorld, emissive);

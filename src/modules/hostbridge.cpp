@@ -382,6 +382,13 @@ menu::Theme themeOf(const HorizonHostApi* host) {
     return t;
 }
 
+// The player's theme in the host as the F8 menu's numbers (the overlay windows: split times, Session, minimap).
+int themeChoiceOf(const HorizonHostApi* host) {
+    const HorizonStyle* s = host && host->style ? host->style() : nullptr;
+    if (!HORIZON_STYLE_HAS(s, font_small)) return -1;
+    return s->theme == HORIZON_THEME_CLASSIC ? menu::kThemeClassic : (s->theme == HORIZON_THEME_EXCHANGE ? menu::kThemeExchange : menu::kThemeStadium);
+}
+
 // Horizon Host with plugin ABI 1.9: select_panel shows another panel of the plugin's page without opening or
 // closing the menu (Stadium's round tabs). Null on an older host.
 typedef HorizonResult(HORIZON_CALL* SelectPanelFn)(HorizonPluginHandle plugin, const char* panelKey);
@@ -605,6 +612,10 @@ void drawMenu(int module) {
         drawPage(module, settingsPage(module), ready, host);
         if (ImGui::GetIO().WantTextInput) engine::hostTyping(); // the host's io: its text field has the keys
     });
+}
+
+int hostThemeChoice() {
+    return themeChoiceOf(anyHost());
 }
 
 bool setDataRoot(const wchar_t* root) {

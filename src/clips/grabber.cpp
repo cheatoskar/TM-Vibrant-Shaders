@@ -122,6 +122,21 @@ bool Grabber::copy(IDirect3DDevice9* device, IDirect3DSurface9* source, int widt
     return true;
 }
 
+int Grabber::drawOnCopy(IDirect3DDevice9* device, int (*draw)(void*, IDirect3DSurface9*), void* user) {
+    if (!device || !draw) return -1;
+    Internal internal;
+    if (m_direct) {
+        if (m_freshSlot < 0 || !m_session) return -1;
+        void* surface = m_session->slotSurface(m_freshSlot);
+        if (!surface) return -1;
+        const int r = draw(user, static_cast<IDirect3DSurface9*>(surface));
+        if (m_freshSlot < static_cast<int>(m_slotDone.size()) && m_slotDone[m_freshSlot]) m_slotDone[m_freshSlot]->Issue(D3DISSUE_END);
+        return r;
+    }
+    if (!m_fresh || !m_scaled.valid()) return -1;
+    return draw(user, m_scaled.surface);
+}
+
 bool Grabber::grab(IDirect3DDevice9* device, IDirect3DSurface9* source, int width, int height, int64_t time) {
     const int64_t t0 = now100ns();
     if (!device || width < 8 || height < 2 || (width & 3) || (height & 1)) return false;

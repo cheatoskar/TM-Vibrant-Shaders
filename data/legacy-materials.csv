@@ -12,7 +12,7 @@ eswc,Stadium,StadiumControlStands2,deco,keep,sure,stadiumwarpstands2n stadiumcon
 eswc,Stadium,StadiumControlStands3,deco,keep,sure,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands3d stadiumwarpstands2s,not seen,,stadiumwarpstands2n stadiumcontrolo stadiumwarpstands3d stadiumwarpstands2s defaultcubereflectsoft defaultclouds fresnelspec
 eswc,Stadium,StadiumFan,deco,keep,sure,stadiumfan,seen,,stadiumfan
 eswc,Stadium,StadiumGrass,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe
-eswc,Stadium,StadiumGrassFence,deco,keep,sure,stadiumgrassfenced,not seen,"the fence's own texture (alpha), standing",stadiumgrassfenced
+eswc,Stadium,StadiumGrassFence,grass,off,sure,stadiumgrassfenced,not seen,"the detail grass's blades (VDep Fence, alpha) around the camera: grass as Forever's",stadiumgrassfenced
 eswc,Stadium,StadiumGrassOcc,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso
 eswc,Stadium,StadiumGrassOccNoFence,grass,off,sure,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso,not seen,,stadiumgrass1 stadiumgrass2 stadiumgrassmask stadiumgrassstripe stadiumgrasso
 eswc,Stadium,StadiumInflatable,deco,keep,sure,stadiuminflatablen stadiumcontrolo stadiuminflatabled stadiuminflatables,not seen,,stadiuminflatablen stadiumcontrolo stadiuminflatabled stadiuminflatables defaultcubereflecthardspeca defaultclouds defaultcubereflectsoft fresnelspec

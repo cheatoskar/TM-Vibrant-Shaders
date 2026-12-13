@@ -20,7 +20,7 @@ constexpr const char* kGenericNames[] = {"clouds"};
 {"eswc", "Stadium", "StadiumControlStands3", LegacyClass::Deco, false, "stadiumwarpstands2n|stadiumcontrolo|stadiumwarpstands3d|stadiumwarpstands2s"},
 {"eswc", "Stadium", "StadiumFan", LegacyClass::Deco, false, "stadiumfan"},
 {"eswc", "Stadium", "StadiumGrass", LegacyClass::Grass, false, "stadiumgrass1|stadiumgrass2|stadiumgrassmask|stadiumgrassstripe"},
-{"eswc", "Stadium", "StadiumGrassFence", LegacyClass::Deco, false, "stadiumgrassfenced"},
+{"eswc", "Stadium", "StadiumGrassFence", LegacyClass::Grass, false, "stadiumgrassfenced"},
 {"eswc", "Stadium", "StadiumGrassOcc", LegacyClass::Grass, false, "stadiumgrass1|stadiumgrass2|stadiumgrassmask|stadiumgrassstripe|stadiumgrasso"},
 {"eswc", "Stadium", "StadiumGrassOccNoFence", LegacyClass::Grass, false, "stadiumgrass1|stadiumgrass2|stadiumgrassmask|stadiumgrassstripe|stadiumgrasso"},
 {"eswc", "Stadium", "StadiumInflatable", LegacyClass::Deco, false, "stadiuminflatablen|stadiumcontrolo|stadiuminflatabled|stadiuminflatables"},

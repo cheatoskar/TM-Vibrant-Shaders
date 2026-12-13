@@ -4,7 +4,10 @@
 #include "inifile.h"
 #include "log.h"
 #include "menu.h"
+#include "modules/hostbridge.h"
+#include "modules/modules.h"
 #include "photo.h"
+#include "photoauto.h"
 #include "backends/imgui_impl_dx9.h"
 #include <windows.h>
 #include <algorithm>
@@ -23,8 +26,44 @@ const wchar_t* const kSection = L"Misc";
 // also while you drive (nothing shows then): the replay of a run you drove has the whole track. The
 // picture goes to disk per map, so this costs only on a map's first runs.
 bool g_collect = false;
-// The minimap on screen this frame: only in the replay editor (never while you drive, TMX).
+// The minimap on screen this frame: only in the replay editor, on the older games also a replay watched
+// (never while you drive, TMX).
 bool g_mapOnScreen = false;
+
+// Once a minute while the minimap or the panels are wanted: how many frames asked for them and how many drew
+// them (an owner's test: panels that flicker, a minimap that a replay showed but nobody saw), so one log tells.
+struct FrameCounts {
+    unsigned frames = 0;        // wantsOverlay calls (one a Present that draws our overlay)
+    unsigned replay = 0;        // a replay showed (the minimap's rule)
+    unsigned mapHidden = 0;     // ... but the minimap was hidden (photo mode, a capture, Horizon's menu)
+    unsigned mapNoMap = 0;      // ... but no map was known to the minimap
+    unsigned mapOnScreen = 0, mapDrawn = 0;
+    unsigned splitsWanted = 0, splitsDrawn = 0, sessionDrawn = 0;
+    unsigned overlayDrawn = 0;  // drawOverlay calls
+    unsigned rendered = 0, retargeted = 0, openScene = 0, notRendered = 0; // noteRender
+};
+FrameCounts g_counts;
+DWORD g_countsSince = 0;
+
+void logCounts() {
+    const DWORD now = GetTickCount();
+    if (!g_countsSince) g_countsSince = now;
+    if (now - g_countsSince < 60000) return;
+    const FrameCounts& c = g_counts;
+    if (c.replay || c.splitsWanted || c.mapOnScreen) {
+        TMVS_LOG("misc: frames, the last %.0f s: %u presents with our overlay asked, %u drew it; minimap: a replay showed in %u (hidden by photo "
+                 "mode, a capture or Horizon's menu in %u, no map in %u), on screen in %u, drawn in %u; split panel wanted in %u, drawn in %u, "
+                 "session panel drawn in %u (the split panel at %s px); our windows reached the screen in %u frames (%u of them with the back "
+                 "buffer bound by us: the game had left another target bound, %u into a scene already open), not in %u",
+                 (now - g_countsSince) / 1000.0, c.frames, c.overlayDrawn, c.replay, c.mapHidden, c.mapNoMap, c.mapOnScreen, c.mapDrawn, c.splitsWanted,
+                 c.splitsDrawn, c.sessionDrawn, splits::describePanel().c_str(), c.rendered + c.retargeted + c.openScene, c.retargeted, c.openScene,
+                 c.notRendered);
+    }
+    const std::string panels = splits::takePanelChanges();
+    if (!panels.empty()) TMVS_LOG("%s", panels.c_str());
+    g_counts = FrameCounts();
+    g_countsSince = now;
+}
 
 float iniFloat(const wchar_t* ini, const wchar_t* key, float fallback, float lo, float hi) {
     wchar_t text[32] = {};
@@ -82,7 +121,97 @@ float textScale() {
     return font > 1.0f ? std::clamp(screenScale() * 17.0f * 1440.0f / 1080.0f / font, 0.4f, 2.0f) : 1.0f;
 }
 
-PanelStyle::PanelStyle() {
+OverlayLook overlayLook() {
+    OverlayLook look;
+    // The F8 menu's theme; inside Horizon the host's (Classic while it can't tell: an older host, as its pages do).
+    int choice = Config::get().menuTheme;
+    if (modules::hosted()) {
+        const int host = hostbridge::hostThemeChoice();
+        choice = host >= 0 ? host : menu::kThemeClassic;
+    }
+    const menu::Theme t = menu::ownTheme(choice, menu::gameColourOf(engine::gameName()));
+    look.kind = t.kind;
+    if (!look.themed()) return look;
+    const float k = screenScale();
+    look.text = t.text, look.muted = t.muted, look.accent = t.accent;
+    look.ahead = ImVec4(0x7a / 255.0f, 0xb8 / 255.0f, 1.0f, 1.0f); // Horizon's split colours (WR Hunter): blue faster, red slower
+    look.body = t.fontBody ? t.fontBody : ImGui::GetFont();
+    look.label = t.fontLabel ? t.fontLabel : look.body;
+    look.title = t.fontDisplay ? t.fontDisplay : look.label;
+    if (t.kind == menu::Theme::Stadium) {
+        // The strip of Horizon's WR Hunter in TrackMania 2020's style: dark, see-through and square, the delta in a tab
+        // leaning right on a light band.
+        look.behind = ImVec4(1.0f, 0x7a / 255.0f, 0x6b / 255.0f, 1.0f);
+        look.line = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+        look.bg = ImVec4(10.0f / 255.0f, 13.0f / 255.0f, 16.0f / 255.0f, 1.0f); // near-black, as WR Hunter's panel
+        look.bgAlpha = 0.93f;
+        look.band = ImVec4(0.0f, 0.0f, 0.0f, 0.40f);
+        look.field = ImVec4(1.0f, 1.0f, 1.0f, 0.07f);
+        look.headerBand = ImVec4(27.0f / 255.0f, 36.0f / 255.0f, 39.0f / 255.0f, 1.0f);
+        look.skew = 0.2493f;
+        look.mono = t.fontMono ? t.fontMono : look.body;
+    } else {
+        // Exchange: flat grey, rounded a little, the game's colour as a line along the top.
+        look.behind = ImVec4(1.0f, 0x8a / 255.0f, 0x7a / 255.0f, 1.0f);
+        look.line = ImVec4(1.0f, 1.0f, 1.0f, 0.12f);
+        look.bg = ImVec4(0x30 / 255.0f, 0x30 / 255.0f, 0x30 / 255.0f, 1.0f);
+        look.bgAlpha = 0.88f;
+        look.band = ImVec4(0.0f, 0.0f, 0.0f, 0.30f);
+        look.field = ImVec4(0.0f, 0.0f, 0.0f, 0.35f);
+        look.radius = 6.0f * k;
+        look.radiusWidget = 4.0f * k;
+        look.border = 1.0f;
+    }
+    return look;
+}
+
+PanelStyle::PanelStyle(float opacity) {
+    const OverlayLook look = overlayLook();
+    if (look.themed()) {
+        const float k = screenScale();
+        // The theme's own numbers, not the ImGui style's (that one is whatever the menu last set): compact, like the strips.
+        if (look.body) {
+            ImGui::PushFont(look.body);
+            font = true;
+        }
+        vars = 0;
+        const auto pair = [&](ImGuiStyleVar id, float x, float y) {
+            ImGui::PushStyleVar(id, ImVec2(x * k, y * k));
+            vars++;
+        };
+        const auto one = [&](ImGuiStyleVar id, float v) {
+            ImGui::PushStyleVar(id, v);
+            vars++;
+        };
+        pair(ImGuiStyleVar_WindowPadding, 11.0f, 10.0f);
+        pair(ImGuiStyleVar_ItemSpacing, 8.0f, 5.0f);
+        pair(ImGuiStyleVar_CellPadding, look.stadium() ? 4.0f : 5.0f, 3.0f);
+        pair(ImGuiStyleVar_FramePadding, 6.0f, 3.0f);
+        one(ImGuiStyleVar_WindowRounding, look.radius);
+        one(ImGuiStyleVar_ChildRounding, look.radiusWidget);
+        one(ImGuiStyleVar_FrameRounding, look.radiusWidget);
+        one(ImGuiStyleVar_WindowBorderSize, look.border);
+        one(ImGuiStyleVar_ChildBorderSize, 0.0f);
+        one(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        const auto colour = [&](ImGuiCol id, const ImVec4& c) {
+            ImGui::PushStyleColor(id, c);
+            colours++;
+        };
+        colour(ImGuiCol_Text, look.text);
+        colour(ImGuiCol_TextDisabled, look.muted);
+        colour(ImGuiCol_WindowBg, look.bg);
+        colour(ImGuiCol_Border, look.line);
+        colour(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        const auto faded = [&](ImVec4 c) {
+            c.w *= opacity;
+            return c;
+        };
+        colour(ImGuiCol_FrameBg, faded(look.field));
+        colour(ImGuiCol_PlotLines, ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.9f));
+        colour(ImGuiCol_PlotLinesHovered, look.accent);
+        colour(ImGuiCol_TableHeaderBg, faded(look.headerBand));
+        return;
+    }
     const ImGuiStyle& style = ImGui::GetStyle();
     const float r = textScale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * r, style.WindowPadding.y * r));
@@ -92,7 +221,9 @@ PanelStyle::PanelStyle() {
 }
 
 PanelStyle::~PanelStyle() {
-    ImGui::PopStyleVar(4);
+    if (colours) ImGui::PopStyleColor(colours);
+    ImGui::PopStyleVar(vars);
+    if (font) ImGui::PopFont();
 }
 
 void WindowPlace::before(const Frame& frame, ImVec2 pos, ImVec2 size) {
@@ -116,18 +247,58 @@ void WindowPlace::before(const Frame& frame, ImVec2 pos, ImVec2 size) {
 }
 
 bool WindowPlace::after(const Frame& frame, ImVec2& pos, ImVec2& size) {
-    if (!frame.menuOpen || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return false;
+    if (!frame.menuOpen) {
+        dragging = false;
+        heldPos = ImVec2(-1.0f, -1.0f);
+        return false;
+    }
+    // A change is the player's only when the mouse was pressed on this window (its strip, its grip): a size
+    // ImGui rounded or a height that followed the content is never written to the settings (my ESWC test
+    // 2026-12-09: settings.ini written again and again, the panel flickering).
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        // Pressed on it, or it moves or changes width while the mouse is held (an edge grabbed just outside it).
+        const ImVec2 nowPos = ImGui::GetWindowPos(), nowSize = ImGui::GetWindowSize();
+        if ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) ||
+            (heldPos.x >= 0.0f && (apart(nowPos, heldPos) || fabsf(nowSize.x - heldSize.x) > 0.5f)))
+            dragging = true;
+        heldPos = nowPos, heldSize = nowSize;
+        return false;
+    }
+    heldPos = ImVec2(-1.0f, -1.0f);
+    const bool player = dragging;
+    dragging = false;
     pos = ImGui::GetWindowPos();
     size = ImGui::GetWindowSize();
     const bool resized = fabsf(size.x - appliedSize.x) > 0.5f || (!autoHeight && fabsf(size.y - appliedSize.y) > 0.5f);
     if (!apart(pos, applied) && !resized) return false;
+    if (!player) return false; // the settings' place is set again next frame (before: it differs from what ImGui has)
     applied = pos;
     appliedSize = ImVec2(size.x, autoHeight ? appliedSize.y : size.y);
     return true;
 }
 
+float steadyHeight(float shown, float measured, int& shrinkFrames, int frames) {
+    if (shown <= 0.0f || measured > shown + 0.5f) {
+        shrinkFrames = 0;
+        return measured;
+    }
+    if (measured < shown - 0.5f) {
+        if (++shrinkFrames >= frames) {
+            shrinkFrames = 0;
+            return measured;
+        }
+        return shown;
+    }
+    shrinkFrames = 0;
+    return shown;
+}
+
 void WindowPlace::end() {
-    if (autoHeight) contentHeight = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
+    if (autoHeight) {
+        const float measured = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
+        contentHeight = steadyHeight(contentHeight, measured, shrinkFrames, 30);
+    }
 }
 
 int windowFlags(const Frame& frame, bool resizable) {
@@ -140,12 +311,20 @@ int windowFlags(const Frame& frame, bool resizable) {
 
 float windowChrome(const Frame& frame, const char* title, bool resizable) {
     ImGui::SetWindowFontScale(textScale());
-    if (!frame.menuOpen) return 0.0f;
+    const OverlayLook look = overlayLook();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    // Exchange: the game's colour as a line along the top (also with the menu closed; the strip covers it when open).
+    if (look.kind == menu::Theme::Exchange) {
+        const float thick = std::max(1.0f, floorf(2.0f * screenScale() + 0.5f));
+        draw->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + thick), ImGui::GetColorU32(look.accent), ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundCornersTop);
+    }
+    if (!frame.menuOpen) return 0.0f;
     // Sizes from the text's height, so the strip keeps its proportions on every screen.
     const float t = ImGui::GetTextLineHeight(), h = t * 1.25f, w = std::max(1.0f, t * 0.08f);
-    const ImU32 strip = IM_COL32(255, 160, 60, 70), line = IM_COL32(255, 210, 160, 230);
+    // Themed: the accent as a see-through strip, the theme's text colour and label font; Classic: orange as always.
+    const ImU32 strip = look.themed() ? ImGui::GetColorU32(ImVec4(look.accent.x, look.accent.y, look.accent.z, 0.30f)) : IM_COL32(255, 160, 60, 70);
+    const ImU32 line = look.themed() ? ImGui::GetColorU32(look.text) : IM_COL32(255, 210, 160, 230);
     draw->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + h), strip, ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundCornersTop);
     // The move symbol: a cross with four arrow heads.
     const float c = h * 0.5f, r = h * 0.32f, a = h * 0.12f;
@@ -156,7 +335,8 @@ float windowChrome(const Frame& frame, const char* title, bool resizable) {
     draw->AddTriangleFilled(ImVec2(m.x + r + a, m.y), ImVec2(m.x + r - a, m.y - a), ImVec2(m.x + r - a, m.y + a), line);
     draw->AddTriangleFilled(ImVec2(m.x, m.y - r - a), ImVec2(m.x - a, m.y - r + a), ImVec2(m.x + a, m.y - r + a), line);
     draw->AddTriangleFilled(ImVec2(m.x, m.y + r + a), ImVec2(m.x - a, m.y + r - a), ImVec2(m.x + a, m.y + r - a), line);
-    draw->AddText(ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
+    if (look.themed()) draw->AddText(look.label, t, ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
+    else draw->AddText(ImVec2(m.x + r + t * 0.45f, wp.y + (h - t) * 0.5f), line, title);
     if (resizable) {
         // The grip: three diagonal lines in the lower right corner.
         const ImVec2 e(wp.x + ws.x - t * 0.18f, wp.y + ws.y - t * 0.18f);
@@ -200,11 +380,15 @@ void boot() {
     s.mapZoom = iniFloat(ini, L"MinimapZoom", 1.0f, 0.5f, 2.0f);
     s.mapRotate = iniInt(ini, L"MinimapRotate", 1, 0, 1) != 0;
     s.mapTextured = iniInt(ini, L"MinimapTextured", 1, 0, 1) != 0;
+    s.mapAttached = iniInt(ini, L"MinimapAttached", 1, 0, 1) != 0;
+    s.mapX = iniFloat(ini, L"MinimapX", -1.0f, -1.0f, 16384.0f);
+    s.mapY = iniFloat(ini, L"MinimapY", -1.0f, -1.0f, 16384.0f);
     s.splits = iniInt(ini, L"SplitTimes", 0, 0, 1) != 0;
     s.splitAttached = iniInt(ini, L"SplitTimesAttached", 1, 0, 1) != 0;
     s.splitX = iniFloat(ini, L"SplitTimesX", -1.0f, -1.0f, 16384.0f);
     s.splitY = iniFloat(ini, L"SplitTimesY", -1.0f, -1.0f, 16384.0f);
     s.splitWidth = iniFloat(ini, L"SplitTimesWidth", 260.0f, 160.0f, 800.0f);
+    s.splitOpacity = iniFloat(ini, L"SplitTimesOpacity", 1.0f, 0.2f, 1.0f);
     s.splitCompare = iniInt(ini, L"SplitCompare", kCompareBest, 0, 3);
     s.splitBar = iniInt(ini, L"SplitBar", 1, 0, 1) != 0;
     s.session = iniInt(ini, L"SessionPanel", 1, 0, 1) != 0;
@@ -227,11 +411,15 @@ void save(IniFile& ini) {
     setFloat(ini, L"MinimapZoom", s.mapZoom);
     setInt(ini, L"MinimapRotate", s.mapRotate ? 1 : 0);
     setInt(ini, L"MinimapTextured", s.mapTextured ? 1 : 0);
+    setInt(ini, L"MinimapAttached", s.mapAttached ? 1 : 0);
+    setFloat(ini, L"MinimapX", s.mapX);
+    setFloat(ini, L"MinimapY", s.mapY);
     setInt(ini, L"SplitTimes", s.splits ? 1 : 0);
     setInt(ini, L"SplitTimesAttached", s.splitAttached ? 1 : 0);
     setFloat(ini, L"SplitTimesX", s.splitX);
     setFloat(ini, L"SplitTimesY", s.splitY);
     setFloat(ini, L"SplitTimesWidth", s.splitWidth);
+    setFloat(ini, L"SplitTimesOpacity", s.splitOpacity);
     setInt(ini, L"SplitCompare", s.splitCompare);
     setInt(ini, L"SplitBar", s.splitBar ? 1 : 0);
     setInt(ini, L"SessionPanel", s.session ? 1 : 0);
@@ -244,23 +432,28 @@ void save(IniFile& ini) {
 void drawPage() {
     Settings& s = g_settings;
     bool changed = false;
-    // TM Nations ESWC: no minimap (TMX allows it only in the replay editor and the video export).
-    const bool minimap = !engine::legacy();
-    ImGui::TextWrapped("%s: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.",
-                       minimap ? "Only the track's shape and your times" : "Only your times");
+    // Every game of this build has the minimap (TMX allows it only in replays and the video export); Real
+    // look where the game's block meshes can be read (Forever, Nations ESWC, Sunrise and Original).
+    ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
     ImGui::Spacing();
 
-    if (minimap) {
-        ImGui::SeparatorText("Minimap");
-        changed |= ImGui::Checkbox("Minimap", &s.minimap);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("In the replay editor and exported videos, never while you drive.");
-    }
-    if (minimap && s.minimap) {
+    ImGui::SeparatorText("Minimap");
+    changed |= ImGui::Checkbox("Minimap", &s.minimap);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("In replays and exported videos, never while you drive.");
+    if (s.minimap) {
         changed |= ImGui::SliderFloat("Size", &s.mapSize, 120.0f, 800.0f, "%.0f px");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("At 1440p; smaller screens scale it down.");
         changed |= ImGui::SliderFloat("Opacity", &s.mapOpacity, 0.2f, 1.0f, "%.2f");
-        changed |= ImGui::Checkbox("Real look", &s.mapTextured);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
+        if (ImGui::Checkbox("Top right##minimap", &s.mapAttached)) {
+            s.mapX = s.mapY = -1.0f; // unticked: it stays where it is
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: where you drag it. Videos keep it top right.");
+        if (blockmesh::available()) {
+            changed |= ImGui::Checkbox("Real look", &s.mapTextured);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("The blocks as the game draws them, seen from above. Off: plain squares.");
+        }
         changed |= ImGui::Checkbox("Auto zoom", &s.mapAutoZoom);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follows the car: closer when slow, wider when fast. Off: the whole map.");
         if (s.mapAutoZoom) {
@@ -276,6 +469,8 @@ void drawPage() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your time at each checkpoint against a reference, and each sector after the finish.");
     if (s.splits) {
         changed |= ImGui::SliderFloat("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px");
+        changed |= ImGui::SliderFloat("Opacity##splits", &s.splitOpacity, 0.2f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The background of the split times and the Session panel.");
         changed |= ImGui::Checkbox("Sector clock", &s.splitBar);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Time in the current sector against the reference's sector time.");
         if (ImGui::Checkbox("Top right", &s.splitAttached)) {
@@ -313,43 +508,114 @@ void drawPage() {
 
 void sceneDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT start, UINT count,
                const float view[16], const float projection[16]) {
-    if (g_collect && blockmesh::firstPassDone()) topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
+    // The older games: Sunrise's and Original's camera draws fill in what their blocks don't give (my Original test
+    // 2026-12-09: 1051 of 1070 blocks without a mesh found); ESWC's blocks give theirs, its camera isn't used.
+    if (g_collect && !(engine::legacy() && engine::eswc()) && blockmesh::firstPassDone())
+        topview::onDraw(device, type, base, minIndex, vertices, start, count, view, projection);
 }
 
 void releaseDevice() {
     topview::releaseDevice();
 }
 
+// Forever: a replay shows. The replay editor; or a replay watched from the menu (my test 2026-12-09: no minimap
+// there, unlike the older games): a map open with no race for 2 s and no editor, never after an online race
+// until something says offline for sure (photoauto.h's gate, the one auto photo mode uses). A race, also the
+// end-of-race replay and a server's spectator mode, is never one.
+bool foreverReplayShown() {
+    static photo::AutoGate s_gate;
+    const engine::RaceKind race = engine::raceKind();
+    photo::RaceKind kind = photo::RaceKind::Unknown;
+    switch (race) {
+    case engine::RaceKind::None: kind = photo::RaceKind::None; break;
+    case engine::RaceKind::Solo: kind = photo::RaceKind::Solo; break;
+    case engine::RaceKind::Net: kind = photo::RaceKind::Net; break;
+    case engine::RaceKind::Other: kind = photo::RaceKind::Other; break;
+    default: break;
+    }
+    const bool replayEditor = engine::replayEditorOpen();
+    const bool offline = s_gate.update(GetTickCount(), engine::mapOpen(), replayEditor, kind);
+    if (replayEditor) return true;
+    const bool watched = offline && race == engine::RaceKind::None && !engine::editorOpen();
+    static int s_last = -1, s_lines = 0;
+    if (static_cast<int>(watched) != s_last && s_lines < 20) {
+        s_last = watched;
+        s_lines++;
+        TMVS_LOG("misc: minimap: %s", watched ? "a replay watched (a map, no race for 2 s, no editor, offline)" : "no replay watched");
+    }
+    return watched;
+}
+
 bool wantsOverlay(const Frame& frame) {
     // Not tied to an open map: Shoot video closes and loads the map again, the picture stays.
-    topview::setWanted(g_settings.minimap && g_settings.mapTextured && !engine::legacy());
+    topview::setWanted(g_settings.minimap && g_settings.mapTextured && blockmesh::available());
+    engine::legacyDrawHooks(g_settings.minimap && g_settings.mapTextured);
     g_collect = mapview::wanted();
     if (g_collect) mapview::prepare(frame.device);
-    g_mapOnScreen = g_collect && !frame.hide && engine::replayEditorOpen();
+    // The older games: a replay shows (their replay editor, ESWC's replay viewer) and no race's car is
+    // driven (engine::legacyReplayShown, misc/minimapblocks.h legacyShown).
+    // The replay rule asked every frame (also while hidden), so its log follows what the game shows.
+    // Forever's gate follows every frame, the minimap on or off, so a switch on mid-session knows an online race before.
+    const bool foreverShown = !engine::legacy() && foreverReplayShown();
+    const bool replay = g_settings.minimap && (engine::legacy() ? engine::legacyReplayShown() : foreverShown);
+    g_mapOnScreen = g_collect && !frame.hide && replay;
+    logCounts();
+    g_counts.frames++;
+    if (replay) {
+        g_counts.replay++;
+        if (frame.hide) g_counts.mapHidden++;
+        if (!g_collect) g_counts.mapNoMap++;
+        // A replay shows but the minimap doesn't: why, on each change (at most 20 lines).
+        static int s_why = -1, s_lines = 0;
+        const int why = g_mapOnScreen ? 0 : !g_collect ? 1 : 2;
+        if (why != s_why && s_lines < 20) {
+            s_why = why;
+            s_lines++;
+            static const char* const kWhy[] = {"on screen", "no map known to the minimap: not on screen",
+                                               "hidden (photo mode, a capture, the F12 screenshot or Horizon's menu)"};
+            TMVS_LOG("misc: minimap: a replay shows: %s", kWhy[why]);
+        }
+    }
+    if (g_mapOnScreen) g_counts.mapOnScreen++;
     // The race is followed also while nothing shows (the finish of a run, your best), but only for
     // the split times and the finish effect.
     if (g_settings.splits || g_settings.finishEffect > 0) splits::update();
+    splits::noteWanted();
     int time = 0;
     bool best = false;
     // A finish while hidden (photo mode, a screenshot) has no effect later.
     if (splits::takeFinish(time, best) && g_settings.finishEffect > 0 && !frame.hide) confetti::start(g_settings.finishEffect == 2, best);
     if (frame.hide) return false;
+    if (splits::wanted()) g_counts.splitsWanted++;
     return g_mapOnScreen || splits::wanted() || confetti::active();
+}
+
+void noteRender(Render how) {
+    switch (how) {
+    case Render::Drawn: g_counts.rendered++; break;
+    case Render::Retargeted: g_counts.retargeted++; break;
+    case Render::OpenScene: g_counts.openScene++; break;
+    case Render::NotDrawn: g_counts.notRendered++; break;
+    }
 }
 
 void drawOverlay(const Frame& frame) {
     if (frame.hide) return;
+    g_counts.overlayDrawn++;
     if (g_mapOnScreen) {
-        // In the editor's 3D view (between its panels), else the whole screen; it can't be moved.
+        g_counts.mapDrawn++;
+        // At the top right of the editor's 3D view (between its panels), else of the whole screen; with the
+        // menu open it can be dragged away (the owner's wish 2026-12-09, as the split panel).
         const ImVec2 display = ImGui::GetIO().DisplaySize;
         RECT view{};
         const bool part = photo::viewArea(static_cast<UINT>(display.x), static_cast<UINT>(display.y), view);
-        Frame fixed;
-        fixed.device = frame.device;
-        mapview::draw(fixed, part ? ImVec2(static_cast<float>(view.left), static_cast<float>(view.top)) : ImVec2(0.0f, 0.0f),
-                      part ? ImVec2(static_cast<float>(view.right), static_cast<float>(view.bottom)) : display);
+        mapview::draw(frame, part ? ImVec2(static_cast<float>(view.left), static_cast<float>(view.top)) : ImVec2(0.0f, 0.0f),
+                      part ? ImVec2(static_cast<float>(view.right), static_cast<float>(view.bottom)) : display, true);
     }
-    if (splits::wanted()) splits::draw(frame);
+    if (splits::wanted()) {
+        g_counts.splitsDrawn++;
+        if (splits::draw(frame)) g_counts.sessionDrawn++;
+    }
     confetti::draw(frame);
 }
 
@@ -387,7 +653,7 @@ void drawIntoVideo(IDirect3DDevice9* device, IDirect3DSurface9* target, UINT wid
     ImGui::NewFrame();
     Frame frame;
     frame.device = device;
-    mapview::draw(frame, ImVec2(crop[0] * width, crop[1] * height), ImVec2((crop[0] + crop[2]) * width, (crop[1] + crop[3]) * height));
+    mapview::draw(frame, ImVec2(crop[0] * width, crop[1] * height), ImVec2((crop[0] + crop[2]) * width, (crop[1] + crop[3]) * height), false);
     ImGui::Render();
     // Every 5 s of video: what it shows (I can't see the export; F12 doesn't work while it runs).
     static unsigned s_frames = 0;

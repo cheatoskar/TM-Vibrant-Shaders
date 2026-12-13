@@ -75,6 +75,12 @@ struct Settings {
     // Road sheen fix (0 off, 1 on): the light bands along the kerbs of curves that move with the view are the game's
     // own sky reflection on the road at grazing angles; its Fresnel lookup is held there (plugin.cpp, sheenBeforeDraw).
     int roadSheenFix = 1;
+    // Game shadows (the older games, 2.1.1): false leaves the game's own shadow map out of the main camera (its coarse
+    // sun shadows laid bands beside the pipes over the road; ours replace them: plugin.cpp, gameShadowBeforeDraw).
+    bool legacyGameShadows = false;
+    // Road highlight clamp (the older games, 2.1.1): with Game HDR the Stadium blocks' own output is cut at white as in
+    // the game's 8-bit target (plugin.cpp, hdrClampBeforeDraw).
+    bool legacyHdrClamp = true;
     bool msaaAlphaToCoverage = true;
     // ViewDistance: 0 as far as the game draws, 1..4 the main camera stops at 1500 / 1000 / 700 / 500 m
     // (engine::viewDistanceLimit; not in photo mode or the video export). A machine setting.
@@ -83,6 +89,9 @@ struct Settings {
     // twice that: 3x/4x/8x), 4 Max (always the
     // smooth mesh). engine::blockDetail: the game's own mesh distance scale. A machine setting.
     int blockDetail = 0;
+    // GrassReach: 0 the game's detail grass (the blades around the camera), 1/2/3 to 1.5x/2x/3x its distance
+    // (engine::grassReach: the grass mips' own far distances). A machine setting.
+    int grassReach = 0;
     bool taaOverlayFix = true;      // TAA: overlays drawn onto the car (CenterSpeed's digits) don't smear: tight colour box and more of the current frame there
     bool taaNoFxaa = true;          // with TAA and its jitter: no FXAA / SMAA before it (TAA smooths the edges, two blurs in a row made the image soft)
     float taaSharpen = 0.5f;        // sharpening that only runs with TAA on, wider than Sharpen's cross (undoes some of the history's blur)
@@ -129,7 +138,11 @@ struct Settings {
     float gameSunColor = 0.7f;      // how much of the game's own light colour (time of day) to use
     float skyColor[3] = {0.55f, 0.72f, 1.00f};
     float sunElevationOverride = -1.0f; // degrees; < 0 uses the game's light
-    float sunAzimuthOverride = 0.0f;
+    float sunAzimuthOverride = 0.0f;    // degrees; < 0 keeps the game's light's compass direction (2.1.1)
+    // 2.1.1, no menu setting (only presets set it: Golden Hour 7): our clear sky (SkyMode 1) is coloured as for a
+    // sun this many degrees lower than the one that lights the scene (not below 8 degrees); the haze, the ambient
+    // light and the reflections keep the real sun's sky.
+    float skyColorDrop = 0.0f;
 
     // Sky & atmosphere
     int skyMode = 0;               // 0 game, 1 clear sky, 2 starry night, 3 black hole, 4 aurora, 5 ring world

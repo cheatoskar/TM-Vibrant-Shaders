@@ -1,30 +1,20 @@
-## TM Vibrant Shaders 2.1.0 and Horizon modules 2.2.0
+## TM Vibrant Shaders 2.1.1 and Horizon modules 2.2.1
 
-Water, booster pads and the sky on Forever, more of Forever's settings on the older games and on TrackMania 2.
-
-**Nations/United Forever**
-- **Sharper water mirror** (*Sharp mirror*, on): the stands' mirror image in pools and the sea without blocks and stairs, also with the game's own antialiasing.
-- *Sharp mirror* costs some GPU time and video memory (up to about 300 MB at 4K with the game's 8x antialiasing). On a weak card turn it off: *Settings*, *Game integration*, *Sharp mirror*.
-- **Calmer water**: *Water calm* no longer breaks the sharp mirror into specks, and the pool floor seen through the water is sharper.
-- **Booster pads keep their glow**: no shadows or night on turbo and TurboRoulette pads, no sea showing through them, no floodlight bars on them.
-- **The stadium's glass roof stays** under the mod's sky (with MSAA).
-- **Smoother edges against the clear sky** (with MSAA): cables, roof edges and flagpoles without stairs or a dark fringe.
-- **Sharper shadows far away**, on water most.
-- **Sharpening fades with distance**: far floodlights and roof edges no longer look jagged.
-- **No crash at the start with the VR mod** (TrackMania Forever OpenXR) when Windows' compatibility layer sits on Direct3D.
-- **F12 captures no longer fill the disk**: only the newest 20 keep their raw files (`KeepCaptures`). Screenshots, photos and videos are never removed.
+The minimap and calm split times on the older games, and a cleaner picture there.
 
 **Nations ESWC, Sunrise, Original**
-- *View distance*, *Block detail* and *Turn off game FX* work there now, and *Auto photo mode* follows the free camera as on Forever (off by default).
-- Water settings on Sunrise's and Original's sea.
-- The video export renders its own frames (HDR blending, HDR10, shutter, lens depth of field, grain).
-- Blue banners no longer glow as neon; Backspace in the menu no longer restarts the race (ESWC).
+- **The minimap** (*Misc*, *Minimap*) in replays and the video export, as on Forever: the map's real blocks seen from above (*Real look*), the sea around Sunrise's Island, Bay and Coast maps. Never while you drive (TMX).
+- **Split times no longer flicker**, and the Session panel holds still.
+- **The road keeps its texture** at night and without *Game HDR*, no bright tyre-mark shapes with *Game HDR* (*Road highlight fix*, new), no washed-out ground in daylight, no light halo around pillars.
+- Blue banners and boards no longer glow like neon; no mod mowing stripes over the game's own grass; no dark zone where the fine grass ends (ESWC).
+- **Game shadows** (new, off by default): turns off the game's stair-stepped sun shadows, the mod's shadows do the job.
 
-**TrackMania 2**
-- **Anti-aliasing On is SMAA.** TAA is off for good: an old setting could keep it running and smear moving things.
-- **Night presets with Intensity levels**: night maps keep the floodlights' light, day maps under a night sky are no longer pitch black.
-- **Lamps as bright as in the game**, and **calm track reflections** without shimmer.
-- *View distance*, *Block detail*, *Water look* Calm (off by default) and photos named after the map.
+**All games**
+- **The minimap can be moved**: drag it with the menu open. On Forever it also shows in replays watched from the menu.
+- **Opacity** for the split times and the Session panel; both and the minimap follow the menu's theme (Stadium, Exchange, Classic).
+- **Grass reach** (Forever and ESWC, *Game integration*): the fine grass around the car up to 3x as far. It costs FPS, 1.5x or 2x is the sensible range.
+- **Golden Hour** looks like a late sun instead of an orange filter, **Replay Cinema** like film.
+- With Horizon Client 0.4.3: Horizon's widgets (Input Display, the run widgets) in videos and photos, chosen with *Show in videos* / *Show in photos* (right-click on a widget). Not tested in my game yet.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`, TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
 
@@ -35,7 +25,7 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.2.0-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.2.1-horizon.zip` (four modules for Horizon's plugins folder) |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
 
@@ -53,4 +43,4 @@ Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 
-What 2.0 brought: [2.0.0 release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.0), fixes in [2.0.1](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.1) and [2.0.2](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.0.2). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
+What 2.1 brought: [2.1.0 release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.0). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).

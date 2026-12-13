@@ -296,6 +296,20 @@ returns 1. What still happens or matters:
 - Viewport +0x150 (0 from the constructor, no other writer found) would spread read-back, copy and
   write over three flagged frames, writing only every third. Not the case in a normal export.
 
+## Horizon's widgets in the video (src/horizon.cpp, `drawWidgets`)
+
+Horizon Host draws its widgets at the Present, after the frame the export reads. Since host 0.4.3 it exports `HorizonHost_DrawVideoWidgets(device, target, x, y, w, h, kind, time_ms)`: the widgets chosen for videos (or photos) drawn into a render target, laid out at the picture's height. TMVS calls it in these places:
+
+| Frame | Where | Rect, clock |
+|---|---|---|
+| The mod's own frame (MP4, *Blend samples in HDR*) | `finishOwnFrame`, after the minimap, into `g_own.frame` before its planes | the cropped part (`OwnFormat.crop`); `g_videoClock - clockStart` |
+| The game's frame (its AVI, or the MP4 without own frames or before the first) | the stream write (`aviVideoWriteDetour` -> `VideoFileHooks::gameImage`, or `videofile`'s `videoFrame` with the game's image): into a clear A8R8G8B8 layer of the image's size, read back and blended into the bottom-up BGR image (premultiplied: out = layer + image x (1 - alpha)) | the rows the video shows (the MP4's crop: the middle rows); the video's clock |
+| A photo | `photo::readFrame`, into the copy before `GetRenderTargetData` | the whole frame; kind 2, time -1 |
+| A hi-res photo's tile | `photo::readFrame` with `HorizonHost_DrawVideoWidgetsPart` (host 0.4.3): the widgets laid out on the whole photo (n tiles' inner parts a side), its corner at (margin - i x inner width, margin - j x inner height) of the tile; only what falls on the tile is drawn | kind 2, time -1. The widgets are read again for each tile: a widget whose value changes between tiles (a moving car) shows a seam |
+| An instant replay clip (TMVS host only) | `clips::frameEnd` and its Present path: into the grabber's copy at the clip's size (`Grabber::drawOnCopy`; direct NVENC: the slot surface, its done-query issued again after the drawing) | the whole clip frame; the clips' clock (s since TMVS started, as ms). Not with *Without HUD* (the scene before any HUD) and not in the standalone TM Clips (it takes the back buffer at its own Present, where Horizon may have drawn already) |
+
+**Which surface the game reads (TMNF, static, 2026-12-08).** RenderFrameEnd of a flagged frame (+0x54c, 0x009a44ac): the viewport's colour buffer 0 (`[[viewport + 0xa00] + 0x10]`, the buffer list at +0x9fc, 72 bytes an entry, 0x007ac1e0), `StretchRect` into its resolve surface +0x160c when there is one (multisampled), `GetRenderTargetData` into the system memory surface +0x1608, then the image to `VideoStreamWrite`. The frame is presented afterwards (only flagged frames while a stream is open). So anything drawn into that surface before the read is on screen too, under Horizon's own widgets: drawn twice. 2.1.1's first build did that (into RT0 or the back buffer at the frame end); the stream write is the place instead, after the read and with the final image. With the motion blur's sub-frames the flag is set only when the last sample is in (`IsLastSampleInLoop`), and the resolve of the average to the viewport comes before the read (see above): the widgets go in once, on the averaged frame, at full strength. ESWC, Sunrise and Original: the same stream writer detours (`installLegacyVideoFile`), the image's size from the stream's BITMAPINFOHEADER (+0x0c); which surface their RenderFrameEnd reads was not traced, the write gets the image either way. On HDR10 own frames the widgets go into the linear frame like the minimap: their colours may look lighter than on screen.
+
 ## Skipping the game's read-back (src/engine.cpp, `skipGameReadback`)
 
 `RenderFrameEnd` (TMNF 009a4070, TMUF 009a3df0, the same 614 instructions with the same offsets)

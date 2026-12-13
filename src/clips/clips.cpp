@@ -3,6 +3,7 @@
 #include "clips/race.h"
 #include "clips/recorder.h"
 #include "clips/settings.h"
+#include "horizon.h"
 #include "keys.h"
 #include "nvenc.h"
 #include "log.h"
@@ -635,6 +636,31 @@ bool g_frameEndSeen = false;
 bool g_frameEndCopy = false;
 bool g_presentCovered = false; // the back buffer at present() carries another mod's interface
 
+// Horizon's widgets chosen for videos ("Show in videos") onto the frame's copy, as in TMVS's video export: the host
+// draws them (HorizonHost_DrawVideoWidgets) at the clip's size, with the clip's clock. Only inside TM Vibrant Shaders:
+// its copies are made before Horizon draws at the Present. Not the standalone (it takes the back buffer at its
+// Present, where Horizon may have drawn already: they would be there twice) and not "Without HUD" (the scene before
+// any HUD). Logged once per change (drawn, none chosen, no host that can).
+int g_widgetsLogged = -2;
+struct WidgetCall {
+    IDirect3DDevice9* device;
+    int width, height, timeMs;
+};
+int drawWidgetsOn(void* user, IDirect3DSurface9* surface) {
+    const WidgetCall* c = static_cast<const WidgetCall*>(user);
+    return horizon::drawWidgets(c->device, surface, 0, 0, c->width, c->height, horizon::kVideoFrame, c->timeMs);
+}
+void widgetsOnCopy(IDirect3DDevice9* device, double now) {
+    if (g_host != Host::Tmvs || wantsScene()) return;
+    WidgetCall call = {device, g_active.width, g_active.height, static_cast<int>(now * 1000.0)};
+    const int n = g_grabber.drawOnCopy(device, &drawWidgetsOn, &call);
+    const int state = n > 0 ? 1 : n == 0 ? 0 : -1;
+    if (state != g_widgetsLogged) {
+        g_widgetsLogged = state;
+        TMVS_LOG("clips: Horizon widgets %s", state > 0 ? "drawn into the clip's frames" : state == 0 ? "none chosen for videos" : "not drawn (no Horizon host 0.4.3 or no copy)");
+    }
+}
+
 // The readbacks that came back go to the encoder, then this frame is taken if it is due: from the copy
 // made before (the scene of "Without HUD", or the frame end's: frameEndSeen, frameEndCopy), else from the
 // back buffer. backUsable false: it carries another mod's interface, only a copy may be taken.
@@ -671,7 +697,14 @@ void takeFrame(IDirect3DDevice9* device, IDirect3DSurface9* back, int w, int h, 
     }
     g_nextDue += period;
     if (g_nextDue < now - period) g_nextDue = now;
-    if (g_grabber.grab(device, copied ? nullptr : back, w, h, static_cast<int64_t>(now * 1e7))) {
+    // the back buffer without Horizon's interface (TMVS: before Horizon draws, or none on screen): copied first, so the
+    // widgets chosen for videos go onto the copy, not onto the screen
+    bool fromCopy = copied;
+    if (!copied && g_host == Host::Tmvs && !wantsScene() && g_grabber.copy(device, back, w, h)) {
+        widgetsOnCopy(device, now);
+        fromCopy = true;
+    }
+    if (g_grabber.grab(device, fromCopy ? nullptr : back, w, h, static_cast<int64_t>(now * 1e7))) {
         g_cost.grabbed++;
         g_cost.grabMs += g_grabber.lastGrabMs;
         g_cost.collectMs += collectMs;
@@ -709,7 +742,11 @@ void frameEnd(IDirect3DDevice9* device) {
         // Only a copy here (the game's scene is still open: the conversion passes and the read-back
         // follow at present(), from this copy). Only for a frame that will be taken, as sceneDone().
         const double period = 1.0 / std::max(1, g_settings.fps);
-        if (!g_paused && seconds() + period * 0.25 >= g_nextDue) g_frameEndCopy = g_grabber.copy(device, back, w, h);
+        const double now = seconds();
+        if (!g_paused && now + period * 0.25 >= g_nextDue) {
+            g_frameEndCopy = g_grabber.copy(device, back, w, h);
+            if (g_frameEndCopy) widgetsOnCopy(device, now);
+        }
     }
     back->Release();
 }

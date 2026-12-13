@@ -108,14 +108,27 @@ void publishMouseOwner(bool want) {
 // into a fan from their corner, every fill and every letter, which all sample the font texture,
 // gone); the log line below names what was found. The
 // states below are set to their defaults for our draw and given back afterwards: the game may
-// remember what it set and not set it again.
+// remember what it set and not set it again. Every state that can change what a fixed-function draw of
+// textured triangles writes and that the backend leaves alone is here (ESWC 2026-12-09: the split panel
+// flickered while the game left MIPFILTER on in some frames and not in others); the backend sets the
+// viewport, shaders, FVF, blending, depth, stencil, fog, alpha test, culling, scissor, stage 0's ops and
+// stage 1 off (stages 2+ unused then). Counted per state over a minute (noteStates, the log).
+constexpr int kCleanValues = 19;
+// After the values: stream 0's frequency (instancing), a depth surface smaller than the screen, another depth
+// surface bound, another target bound (ScreenTarget).
+constexpr int kStreamFrequency = kCleanValues, kDepthSmaller = kCleanValues + 1, kDepthOther = kCleanValues + 2, kTargetOther = kCleanValues + 3;
+unsigned g_stateDiffers[kCleanValues + 4] = {};
+unsigned g_stateFrames = 0;
+const char* g_cleanNames[kCleanValues] = {}; // the values' names, for the line (filled by the first draw)
+DWORD g_stateSince = 0;
+
 struct CleanFixedFunction {
     struct Value {
         int kind; // 0 render state, 1 stage 0, 2 sampler 0
         DWORD state, clean, saved;
         const char* name;
     };
-    Value values[13] = {
+    Value values[kCleanValues] = {
         {1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE, 0, "TEXTURETRANSFORMFLAGS"},
         {1, D3DTSS_TEXCOORDINDEX, 0, 0, "TEXCOORDINDEX"},
         {1, D3DTSS_RESULTARG, D3DTA_CURRENT, 0, "RESULTARG"},
@@ -129,23 +142,36 @@ struct CleanFixedFunction {
         {0, D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE, 0, "INDEXEDVERTEXBLENDENABLE"},
         {0, D3DRS_CLIPPLANEENABLE, 0, 0, "CLIPPLANEENABLE"},
         {0, D3DRS_WRAP0, 0, 0, "WRAP0"},
+        // NVIDIA's alpha to coverage switch (the mod's MSAA sets it on cut-out draws) and its other switch.
+        {0, D3DRS_ADAPTIVETESS_Y, 0, 0, "ADAPTIVETESS_Y (alpha to coverage)"},
+        {0, D3DRS_ADAPTIVETESS_X, 0, 0, "ADAPTIVETESS_X"},
+        {0, D3DRS_MULTISAMPLEMASK, 0xffffffffu, 0, "MULTISAMPLEMASK"},
+        {0, D3DRS_POINTSPRITEENABLE, FALSE, 0, "POINTSPRITEENABLE"},
+        {2, D3DSAMP_ADDRESSW, D3DTADDRESS_CLAMP, 0, "ADDRESSW"},
+        {2, D3DSAMP_ELEMENTINDEX, 0, 0, "ELEMENTINDEX"},
     };
     UINT frequency = 1; // stream 0 (instancing)
     IDirect3DDevice9* device;
 
-    explicit CleanFixedFunction(IDirect3DDevice9* d) : device(d) {
+    // counted: a frame with the Misc page's windows (the split panel, the minimap), for the minute's count.
+    CleanFixedFunction(IDirect3DDevice9* d, bool counted) : device(d) {
         char found[400] = "";
         int n = 0;
-        for (Value& v : values) {
+        if (counted) g_stateFrames++;
+        for (int i = 0; i < kCleanValues; i++) {
+            Value& v = values[i];
+            g_cleanNames[i] = v.name;
             if (v.kind == 0) device->GetRenderState(static_cast<D3DRENDERSTATETYPE>(v.state), &v.saved);
             else if (v.kind == 1) device->GetTextureStageState(0, static_cast<D3DTEXTURESTAGESTATETYPE>(v.state), &v.saved);
             else device->GetSamplerState(0, static_cast<D3DSAMPLERSTATETYPE>(v.state), &v.saved);
             if (v.saved == v.clean) continue;
+            if (counted) g_stateDiffers[i]++;
             if (n < 340) n += snprintf(found + n, sizeof(found) - n, " %s=0x%lx", v.name, v.saved);
             set(v, v.clean);
         }
         if (FAILED(device->GetStreamSourceFreq(0, &frequency))) frequency = 1;
         if (frequency != 1) {
+            if (counted) g_stateDiffers[kStreamFrequency]++;
             if (n < 340) n += snprintf(found + n, sizeof(found) - n, " stream 0 frequency=0x%x", frequency);
             device->SetStreamSourceFreq(0, 1);
         }
@@ -171,6 +197,103 @@ struct CleanFixedFunction {
         else device->SetSamplerState(0, static_cast<D3DSAMPLERSTATETYPE>(v.state), value);
     }
 };
+
+// The back buffer as render target 0 for our drawing, and no depth surface (the game's targets, depth and
+// viewport given back afterwards). ok: the back buffer is bound now; switched: it wasn't before. The depth
+// surface is let go every frame: ImGui draws without depth, but a bound one smaller than the screen or with
+// another multisampling than the back buffer (the mod's 4x MSAA depth) makes the draws invalid, and the driver
+// may drop them in exactly those frames. note() logs each change of what was found.
+struct ScreenTarget {
+    IDirect3DDevice9* device;
+    IDirect3DSurface9* back = nullptr;
+    IDirect3DSurface9* saved[4] = {};
+    IDirect3DSurface9* savedDepth = nullptr;
+    D3DVIEWPORT9 viewport = {};
+    bool ok = false, switched = false, depthLetGo = false;
+
+    ScreenTarget(IDirect3DDevice9* d, bool counted) : device(d) {
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return;
+        for (DWORD i = 0; i < 4; i++) {
+            if (FAILED(device->GetRenderTarget(i, &saved[i]))) saved[i] = nullptr;
+        }
+        device->GetViewport(&viewport);
+        if (FAILED(device->GetDepthStencilSurface(&savedDepth))) savedDepth = nullptr;
+        if (savedDepth) {
+            D3DSURFACE_DESC b = {}, z = {};
+            back->GetDesc(&b);
+            savedDepth->GetDesc(&z);
+            if (counted && (z.Width < b.Width || z.Height < b.Height)) g_stateDiffers[kDepthSmaller]++;
+            else if (counted && (z.MultiSampleType != b.MultiSampleType || z.MultiSampleQuality != b.MultiSampleQuality))
+                g_stateDiffers[kDepthOther]++;
+            depthLetGo = SUCCEEDED(device->SetDepthStencilSurface(nullptr));
+        }
+        if (saved[0] == back) {
+            ok = true; // as usual
+            return;
+        }
+        if (counted) g_stateDiffers[kTargetOther]++;
+        ok = SUCCEEDED(device->SetRenderTarget(0, back));
+        if (!ok) return;
+        switched = true;
+        for (DWORD i = 1; i < 4; i++) {
+            if (saved[i]) device->SetRenderTarget(i, nullptr);
+        }
+    }
+    ~ScreenTarget() {
+        if (switched) {
+            device->SetRenderTarget(0, saved[0]); // never null: render target 0 was there
+            for (DWORD i = 1; i < 4; i++) {
+                if (saved[i]) device->SetRenderTarget(i, saved[i]);
+            }
+        }
+        if (depthLetGo) device->SetDepthStencilSurface(savedDepth);
+        if (switched || depthLetGo) device->SetViewport(&viewport);
+        for (IDirect3DSurface9* t : saved) {
+            if (t) t->Release();
+        }
+        if (savedDepth) savedDepth->Release();
+        if (back) back->Release();
+    }
+    void note(bool began) const {
+        static int s_last = -1, s_lines = 0;
+        const int state = (!ok ? 1 : switched ? 2 : 0) + (began ? 0 : 4);
+        if (state == s_last || s_lines >= 30) return;
+        s_last = state;
+        s_lines++;
+        D3DSURFACE_DESC desc = {};
+        if (switched && saved[0]) saved[0]->GetDesc(&desc);
+        TMVS_LOG("menu: drawn %s%s", !ok ? "nowhere (the back buffer could not be bound)"
+                                    : switched ? "onto the back buffer, bound by us (the game had left another target bound at its Present)"
+                                               : "onto the back buffer (the game's target at its Present)",
+                 began ? "" : ", into a scene that was still open (BeginScene refused)");
+        if (switched && saved[0]) TMVS_LOG("menu: the target the game had left bound: %ux%u format %d", desc.Width, desc.Height, static_cast<int>(desc.Format));
+    }
+};
+
+// Once a minute, when the Misc page's windows were on screen: in how many of those frames the game had left
+// each state other than our draw needs (each set back or let go for the draw), so a flicker that comes and goes
+// shows whether a state came and went with it.
+void logStates() {
+    const DWORD now = GetTickCount();
+    if (!g_stateSince) g_stateSince = now;
+    if (now - g_stateSince < 60000) return;
+    if (g_stateFrames) {
+        static const char* const kExtra[] = {"stream 0 frequency (instancing)", "a depth surface smaller than the screen",
+                                             "a depth surface multisampled unlike the screen", "another render target"};
+        char list[1024] = "";
+        int n = 0;
+        for (int i = 0; i < kCleanValues + 4; i++) {
+            if (!g_stateDiffers[i] || n > 900) continue;
+            const char* name = i < kCleanValues ? (g_cleanNames[i] ? g_cleanNames[i] : "?") : kExtra[i - kCleanValues];
+            n += snprintf(list + n, sizeof(list) - n, "%s%s %u", n ? ", " : "", name, g_stateDiffers[i]);
+        }
+        TMVS_LOG("menu: the last %.0f s, %u frames with the Misc windows (split times, minimap): states the game left that our draw sets "
+                 "back or lets go: %s", (now - g_stateSince) / 1000.0, g_stateFrames, n ? list : "none");
+    }
+    memset(g_stateDiffers, 0, sizeof(g_stateDiffers));
+    g_stateFrames = 0;
+    g_stateSince = now;
+}
 
 // Which button a mouse message is about (0 left, 1 right, 2 middle, 3/4 X1/X2), -1 for others;
 // up = it is the release.
@@ -649,7 +772,9 @@ static bool legacySupports(const Field& f) {
         // the sea's mirror texture is found through Forever's texture keeper
         "SharpWaterMirror",
         // Road sheen fix: only darkened the road there (my ESWC test 2026-12-01), off on these games
-        "RoadSheenFix"};
+        "RoadSheenFix",
+        // their grass has the game's own mowing stripes; ours are off there (pipeline.cpp, c25)
+        "MowingStripes"};
     if (!strncmp(f.key, "Vr", 2)) return false; // the VR mod is TMNF's
     for (const char* key : kHidden) {
         if (is(key)) return false;
@@ -662,6 +787,7 @@ static bool legacySupports(const Field& f) {
     const engine::LegacyFeatures found = engine::legacyFeatures();
     if (is("ViewDistance")) return found.viewDistance;
     if (is("BlockDetail")) return found.blockDetail;
+    if (is("GrassReach")) return found.grassReach;
     if (is("DisableGameFX")) return found.gameFx;
     return true;
 }
@@ -673,7 +799,8 @@ static void legacyHost(menu::Host& host) {
     host.photoHideEditor = false; // no hook on the replay editor's panels
     host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
     host.photoHideHud = false;    // nor on its interface (photos never include the HUD anyway)
-    host.miscMinimap = false;     // split times and finish effects only (misc.cpp)
+    // The minimap too (2.1.1: their blocks and the replay's car read, misc/mapview.cpp), with Real look (their
+    // block meshes read, misc/meshread.h).
     host.supports = legacySupports;
 }
 
@@ -704,12 +831,7 @@ struct Timings : menu::PassTimings {
 // What the menu's pages get from this game (the F8 menu, and a page shown in Horizon's menu).
 // The game, for the Exchange theme's colour.
 static menu::GameColour gameColour() {
-    const char* name = engine::gameName();
-    if (strstr(name, "United")) return menu::GameColour::United;
-    if (strstr(name, "ESWC")) return menu::GameColour::Eswc;
-    if (strstr(name, "Sunrise")) return menu::GameColour::Sunrise;
-    if (strstr(name, "Original")) return menu::GameColour::Original;
-    return menu::GameColour::Nations;
+    return menu::gameColourOf(engine::gameName());
 }
 
 // The Stadium theme's glass: the game behind the F8 menu, blurred. Horizon Host's own blur when it is there (the
@@ -938,7 +1060,7 @@ void draw(IDirect3DDevice9* device) {
         for (int pass = 0; pass < 2; pass++) {
             if (!g_ext->prepare(g_ext->user, pass)) continue;
             {
-                CleanFixedFunction clean(device);
+                CleanFixedFunction clean(device, toolsWanted && pass == 0);
                 ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
             }
             if (pass == 0) g_ext->drew = true;
@@ -946,18 +1068,33 @@ void draw(IDirect3DDevice9* device) {
         }
         if (ImGui::GetDrawData()->TotalVtxCount > 0 && (menu || pinned || g_splitBar)) SetPropW(g_hwnd, kTopOverlay, selfHandle());
         else if (!menu && !pinned && !g_splitBar) removeTop();
-    } else if (SUCCEEDED(device->BeginScene())) {
+    } else {
+        // Onto the back buffer, whatever the game left bound at its Present: drawn into another target, our
+        // windows would land in a texture nobody sees (Horizon Host binds the back buffer for its menu for that
+        // reason). And into a scene that is still open (BeginScene refused) rather than not at all, where the
+        // frame was lost before. Both suspects for my ESWC test of 2026-12-09 (the Misc page's panels flickered,
+        // the minimap of the replay after a race was never seen); the log's frame counts tell which it was.
+        ScreenTarget screen(device, toolsWanted);
+        const bool began = SUCCEEDED(device->BeginScene());
         ImGui::Render();
         {
-            CleanFixedFunction clean(device); // given back to the game at the end of this block
+            CleanFixedFunction clean(device, toolsWanted); // given back to the game at the end of this block
             ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
         }
         // Drawn last: on top. Only windows that take the mouse count (the Misc page's windows and the
         // status line ignore it with the menu closed: the other mod keeps its place then).
         if (ImGui::GetDrawData()->TotalVtxCount > 0 && (menu || pinned || g_splitBar)) SetPropW(g_hwnd, kTopOverlay, selfHandle());
         else if (!menu && !pinned && !g_splitBar) removeTop();
-        device->EndScene();
+        if (began) device->EndScene();
+        if (toolsWanted) {
+            misc::noteRender(!screen.ok ? misc::Render::NotDrawn
+                             : !began   ? misc::Render::OpenScene
+                             : screen.switched ? misc::Render::Retargeted
+                                               : misc::Render::Drawn);
+        }
+        screen.note(began);
     }
+    logStates();
 }
 
 } // namespace overlay

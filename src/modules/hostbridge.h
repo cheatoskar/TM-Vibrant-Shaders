@@ -42,6 +42,9 @@ void detach(int module);
 void setEnabled(int module, bool enabled);
 // The module's Settings tab (HorizonPlugin_DrawMenu), drawn with the host's ImGui context current.
 void drawMenu(int module);
+// The player's theme in Horizon's menu as menu::kThemeStadium / kThemeExchange / kThemeClassic, read live (the
+// overlay windows follow it); -1: not known (no module attached, a host before ABI 1.8).
+int hostThemeChoice();
 // Tests (tools/moduletest.cpp): every file under root instead of Documents\TrackMania. Before the first
 // attach only; false afterwards.
 bool setDataRoot(const wchar_t* root);

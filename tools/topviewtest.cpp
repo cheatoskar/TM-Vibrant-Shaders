@@ -34,6 +34,9 @@ namespace tmshaders {
 namespace engine {
 Material currentMaterial() { return Material::Other; }
 Material materialClass(const void*) { return Material::Other; }
+MinimapLook minimapLook(const void*) { return MinimapLook(); }
+bool legacy() { return false; } // Forever: the camera's draws as before
+bool legacyReplayCarPose(CarPose&) { return false; }
 const void* currentShader() { static int s_shader; return &s_shader; } // inside a game shader call
 bool materialFile(const void*, wchar_t* out, size_t size) {
     wcsncpy_s(out, size, L"TestMaterial.Shader.Gbx", _TRUNCATE);

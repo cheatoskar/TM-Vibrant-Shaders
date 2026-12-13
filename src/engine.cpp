@@ -22,10 +22,13 @@
 #include <cstdio>
 #include <intrin.h>
 #include "blockdetail.h"
+#include "grassreach.h"
+#include "misc/minimapblocks.h"
 
 namespace tmshaders {
 namespace engine {
 bool legacyBlockDetailFound(); // BlockDetail on the 2006 engine (below, with blockDetail)
+bool legacyGrassReachFound();  // GrassReach on the 2006 engine (below, with grassReach)
 
 namespace {
 
@@ -201,6 +204,34 @@ struct LegacyEngine {
     // and CGameControlCamera's IsActive (reflection: +0x58 in ESWC, +0x6c in Sunrise and Original).
     LegacyCode freeCamSetActive;
     size_t cameraIsActive;
+    // GrassReach (2.1.1): the detail grass's far distance is its CPlugTreeVisualMip's LevelsFarZ (see
+    // grassReachSee). Where the mips are seen before their level is picked: the mip's RenderBefore (its
+    // vtable's slot, the level choice inline), the packed cells' level choice SetQualityFromMinZ (one call),
+    // and the cells' cull-and-render (its calls), whose "whole cell coarse" check reads the cell's threshold
+    // (+0x48; its trees +0x4c, 32 bytes each, the mip at +4, as Forever's). The mip's level trees and far
+    // distances ({count, data} at levels / farZ), and SetDistributionFromFarZs (thiscall, no argument) that
+    // rebuilds the level lookup from them. All zero: not known in this game (Sunrise and Original have no
+    // fence grass: no CPlugModelFences class).
+    struct {
+        uintptr_t mipVTable;
+        LegacySlot mipRenderBefore;
+        uintptr_t qualityCall, setQuality;
+        uintptr_t cellCalls[3], cellRender;
+        LegacyCode setDistribution;
+        size_t mipLevels, mipFarZ;
+    } grass;
+    // The minimap (2.1.1), read only, nothing hooked: the offsets that differ between the games, each from the
+    // game's own reflection table (given at each game below). The map's Blocks (+0x74), the block and its units are the same in all
+    // three (legacyMapBlocks). The addresses given are the parameter id's word in that record (type at -4, the
+    // offset at +8, the name's pointer at +0xc). CConstructionGame::ReplayRecord (the replay that is open: the app's replay load
+    // reads it, ESWC 0x006e9f54 -> CConstructionReplayRecord::Challenge +0x60 at 0x0068c380, and hands the map
+    // to SetChallenge), CConstructionReplayRecord::Ghosts ({count, data} of CConstructionGhost), the replay
+    // editor's GhostRefIndex (the ghost it follows), CConstructionChallenge::Collection and
+    // CConstructionCollection::SquareSize (SquareHeight the float after it). The ghost's ReplayMobil is
+    // ghostMobil above (CGameGhost +0x64 in all three).
+    struct {
+        size_t gameReplayRecord, recordGhosts, editorGhostRef, challengeCollection, collectionSquareSize;
+    } minimap;
 };
 
 // TrackMania Nations ESWC, TmNationsESWC.exe of the unofficial 1.80 patch (2021, reports 0.1.7.9).
@@ -281,7 +312,18 @@ constexpr LegacyEngine kEswcEngine = {
     0x00bdfab8, 0x00500a72,
     {0x00434b90, {0xa1, 0xa8, 0x61, 0xc9, 0x00, 0x8b, 0x80, 0xc8}, 8},
     0x00ae8db0, {36, 0x005f2280},
-    {0x009e6f30, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x58, 0x74}, 8}, 0x58};
+    {0x009e6f30, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x58, 0x74}, 8}, 0x58,
+    // GrassReach. CPlugTreeVisualMip's vtable 0x00add3e8 (GetMwClassId 0x004ffd00: 0x09015000), slot 57 its
+    // RenderBefore 0x00500a00 (ret 0x18; the level from the distance times s_ScaleZ at 0x00500a72). The packed
+    // cells: 0x00442b50 (thiscall cell, flag; ret 8) compares the cell's distance with +0x48 at 0x00442bd2 and
+    // asks each tree's SetQualityFromMinZ 0x004438c0 at 0x00442c5a; called at 0x004428b4, 0x00443ac4, 0x00443f97.
+    // Levels {+0xb0, +0xb4}, far distances {+0xbc, +0xc0}; SetDistributionFromFarZs 0x00500b10.
+    {0x00add3e8, {57, 0x00500a00}, 0x00442c5a, 0x004438c0, {0x004428b4, 0x00443ac4, 0x00443f97}, 0x00442b50,
+     {0x00500b10, {0x83, 0xec, 0x20, 0x53, 0x55, 0x56, 0x8b, 0xf1}, 8}, 0xb0, 0xbc},
+    // The minimap. Reflection records: ReplayRecord 0x00c2f054 (+0x144), Ghosts 0x00c16ca4 (+0x48), GhostRefIndex
+    // 0x00c31d18 (+0x13c), Collection 0x00c2c944 (+0xb0), SquareSize 0x00c2d378 (+0x74; SquareHeight 0x00c2d39c
+    // +0x78), Blocks 0x00c2c99c (+0x74), ReplayMobil 0x00c856f4 (+0x64).
+    {0x144, 0x48, 0x13c, 0xb0, 0x74}};
 // TrackMania Sunrise, TmSunrise.exe of the Windows 10 community repack (SHA-256 e59dfc7e...). Ported
 // from ESWC (2026-11-12, static): the viewport from its registration and constructor
 // (mov [ebp], 0x00a31b68) and its GetMwClassId; 122 slots against ESWC's 124, every hooked one ESWC's
@@ -318,7 +360,12 @@ constexpr LegacyEngine kSunriseEngine = {
     0x00acdc98, 0x004a5eb2,
     {0x004a4a20, {0xa1, 0xf8, 0xb4, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
     0x00a2c3c8, {38, 0x005791c0},
-    {0x0051c450, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
+    {0x0051c450, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c,
+    {},
+    // The minimap. Reflection records: ReplayRecord 0x00b509b8 (+0x130), Ghosts 0x00b3c5b4 (+0x40), GhostRefIndex
+    // 0x00b651a8 (+0x110), Collection 0x00b4fe04 (+0xb4), SquareSize 0x00b4d908 (+0x70; SquareHeight 0x00b4d92c
+    // +0x74), Blocks 0x00b4fe5c (+0x74), ReplayMobil 0x00adccfc (+0x64).
+    {0x130, 0x40, 0x110, 0xb4, 0x70}};
 // TrackMania Original, TMORIGINAL.EXE of GreffMASTER's Online Patch v2 (SHA-256 75e129d7...), built on
 // Sunrise's code: the same layout as Sunrise (496 of its 514 named classes have the same members),
 // other addresses (the viewport's vtable 0x00a2db28, the app 0x00bc8084), the race's clock at +0x2b8
@@ -345,7 +392,12 @@ constexpr LegacyEngine kOriginalEngine = {
     0x00ac9970, 0x004a5ef2,
     {0x004a4a60, {0xa1, 0x58, 0x67, 0xb8, 0x00, 0x8b, 0x80, 0xd0}, 8},
     0x00a28388, {38, 0x00578ca0},
-    {0x0051bef0, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c};
+    {0x0051bef0, {0x8b, 0x44, 0x24, 0x04, 0x3b, 0x41, 0x6c, 0x74}, 8}, 0x6c,
+    {},
+    // The minimap, as Sunrise. Reflection records: ReplayRecord 0x00b4c018 (+0x130), Ghosts 0x00b3809c (+0x40),
+    // GhostRefIndex 0x00b60528 (+0x110), Collection 0x00b4b464 (+0xb4), SquareSize 0x00b490e8 (+0x70;
+    // SquareHeight 0x00b4910c +0x74), Blocks 0x00b4b4bc (+0x74), ReplayMobil 0x00ad8994 (+0x64).
+    {0x130, 0x40, 0x110, 0xb4, 0x70}};
 constexpr const LegacyEngine* kLegacyEngines[] = {&kEswcEngine, &kSunriseEngine, &kOriginalEngine};
 const LegacyEngine* g_legacy = nullptr;  // the game runs on the 2006 engine, hooked
 const legacy::Exe* g_legacyExe = nullptr; // its exe entry (also when refused)
@@ -757,6 +809,7 @@ bool g_censusLogging = false;          // the census's draw hooks log (set by in
 // LegacyMaterials (settings, engine::legacyMaterials once a frame): the 2006 engine's draws tell their
 // material (materialOf). Its draw hooks are installed at the first frame it is wanted (or with the census).
 volatile bool g_legacyMaterialsWanted = false;
+volatile bool g_legacyDrawsWanted = false; // the minimap's Real look records the game's draws (legacyDrawHooks)
 volatile bool g_legacyWetDirtRoads = true; // LegacyWetDirtRoads: dirt roads Dirt (wet, puddles), else Grass
 bool g_legacyDrawHooksTried = false;
 bool g_shaderCensus = false;           // log every material once (dev: finding the lamp, glass, ... materials)
@@ -1292,6 +1345,16 @@ int __fastcall aviVideoWriteDetour(void* self, void* edx, void* image) {
     if (g_videoFile.videoFrame && image && g_videoFile.videoFrame(self, image)) {
         if (BYTE* data = aviData(self)) ++*reinterpret_cast<DWORD*>(data + 0x40);
         return 1;
+    }
+    // the game's AVI (its codec): the image as the stream's header describes it (VideoOpen wrote it, +0x0c)
+    if (g_videoFile.gameImage && image) {
+        if (const BYTE* data = aviData(self)) {
+            const BITMAPINFOHEADER* h = reinterpret_cast<const BITMAPINFOHEADER*>(data + 0x0c);
+            const int w = h->biWidth, rows = h->biHeight < 0 ? -h->biHeight : h->biHeight, bpp = h->biBitCount / 8;
+            if (h->biSize == sizeof(BITMAPINFOHEADER) && w >= 16 && w <= 16384 && rows >= 16 && rows <= 16384 && (bpp == 3 || bpp == 4) &&
+                readable(image, static_cast<size_t>(w) * rows * bpp))
+                g_videoFile.gameImage(image, w, rows, bpp);
+        }
     }
     return g_aviVideoWrite(self, edx, image);
 }
@@ -3100,7 +3163,7 @@ int __fastcall legacyFrameBeginDetour(void* self, void* edx) {
     legacyPoll(); // the race, its car and the map, before the plugin's frame begins
     if (g_callbacks.frameBegin) g_callbacks.frameBegin();
     // LegacyMaterials (set by the plugin's frameBegin just now): the draw hooks, between two frames.
-    if (g_legacyMaterialsWanted && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
+    if ((g_legacyMaterialsWanted || g_legacyDrawsWanted) && !g_legacyDrawHooksTried) installLegacyDrawHooks(*g_legacy);
     if (g_censusLogging) legacyCensusLightsTick();
     return frameBeginTimed(self, edx);
 }
@@ -3262,6 +3325,8 @@ struct LegacyState {
     bool replayEditor = false;
     bool puzzleRace = false;         // the editor is the puzzle editor a race runs under: the race, not an editor
     bool clipViewer = false;         // a replay plays (watched or shot; ESWC's app clip viewer)
+    bool replayPlays = false;        // a ghost of the open replay replays, no race, no replay editor (Sunrise, Original: watched)
+    const void* replayMobil = nullptr; // that ghost's ReplayMobil, with or without a race (legacyReplayUnderRace)
     DWORD clock = 0, starts = 0, respawns = 0;
     void* info = nullptr;            // the local player's
     DWORD infoStart = 0, infoState = 0, infoRespawns = 0;
@@ -3282,6 +3347,19 @@ DWORD legacyClassId(const void* nod) {
 
 bool legacyIs(const void* nod, const LegacyClass& c) {
     return nod && legacyClassId(nod) == c.id;
+}
+
+// The class or one it derives from (inside __try). The 2006 engine's IsA is the vtable's slot 3, one compare per
+// class up the chain: mov eax, [esp+4]; then for each, cmp eax, id; jne +8; mov eax, 1; ret 4 (15 bytes), the
+// last one (CMwNod) with sete. Read, never called. My RE 2026-12-09: CTrackManiaReplayRecord (0x2407e000, a replay
+// from My Replays on Sunrise; its IsA Sunrise 0x00785b60, Original 0x007849d0, ESWC 0x00664450) says 0x2407e000,
+// then CConstructionReplayRecord 0x2403f000, then CMwNod: the subclass, its members where the parent has them.
+bool legacyIsKind(const void* nod, DWORD id) {
+    if (!nod) return false;
+    if (legacyClassId(nod) == id) return true;
+    const uintptr_t* table = *static_cast<const uintptr_t* const*>(nod);
+    const BYTE* p = reinterpret_cast<const BYTE*>(table[3]);
+    return p && misc::minimap::legacyIsaHas(p, id);
 }
 
 template <typename T> T legacyAt(const void* p, size_t offset) {
@@ -3316,7 +3394,7 @@ const float* legacyLocationHeld(const void* car) {
     if (iso) {
         memcpy(s_iso, iso, sizeof(s_iso));
         s_car = car;
-        s_tick = GetTickCount() | 1;
+        s_tick = tickStamp();
         return iso;
     }
     if (!car || car != s_car || !s_tick || GetTickCount() - s_tick > 250) return nullptr;
@@ -3326,6 +3404,97 @@ const float* legacyLocationHeld(const void* car) {
                  g_legacy->tag);
     }
     return s_iso;
+}
+
+// A replay watched without the replay editor: Sunrise and Original play it with no race and no clip viewer I
+// know (my Original test 2026-12-09: a replay from the replay list, the minimap never on screen). It plays when a
+// ghost of the open replay (CConstructionGame::ReplayRecord's Ghosts) replays: CGameGhost's core callback (+0x5c,
+// an object whose +0x1c is the function, +0x20 the ghost) holds the replay tick and the ghost, and the ghost has its
+// ReplayMobil (static RE 2026-12-08, the Horizon host's client-common/legacyreplay.h: the replay start stores the
+// callback, the ghost's stop clears it; recording my own run holds another function). The tick (ESWC 0x009e3140,
+// Sunrise 0x00521270, Original 0x00520d10) is checked by its first bytes (push esi; mov esi, ecx; mov ecx, [core];
+// mov eax, [ecx+14h]) before it is compared with. Inside __try.
+constexpr size_t kLegacyGhostCallback = 0x5c, kLegacyCallbackFunction = 0x1c, kLegacyCallbackObject = 0x20;
+uintptr_t legacyReplayTick() {
+    static uintptr_t s_tick = 0;
+    static bool s_checked = false;
+    if (s_checked) return s_tick;
+    s_checked = true;
+    const uintptr_t link = g_legacy->game == legacy::Game::Eswc ? 0x009e3140 : g_legacy->game == legacy::Game::Sunrise ? 0x00521270 : 0x00520d10;
+    const uintptr_t tick = rebase(link);
+    static const BYTE kHead[] = {0x56, 0x8b, 0xf1, 0x8b, 0x0d}, kNext[] = {0x8b, 0x41, 0x14};
+    const BYTE* code = reinterpret_cast<const BYTE*>(tick);
+    if (readable(code, 12) && memcmp(code, kHead, sizeof(kHead)) == 0 && memcmp(code + 9, kNext, sizeof(kNext)) == 0) s_tick = tick;
+    TMVS_LOG("engine (%s): the ghosts' replay tick at %08x %s", g_legacy->tag, static_cast<unsigned>(tick),
+             s_tick ? "is the code I read: a watched replay is found by its ghosts" : "is not the code I read: a watched replay only in the replay editor");
+    return s_tick;
+}
+
+// One ghost of the open replay: its ReplayMobil when it replays (null: it doesn't, or isn't readable). A ghost
+// that can't be read is skipped, not the whole state (its own __try).
+const void* legacyGhostReplays(const LegacyEngine& e, const BYTE* const* ghosts, uint32_t i, uintptr_t tick) {
+    __try {
+        const BYTE* ghost = ghosts[i];
+        if (!legacyIs(ghost, kLegacyGhost)) return nullptr;
+        const BYTE* callback = legacyAt<const BYTE*>(ghost, kLegacyGhostCallback);
+        const void* mobil = legacyAt<const void*>(ghost, e.ghostMobil);
+        if (callback && legacyAt<uintptr_t>(callback, kLegacyCallbackFunction) == tick && legacyAt<const void*>(callback, kLegacyCallbackObject) == ghost && mobil)
+            return mobil;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+
+// The ReplayMobil of the first ghost of the open replay that replays (null: none).
+const void* legacyGhostsReplay(const LegacyEngine& e, const void* game) {
+    const uintptr_t tick = legacyReplayTick();
+    if (!tick) return nullptr;
+    const void* record = legacyAt<const void*>(game, e.minimap.gameReplayRecord);
+    if (!legacyIsKind(record, 0x2403f000)) return nullptr; // CConstructionReplayRecord (My Replays': CTrackManiaReplayRecord)
+    const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
+    const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+    if (!ghosts || count == 0 || count > 64) return nullptr;
+    for (uint32_t i = 0; i < count; i++) {
+        if (const void* mobil = legacyGhostReplays(e, ghosts, i, tick)) return mobil;
+    }
+    return nullptr;
+}
+
+// For the log when a map shows no replay a while after it loaded: what the open replay's chain held, each read
+// guarded (my Sunrise test 2026-12-09: a My Replays replay with inputs played, the Horizon host's input display found
+// its ghost replaying, the minimap never saw it).
+void legacyDescribeReplay(const LegacyEngine& e, const LegacyState& s, char* out, size_t size) {
+    out[0] = '\0';
+    size_t n = 0;
+    const auto add = [&](const char* format, auto... args) {
+        if (n < size) n += static_cast<size_t>(std::max(0, snprintf(out + n, size - n, format, args...)));
+    };
+    const uintptr_t tick = legacyReplayTick();
+    __try {
+        const void* game = s.game;
+        add("game %p, map %p (class %08lx), editor %08lx, race %p, replay tick %08x", game, s.challenge,
+            static_cast<unsigned long>(legacyClassId(game ? legacyAt<const void*>(game, e.gameChallenge) : nullptr)),
+            static_cast<unsigned long>(s.editor), s.race, static_cast<unsigned>(tick));
+        if (!game) return;
+        const void* record = legacyAt<const void*>(game, e.minimap.gameReplayRecord);
+        add("; replay record %p class %08lx (%s)", record, static_cast<unsigned long>(legacyClassId(record)),
+            legacyIsKind(record, 0x2403f000) ? "a CConstructionReplayRecord" : "not a CConstructionReplayRecord");
+        if (!record) return;
+        const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
+        const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+        add(", %u ghosts at %p", count, ghosts);
+        for (uint32_t i = 0; ghosts && i < count && i < 4; i++) {
+            const BYTE* ghost = ghosts[i];
+            const BYTE* callback = ghost ? legacyAt<const BYTE*>(ghost, kLegacyGhostCallback) : nullptr;
+            add(" [ghost %p class %08lx callback %p", ghost, static_cast<unsigned long>(legacyClassId(ghost)), callback);
+            if (callback)
+                add(" function %08x object %s", static_cast<unsigned>(legacyAt<uintptr_t>(callback, kLegacyCallbackFunction)),
+                    legacyAt<const void*>(callback, kLegacyCallbackObject) == ghost ? "the ghost" : "another");
+            add(" mobil %p start %d]", ghost ? legacyAt<const void*>(ghost, e.ghostMobil) : nullptr, ghost ? legacyAt<int>(ghost, 0x60) : 0);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        add(" (not readable from here)");
+    }
 }
 
 bool legacyRead(LegacyState& s) {
@@ -3342,6 +3511,11 @@ bool legacyRead(LegacyState& s) {
         s.replayEditor = s.editor == kLegacyReplayEditor.id;
         s.clipViewer = e.gameClipViewer && legacyIs(legacyAt<void*>(game, e.gameClipViewer), kLegacyClipViewer);
         void* race = legacyAt<void*>(game, e.gameRace);
+        // A ghost of the open replay that replays: watched without a race (the replay list's Autosaves); under a race
+        // (Sunrise's My Replays with inputs, my test 2026-12-09) only as legacyReplayUnderRace says.
+        // (Without the app's map too: the ghost replaying with the replay tick is the proof.)
+        if (!s.replayEditor && !s.clipViewer) s.replayMobil = legacyGhostsReplay(e, game);
+        if (!race) s.replayPlays = s.replayMobil != nullptr;
         if (!race) return true;
         const DWORD raceId = legacyClassId(race);
         for (int k = 0; k < static_cast<int>(sizeof(kLegacyRaces) / sizeof(kLegacyRaces[0])); k++) {
@@ -3387,10 +3561,24 @@ const void* legacyRunningCar() {
     if (!g_legacyClockTick || GetTickCount() - g_legacyClockTick > 300) return nullptr;
     if (g_legacyState.car) {
         s_last = g_legacyState.car;
-        s_lastTick = GetTickCount() | 1;
+        s_lastTick = tickStamp();
         return g_legacyState.car;
     }
     return s_last && g_legacyState.race && GetTickCount() - s_lastTick <= 250 ? s_last : nullptr;
+}
+
+// A replay that plays under a race (Sunrise's My Replays with inputs: a race appears with it, my test 2026-12-09) and
+// isn't a run of the player's (misc::minimap::legacyReplayUnderRace): the race's car is the replaying ghost's or none.
+bool legacyOnlineRace(const LegacyState& s) {
+    return s.race && s.raceKind >= 0 && strstr(kLegacyRaces[s.raceKind].c.name, "RaceNet") != nullptr;
+}
+bool legacyReplayInRace() {
+    const LegacyState& s = g_legacyState;
+    if (!s.race || !s.replayMobil) return false;
+    const void* car = legacyRunningCar();
+    if (!car) car = s.car;
+    return misc::minimap::legacyReplayUnderRace(reinterpret_cast<uintptr_t>(s.replayMobil), legacyOnlineRace(s), reinterpret_cast<uintptr_t>(car),
+                                                s.info && s.infoState == kLegacyStateRunning);
 }
 
 // The cars of the race now: its players' and, in solo, the best and the current run's ghost.
@@ -3557,7 +3745,7 @@ void legacyPoll() {
     s.puzzleRace = s.editor == kLegacyEditorPuzzle && s.race;
     const LegacyState& last = g_legacyState;
     if (s.race && s.race == last.race) {
-        if (s.clock != last.clock) g_legacyClockTick = GetTickCount() | 1;
+        if (s.clock != last.clock) g_legacyClockTick = tickStamp();
         // ESWC counts the local player's starts and respawns on the race; Sunrise and Original don't:
         // there a start is the local info's run starting (its state to running, or a new start time
         // while running), a respawn its own respawn counter moving.
@@ -3597,6 +3785,16 @@ void legacyPoll() {
         if (s.clipViewer != last.clipViewer) {
             s_lines++;
             TMVS_LOG("engine (%s): %s", e.tag, s.clipViewer ? "a replay plays (the app's clip viewer: cinematic)" : "the replay's clip viewer is gone");
+        }
+        if (s.replayPlays != last.replayPlays) {
+            s_lines++;
+            TMVS_LOG("engine (%s): %s", e.tag, s.replayPlays ? "a ghost of the open replay replays: a replay is watched (cinematic)" : "no ghost of the open replay replays any more");
+        }
+        const bool underRace = s.race && s.replayMobil, wasUnderRace = last.race && last.replayMobil;
+        if (underRace != wasUnderRace) {
+            s_lines++;
+            TMVS_LOG("engine (%s): %s", e.tag, underRace ? "a ghost of the open replay replays under a race (a replay with inputs, or a run against it)"
+                                                         : "no ghost of the open replay replays under a race any more");
         }
     }
     legacyHideCars(s, g_hideCars);
@@ -4068,6 +4266,73 @@ bool legacyMaterialTextures(const void* shader, wchar_t* out, size_t size) {
     return used > 0;
 }
 
+// The colour map among a 2006 engine material's textures (the minimap's Real look), by its file as on
+// Forever: the name ending in D (StadiumRoadD, StadiumRoadBorderD; N, S, O the others), Stadium's grass
+// StadiumGrass1/2, else the texture that tells the material (legacyDiffuseRank). Its CPlugBitmap: the texture
+// list's entry +0x1c (see kLegacySamplerBitmap). The Direct3D texture is read by materialDiffuse with
+// Forever's offsets: the state block hands the bitmap's +0x14 (its texture keeper, made on demand) +0xc to
+// SetTexture (ESWC 0x007dbaf9..0x007dbb34, 0x007dc0a0..0x007dc0d5; Sunrise's keeper sets its +0xc at
+// 0x006d0db3, called with the bitmap's +0x14 at 0x006db4ba and 0x006fffaf).
+// Once per material and map.
+struct LegacyDiffuse {
+    const void* bitmap = nullptr;
+    std::wstring file;
+};
+// How much a texture looks like the colour map: 3 a name ending in D, 2 Stadium's grass, 1 any other texture
+// that tells a material (Sunrise's and Original's materials mostly have one texture, "BayBridgeRoad", without
+// a suffix) and isn't a normal, specular, occlusion or light map (N, S, O, L after a small letter), 0 none.
+int legacyDiffuseRank(const wchar_t* name, size_t length) {
+    if (length > 1 && name[length - 1] == L'D') return 3;
+    if (length > 12 && !_wcsnicmp(name, L"StadiumGrass", 12) && iswdigit(name[12])) return 2;
+    if (length > 1 && wcschr(L"NSOL", name[length - 1]) && iswlower(name[length - 2])) return 0;
+    const std::wstring part(name, length);
+    return legacymaterials::genericTexture(legacymaterials::textureKey(part.c_str())) ? 0 : 1;
+}
+
+const void* legacyFindDiffuse(const void* shader, std::wstring& file) {
+    __try {
+        if (legacyClassId(shader) != kLegacyShaderApply) return nullptr;
+        const DWORD count = legacyAt<DWORD>(shader, kLegacyApplyTextureCount);
+        const BYTE* const* list = legacyAt<const BYTE* const*>(shader, kLegacyApplyTextureList);
+        if (!list || count == 0 || count > 32 || !readable(list, count * sizeof(void*))) return nullptr;
+        const void* best = nullptr;
+        int bestRank = 0;
+        for (DWORD i = 0; i < count; i++) {
+            const BYTE* bitmap = list[i] ? legacyAt<const BYTE*>(list[i], kLegacySamplerBitmap) : nullptr;
+            wchar_t name[128];
+            if (!bitmap || !legacyNodPath(bitmap, name, 128)) continue;
+            const wchar_t* shortName = wcsrchr(name, L'\\');
+            shortName = shortName ? shortName + 1 : name;
+            const wchar_t* dot = wcschr(shortName, L'.');
+            const size_t length = dot ? static_cast<size_t>(dot - shortName) : wcslen(shortName);
+            const int rank = legacyDiffuseRank(shortName, length);
+            if (rank > bestRank) {
+                bestRank = rank;
+                best = bitmap;
+                file.assign(shortName, length);
+            }
+        }
+        return best;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+const void* legacyDiffuseBitmap(const void* shader, wchar_t* file, size_t size) {
+    static legacymaterials::ShaderCache<LegacyDiffuse> cache;
+    legacymaterials::Stamp stamp;
+    if (!shader || !legacyShaderStamp(shader, stamp)) return nullptr;
+    const long generation = static_cast<long>(g_mapLoads) * 4096 + static_cast<long>(g_mapCloses);
+    const LegacyDiffuse* known = cache.find(shader, stamp, generation);
+    if (!known) {
+        LegacyDiffuse d;
+        d.bitmap = legacyFindDiffuse(shader, d.file);
+        known = &cache.put(shader, stamp, d);
+    }
+    if (file && size) wcsncpy_s(file, size, known->file.c_str(), _TRUNCATE);
+    return known->bitmap;
+}
+
 std::string censusCounts(const std::vector<std::pair<DWORD, unsigned>>& counts) {
     std::string out;
     for (const auto& c : counts) {
@@ -4427,6 +4692,7 @@ bool installLegacy() {
     installLegacyVideoFile(e);
     installLegacyCensus(e);
     legacyBlockDetailFound(); // logs whether BlockDetail can work here
+    legacyGrassReachFound();  // and GrassReach
     installLegacyZClip(e);
     {
         // DisableGameFX: CSceneFxColors::CanActive, after checking the slot holds it.
@@ -4830,19 +5096,55 @@ const CameraInfo& currentCamera() {
     return g_camera;
 }
 
-// The minimap's block reading (misc/blockmesh.cpp). TMNF from its map file's symbols (Ghidra);
-// TMUF ported with tools/port_address.py (each function confirmed over 256 bytes; the two tree
+// The minimap's block reading (misc/blockmesh.cpp, misc/meshread.h). TMNF from its map file's symbols
+// (Ghidra); TMUF ported with tools/port_address.py (each function confirmed over 256 bytes; the two tree
 // vtables ported by their GetChild slot, slot 31 read from the TMUF vtable; s_Declarations from
-// StaticSetStream01Decl's mov ecx, imm32 at the same place in the ported function).
+// StaticSetStream01Decl's mov ecx, imm32 at the same place in the ported function). Per build:
+// CPlugTree's child count and GetChild, CPlugTreeVisualMip's, LoadAndPrepareGeometry_Static,
+// _StaticVisualSplits, _StaticSubVisuals, s_Declarations.
+namespace {
+struct MeshReadAddresses {
+    uintptr_t treeChildCount, treeGetChild, mipChildCount, mipGetChild, geometryStatic, geometrySplits, geometrySubVisuals, declarations;
+};
 constexpr MeshReadAddresses kMeshReadAddresses[] = {
     {0x0075d060, 0x00848790, 0x0086aac0, 0x0086aea0, 0x0097c0d0, 0x0097c190, 0x0097be50, 0x00d75ae4}, // Nations Forever
     {0x00849580, 0x008488e0, 0x0086b260, 0x0086b5e0, 0x0097bdc0, 0x0097be80, 0x0097bb40, 0x00d77144}, // United Forever
 };
 static_assert(sizeof(kMeshReadAddresses) / sizeof(kMeshReadAddresses[0]) == sizeof(kBuilds) / sizeof(kBuilds[0]), "one entry per build");
 
-bool meshReadAddresses(MeshReadAddresses& out) {
+// The 2006 engine games' renderer (misc/meshread.h: eswcLayout, sunriseLayout, with the addresses found).
+const misc::meshread::Layout* legacyMeshLayout(legacy::Game game) {
+    static const misc::meshread::Layout eswc = misc::meshread::eswcLayout();
+    static const misc::meshread::Layout sunrise = misc::meshread::sunriseLayout(false);
+    static const misc::meshread::Layout original = misc::meshread::sunriseLayout(true);
+    switch (game) {
+    case legacy::Game::Eswc: return &eswc;
+    case legacy::Game::Sunrise: return &sunrise;
+    case legacy::Game::Original: return &original;
+    default: return nullptr;
+    }
+}
+} // namespace
+
+bool meshLayout(misc::meshread::Layout& out) {
+    if (g_legacy) {
+        const misc::meshread::Layout* l = legacyMeshLayout(g_legacy->game);
+        if (!l) return false;
+        out = *l;
+        out.treeChildCount = rebase(out.treeChildCount);
+        out.treeGetChild = rebase(out.treeGetChild);
+        out.mipChildCount = rebase(out.mipChildCount);
+        out.mipGetChild = rebase(out.mipGetChild);
+        out.geometryStatic = rebase(out.geometryStatic);
+        out.geometrySplits = rebase(out.geometrySplits);
+        out.geometrySubVisuals = rebase(out.geometrySubVisuals);
+        if (out.geometryStreams) out.geometryStreams = rebase(out.geometryStreams);
+        out.declarations = rebase(out.declarations);
+        return true;
+    }
     if (!g_build) return false;
     const MeshReadAddresses& a = kMeshReadAddresses[g_build - kBuilds];
+    out = misc::meshread::foreverLayout();
     out.treeChildCount = rebase(a.treeChildCount);
     out.treeGetChild = rebase(a.treeGetChild);
     out.mipChildCount = rebase(a.mipChildCount);
@@ -5281,7 +5583,7 @@ int mapCloses() {
 }
 
 const void* currentMap() {
-    // The 2006 engine: its CConstructionChallenge (the misc tools only compare it, mapview stays off there).
+    // The 2006 engine: its CConstructionChallenge (the misc tools compare it; mapview reads its blocks through legacyMapBlocks).
     if (g_legacy) return g_legacyState.challenge;
     return currentChallenge();
 }
@@ -5437,6 +5739,308 @@ std::string currentMapUid() {
     if (g_legacy) return g_legacyState.challenge ? std::string(g_legacyMapUid) : std::string();
     const BYTE* challenge = static_cast<const BYTE*>(currentChallenge());
     return challenge ? idText(challenge + kChallengeUid) : std::string();
+}
+
+namespace {
+// --- The minimap on the 2006 engine (read only) ---------------------------------------------------------
+// The map's blocks. Read from each exe's code (static, 2026-12-08), the same in all three games:
+// CConstructionChallenge::Blocks (+0x74, {count, data}: the reflection records in LegacyEngine::minimap) holds
+// CConstructionBlock (class 0x24007000): +0x24 its info, +0x28 its units (a CFastArray: its vtable, +0x2c the
+// count, +0x30 the data), +0x38 its coordinate (x, y, z in grid cells), +0x44 its direction, +0x4c its flags.
+// The block's copy constructor copies exactly these (ESWC 0x006e1f70, Sunrise 0x007f7ca0, Original
+// 0x007f61f0), its chunk reader fills them (ESWC 0x006e1870: +0x44, then +0x38, +0x3c, +0x40). A unit
+// (CConstructionBlockUnit, class 0x24008000; 0x40 bytes in ESWC, 0x3c in Sunrise and Original: their copy
+// constructors 0x006e0420, 0x007f4970, 0x007f2ec0) holds its block at +0x14 and its offset (x, y, z, already
+// turned with the block) at +0x2c: its cell is the block's coordinate plus that offset (ESWC 0x006e0560 adds
+// them). The map makes a unit for each cell when it places a block (ESWC 0x006fa040: the info's unit
+// offsets turned by the block's direction at 0x006e50a0, the unit made at 0x006e02e0 and handed to
+// CConstructionBlock::AddUnit 0x006e2a70, which appends to +0x2c/+0x30), the pillars under it included. My
+// census of 2026-11-12/13 (tools/tm-re census logs) read the block list and the coordinates at +0x38 on
+// ESWC's and Sunrise's maps: 1101 and 1166 Stadium blocks, all CConstructionBlock, cells 12..21 across.
+// The cell size: CConstructionChallenge::Collection -> CConstructionCollection::SquareSize, SquareHeight
+// (Stadium 32 and 8 m as on Forever; the other environments their own).
+constexpr DWORD kLegacyUnit = 0x24008000, kLegacyCollection = 0x24004000, kLegacyReplayRecord = 0x2403f000;
+constexpr size_t kLegacyBlockInfo = 0x24, kLegacyBlockUnits = 0x2c, kLegacyBlockCoord = 0x38;
+constexpr size_t kLegacyUnitBlock = 0x14, kLegacyUnitOffset = 0x2c;
+constexpr uint32_t kLegacyMaxBlocks = 100000, kLegacyMaxUnits = 128;
+
+struct LegacyBlockRead {
+    const void* info = nullptr;
+    int n = 0;          // cells
+    bool units = false; // from its units (false: its own cell only)
+    int cells[kLegacyMaxUnits][3];
+};
+
+// One block, inside SEH. False: not a block, or a unit that isn't its (the game's memory isn't what I read).
+bool legacyReadBlock(const BYTE* block, LegacyBlockRead& out) {
+    __try {
+        if (legacyClassId(block) != kLegacyBlock) return false;
+        out.info = legacyAt<const void*>(block, kLegacyBlockInfo);
+        const int x = legacyAt<int>(block, kLegacyBlockCoord), y = legacyAt<int>(block, kLegacyBlockCoord + 4),
+                  z = legacyAt<int>(block, kLegacyBlockCoord + 8);
+        const uint32_t count = legacyAt<uint32_t>(block, kLegacyBlockUnits);
+        const BYTE* const* units = legacyAt<const BYTE* const*>(block, kLegacyBlockUnits + 4);
+        if (count > kLegacyMaxUnits || (count && !units)) return false;
+        out.n = 0;
+        out.units = count > 0;
+        for (uint32_t i = 0; i < count; i++) {
+            const BYTE* u = units[i];
+            if (legacyClassId(u) != kLegacyUnit || legacyAt<const BYTE*>(u, kLegacyUnitBlock) != block) return false;
+            out.cells[out.n][0] = x + legacyAt<int>(u, kLegacyUnitOffset);
+            out.cells[out.n][1] = y + legacyAt<int>(u, kLegacyUnitOffset + 4);
+            out.cells[out.n][2] = z + legacyAt<int>(u, kLegacyUnitOffset + 8);
+            out.n++;
+        }
+        if (count == 0) {
+            out.cells[0][0] = x;
+            out.cells[0][1] = y;
+            out.cells[0][2] = z;
+            out.n = 1;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The info's file name (its CSystemFidFile's FileName, "StadiumRoadMain.TMEDRoad.Gbx"), inside SEH.
+bool legacyInfoFileName(const void* info, wchar_t* out, size_t size) {
+    out[0] = L'\0';
+    __try {
+        if (!info) return false;
+        const BYTE* fid = legacyAt<const BYTE*>(info, kLegacyNodFid);
+        return fid && legacyClassId(fid) == kLegacyFidFile && legacyFastString(fid + kLegacyFidName, out, size);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The map's block list and its cell size, inside SEH. False: not readable or not the game's classes.
+bool legacyReadMapHead(const void* challenge, uint32_t& count, uintptr_t& data, float& size, float& height) {
+    const LegacyEngine& e = *g_legacy;
+    __try {
+        if (!legacyIs(challenge, kLegacyChallenge)) return false;
+        count = legacyAt<uint32_t>(challenge, kLegacyChallengeBlocks);
+        data = legacyAt<uintptr_t>(challenge, kLegacyChallengeBlocks + 4);
+        const void* collection = legacyAt<const void*>(challenge, e.minimap.challengeCollection);
+        if (legacyClassId(collection) != kLegacyCollection) return false;
+        size = legacyAt<float>(collection, e.minimap.collectionSquareSize);
+        height = legacyAt<float>(collection, e.minimap.collectionSquareSize + 4);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool legacyReadPointer(uintptr_t at, uintptr_t& value) {
+    __try {
+        value = *reinterpret_cast<const uintptr_t*>(at);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The replay's car. The app's ReplayRecord (CConstructionReplayRecord) holds its ghosts (CConstructionGhost,
+// a CGameGhost); while the replay plays, each ghost's ReplayMobil is the car the game draws for it (the
+// CSceneToyVehicleTrackMania whose location legacyLocation reads, as the race's cars). The replay editor's
+// GhostRefIndex says which ghost it follows. Inside SEH: the car's GmIso4 into `iso`, which ghost.
+// Why no car was found (the log): 0 found, 1 no replay record, 2 no ghosts in it, 3 no ghost of its class,
+// 4 no ReplayMobil of the car's class (carClass: the last one met), 5 the car's place not readable, 6 not readable.
+bool legacyReplayCarRead(const LegacyState& s, float iso[12], int& which, int& ghostCount, int& reason, DWORD& carClass) {
+    const LegacyEngine& e = *g_legacy;
+    reason = 6;
+    __try {
+        const BYTE* record = legacyAt<const BYTE*>(s.game, e.minimap.gameReplayRecord);
+        reason = 1;
+        if (!legacyIsKind(record, kLegacyReplayRecord)) return false;
+        const uint32_t count = legacyAt<uint32_t>(record, e.minimap.recordGhosts);
+        const BYTE* const* ghosts = legacyAt<const BYTE* const*>(record, e.minimap.recordGhosts + 4);
+        reason = 2;
+        if (!ghosts || count == 0 || count > 64) return false;
+        ghostCount = static_cast<int>(count);
+        reason = 3;
+        int ref = -1;
+        if (s.replayEditor) {
+            const void* editor = legacyAt<const void*>(s.game, e.gameEditor);
+            if (legacyIs(editor, kLegacyReplayEditor)) ref = legacyAt<int>(editor, e.minimap.editorGhostRef);
+        }
+        for (int k = -1; k < static_cast<int>(count); k++) {
+            const int i = k < 0 ? ref : k;
+            if (i < 0 || i >= static_cast<int>(count) || (k >= 0 && i == ref)) continue;
+            const BYTE* ghost = ghosts[i];
+            if (!legacyIs(ghost, kLegacyGhost)) continue;
+            const void* car = legacyAt<const void*>(ghost, e.ghostMobil);
+            if (!legacyIs(car, kLegacyCar)) {
+                if (reason < 4) reason = 4, carClass = legacyClassId(car);
+                continue;
+            }
+            const float* location = legacyLocation(car);
+            if (!location) {
+                reason = 5;
+                continue;
+            }
+            memcpy(iso, location, 12 * sizeof(float));
+            which = i;
+            reason = 0;
+            return true;
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+} // namespace
+
+bool legacyMapBlockList(uint32_t& count, uintptr_t& data) {
+    count = 0;
+    data = 0;
+    float size = 0.0f, height = 0.0f;
+    return g_legacy && g_legacyState.challenge && legacyReadMapHead(g_legacyState.challenge, count, data, size, height);
+}
+
+std::string legacyBlockName(uintptr_t block) {
+    if (!g_legacy || !block) return std::string();
+    uintptr_t info = 0;
+    if (!legacyReadPointer(block + kLegacyBlockInfo, info)) return std::string();
+    wchar_t file[128];
+    return legacyInfoFileName(reinterpret_cast<const void*>(info), file, 128) ? misc::minimap::blockName(file) : std::string();
+}
+
+bool legacyMapBlocks(LegacyMapBlocks& out) {
+    out = LegacyMapBlocks();
+    if (!g_legacy || !g_legacyState.challenge) return false;
+    static int s_lines = 0;
+    if (!legacyReadMapHead(g_legacyState.challenge, out.count, out.data, out.cellSize, out.cellHeight)) {
+        if (s_lines++ < 10) TMVS_LOG("engine (%s): minimap: the map's blocks or its collection are not as I read them: no minimap", g_legacy->tag);
+        return false;
+    }
+    if (!(out.cellSize >= 1.0f && out.cellSize <= 256.0f) || !(out.cellHeight >= 0.5f && out.cellHeight <= 128.0f) || out.count > kLegacyMaxBlocks ||
+        (out.count && !out.data)) {
+        if (s_lines++ < 10)
+            TMVS_LOG("engine (%s): minimap: the map's cell size %.2f x %.2f m or its %u blocks don't look like the game's: no minimap", g_legacy->tag,
+                     out.cellSize, out.cellHeight, out.count);
+        return false;
+    }
+    std::unordered_map<const void*, int> named;
+    LegacyBlockRead* read = new LegacyBlockRead; // 1.5 KB of cells, off the stack
+    wchar_t file[128];
+    for (uint32_t i = 0; i < out.count; i++) {
+        uintptr_t block = 0;
+        if (!legacyReadPointer(out.data + 4 * i, block) || !block || !legacyReadBlock(reinterpret_cast<const BYTE*>(block), *read)) {
+            out.unreadable++;
+            continue;
+        }
+        auto it = named.find(read->info);
+        if (it == named.end()) {
+            legacyInfoFileName(read->info, file, 128);
+            out.names.push_back(misc::minimap::blockName(file));
+            it = named.emplace(read->info, static_cast<int>(out.names.size()) - 1).first;
+        }
+        LegacyMapBlocks::Block b;
+        b.name = it->second;
+        b.firstCell = static_cast<int>(out.cells.size() / 3);
+        b.cellCount = read->n;
+        for (int c = 0; c < read->n; c++) out.cells.insert(out.cells.end(), read->cells[c], read->cells[c] + 3);
+        if (!read->units) out.originOnly++;
+        out.blocks.push_back(b);
+    }
+    delete read;
+    return true;
+}
+
+bool legacyReplayShown() {
+    if (!g_legacy) return false;
+    const LegacyState& s = g_legacyState;
+    // Driven: the race's local car while its clock runs, the local player's run still running (a paused race),
+    // or any online race (CTrackManiaRaceNet*: a server's replay or podium is still the race, never the minimap).
+    const bool online = legacyOnlineRace(s);
+    // A replay under a race: its car is the race's (or there is none), so nobody drives (legacyReplayInRace).
+    const bool inRace = legacyReplayInRace();
+    const bool driven = !inRace && (legacyRunningCar() != nullptr || (s.race && s.info && s.infoState == kLegacyStateRunning) || online);
+    const bool watched = s.clipViewer || s.replayPlays || inRace;
+    const bool shown = misc::minimap::legacyShown(s.replayEditor, watched, driven);
+    // A map that shows no replay 3 s after it loaded (and no race runs): once per map, what its replay chain held.
+    static char s_map[32] = {};
+    static DWORD s_mapTick = 0;
+    static bool s_described = false;
+    if (strcmp(s_map, g_legacyMapUid) != 0) {
+        memcpy(s_map, g_legacyMapUid, sizeof(s_map));
+        s_mapTick = GetTickCount();
+        s_described = false;
+    }
+    if (shown) s_described = true;
+    if (!s_described && s_map[0] && !legacyRunningCar() && GetTickCount() - s_mapTick > 3000) {
+        s_described = true;
+        char text[1024];
+        legacyDescribeReplay(*g_legacy, s, text, sizeof(text));
+        TMVS_LOG("engine (%s): minimap: no replay shows 3 s after the map loaded: %s", g_legacy->tag, text);
+    }
+    static int s_last = -1, s_lines = 0;
+    // 3: a ghost of the open replay replays under a race whose car is another one (a run of mine against it).
+    const int state = shown ? 1 : ((s.replayEditor || watched) && driven ? 2 : (s.race && s.replayMobil ? 3 : 0));
+    if (state != s_last && s_lines < 40) {
+        s_last = state;
+        s_lines++;
+        static const char* const kStates[] = {"no replay shows: not on screen", "a replay shows: on screen",
+                                              "a replay is open but a race's car is driven: not on screen",
+                                              "a ghost of the open replay replays under a race with another car: a run, not on screen"};
+        const void* car = legacyRunningCar();
+        TMVS_LOG("engine (%s): minimap: %s (replay editor %d, replay watched %d; race %s, the replay's car %p, the race's car %p%s, run %s)", g_legacy->tag,
+                 kStates[state], s.replayEditor ? 1 : 0, watched ? 1 : 0,
+                 !s.race ? "none" : s.raceKind >= 0 ? kLegacyRaces[s.raceKind].c.name : "of another class", s.replayMobil, car ? car : s.car,
+                 inRace ? ": the replay under the race" : "", !s.info ? "none" : s.infoState == kLegacyStateRunning ? "running" : "not running");
+    }
+    return shown;
+}
+
+bool legacyReplayCarPose(CarPose& pose) {
+    pose = CarPose();
+    if (!g_legacy) return false;
+    const LegacyState& s = g_legacyState;
+    if (!s.game || !(s.replayEditor || s.clipViewer || s.replayPlays || legacyReplayInRace())) return false;
+    float iso[12];
+    int which = -1, ghosts = 0, reason = 0;
+    DWORD carClass = 0;
+    const bool found = legacyReplayCarRead(s, iso, which, ghosts, reason, carClass);
+    // Each change of what was found (the ghost, the reason, the ghosts' count: a replay's ghosts may come a moment
+    // after it starts), at most 30 lines.
+    static int s_which = -2, s_reason = -1, s_ghosts = -1, s_lines = 0;
+    if ((found ? which : -1) != s_which || reason != s_reason || ghosts != s_ghosts) {
+        s_which = found ? which : -1, s_reason = reason, s_ghosts = ghosts;
+        if (s_lines++ < 30) {
+            static const char* const kWhy[] = {"", "no replay record", "no ghosts in the replay record", "no ghost of its class",
+                                               "no ReplayMobil of the car's class", "the car's place not readable", "not readable"};
+            if (found) TMVS_LOG("engine (%s): minimap: the replay's car is ghost %d of %d (its ReplayMobil)", g_legacy->tag, which, ghosts);
+            else if (reason == 4) TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d: %s, class %08lx): the whole track", g_legacy->tag, ghosts,
+                                           kWhy[reason], static_cast<unsigned long>(carClass));
+            else TMVS_LOG("engine (%s): minimap: no car in the replay's ghosts (%d: %s): the whole track", g_legacy->tag, ghosts,
+                          reason >= 0 && reason <= 6 ? kWhy[reason] : "?");
+        }
+    }
+    if (!found) return false;
+    memcpy(pose.position, iso + 9, sizeof(pose.position));
+    // The car's axes: the location's columns (right, up, forward: the model's z is its forward, see LegacyEngine).
+    float column[3][3];
+    for (int c = 0; c < 3; c++) {
+        float length = 0.0f;
+        for (int r = 0; r < 3; r++) {
+            column[c][r] = iso[r * 3 + c];
+            length += column[c][r] * column[c][r];
+        }
+        length = sqrtf(length);
+        if (!(length > 1e-3f && length < 1e3f)) return false;
+        for (int r = 0; r < 3; r++) column[c][r] /= length;
+    }
+    memcpy(pose.right, column[0], sizeof(pose.right));
+    memcpy(pose.up, column[1], sizeof(pose.up));
+    memcpy(pose.forward, column[kForwardColumn], sizeof(pose.forward));
+    pose.frontAxle = kFrontAxle;
+    pose.rearAxle = kRearAxle;
+    pose.halfTrack = kHalfTrack;
+    pose.contactHeight = kContactHeight;
+    pose.source = 2;
+    return true;
 }
 
 namespace {
@@ -5699,6 +6303,7 @@ LegacyFeatures legacyFeatures() {
     LegacyFeatures f;
     if (!g_legacy) return f;
     f.blockDetail = legacyBlockDetailFound();
+    f.grassReach = legacyGrassReachFound();
     f.viewDistance = g_zclip != nullptr && g_zclipLayout == &kLegacyZClip;
     f.gameFx = g_fxCanActive[1] != nullptr;
     f.freeCam = g_freeCamSet != nullptr;
@@ -5869,6 +6474,18 @@ bool replayEditorOpen() {
     return currentMediaTracker() != nullptr;
 }
 
+bool editorOpen() {
+    if (g_legacy) return g_legacyState.editor != 0;
+    if (!g_build || !g_app) return true; // not readable: as if one were open (no watched replay then)
+    __try {
+        const BYTE* app = static_cast<const BYTE*>(g_app);
+        if (!readable(app + kAppEditorPointer, sizeof(void*))) return true;
+        return *reinterpret_cast<void* const*>(app + kAppEditorPointer) != nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
 void hideOverlay(bool hide) {
     if (hide == g_hideOverlay) return;
     g_hideOverlay = hide;
@@ -5919,6 +6536,10 @@ void legacyMaterials(bool on) {
     g_legacyMaterialsWanted = on && g_legacy;
 }
 
+void legacyDrawHooks(bool on) {
+    g_legacyDrawsWanted = on && g_legacy;
+}
+
 void legacyWetDirtRoads(bool on) {
     g_legacyWetDirtRoads = on;
 }
@@ -5963,6 +6584,10 @@ bool legacyCarDraw() {
     return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Car;
 }
 
+bool legacyGrassDraw() {
+    return g_legacy && g_legacyMaterialsWanted && legacyClassOf(g_currentShader) == legacymaterials::LegacyClass::Grass;
+}
+
 bool materialFile(const void* shader, wchar_t* out, size_t size) {
     if (g_legacy) return shader && size > 0 && legacyMaterialFile(shader, out, size);
     return shader && nodFilePath(shader, out, size);
@@ -5973,10 +6598,68 @@ bool materialTextures(const void* shader, wchar_t* out, size_t size) {
     return shader && size > 0 && textureFiles(shader, out, size);
 }
 
+namespace {
+// The shader's file name, lower case (no folders).
+std::wstring legacyShaderName(const void* shader) {
+    wchar_t file[160] = {};
+    if (!legacyMaterialFile(shader, file, 160)) return std::wstring();
+    const wchar_t* name = wcsrchr(file, L'\\');
+    std::wstring out = name ? name + 1 : file;
+    for (wchar_t& c : out) c = static_cast<wchar_t>(towlower(c));
+    return out;
+}
+} // namespace
+
+MinimapLook minimapLook(const void* shader) {
+    MinimapLook look;
+    if (!shader) return look;
+    if (!g_legacy) {
+        const Material m = materialClass(shader);
+        look.ground = m == Material::Grass ? MinimapLook::Grass : m == Material::Dirt ? MinimapLook::Dirt : m == Material::Water ? MinimapLook::Water
+                                                                                                                                  : MinimapLook::None;
+        return look;
+    }
+    // Once per material and map (the minimap reads a few thousand meshes of a few dozen materials).
+    static std::unordered_map<const void*, MinimapLook> s_known;
+    static LONG s_loads = -1;
+    if (s_loads != g_mapLoads) {
+        s_loads = g_mapLoads;
+        s_known.clear();
+    }
+    if (const auto it = s_known.find(shader); it != s_known.end()) return it->second;
+    const std::wstring name = legacyShaderName(shader);
+    // ESWC's shader names list their stages: "PDiff PDiff PA TOcc PX2 Grass PC3" (two projected colour maps
+    // blended by alpha), "TDiff_Spec_Nrm TOcc ..." (the road: the mesh's texture coordinates), "VDep Fence" (the
+    // grass blades). My ESWC test 2026-12-09: the grass came out white with StadiumGrass1 sampled at the mesh's
+    // coordinates, and grey where no colour map was found (Grass2).
+    const legacymaterials::ShaderNameLook byName = legacymaterials::shaderNameLook(name);
+    look.projected = byName.projected;
+    look.cutout = byName.cutout;
+    const legacymaterials::Match m = legacyClassifyShader(shader);
+    look.className = legacymaterials::className(m.cls);
+    switch (m.cls) {
+    case legacymaterials::LegacyClass::Grass: look.ground = MinimapLook::Grass; break;
+    case legacymaterials::LegacyClass::Dirt:
+    case legacymaterials::LegacyClass::DirtRoad: look.ground = MinimapLook::Dirt; break;
+    case legacymaterials::LegacyClass::Sand: look.ground = MinimapLook::Sand; break;
+    case legacymaterials::LegacyClass::Snow: look.ground = MinimapLook::Snow; break;
+    case legacymaterials::LegacyClass::Rock: look.ground = MinimapLook::Rock; break;
+    case legacymaterials::LegacyClass::Water: look.ground = MinimapLook::Water; break;
+    default:
+        // Not in the table (or not readable as the table reads it): its name says grass ("... Grass2 PC3").
+        if (byName.grass) {
+            look.ground = MinimapLook::Grass;
+            look.className = "Grass (by its name)";
+        }
+        break;
+    }
+    return s_known.emplace(shader, look).first->second;
+}
+
 IDirect3DBaseTexture9* materialDiffuse(const void* shader, wchar_t* file, size_t size) {
     if (file && size) file[0] = L'\0';
     if (!shader) return nullptr;
-    const void* bitmap = diffuseBitmap(shader, file, size);
+    const void* bitmap = g_legacy ? legacyDiffuseBitmap(shader, file, size) : diffuseBitmap(shader, file, size);
     if (!bitmap) return nullptr;
     __try {
         const BYTE* keeper = *reinterpret_cast<const BYTE* const*>(static_cast<const BYTE*>(bitmap) + kBitmapKeeper);
@@ -6086,28 +6769,76 @@ constexpr size_t kCellThreshold = 0x48;
 constexpr size_t kCellTrees = 0x4c;
 constexpr float kRoadFactor = 0.5f; // roads: twice the step's distance
 
+// GrassReach. Stadium's detail grass (the blades around the camera: "VDep Fence" with StadiumGrassFenceD,
+// engine.cpp detailGrassMaterial) is the first level of a CPlugTreeVisualMip whose next level is nothing.
+// Two things end it, both from the mip's far distances (LevelsFarZ, TMNF +0xb4 {count, data}): the level
+// choice (SetQualityFromMinZ: the distance times s_ScaleZ against the lookup SetDistributionFromFarZs
+// builds from LevelsFarZ) and the fence shader, which collapses every blade beyond the level's far distance
+// (its constant TreeMip_MinMaxZ, case 0xac of CDx9ShaderKeeper::GPU_LoadCstFloats 0x009bd965: LevelsFarZ of
+// the current level over the camera's zoom, without s_ScaleZ: why Block detail never moved the grass's
+// edge). The fade towards the edge (TransTreeMip, 1 - distance / LevelsFarZ[0]) reads the same values.
+// So the mod multiplies the grass mips' LevelsFarZ (src/grassreach.h) and calls the game's
+// SetDistributionFromFarZs (TMNF 0x0086b1b0, TMUF 0x0086b8f0; what SetLevelFarZ, AddLevel and the mip's
+// Chunk call after changing them). The mips are seen in the mesh level hooks below before their level is
+// picked; the packed cells' threshold (the largest last-but-one far distance of their trees, from when they
+// were packed: CHmsVPackerCell::AddTreeMip 0x005570f0) is raised by the reach for a cell with grass, as for
+// the road cells. Drawing only: nothing of the physics reads a mip.
+// Forever's CPlugModelFences (class 0x090a4000, LodDist +0x4c) has no builder left (CPlugMaterialFxFur::AddFences
+// 0x008c7da0 returns at once): its grass comes prebuilt in the block meshes, the same VDep Fence trees.
+// The 2006 engine (Nations ESWC 0.1.7.9): its grass is built at load from CPlugModelFences (class 0x090a4000;
+// BlockSizeXZ +0x18, BlockFenceCountXZ +0x1c, RandSeed +0x40, LodDist +0x44) by 0x00539cb0 (called at 0x00588c07
+// from the models loop 0x00588b30): a CPlugModelLodMesh (class 0x0909c000, ctor 0x0053ebf0) with two levels
+// (SetLevelCount 0x0053f6c0), the first's far distance LodDist (0x0053f970), the second empty; drawn as the
+// same CPlugTreeVisualMip (levels {+0xb0, +0xb4}, far distances {+0xbc, +0xc0}, the level +0xc4, the scaled
+// distance +0xc8). Its TreeMip_MinMaxZ (constant 165, 0x0083e3fc) reads the far distances the same way, the
+// fade (0x00809603) +0xc8 over the first far distance. LegacyEngine::grass. Sunrise and Original have no
+// CPlugModelFences (their grass is CPlugTreeGrass, class 0x0903d000, and CPlugMaterialFxFur's fences): nothing there.
+constexpr uintptr_t kSetDistribution[] = {0x0086b1b0, 0x0086b8f0};
+constexpr unsigned char kSetDistributionStart[] = {0x83, 0xec, 0x18, 0x55, 0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x8e, 0xac, 0x00, 0x00, 0x00};
+constexpr size_t kMipFarZ = 0xb4;
+
 using SetQualityFn = unsigned(__fastcall*)(void*, void*, float);
 using CellMipLowFn = int(__fastcall*)(void*, void*, void*);
+using SetDistributionFn = void(__fastcall*)(void*, void*);
+using LegacyCellFn = uintptr_t(__fastcall*)(void*, void*, void*, uintptr_t);
+using LegacyRenderBeforeFn = void(__fastcall*)(void*, void*, void*, void*, void*, void*, void*, uintptr_t);
 SetQualityFn g_setQuality = nullptr;
 CellMipLowFn g_cellMipLow = nullptr;
+SetDistributionFn g_setDistribution = nullptr;
+LegacyCellFn g_legacyCell = nullptr;
+LegacyRenderBeforeFn g_legacyRenderBefore = nullptr;
 bool g_roadHooksTried = false;
+bool g_mipHooksIn = false;
 float g_roadFactor = 1.0f; // times the road trees' distance (1: off)
-std::unordered_map<const void*, bool> g_roadTrees;
+float g_grassReach = 1.0f; // times the grass mips' far distances (1: the game's)
+bool g_grassSeen = false;  // GrassReach was above Game once: the mips are looked at (also to put the game's back)
+struct TreeKind {
+    bool road;
+    bool grass;
+};
+std::unordered_map<const void*, TreeKind> g_roadTrees;
 struct RoadCell {
     unsigned trees;
     bool road;
+    bool grass;
 };
 std::unordered_map<const void*, RoadCell> g_roadCells;
 LONG g_roadMap = -1;
 unsigned g_roadTreesFound = 0;
+std::unordered_map<const void*, grassreach::Mip> g_grassMips; // kept over maps (the mips live with their blocks)
+unsigned g_grassWrites = 0, g_grassRefused = 0;
+
+size_t mipLevelsAt() { return g_legacy ? g_legacy->grass.mipLevels : kMipLevels; }
+size_t mipFarZAt() { return g_legacy ? g_legacy->grass.mipFarZ : kMipFarZ; }
 
 // The shaders of a mip's first level and its subtree (at most `max`, 64 trees looked at).
 int mipShaders(const void* mip, const void** out, int max) {
     int n = 0;
+    const size_t levelsAt = mipLevelsAt(), shaderAt = g_legacy ? g_legacy->treeShader : kTreeShader;
     __try {
         const BYTE* m = static_cast<const BYTE*>(mip);
-        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + kMipLevels);
-        const void* const* level = *reinterpret_cast<const void* const* const*>(m + kMipLevels + 4);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + levelsAt);
+        const void* const* level = *reinterpret_cast<const void* const* const*>(m + levelsAt + 4);
         if (!levels || levels > 32 || !level) return 0;
         const void* stack[32] = {level[0]};
         int top = 1, visited = 0;
@@ -6115,7 +6846,7 @@ int mipShaders(const void* mip, const void** out, int max) {
             const BYTE* tree = static_cast<const BYTE*>(stack[--top]);
             visited++;
             if (!tree) continue;
-            const void* shader = *reinterpret_cast<const void* const*>(tree + kTreeShader);
+            const void* shader = *reinterpret_cast<const void* const*>(tree + shaderAt);
             if (shader && n < max) out[n++] = shader;
             const uint32_t count = *reinterpret_cast<const uint32_t*>(tree + kTreeChildren);
             const void* const* children = *reinterpret_cast<const void* const* const*>(tree + kTreeChildren + 4);
@@ -6134,23 +6865,188 @@ void roadForgetOtherMap() {
     g_roadMap = g_mapLoads;
 }
 
-bool roadTree(const void* mip) {
+// The 2006 engine's detail grass: a material with the fence grass texture (ESWC's StadiumGrassFence:
+// RenderGrassVDep, StadiumGrassFenceD, FenceShadeXZ). Its textures through the census reader.
+bool legacyGrassShader(const void* shader) {
+    static std::unordered_map<const void*, bool> s_known;
+    static LONG s_map = -1;
+    if (s_map != g_mapLoads) {
+        s_known.clear();
+        s_map = g_mapLoads;
+    }
+    const auto known = s_known.find(shader);
+    if (known != s_known.end()) return known->second;
+    static LegacyCensusEntry c; // 5 KB, the render thread only
+    bool grass = false;
+    if (legacyCensusRead(shader, nullptr, c)) {
+        for (int i = 0; i < c.textures && i < LegacyCensusEntry::kTextures && !grass; i++) {
+            wchar_t name[128];
+            wcsncpy_s(name, c.texture[i], _TRUNCATE);
+            for (wchar_t* ch = name; *ch; ch++) *ch = static_cast<wchar_t>(towlower(*ch));
+            grass = wcsstr(name, L"grassfence") != nullptr;
+        }
+    }
+    if (s_known.size() < 65536) s_known.emplace(shader, grass);
+    return grass;
+}
+
+// What a mip's first level draws: road (a colour map naming a road; Forever) and the detail grass (a colour
+// map naming the fence grass, StadiumGrassFenceD). One look per mip and map.
+TreeKind treeKind(const void* mip) {
     roadForgetOtherMap();
     const auto known = g_roadTrees.find(mip);
     if (known != g_roadTrees.end()) return known->second;
     const void* shaders[16] = {};
     const int n = mipShaders(mip, shaders, 16);
-    bool road = false;
-    wchar_t name[96] = {};
-    for (int i = 0; i < n && !road; i++) {
+    TreeKind kind{false, false};
+    wchar_t name[96] = {}, road[96] = {};
+    for (int i = 0; i < n; i++) {
+        if (g_legacy) {
+            kind.grass = kind.grass || legacyGrassShader(shaders[i]);
+            continue;
+        }
+        if (!kind.grass) {
+            // the grass's own test (its material file "VDep Fence...", a texture StadiumGrassFence...)
+            wchar_t path[512] = {};
+            kind.grass = nodFilePath(shaders[i], path, 512) && detailGrassMaterial(path, shaders[i]);
+        }
         name[0] = L'\0';
-        if (!diffuseBitmap(shaders[i], name, 96)) continue;
+        if (kind.road || !diffuseBitmap(shaders[i], name, 96)) continue;
         for (wchar_t* c = name; *c; c++) *c = static_cast<wchar_t>(towlower(*c));
-        road = wcsstr(name, L"road") != nullptr;
+        if (wcsstr(name, L"road")) {
+            kind.road = true;
+            wcscpy_s(road, name);
+        }
     }
-    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, road);
-    if (road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, name);
-    return road;
+    if (g_roadTrees.size() < 65536) g_roadTrees.emplace(mip, kind);
+    if (kind.road && ++g_roadTreesFound <= 3) TMVS_LOG("engine: block detail: road tree %p (%ls), its smooth mesh twice as far", mip, road);
+    return kind;
+}
+
+bool roadTree(const void* mip) {
+    return treeKind(mip).road;
+}
+
+// A grass mip's far distances to the reach chosen (src/grassreach.h): read, planned, written, and the game's
+// level lookup rebuilt. Each time a mip is about to pick its level; nothing until GrassReach was above Game.
+bool readFarZ(const void* mip, float* out, int& count) {
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        const uint32_t levels = *reinterpret_cast<const uint32_t*>(m + mipLevelsAt());
+        const uint32_t n = *reinterpret_cast<const uint32_t*>(m + mipFarZAt());
+        const float* data = *reinterpret_cast<const float* const*>(m + mipFarZAt() + 4);
+        if (n != levels || n < 1 || n > static_cast<uint32_t>(grassreach::kMaxLevels) || !data) return false;
+        count = static_cast<int>(n);
+        for (int i = 0; i < count; i++) out[i] = data[i];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool writeFarZ(void* mip, const float* values, int count) {
+    __try {
+        BYTE* m = static_cast<BYTE*>(mip);
+        float* data = *reinterpret_cast<float* const*>(m + mipFarZAt() + 4);
+        for (int i = 0; i < count; i++) data[i] = values[i];
+        g_setDistribution(mip, nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void grassReachSee(void* mip) {
+    if (!g_grassSeen || !g_setDistribution || !treeKind(mip).grass) return;
+    float current[grassreach::kMaxLevels] = {}, out[grassreach::kMaxLevels] = {};
+    int count = 0;
+    if (!readFarZ(mip, current, count)) return;
+    const auto known = g_grassMips.find(mip);
+    grassreach::Mip state = known != g_grassMips.end() ? known->second : grassreach::Mip{};
+    const grassreach::Plan plan = grassreach::plan(state, known != g_grassMips.end(), current, count, g_grassReach, out);
+    if (plan == grassreach::Plan::Refuse) {
+        if (g_grassRefused++ < 4) TMVS_LOG("engine: grass reach: mip %p left as it is (%d levels, far distances %.1f .. %.1f)", mip, count, current[0], current[count - 1]);
+        return;
+    }
+    if (g_grassMips.size() >= 65536) g_grassMips.clear();
+    g_grassMips[mip] = state;
+    if (plan != grassreach::Plan::Write) return;
+    if (!writeFarZ(mip, out, count)) {
+        g_grassMips.erase(mip);
+        return;
+    }
+    if (g_grassWrites++ < 6)
+        TMVS_LOG("engine: grass reach: grass mip %p, %d levels, far distance %.1f -> %.1f (the game's %.1f)", mip, count, current[0], out[0], state.game[0]);
+}
+
+// GrassReach's reach and cost in the log (the 2006 engine): each frame the grass mips that picked their blades
+// (a level before the empty last one) and the farthest of them, by the distance the level choice measured
+// (ESWC's mip: the level at its far distances + 8, that distance at + 12, the block detail scale in it).
+// Over kGrassStatFrames frames with grass, logged once after each reach change and each map: what 3x costs
+// against Game, and whether blades are picked out to the far distance (my ESWC capture 460, a car's view:
+// the ground from 32 to 64 m lies in 44 rows of 1440, from 64 to 96 m in 17, near the horizon).
+constexpr int kGrassStatFrames = 600;
+std::unordered_set<const void*> g_grassBladesFrame; // the mips with blades this frame (once each: several cameras)
+float g_grassFarthestFrame = 0.0f;
+struct GrassStats {
+    int frames = 0;
+    unsigned long long blades = 0;
+    unsigned most = 0;
+    float farthest = 0.0f;
+    bool logged = false;
+};
+GrassStats g_grassStats;
+
+bool readGrassLevel(const void* mip, uint32_t& levels, uint32_t& level, float& distance) {
+    __try {
+        const BYTE* m = static_cast<const BYTE*>(mip);
+        levels = *reinterpret_cast<const uint32_t*>(m + g_legacy->grass.mipLevels);
+        level = *reinterpret_cast<const uint32_t*>(m + g_legacy->grass.mipFarZ + 8);
+        distance = *reinterpret_cast<const float*>(m + g_legacy->grass.mipFarZ + 12);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// After a mip's level choice: counted when it is grass and picked its blades.
+void grassCountLevel(const void* mip) {
+    if (!g_legacy || !g_grassSeen || !treeKind(mip).grass) return;
+    uint32_t levels = 0, level = 0;
+    float distance = 0.0f;
+    if (!readGrassLevel(mip, levels, level, distance) || !levels || level + 1 >= levels) return;
+    if (g_grassBladesFrame.size() < 4096) g_grassBladesFrame.insert(mip);
+    if (std::isfinite(distance) && distance > g_grassFarthestFrame) g_grassFarthestFrame = distance;
+}
+
+// Once a frame (grassReach): the frame's counts into the sums, the line after kGrassStatFrames frames with grass.
+void grassStatsFrame(int level) {
+    static int s_level = -1;
+    static LONG s_map = -1;
+    if (level != s_level || s_map != g_mapLoads) {
+        g_grassStats = GrassStats{};
+        s_level = level;
+        s_map = g_mapLoads;
+    }
+    const unsigned blades = static_cast<unsigned>(g_grassBladesFrame.size());
+    const float farthest = g_grassFarthestFrame;
+    g_grassBladesFrame.clear();
+    g_grassFarthestFrame = 0.0f;
+    if (!g_legacy || !g_grassSeen || g_grassStats.logged || blades == 0) return;
+    GrassStats& s = g_grassStats;
+    s.frames++;
+    s.blades += blades;
+    s.most = std::max(s.most, blades);
+    s.farthest = std::max(s.farthest, farthest);
+    if (s.frames < kGrassStatFrames) return;
+    s.logged = true;
+    float farZ = 0.0f;
+    for (const auto& [mip, state] : g_grassMips) farZ = std::max(farZ, state.game[0] * g_grassReach);
+    const float scale = g_mipScaleZ && *g_mipScaleZ > 0.0f ? *g_mipScaleZ : 1.0f;
+    TMVS_LOG("engine: grass reach %s: over %d frames with grass %.1f grass mips a frame drew their blades (at most %u; %zu known), "
+             "the farthest at %.1f against the far distance %.1f (as the level choice measures, block detail scale %.3f taken out)",
+             grassreach::kName[std::clamp(level, 0, grassreach::kLevels - 1)], s.frames, static_cast<double>(s.blades) / s.frames, s.most,
+             g_grassMips.size(), s.farthest / scale, farZ);
 }
 
 // A cell's trees (at most `max`) and their count; false: not readable.
@@ -6168,22 +7064,30 @@ bool cellTrees(const void* cell, const void** out, unsigned max, unsigned& count
     }
 }
 
-bool roadCell(const void* cell) {
+RoadCell cellKind(const void* cell) {
     roadForgetOtherMap();
     static const void* trees[512];
     unsigned count = 0;
     const auto known = g_roadCells.find(cell);
-    if (!cellTrees(cell, trees, 512, count)) return false;
-    if (known != g_roadCells.end() && known->second.trees == count) return known->second.road;
-    bool road = false;
-    for (unsigned i = 0; i < count && i < 512 && !road; i++) road = trees[i] && roadTree(trees[i]);
-    if (g_roadCells.size() < 65536) g_roadCells[cell] = RoadCell{count, road};
-    return road;
+    if (!cellTrees(cell, trees, 512, count)) return RoadCell{0, false, false};
+    if (known != g_roadCells.end() && known->second.trees == count) return known->second;
+    RoadCell kind{count, false, false};
+    for (unsigned i = 0; i < count && i < 512 && !(kind.road && kind.grass); i++) {
+        if (!trees[i]) continue;
+        const TreeKind tree = treeKind(trees[i]);
+        kind.road = kind.road || tree.road;
+        kind.grass = kind.grass || tree.grass;
+    }
+    if (g_roadCells.size() < 65536) g_roadCells[cell] = kind;
+    return kind;
 }
 
 unsigned __fastcall roadQualityDetour(void* mip, void* edx, float minZ) {
+    grassReachSee(mip);
     if (g_roadFactor != 1.0f && roadTree(mip)) minZ *= g_roadFactor;
-    return g_setQuality(mip, edx, minZ);
+    const unsigned level = g_setQuality(mip, edx, minZ);
+    grassCountLevel(mip);
+    return level;
 }
 
 float* cellThreshold(void* cell) {
@@ -6195,37 +7099,111 @@ float* cellThreshold(void* cell) {
     }
 }
 
+// The cell's threshold for its coarse check: raised for a road cell (block detail) or a grass cell (grass
+// reach); null when nothing is raised. `saved` the value to put back.
+float* raiseCellThreshold(void* cell, float& saved) {
+    if (g_roadFactor == 1.0f && g_grassReach == 1.0f) return nullptr;
+    const RoadCell kind = cellKind(cell);
+    const bool road = kind.road && g_roadFactor != 1.0f, grass = kind.grass && g_grassReach != 1.0f;
+    float* threshold = road || grass ? cellThreshold(cell) : nullptr;
+    if (!threshold) return nullptr;
+    saved = *threshold;
+    *threshold = grassreach::cellThreshold(saved, road, 1.0f / g_roadFactor, grass, g_grassReach);
+    return threshold;
+}
+
 int __fastcall roadCellDetour(void* zone, void* edx, void* cell) {
-    float* threshold = g_roadFactor != 1.0f && roadCell(cell) ? cellThreshold(cell) : nullptr;
-    const float saved = threshold ? *threshold : 0.0f;
-    if (threshold) *threshold = saved / g_roadFactor;
+    float saved = 0.0f;
+    float* threshold = raiseCellThreshold(cell, saved);
     const int low = g_cellMipLow(zone, edx, cell);
     if (threshold) *threshold = saved;
     return low;
 }
 
-// Both calls of SetQualityFromMinZ and the cell's, the first time a road step is chosen; all or none.
+// The 2006 engine: the cell's whole cull-and-render (its coarse check inline), the cell's threshold raised
+// around it; and the mip's own level choice (RenderBefore, a vtable slot).
+uintptr_t __fastcall legacyCellDetour(void* zone, void* edx, void* cell, uintptr_t flag) {
+    float saved = 0.0f;
+    float* threshold = raiseCellThreshold(cell, saved);
+    const uintptr_t result = g_legacyCell(zone, edx, cell, flag);
+    if (threshold) *threshold = saved;
+    return result;
+}
+
+void __fastcall legacyRenderBeforeDetour(void* mip, void* edx, void* a, void* b, void* c, void* d, void* e, uintptr_t f) {
+    grassReachSee(mip);
+    g_legacyRenderBefore(mip, edx, a, b, c, d, e, f);
+    grassCountLevel(mip);
+}
+
+bool callsTo(uintptr_t site, uintptr_t callee) {
+    const BYTE* call = reinterpret_cast<const BYTE*>(rebase(site));
+    return site && readable(call, 5) && call[0] == 0xE8 &&
+           reinterpret_cast<uintptr_t>(call + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(call + 1)) == rebase(callee);
+}
+
+bool codeStartsWith(uintptr_t address, const unsigned char* bytes, size_t size) {
+    const BYTE* code = reinterpret_cast<const BYTE*>(rebase(address));
+    return address && readable(code, size) && memcmp(code, bytes, size) == 0;
+}
+
+// Both calls of SetQualityFromMinZ and the cell's, the first time a road step or a grass reach is chosen;
+// all or none. Forever only (the 2006 engine: installLegacyGrassHooks).
 void installRoadHooks() {
     if (g_roadHooksTried) return;
     g_roadHooksTried = true;
     const size_t index = static_cast<size_t>(g_build - kBuilds);
-    BYTE* calls[3] = {reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][0])), reinterpret_cast<BYTE*>(rebase(kRoadQualityCalls[index][1])),
-                      reinterpret_cast<BYTE*>(rebase(kRoadCellCall[index]))};
-    const uintptr_t callees[3] = {rebase(kSetQualityFromMinZ[index]), rebase(kSetQualityFromMinZ[index]), rebase(kCellAreAllMipLow[index])};
-    for (int i = 0; i < 3; i++) {
-        if (!readable(calls[i], 5) || calls[i][0] != 0xE8 ||
-            reinterpret_cast<uintptr_t>(calls[i] + 5) + static_cast<uintptr_t>(*reinterpret_cast<const int32_t*>(calls[i] + 1)) != callees[i]) {
-            TMVS_LOG("engine: block detail: the mesh level calls differ in this executable, roads like the rest");
-            return;
-        }
+    if (!callsTo(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index]) || !callsTo(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index]) ||
+        !callsTo(kRoadCellCall[index], kCellAreAllMipLow[index])) {
+        TMVS_LOG("engine: the mesh level calls differ in this executable: roads like the rest, grass reach off");
+        return;
     }
     // the originals first: each call is live the moment it is patched
-    g_setQuality = reinterpret_cast<SetQualityFn>(callees[0]);
-    g_cellMipLow = reinterpret_cast<CellMipLowFn>(callees[2]);
+    g_setQuality = reinterpret_cast<SetQualityFn>(rebase(kSetQualityFromMinZ[index]));
+    g_cellMipLow = reinterpret_cast<CellMipLowFn>(rebase(kCellAreAllMipLow[index]));
+    if (codeStartsWith(kSetDistribution[index], kSetDistributionStart, sizeof(kSetDistributionStart)))
+        g_setDistribution = reinterpret_cast<SetDistributionFn>(rebase(kSetDistribution[index]));
+    else
+        TMVS_LOG("engine: CPlugTreeVisualMip::SetDistributionFromFarZs differs in this executable, grass reach off");
     patchCall(kRoadQualityCalls[index][0], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CHmsZoneVPacker::CellAreAllMipLow's SetQualityFromMinZ");
     patchCall(kRoadQualityCalls[index][1], kSetQualityFromMinZ[index], reinterpret_cast<void*>(&roadQualityDetour), "CPlugTreeVisualMip::RenderBefore's SetQualityFromMinZ");
     patchCall(kRoadCellCall[index], kCellAreAllMipLow[index], reinterpret_cast<void*>(&roadCellDetour), "CHmsZoneVPacker::CellCullAndRenderObjects' CellAreAllMipLow");
-    TMVS_LOG("engine: block detail: road hooks in (mesh level calls and the packed cells' check)");
+    g_mipHooksIn = true;
+    TMVS_LOG("engine: mesh level hooks in (level calls and the packed cells' check: roads for block detail, the grass for grass reach)");
+}
+
+// The 2006 engine's sites (LegacyEngine::grass), each checked; all or none.
+bool legacyGrassSitesMatch() {
+    if (!g_legacy || !g_legacy->grass.mipVTable) return false;
+    const auto& g = g_legacy->grass;
+    void* const* table = reinterpret_cast<void* const*>(rebase(g.mipVTable));
+    if (!readable(&table[g.mipRenderBefore.index], sizeof(void*)) ||
+        reinterpret_cast<uintptr_t>(table[g.mipRenderBefore.index]) != rebase(g.mipRenderBefore.function))
+        return false;
+    if (!callsTo(g.qualityCall, g.setQuality)) return false;
+    for (uintptr_t site : g.cellCalls) {
+        if (!callsTo(site, g.cellRender)) return false;
+    }
+    return codeStartsWith(g.setDistribution.address, g.setDistribution.bytes, g.setDistribution.size);
+}
+
+void installLegacyGrassHooks() {
+    if (g_roadHooksTried) return;
+    g_roadHooksTried = true;
+    if (!legacyGrassSitesMatch()) {
+        TMVS_LOG("engine (%s): the grass mips' level choice differs in this exe: grass reach off", g_legacy ? g_legacy->tag : "?");
+        return;
+    }
+    const auto& g = g_legacy->grass;
+    g_setQuality = reinterpret_cast<SetQualityFn>(rebase(g.setQuality));
+    g_legacyCell = reinterpret_cast<LegacyCellFn>(rebase(g.cellRender));
+    g_setDistribution = reinterpret_cast<SetDistributionFn>(rebase(g.setDistribution.address));
+    patchEntry(&reinterpret_cast<void**>(rebase(g.mipVTable))[g.mipRenderBefore.index], reinterpret_cast<void*>(&legacyRenderBeforeDetour), g_legacyRenderBefore);
+    patchCall(g.qualityCall, g.setQuality, reinterpret_cast<void*>(&roadQualityDetour), "the packed cells' SetQualityFromMinZ");
+    for (uintptr_t site : g.cellCalls) patchCall(site, g.cellRender, reinterpret_cast<void*>(&legacyCellDetour), "the packed cells' cull and render");
+    g_mipHooksIn = true;
+    TMVS_LOG("engine (%s): grass reach hooks in (CPlugTreeVisualMip::RenderBefore slot %d, the packed cells' level choice and check)", g_legacy->tag,
+             g.mipRenderBefore.index);
 }
 } // namespace
 
@@ -6357,6 +7335,60 @@ void restoreBlockDetail() {
     if (g_blockDetailLevel != 0) blockDetail(0);
 }
 
+bool legacyGrassReachFound() {
+    static int s_found = -1;
+    if (s_found < 0) {
+        s_found = legacyGrassSitesMatch() ? 1 : 0;
+        if (g_legacy)
+            TMVS_LOG("engine (%s): grass mips' level choice %s", g_legacy->tag,
+                     s_found ? "found (RenderBefore, the packed cells): GrassReach on" : "not known in this exe: GrassReach off");
+    }
+    return s_found == 1;
+}
+
+void grassReach(int level) {
+    level = std::clamp(level, 0, grassreach::kLevels - 1);
+    static int s_level = 0;
+    if (level > 0 && !g_grassSeen) {
+        // The hooks the first time it is above Game (and kept: going back to Game puts each mip's values back
+        // the next time it is drawn).
+        if (g_legacy) {
+            if (legacyGrassReachFound()) installLegacyGrassHooks();
+        } else if (g_build) {
+            installRoadHooks();
+        }
+        g_grassSeen = g_mipHooksIn && g_setDistribution;
+        if (!g_grassSeen && s_level == 0) TMVS_LOG("engine: grass reach %s: not possible here (see above), the game's grass", grassreach::kName[level]);
+    }
+    if (level != s_level) {
+        if (g_grassSeen) {
+            TMVS_LOG("engine: grass reach %s: the grass mips' far distances times %.1f (%zu grass mips known, each changed when it is next drawn)",
+                     grassreach::kName[level], grassreach::reach(level), g_grassMips.size());
+        }
+        s_level = level;
+    }
+    g_grassReach = g_grassSeen ? grassreach::reach(level) : 1.0f;
+    grassStatsFrame(level);
+}
+
+void restoreGrassReach() {
+    // The mod's unload: every grass mip still holding our values gets the game's back (checked first: the
+    // values must still be the ones written, a mip freed since is skipped).
+    if (!g_grassSeen) return;
+    unsigned restored = 0;
+    for (auto& [mip, state] : g_grassMips) {
+        if (state.reach == 1.0f) continue;
+        float current[grassreach::kMaxLevels] = {};
+        int count = 0;
+        if (!readFarZ(mip, current, count) || !grassreach::isOurs(state, current, count)) continue;
+        if (writeFarZ(const_cast<void*>(mip), state.game, count)) restored++;
+    }
+    g_grassMips.clear();
+    g_grassReach = 1.0f;
+    g_grassSeen = false;
+    TMVS_LOG("engine: grass reach: the game's far distances back on %u grass mips", restored);
+}
+
 void skipGameFx(bool skip) {
     if (skip != g_skipGameFx && (g_fxCanActive[0] || g_fxCanActive[1])) TMVS_LOG("engine: game FX post-processing %s", skip ? "skipped" : "back on");
     g_skipGameFx = skip;
@@ -6372,7 +7404,7 @@ bool freeCamActive() {
 bool cinematicActive() {
     // TM Nations ESWC: watching is a replay played by the app's clip viewer (watched or shot) or the
     // replay editor; without its readers, as without hooks below.
-    if (g_legacy) return g_legacyState.clipViewer || g_legacyState.replayEditor;
+    if (g_legacy) return g_legacyState.clipViewer || g_legacyState.replayPlays || g_legacyState.replayEditor || legacyReplayInRace();
     // Without the hooks there is no way to tell: treat everything as cinematic, so the
     // settings behave as before.
     if (!g_tracksUpdate && !g_updateCams && !g_doShoot) return true;

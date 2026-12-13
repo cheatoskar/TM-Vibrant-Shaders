@@ -11,6 +11,8 @@ namespace {
 uint32_t g_ui = 0;
 int g_captureOn = 0, g_captureOff = 0, g_active = 0;
 int g_uiCalls = 0, g_versionCalls = 0;
+int g_drawCalls = 0, g_partCalls = 0;
+int g_drawArgs[6] = {}; // the last draw: x, y, w, h, kind, time_ms
 } // namespace
 
 FAKE_EXPORT int __cdecl FakeHost_Loaded() {
@@ -38,7 +40,24 @@ FAKE_EXPORT void __cdecl FakeHost_SetUiState(uint32_t state) {
     g_ui = state;
 }
 
-// which: 0 calls with 1, 1 calls with 0, 2 the capture is on now, 3 GetUiState calls, 4 Version calls.
+// Host 0.4.3: the widgets chosen for videos / photos drawn into the mod's target. Here: the call kept, 2 widgets "drawn".
+FAKE_EXPORT int __cdecl HorizonHost_DrawVideoWidgets(void* device, void* target, int x, int y, int w, int h, int kind, int timeMs) {
+    g_drawCalls++;
+    const int args[6] = {x, y, w, h, kind, timeMs};
+    for (int i = 0; i < 6; i++) g_drawArgs[i] = args[i];
+    return device && target ? 2 : -1;
+}
+
+// Host 0.4.3: a part of a larger picture (a hi-res photo's tile). The same record, counted on its own.
+FAKE_EXPORT int __cdecl HorizonHost_DrawVideoWidgetsPart(void* device, void* target, int x, int y, int w, int h, int kind, int timeMs) {
+    g_partCalls++;
+    const int args[6] = {x, y, w, h, kind, timeMs};
+    for (int i = 0; i < 6; i++) g_drawArgs[i] = args[i];
+    return device && target ? 2 : -1;
+}
+
+// which: 0 calls with 1, 1 calls with 0, 2 the capture is on now, 3 GetUiState calls, 4 Version calls, 5 draw calls,
+// 6 part draw calls, 10..15 the last draw's x, y, w, h, kind, time_ms.
 FAKE_EXPORT int __cdecl FakeHost_Count(int which) {
     switch (which) {
     case 0: return g_captureOn;
@@ -46,7 +65,10 @@ FAKE_EXPORT int __cdecl FakeHost_Count(int which) {
     case 2: return g_active;
     case 3: return g_uiCalls;
     case 4: return g_versionCalls;
+    case 5: return g_drawCalls;
+    case 6: return g_partCalls;
     }
+    if (which >= 10 && which < 16) return g_drawArgs[which - 10];
     return -1;
 }
 #endif

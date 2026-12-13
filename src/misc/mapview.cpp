@@ -1,4 +1,5 @@
 #include "misc/internal.h"
+#include "misc/minimapblocks.h"
 #include "engine.h"
 #include "log.h"
 #include "menu.h"
@@ -24,12 +25,15 @@
 // (CFastArray of CGameCtnBlockUnit*, each one's offset at +0x28, added to the block's coordinate:
 // the cells it takes, turned with it). Stadium's grid: 32 m x 8 m x 32 m, cell (x, z) covering
 // world x 32 x .. 32 x + 32 and z likewise (checked once per map against the car on its start,
-// see checkCarCell; TMUF's other environments have other cells, so the minimap is Stadium's only).
+// see checkCarCell; TMUF's other environments have other cells, so the minimap is Stadium's only
+// there). The older games (Nations ESWC, Sunrise, Original): the same from their own block list
+// (engine::legacyMapBlocks: CConstructionBlock and its units, the cell size from the map's
+// collection, so every environment), the car from the replay's ghost (engine::legacyReplayCarPose).
 // The picture is made once per map and when the editor changes the block list, into a texture;
 // each frame draws it and the car.
 //
-// Only in the replay editor and the video export's frames (misc::drawIntoVideo), never while you
-// drive: TMX doesn't allow a minimap in the race.
+// Only in the replay editor (on the older games also a replay watched) and the video export's
+// frames (misc::drawIntoVideo), never while you drive: TMX doesn't allow a minimap in the race.
 namespace tmshaders {
 namespace misc {
 namespace mapview {
@@ -49,33 +53,29 @@ constexpr float kCellSize = 32.0f; // m (Stadium)
 constexpr float kCellHeight = 8.0f; // m (Stadium)
 constexpr DWORD kPollMs = 500;
 
-enum Kind : uint8_t { kEmpty = 0, kOther = 1, kGround = 2, kTrack = 3 };
+using minimap::Kind;
+using minimap::kEmpty;
+using minimap::kGround;
+using minimap::kTrack;
 
-// What a block is for the picture, from its name: road, circuit, platform and the like are track,
-// grass, dirt and water ground, everything else (stands, lights, decoration) other. A name that
-// says checkpoint, start, finish or turbo is a road or platform like the rest.
+// What a block is for the picture, from its name (misc/minimapblocks.h): Forever's and Nations ESWC's
+// Stadium by Forever's words, Sunrise's and Original's environments ground or track.
 Kind kindOf(const std::string& name) {
-    static const char* const kTrackWords[] = {"Road", "Circuit", "Platform", "Loop", "Tube", "Ramp", "Bump"};
-    static const char* const kGroundWords[] = {"Grass", "Dirt", "Water", "Pool", "Terrain", "Hill"};
-    for (const char* w : kTrackWords) {
-        if (name.find(w) != std::string::npos) return kTrack;
-    }
-    for (const char* w : kGroundWords) {
-        if (name.find(w) != std::string::npos) return kGround;
-    }
-    return kOther;
+    return engine::legacy() && !engine::eswc() ? minimap::legacyKindOf(name) : minimap::kindOf(name);
 }
 
 struct Picture {
     const void* map = nullptr;
     uint32_t count = 0;
     uintptr_t data = 0;
+    float cellSize = kCellSize, cellHeight = kCellHeight; // m (the older games: the map's collection)
     DWORD polled = 0;
     bool read = false;
     int minX = 0, minZ = 0, sizeX = 0, sizeZ = 0;
     int blocks = 0, cells = 0, unreadable = 0;
     // The track's own cells (road, platform and the like), for the zoom: x0, z0, x1, z1 inclusive.
     bool track = false;
+    bool sea = false; // Sunrise's Island, Bay or Coast: water around and under the blocks
     int trackX0 = 0, trackZ0 = 0, trackX1 = 0, trackZ1 = 0;
     std::vector<uint32_t> pixels; // ARGB, row r = cell z minZ + r / kPixelsPerCell
     int width = 0, height = 0;
@@ -131,42 +131,76 @@ uint32_t argb(float r, float g, float b, float a) {
     return (c(a) << 24) | (c(r) << 16) | (c(g) << 8) | c(b);
 }
 
-void build(const void* map, uint32_t count, uintptr_t data) {
+// Forever's blocks into the same form as the older games' (engine::LegacyMapBlocks).
+void readForever(uint32_t count, uintptr_t data, engine::LegacyMapBlocks& out) {
+    out = engine::LegacyMapBlocks();
+    out.cellSize = kCellSize;
+    out.cellHeight = kCellHeight;
+    out.count = count;
+    out.data = data;
+    std::unordered_map<uintptr_t, int> named;
+    BlockCells b;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t block = 0;
+        if (!read32(data + 4 * i, block) || !block || !readBlock(block, b)) {
+            out.unreadable++;
+            continue;
+        }
+        auto it = named.find(b.info);
+        if (it == named.end()) {
+            out.names.push_back(engine::idText(reinterpret_cast<const BYTE*>(b.info) + kInfoId));
+            it = named.emplace(b.info, static_cast<int>(out.names.size()) - 1).first;
+        }
+        engine::LegacyMapBlocks::Block entry;
+        entry.name = it->second;
+        entry.firstCell = static_cast<int>(out.cells.size() / 3);
+        entry.cellCount = static_cast<int>(b.n);
+        for (uint32_t u = 0; u < b.n; u++) out.cells.insert(out.cells.end(), b.cells[u], b.cells[u] + 3);
+        out.blocks.push_back(entry);
+    }
+}
+
+void build(const void* map, const engine::LegacyMapBlocks& read) {
     Picture& p = g_picture;
+    const bool legacy = engine::legacy();
+    const bool picture = blockmesh::available(); // the picture from above (topview)
     p.map = map;
-    p.count = count;
-    p.data = data;
+    p.count = read.count;
+    p.data = read.data;
+    p.cellSize = read.cellSize > 0.0f ? read.cellSize : kCellSize;
+    p.cellHeight = read.cellHeight > 0.0f ? read.cellHeight : kCellHeight;
     p.read = true;
     p.upload = true;
     p.pixels.clear();
     p.width = p.height = 0;
-    p.blocks = p.cells = p.unreadable = 0;
+    p.blocks = p.cells = 0;
+    p.unreadable = read.unreadable;
     p.track = false;
+    p.sea = false;
     p.carChecked = false;
-    if (!data || count == 0 || count > kMaxBlocks) {
-        topview::clearRegion();
+    if (read.blocks.empty()) {
+        if (picture) topview::clearRegion();
         return;
     }
     struct Column {
         uint8_t kind = kEmpty;
         int top = INT32_MIN; // the highest track cell (grid y)
     };
-    std::unordered_map<uintptr_t, Kind> kinds;
+    std::vector<Kind> kinds(read.names.size());
+    int seaNames = 0;
+    for (size_t n = 0; n < read.names.size(); n++) {
+        kinds[n] = kindOf(read.names[n]);
+        if (legacy && !engine::eswc() && minimap::seaEnvironment(read.names[n])) seaNames++;
+    }
+    p.sea = seaNames * 2 > static_cast<int>(read.names.size());
     std::unordered_map<int64_t, Column> columns;
     int minX = INT32_MAX, maxX = INT32_MIN, minZ = INT32_MAX, maxZ = INT32_MIN, minY = INT32_MAX, maxY = INT32_MIN;
-    BlockCells b;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t block = 0;
-        if (!read32(data + 4 * i, block) || !block || !readBlock(block, b)) {
-            p.unreadable++;
-            continue;
-        }
-        auto it = kinds.find(b.info);
-        if (it == kinds.end()) it = kinds.emplace(b.info, kindOf(engine::idText(reinterpret_cast<const BYTE*>(b.info) + kInfoId))).first;
-        const Kind kind = it->second;
+    for (const engine::LegacyMapBlocks::Block& b : read.blocks) {
+        const Kind kind = kinds[b.name];
         p.blocks++;
-        for (uint32_t u = 0; u < b.n; u++) {
-            const int x = b.cells[u][0], y = b.cells[u][1], z = b.cells[u][2];
+        for (int u = 0; u < b.cellCount; u++) {
+            const int* cell = &read.cells[static_cast<size_t>(b.firstCell + u) * 3];
+            const int x = cell[0], y = cell[1], z = cell[2];
             if (x < -1024 || x > 1024 || z < -1024 || z > 1024) continue;
             Column& c = columns[(static_cast<int64_t>(x) << 32) ^ static_cast<uint32_t>(z)];
             if (kind > c.kind) c.kind = kind;
@@ -191,8 +225,8 @@ void build(const void* map, uint32_t count, uintptr_t data) {
         }
     }
     if (columns.empty() || maxX - minX >= kMaxGrid || maxZ - minZ >= kMaxGrid) {
-        TMVS_LOG("misc: minimap: %u blocks, %d read, no picture (%zu cells)", count, p.blocks, columns.size());
-        topview::clearRegion();
+        TMVS_LOG("misc: minimap: %u blocks, %d read, no picture (%zu cells)", read.count, p.blocks, columns.size());
+        if (picture) topview::clearRegion();
         return;
     }
     p.minX = minX;
@@ -203,12 +237,13 @@ void build(const void* map, uint32_t count, uintptr_t data) {
     // The picture from above covers the same area (the same map keeps what it has).
     // Up to the highest track cell's top (8 m a grid unit) and some more: the stadium's roofs and
     // lights above it stay out.
-    const float top = maxY == INT32_MIN ? 2048.0f : (maxY + 1) * kCellHeight + 40.0f;
+    const float top = maxY == INT32_MIN ? 2048.0f : (maxY + 1) * p.cellHeight + 40.0f;
     // The picture's map by its UID: Shoot video loads the same map again (a new map object), and the
     // picture made while the replay played is kept.
     const std::string uid = engine::currentMapUid();
     const uint64_t identity = uid.empty() ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(map)) : std::hash<std::string>()(uid) | 1ull << 63;
-    topview::setRegion(identity, minX * kCellSize, minZ * kCellSize, (maxX + 1) * kCellSize, (maxZ + 1) * kCellSize, top, p.sizeX, p.sizeZ);
+    if (picture)
+        topview::setRegion(identity, minX * p.cellSize, minZ * p.cellSize, (maxX + 1) * p.cellSize, (maxZ + 1) * p.cellSize, top, p.sizeX, p.sizeZ);
     p.width = p.sizeX * kPixelsPerCell;
     p.height = p.sizeZ * kPixelsPerCell;
     p.pixels.assign(static_cast<size_t>(p.width) * p.height, 0);
@@ -218,13 +253,29 @@ void build(const void* map, uint32_t count, uintptr_t data) {
         return it == columns.end() ? nullptr : &it->second;
     };
     const float span = maxY > minY ? static_cast<float>(maxY - minY) : 1.0f;
+    // By the sea: the height most cells' track ends at, the sea's level with nothing built on it.
+    int seaLevel = INT32_MIN, seaCells = 0;
+    if (p.sea) {
+        std::unordered_map<int, int> tops;
+        int most = 0;
+        for (const auto& entry : columns) {
+            if (entry.second.kind != kTrack) continue;
+            const int n = ++tops[entry.second.top];
+            if (n > most || (n == most && entry.second.top < seaLevel)) most = n, seaLevel = entry.second.top;
+        }
+    }
     for (const auto& entry : columns) {
         const int x = static_cast<int>(entry.first >> 32), z = static_cast<int>(static_cast<int32_t>(entry.first & 0xffffffff));
         const Column& c = entry.second;
         const int cx = x - minX, cz = z - minZ;
         p.occupied[static_cast<size_t>(cz) * p.sizeX + cx] = 1;
         uint32_t fill = 0, edge = 0;
-        if (c.kind == kTrack) {
+        if (c.kind == kTrack && p.sea && c.top == seaLevel && maxY > minY) {
+            // By the sea, a cell with nothing above the sea's level (my Bay test 2026-12-09: these showed grey
+            // where the Real look had no mesh yet). The Real look draws roads and docks there over it.
+            fill = edge = argb(minimap::kWaterColour[0], minimap::kWaterColour[1], minimap::kWaterColour[2], 1.0f);
+            seaCells++;
+        } else if (c.kind == kTrack) {
             const float h = static_cast<float>(c.top - minY) / span;
             const float v = 0.52f + 0.45f * h;
             fill = argb(v, v, v * 1.02f, 1.0f);
@@ -237,7 +288,7 @@ void build(const void* map, uint32_t count, uintptr_t data) {
         // Track cells get a dark rim where the next cell isn't track: the road's outline.
         const Column* n[4] = {at(x - 1, z), at(x + 1, z), at(x, z - 1), at(x, z + 1)};
         bool open[4];
-        for (int k = 0; k < 4; k++) open[k] = c.kind == kTrack && (!n[k] || n[k]->kind != kTrack);
+        for (int k = 0; k < 4; k++) open[k] = c.kind == kTrack && fill != edge && (!n[k] || n[k]->kind != kTrack);
         for (int py = 0; py < kPixelsPerCell; py++) {
             for (int px = 0; px < kPixelsPerCell; px++) {
                 const bool rim = (open[0] && px == 0) || (open[1] && px == kPixelsPerCell - 1) || (open[2] && py == 0) ||
@@ -246,8 +297,27 @@ void build(const void* map, uint32_t count, uintptr_t data) {
             }
         }
     }
-    TMVS_LOG("misc: minimap: %u blocks (%d unreadable), %d cells over %d x %d, track heights %d..%d", count, p.unreadable, p.cells,
+    TMVS_LOG("misc: minimap: %u blocks (%d unreadable), %d cells over %d x %d, track heights %d..%d", read.count, p.unreadable, p.cells,
              p.sizeX, p.sizeZ, minY == INT32_MAX ? 0 : minY, maxY == INT32_MIN ? 0 : maxY);
+    if (legacy) {
+        // What the older games' reading found: the cell size, blocks with only their own cell, and the first
+        // block names with what they count as (for my test: is the road light, the ground dim).
+        int kindCount[4] = {};
+        for (const engine::LegacyMapBlocks::Block& b : read.blocks) kindCount[kinds[b.name]]++;
+        std::string sample;
+        for (size_t n = 0; n < read.names.size() && n < 6; n++) {
+            static const char* const kKinds[] = {"empty", "other", "ground", "track"};
+            sample += (n ? ", " : "") + read.names[n] + " " + kKinds[kinds[n]];
+        }
+        TMVS_LOG("misc: minimap (%s): cells %.0f x %.0f m, %d blocks without units (their own cell only); %d track, %d ground, %d other "
+                 "blocks; %zu block kinds, the first: %s",
+                 engine::legacyName(), p.cellSize, p.cellHeight, read.originOnly, kindCount[kTrack], kindCount[kGround], kindCount[minimap::kOther],
+                 read.names.size(), sample.c_str());
+        if (p.sea)
+            TMVS_LOG("misc: minimap: by the sea (%s): water around the blocks; %d of %d cells end at height %d (the sea's level, the most "
+                     "cells' top) and show as water where the Real look draws nothing",
+                     read.names.empty() ? "?" : read.names[0].c_str(), seaCells, p.cells, seaLevel == INT32_MIN ? 0 : seaLevel);
+    }
 }
 
 // A new map, or the editor added or removed blocks (the list's count or storage changed).
@@ -257,17 +327,36 @@ void poll() {
     const DWORD now = GetTickCount();
     if (map == p.map && p.read && now - p.polled < kPollMs) return;
     p.polled = now;
-    uint32_t count = 0, data = 0;
-    if (!map || !read32(reinterpret_cast<uintptr_t>(map) + kChallengeBlocks, count) ||
-        !read32(reinterpret_cast<uintptr_t>(map) + kChallengeBlocks + 4, data)) {
-        if (p.map != map || !p.read) build(map, 0, 0);
+    const bool legacy = engine::legacy();
+    uint32_t count = 0, data32 = 0;
+    uintptr_t data = 0;
+    bool listed = false;
+    if (legacy) {
+        listed = map && engine::legacyMapBlockList(count, data);
+    } else {
+        listed = map && read32(reinterpret_cast<uintptr_t>(map) + kChallengeBlocks, count) && read32(reinterpret_cast<uintptr_t>(map) + kChallengeBlocks + 4, data32);
+        data = data32;
+    }
+    if (!listed) {
+        if (p.map != map || !p.read) build(map, engine::LegacyMapBlocks());
         return;
     }
     if (map == p.map && p.read && count == p.count && data == p.data) return;
     // Blocks removed in the editor: the picture from above starts over (what is still there comes
     // back as the game draws it).
-    if (map == p.map && p.read && count < p.count) topview::clearRegion();
-    build(map, count, data);
+    if (blockmesh::available() && map == p.map && p.read && count < p.count) topview::clearRegion();
+    engine::LegacyMapBlocks read;
+    if (legacy) {
+        if (!engine::legacyMapBlocks(read)) read = engine::LegacyMapBlocks();
+        read.count = count;
+        read.data = data;
+    } else if (data && count > 0 && count <= kMaxBlocks) {
+        readForever(count, data, read);
+    } else {
+        read.count = count;
+        read.data = data;
+    }
+    build(map, read);
 }
 
 void upload(IDirect3DDevice9* device) {
@@ -372,13 +461,15 @@ struct Shown {
 Shown g_shown;
 
 // Once per map: is the car's cell (at the start) one of the block cells? If not, the grid's scale
-// or origin here is wrong (the log tells; my reading is 32 m cells from world 0).
+// or origin here is wrong (the log tells; my reading is 32 m cells from world 0, on the older games
+// the collection's cell size from world 0).
 void checkCarCell(const engine::CarPose& pose) {
     Picture& p = g_picture;
-    if (p.carChecked || pose.source != 1 || p.occupied.empty()) return;
+    // The race's car at its start; on the older games the replay's car (no race there while it shows).
+    if (p.carChecked || pose.source != (engine::legacy() ? 2 : 1) || p.occupied.empty()) return;
     p.carChecked = true;
-    const int cx = static_cast<int>(floorf(pose.position[0] / kCellSize)) - p.minX;
-    const int cz = static_cast<int>(floorf(pose.position[2] / kCellSize)) - p.minZ;
+    const int cx = static_cast<int>(floorf(pose.position[0] / p.cellSize)) - p.minX;
+    const int cz = static_cast<int>(floorf(pose.position[2] / p.cellSize)) - p.minZ;
     const bool inside = cx >= 0 && cz >= 0 && cx < p.sizeX && cz < p.sizeZ;
     TMVS_LOG("misc: minimap: the car at %.1f %.1f %.1f is in cell %d, %d of the map: %s", pose.position[0], pose.position[1], pose.position[2],
              cx + p.minX, cz + p.minZ,
@@ -389,9 +480,9 @@ void checkCarCell(const engine::CarPose& pose) {
 } // namespace
 
 bool wanted() {
-    // Not in TM Nations ESWC: no replay editor hook nor video export there (TMX: no minimap while
-    // driving), and its maps' blocks have another layout.
-    return settings().minimap && !engine::legacy() && engine::currentMap() != nullptr && engine::stadium();
+    // Forever: Stadium maps (TMUF's other environments have other cells). The older games: every
+    // environment (the cell size is the map's own). On screen only in a replay (misc.cpp).
+    return settings().minimap && engine::currentMap() != nullptr && (engine::legacy() || engine::stadium());
 }
 
 double g_drawMs = 0.0; // the last on-screen or video drawing's CPU time, for the cost lines
@@ -407,10 +498,11 @@ std::string describe() {
 
 void prepare(IDirect3DDevice9* device) {
     poll();
-    if (settings().mapTextured) {
+    // Real look where the game's meshes are read (Forever, the older games: engine::meshLayout); else the squares.
+    if (settings().mapTextured && blockmesh::available()) {
         // The blocks' meshes read at once (a share a frame), then what is queued drawn.
         const Picture& p = g_picture;
-        if (p.read && p.cells > 0) blockmesh::read(device, p.count, p.data);
+        if (p.read && p.cells > 0) blockmesh::read(device, p.count, p.data, p.cellSize);
         topview::render(device);
     }
     topview::noteFrame(g_drawMs);
@@ -422,13 +514,13 @@ void drawPageInfo() {
         ImGui::TextDisabled("Open a map.");
         return;
     }
-    if (!engine::stadium()) {
+    if (!engine::legacy() && !engine::stadium()) {
         ImGui::TextDisabled("Stadium maps only.");
         return;
     }
     const Picture& p = g_picture;
     if (p.read && p.cells > 0) ImGui::TextDisabled("%d blocks, %d x %d cells", p.blocks, p.sizeX, p.sizeZ);
-    if (p.read && p.cells > 0 && settings().mapTextured) ImGui::TextDisabled("Real look: %d meshes drawn", topview::meshes());
+    if (p.read && p.cells > 0 && settings().mapTextured && blockmesh::available()) ImGui::TextDisabled("Real look: %d meshes drawn", topview::meshes());
 }
 
 double milliseconds() {
@@ -438,32 +530,61 @@ double milliseconds() {
     return static_cast<double>(t.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
 }
 
-void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax);
+void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen);
 
-void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
+void draw(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen) {
     // Its CPU time goes into the log's cost lines (prepare, topview::noteFrame).
     const double t0 = milliseconds();
-    drawWindow(frame, areaMin, areaMax);
+    drawWindow(frame, areaMin, areaMax, screen);
     g_drawMs += milliseconds() - t0;
 }
 
-void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
+void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax, bool screen) {
     // The picture from above is drawn into at Present (prepare), while a replay plays.
     poll();
     upload(frame.device);
     g_device = frame.device;
     Picture& p = g_picture;
     Settings& s = settings();
-    // At the top right of the area (the replay editor's 3D view, the part of the frame the video shows).
+    // At the top right of the area (the replay editor's 3D view, the part of the frame the video shows). On
+    // screen, dragged away with the menu open: where it was put (MinimapX, MinimapY), until Top right is ticked
+    // again; a drag of its corner sets its size. The video's always at the top right, the size from the settings.
     const float side = s.mapSize * screenScale();
     const float margin = 16.0f * screenScale();
-    ImGui::SetNextWindowPos(ImVec2(areaMax.x - side - margin, areaMin.y + margin), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(side, side), ImGuiCond_Always);
+    ImVec2 pos(areaMax.x - side - margin, areaMin.y + margin);
+    static WindowPlace s_place;
+    if (screen) {
+        if (!s.mapAttached) {
+            if (s.mapX < 0.0f) { // just unticked on the page: it stays where it is
+                s.mapX = pos.x;
+                s.mapY = pos.y;
+            }
+            pos = ImVec2(s.mapX, s.mapY);
+        }
+        s_place.before(frame, pos, ImVec2(side, side));
+    } else {
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(side, side), ImGuiCond_Always);
+    }
+    const OverlayLook look = overlayLook();
     const PanelStyle panelStyle;
-    ImGui::SetNextWindowBgAlpha(0.45f * s.mapOpacity);
+    ImGui::SetNextWindowBgAlpha((look.themed() ? look.bgAlpha * 0.8f : 0.45f) * s.mapOpacity);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side * 0.015f, side * 0.015f));
-    ImGui::Begin("Minimap##misc", nullptr, windowFlags(frame, true));
+    ImGui::Begin("Minimap##misc", nullptr, windowFlags(screen ? frame : Frame(), true));
     ImGui::PopStyleVar();
+    ImVec2 placed, size;
+    if (screen && s_place.after(frame, placed, size)) {
+        // Moved with its size kept: dragged away (it detaches). A changed size: resized (square, kept in place
+        // when attached).
+        const bool resized = fabsf(size.x - side) > 0.5f || fabsf(size.y - side) > 0.5f;
+        if (resized) s.mapSize = std::clamp(std::max(size.x, size.y) / std::max(screenScale(), 0.01f), 120.0f, 800.0f);
+        else s.mapAttached = false;
+        if (!s.mapAttached) {
+            s.mapX = placed.x;
+            s.mapY = placed.y;
+        }
+        settingsChanged();
+    }
     windowChrome(frame, "Minimap", true);
     const ImVec2 lo = ImGui::GetCursorScreenPos(), wp = ImGui::GetWindowPos();
     const ImVec2 hi = ImGui::GetWindowContentRegionMax();
@@ -472,7 +593,8 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
     const float view = std::min(b.x - a.x, b.y - a.y);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     engine::CarPose pose;
-    const bool car = engine::carPose(pose);
+    // The older games: the replay's car (their carPose is the race's car only, and there is no race then).
+    const bool car = engine::legacy() ? engine::legacyReplayCarPose(pose) : engine::carPose(pose);
     if (car) checkCarCell(pose);
     g_shown = Shown();
     g_shown.car = car;
@@ -481,12 +603,12 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
     if (p.texture && p.sizeX > 0) {
         // World (x, z) to the window: x to the right, z up (seen from above in the engine's
         // left-handed space); with "turn with the car", the car's heading up.
-        const float worldX0 = p.minX * kCellSize, worldZ0 = p.minZ * kCellSize;
-        const float worldX1 = worldX0 + p.sizeX * kCellSize, worldZ1 = worldZ0 + p.sizeZ * kCellSize;
+        const float worldX0 = p.minX * p.cellSize, worldZ0 = p.minZ * p.cellSize;
+        const float worldX1 = worldX0 + p.sizeX * p.cellSize, worldZ1 = worldZ0 + p.sizeZ * p.cellSize;
         // The track's box (its road, platform and the like, not the whole grid): the whole-track view
         // frames it with 15 % room, and the auto zoom never shows more than that.
-        const float trackX0 = p.track ? p.trackX0 * kCellSize : worldX0, trackX1 = p.track ? (p.trackX1 + 1) * kCellSize : worldX1;
-        const float trackZ0 = p.track ? p.trackZ0 * kCellSize : worldZ0, trackZ1 = p.track ? (p.trackZ1 + 1) * kCellSize : worldZ1;
+        const float trackX0 = p.track ? p.trackX0 * p.cellSize : worldX0, trackX1 = p.track ? (p.trackX1 + 1) * p.cellSize : worldX1;
+        const float trackZ0 = p.track ? p.trackZ0 * p.cellSize : worldZ0, trackZ1 = p.track ? (p.trackZ1 + 1) * p.cellSize : worldZ1;
         const float whole = std::max(trackX1 - trackX0, trackZ1 - trackZ0) * 1.15f;
         // Auto zoom: around the car, the span from its speed, at most the whole track. A track that
         // fits in about 1.3 times the standing-still view is shown whole instead: centred and north up,
@@ -585,10 +707,15 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
         };
         draw->PushClipRect(a, b, true);
         const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255.0f * s.mapOpacity));
+        // By the sea: water under the squares and beyond the map's blocks, not the window's grey.
+        if (p.sea) {
+            const auto c = [](float v) { return static_cast<int>(v * 255.0f + 0.5f); };
+            draw->AddRectFilled(a, b, IM_COL32(c(minimap::kWaterColour[0]), c(minimap::kWaterColour[1]), c(minimap::kWaterColour[2]), static_cast<int>(255.0f * s.mapOpacity)));
+        }
         draw->AddImageQuad(reinterpret_cast<ImTextureID>(p.texture), toScreen(worldX0, worldZ0), toScreen(worldX1, worldZ0),
                            toScreen(worldX1, worldZ1), toScreen(worldX0, worldZ1), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
         // Real look: the blocks the game drew, from above, over the squares (blocks not seen yet stay squares).
-        IDirect3DTexture9* picture = s.mapTextured ? topview::picture() : nullptr;
+        IDirect3DTexture9* picture = s.mapTextured && blockmesh::available() ? topview::picture() : nullptr;
         g_shown.squares = true;
         g_shown.picture = picture != nullptr;
         if (picture) {
@@ -617,6 +744,34 @@ void drawWindow(const Frame& frame, ImVec2 areaMin, ImVec2 areaMax) {
     }
     ImGui::End();
 }
+
+#ifdef TMVS_OVERLAY_PREVIEW
+// The development preview's map (tools/menupreview.cpp --overlay): a loop of road on grass, 20 x 20 cells, as if read.
+void previewPicture() {
+    Picture& p = g_picture;
+    p.polled = GetTickCount();
+    if (p.read) return;
+    p.map = engine::currentMap();
+    p.read = true;
+    p.cellSize = kCellSize;
+    p.minX = p.minZ = 0;
+    p.sizeX = p.sizeZ = 20;
+    p.cells = 220;
+    p.track = true;
+    p.trackX0 = 3, p.trackZ0 = 3, p.trackX1 = 16, p.trackZ1 = 15;
+    p.width = p.height = 20 * kPixelsPerCell;
+    p.pixels.assign(static_cast<size_t>(p.width) * p.height, 0xFF35503Au);
+    auto cell = [&](int x, int z, uint32_t colour) {
+        for (int y = 0; y < kPixelsPerCell; y++)
+            for (int w = 0; w < kPixelsPerCell; w++) p.pixels[static_cast<size_t>(z * kPixelsPerCell + y) * p.width + x * kPixelsPerCell + w] = colour;
+    };
+    for (int x = 3; x <= 16; x++) cell(x, 3, 0xFFB4B8BEu), cell(x, 15, 0xFFB4B8BEu);
+    for (int z = 3; z <= 15; z++) cell(3, z, 0xFFB4B8BEu), cell(16, z, 0xFFB4B8BEu);
+    for (int i = 0; i < 8; i++) cell(8 + i / 2, 3 + i + 1, 0xFFB4B8BEu);
+    cell(3, 3, 0xFFE0A030u);
+    p.upload = true;
+}
+#endif
 
 } // namespace mapview
 } // namespace misc
