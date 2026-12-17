@@ -83,6 +83,7 @@ def check_copy(original, copy):
 
 
 def main():
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # replay names with any characters
     args = [a for a in sys.argv[1:]]
     count = 12
     if '--count' in args:
