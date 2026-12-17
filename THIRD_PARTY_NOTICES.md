@@ -137,6 +137,15 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## OpenAL Soft
+
+`soft_oal.dll` beside the mod: the official 32-bit build of OpenAL Soft 1.25.2 (https://openal-soft.org,
+source at https://github.com/kcat/openal-soft, tag 1.25.2), unmodified and not linked into the mod. With
+*Render sound* on (Video page) the game's sound plays through it, and the video export mixes the
+sound with it while the frames render. Licensed under the GNU Library General Public
+License version 2 (LGPL, the text in its COPYING); that text comes along as `OpenAL-Soft-COPYING.txt`. You may replace
+the DLL with your own build of OpenAL Soft (any version with ALC_SOFT_loopback) under the same name.
+
 ## Inspiration
 
 The look is inspired by the Minecraft shader packs Sildur's Vibrant Shaders, BSL Shaders and IterationT. No code from them is used.

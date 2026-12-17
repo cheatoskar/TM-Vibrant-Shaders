@@ -65,6 +65,30 @@ set(TMVS_INTERNAL_NAME "TMVibrantShaders")
 set(TMVS_ORIGINAL_FILENAME "TMVibrantShaders.dll")
 configure_file(src/version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/plugin_version.rc" @ONLY)
 
+# OpenAL Soft (LGPL 2.1, https://openal-soft.org): the export's rendered sound (src/oalrender.h) loads
+# its official 32-bit build, unmodified, as soft_oal.dll beside the mod's DLL. Downloaded once at
+# configure time and checked against its hash; its licence goes along (THIRD_PARTY_NOTICES.md).
+set(TMVS_OPENAL_SOFT_VERSION 1.25.2)
+set(TMVS_OPENAL_SOFT_DIR "${CMAKE_CURRENT_BINARY_DIR}/openal-soft")
+set(TMVS_OPENAL_SOFT_DLL "${TMVS_OPENAL_SOFT_DIR}/soft_oal.dll")
+if(NOT EXISTS "${TMVS_OPENAL_SOFT_DLL}")
+  set(zip "${CMAKE_CURRENT_BINARY_DIR}/openal-soft-${TMVS_OPENAL_SOFT_VERSION}-bin.zip")
+  file(DOWNLOAD "https://openal-soft.org/openal-binaries/openal-soft-${TMVS_OPENAL_SOFT_VERSION}-bin.zip" "${zip}"
+       EXPECTED_HASH SHA256=67a0c4b800bd860c93c04f38caf8cbe4875f9c84700ac430efc451f70e265434 STATUS status)
+  list(GET status 0 code)
+  if(code EQUAL 0)
+    file(ARCHIVE_EXTRACT INPUT "${zip}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/openal-soft-extract"
+         PATTERNS "*/bin/Win32/soft_oal.dll" "*/COPYING")
+    file(GLOB dll "${CMAKE_CURRENT_BINARY_DIR}/openal-soft-extract/*/bin/Win32/soft_oal.dll")
+    file(GLOB copying "${CMAKE_CURRENT_BINARY_DIR}/openal-soft-extract/*/COPYING")
+    file(MAKE_DIRECTORY "${TMVS_OPENAL_SOFT_DIR}")
+    file(COPY ${dll} ${copying} DESTINATION "${TMVS_OPENAL_SOFT_DIR}")
+    file(RENAME "${TMVS_OPENAL_SOFT_DIR}/COPYING" "${TMVS_OPENAL_SOFT_DIR}/OpenAL-Soft-COPYING.txt")
+  else()
+    message(WARNING "OpenAL Soft not downloaded (${status}): the export records its sound in real time")
+  endif()
+endif()
+
 # Shaders are compiled at build time (fxc) and embedded as bytecode: no compile stall
 # when the game starts. Keep this list in the same order as kEntryPoints in pipeline.cpp.
 set(TMVS_SHADER "${CMAKE_CURRENT_SOURCE_DIR}/shaders/tmvs.hlsl")
@@ -152,6 +176,7 @@ add_library(tmvs_core STATIC
   src/videoencoder.cpp
   src/nvenc.cpp
   src/loopback.cpp
+  src/oalsoft.cpp
   src/gbufpatch.cpp
   src/msaa.cpp
   src/shaderpatch.cpp
@@ -196,6 +221,7 @@ add_library(tmvs_runtime OBJECT
   src/proxy.cpp
   src/videofile.cpp
   src/soundcapture.cpp
+  src/oalrender.cpp
   src/modules/hostbridge.cpp
 
   ${imgui_SOURCE_DIR}/imgui.cpp
@@ -217,6 +243,11 @@ add_library(tm_vibrant_shaders SHARED
   thumbnails/thumbnails.rc
   third_party/fonts/fonts.rc)
 target_link_libraries(tm_vibrant_shaders PRIVATE tmvs_runtime tmvs_core winmm shell32 winhttp)
+if(EXISTS "${TMVS_OPENAL_SOFT_DLL}")
+  add_custom_command(TARGET tm_vibrant_shaders POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TMVS_OPENAL_SOFT_DLL}" $<TARGET_FILE_DIR:tm_vibrant_shaders>
+    VERBATIM)
+endif()
 
 # The 2006-engine dev.ini key (LegacyCensus) never acts on another game: the dev.ini is
 # shared with Forever's TMVS. tools/check_legacy_dev_keys.py runs with every build and fails it on a
@@ -454,6 +485,8 @@ foreach(id ${TMVS_MODULE_IDS})
 endforeach()
 list(APPEND TMVS_HORIZON_COMMANDS
   COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:tmvs_core_module> "${TMVS_HORIZON_STAGE}/tmvs/"
+  COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_OPENAL_SOFT_DLL}" "${TMVS_HORIZON_STAGE}/tmvs/"
+  COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_OPENAL_SOFT_DIR}/OpenAL-Soft-COPYING.txt" "${TMVS_HORIZON_STAGE}/tmvs/"
   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/packaging/horizon/README.txt" "${TMVS_HORIZON_STAGE}/README.txt"
   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${TMVS_HORIZON_STAGE}/LICENSE.txt"
   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${TMVS_HORIZON_STAGE}/THIRD_PARTY_NOTICES.txt"
@@ -496,6 +529,12 @@ target_compile_options(tmvs_encbench PRIVATE ${TMVS_OPTIONS})
 add_executable(tmvs_loopbacktest tools/loopbacktest.cpp)
 target_link_libraries(tmvs_loopbacktest PRIVATE tmvs_core winmm)
 target_compile_options(tmvs_loopbacktest PRIVATE ${TMVS_OPTIONS})
+
+# Rendered export sound test: OpenAL Soft's loopback device on the video's clock, nothing audible
+# (development tool; soft_oal.dll beside it or as its argument).
+add_executable(tmvs_oalrendertest tools/oalrendertest.cpp)
+target_link_libraries(tmvs_oalrendertest PRIVATE tmvs_core)
+target_compile_options(tmvs_oalrendertest PRIVATE ${TMVS_OPTIONS})
 
 # Hotkey table test: key names round-trip, conflicts, the ini (development tool).
 add_executable(tmvs_keystest tools/keystest.cpp)
@@ -809,6 +848,8 @@ add_custom_target(release_zip
   COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_PACKAGING}/description.yaml" "${TMVS_STAGE_PRODUCT}/description.yaml"
   COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_PACKAGING}/version.yaml" "${TMVS_STAGE_PRODUCT}/${TM_SHADERS_VERSION}/description.yaml"
   COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:tm_vibrant_shaders> "${TMVS_STAGE_PRODUCT}/${TM_SHADERS_VERSION}/"
+  COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_OPENAL_SOFT_DLL}" "${TMVS_STAGE_PRODUCT}/${TM_SHADERS_VERSION}/"
+  COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_OPENAL_SOFT_DIR}/OpenAL-Soft-COPYING.txt" "${TMVS_STAGE_PRODUCT}/${TM_SHADERS_VERSION}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/build-mp/Release/d3d11.dll" "${TMVS_STAGE}/d3d11.dll"
   COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:tmvs_installer> "${TMVS_STAGE}/"
   COMMAND ${CMAKE_COMMAND} -E copy "${TMVS_PACKAGING}/README.txt" "${TMVS_STAGE}/README.txt"
