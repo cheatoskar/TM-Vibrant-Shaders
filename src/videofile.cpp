@@ -57,9 +57,13 @@ struct Export {
     std::vector<int16_t> pending;    // mixed, not yet covered by written frames
     oalsoft::StepClock clock;        // the game's clock over the frames on the video's clock, in sound frames
     int64_t soundWritten = 0;        // sound frames in the encoder
-    // The export's timing (the log at the close): the frames on the video's clock, wall time.
-    unsigned stepped = 0;
-    int64_t firstStep = 0, lastStep = 0, closing = 0;
+    // The export's timing (the log at the close), wall time from the first written video frame on: DoShoot
+    // steps its clock from the moment its dialog opens, and a dialog left open for 2:40 min showed 212 ms a
+    // frame instead of 51 (my test 2026-12-17). stepped counts the engine frames on the video's clock after
+    // the first write, steppedAtLastWrite those up to the last one; the CPU's split is the one at the last write.
+    unsigned stepped = 0, steppedAtLastWrite = 0;
+    int64_t firstWrite = 0, lastWrite = 0, closing = 0;
+    perfcpu::Totals cpu;
 };
 std::vector<Export> g_exports;
 FrameSource g_source;
@@ -328,6 +332,15 @@ bool videoFrame(void* file, const void* pixels) {
     }
     if (g_source.written) g_source.written();
     writeRendered(*e);
+    const int64_t now = perfcpu::now();
+    if (!e->firstWrite) {
+        e->firstWrite = now;
+        e->stepped = 0;
+        perfcpu::tracker().resetAllTotals();
+    }
+    e->lastWrite = now;
+    e->steppedAtLastWrite = e->stepped;
+    e->cpu = perfcpu::tracker().allTotals();
     return true; // also when it failed: the game has no stream to write it to (the log says it)
 }
 
@@ -400,28 +413,30 @@ void audioData(void* file, const void* data, unsigned long blocks) {
     e->encoder->writeAudio(data, static_cast<size_t>(blocks) * e->sound.nBlockAlign);
 }
 
-// The export's timing: the frames on the video's clock, the time after them (the sound pass when the
-// game made one), the encoder's close; with the CPU's split over the frames (src/perfcpu.h).
-void logTiming(const Export& e, int64_t closed) {
-    if (e.stepped == 0) return;
-    const double ms = perfcpu::msPerTick();
-    const double frames = static_cast<double>(e.lastStep - e.firstStep) * ms / 1000.0;
-    const double after = static_cast<double>(e.closing - e.lastStep) * ms / 1000.0;
-    const double closing = static_cast<double>(closed - e.closing) * ms / 1000.0;
+// The export's timing from its first written video frame to its last, the time from the last write to the
+// file's close (the game's sound pass when it made one, else the few frames DoShoot runs before it closes the
+// file), the encoder's close; with the CPU's split over the frames up to the last write (src/perfcpu.h).
+// mixed: the sound was mixed with the frames (closed() has already given the sound pass back by now).
+void logTiming(const Export& e, int64_t closed, bool mixed) {
     const int videoFrames = written(e);
-    TMVS_LOG("video export timing: the frames %.1f s (%u engine frames, %.1f ms each; %d video frames, %.1f ms each), then %.1f s until the "
-             "file closed (%s), the file's close %.1f s",
-             frames, e.stepped, e.stepped > 1 ? frames * 1000.0 / (e.stepped - 1) : 0.0, videoFrames,
-             videoFrames > 0 ? frames * 1000.0 / videoFrames : 0.0, after,
-             e.rendered ? "no sound pass: the sound was mixed with the frames" : "the game's sound pass, if its sound was on", closing);
-    const perfcpu::Totals& t = perfcpu::tracker().allTotals();
+    if (!e.firstWrite || videoFrames <= 0) return;
+    const double ms = perfcpu::msPerTick();
+    const double frames = static_cast<double>(e.lastWrite - e.firstWrite) * ms / 1000.0;
+    const double after = static_cast<double>(e.closing - e.lastWrite) * ms / 1000.0;
+    const double closing = static_cast<double>(closed - e.closing) * ms / 1000.0;
+    TMVS_LOG("video export timing: %d video frames in %.1f s from the first written to the last (%.1f ms each; %u engine frames between them, "
+             "%.1f ms each), then %.1f s until the file closed (%s), the file's close %.1f s",
+             videoFrames, frames, videoFrames > 1 ? frames * 1000.0 / (videoFrames - 1) : 0.0, e.steppedAtLastWrite,
+             e.steppedAtLastWrite > 0 ? frames * 1000.0 / e.steppedAtLastWrite : 0.0, after,
+             mixed ? "no sound pass: the sound was mixed with the frames" : "the game's sound pass, if its sound was on", closing);
+    const perfcpu::Totals& t = e.cpu;
     if (t.cycles > 0) {
         const auto phase = [&t](perfcpu::Phase p) { return t.phase[static_cast<int>(p)] / t.cycles; };
         const auto mod = [&t](perfcpu::Phase p) { return t.mod[static_cast<int>(p)] / t.cycles; };
         char present[64] = "";
         if (t.presentCalls) snprintf(present, sizeof(present), ", the driver's Present %.2f ms", t.presentCall / t.presentCalls);
-        TMVS_LOG("video export timing per engine frame (%u): game logic %.2f ms, frame begin %.2f ms (mod %.2f), rendering %.2f ms (mod %.2f, "
-                 "of it waiting for the GPU %.2f), frame end %.2f ms (mod %.2f%s)",
+        TMVS_LOG("video export timing per engine frame (%u, up to the last written frame): game logic %.2f ms, frame begin %.2f ms (mod %.2f), "
+                 "rendering %.2f ms (mod %.2f, of it waiting for the GPU %.2f), frame end %.2f ms (mod %.2f%s)",
                  t.cycles, phase(perfcpu::Phase::Logic), phase(perfcpu::Phase::Begin), mod(perfcpu::Phase::Begin), phase(perfcpu::Phase::Render),
                  mod(perfcpu::Phase::Render), t.blocked / t.cycles, phase(perfcpu::Phase::End), mod(perfcpu::Phase::End), present);
     }
@@ -433,7 +448,8 @@ void closed(void* file) {
     for (size_t i = 0; i < g_exports.size(); i++) {
         Export& e = g_exports[i];
         if (e.file != file) continue;
-        if (e.stepped) e.closing = closeStart;
+        e.closing = closeStart;
+        const bool mixed = e.rendered; // reset below, the timing line needs it
         if (e.rendered) {
             // The sound to the end of the last written frame: silence where the frames ran past the mixed sound.
             const int channels = oalrender::channels();
@@ -473,7 +489,7 @@ void closed(void* file) {
             // The game's .avi has no video (its stream was never opened): gone once the MP4
             // holds everything. Kept when the MP4 lacks the sound (the .avi has it too).
             if (complete && !e.avi.empty() && DeleteFileW(e.avi.c_str())) TMVS_LOG("video file: the game's .avi (no video in it) deleted");
-            logTiming(e, perfcpu::now());
+            logTiming(e, perfcpu::now(), mixed);
             // The game's own message names its .avi: the real file on screen, for a while.
             const std::wstring& path = e.encoder->path();
             const size_t slash = path.find_last_of(L"\\/");
@@ -520,14 +536,9 @@ void noExport() {
 }
 
 void steppedFrame(double step) {
-    const int64_t now = perfcpu::now();
     for (Export& e : g_exports) {
         if (e.refused) continue;
-        if (e.stepped++ == 0) {
-            e.firstStep = now;
-            perfcpu::tracker().resetAllTotals();
-        }
-        e.lastStep = now;
+        if (e.firstWrite) e.stepped++; // the timing counts from the first written frame (videoFrame)
         if (!e.rendered || step <= 0.0) continue;
         const int frames = e.clock.advance(step);
         if (frames <= 0) continue;
@@ -540,6 +551,13 @@ void steppedFrame(double step) {
         audio::exportMix(e.pending.data() + at, frames, oalrender::rate());
         writeRendered(e);
     }
+}
+
+bool soundMixed() {
+    for (const Export& e : g_exports) {
+        if (e.rendered) return true;
+    }
+    return false;
 }
 
 void flushOwnFrames() {

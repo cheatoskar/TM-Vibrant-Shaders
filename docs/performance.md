@@ -183,8 +183,8 @@ read-back with and without an event query waited for after each frame):
 
 In the game it brought nothing: my test (2026-12-17, the same export twice) took 51 ms a frame with the skip and 37 ms
 without, and the export's log showed 0 ms of waiting for the GPU either way. The setting was removed again. The
-export's timing in the log (`video export timing: ...`, at the file's close) says how long the frames on the video's
-clock took, per engine frame and per video frame, and the CPU's split over those frames (game logic,
+export's timing in the log (`video export timing: ...`, at the file's close) says how long the frames took from the
+first written frame on, per engine frame and per video frame, and the CPU's split over those frames (game logic,
 rendering, the mod's share, the wait for the GPU).
 
 ## The perf line in the log

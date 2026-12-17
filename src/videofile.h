@@ -60,6 +60,8 @@ void noExport();
 // The open export's frames still on their way go into its encoder now (FrameSource::flush): the
 // plugin calls it when the frames on the video's clock end.
 void flushOwnFrames();
+// The open export mixes its sound with the frames (VideoSoundRender): no sound pass follows them.
+bool soundMixed();
 
 } // namespace videofile
 } // namespace tmshaders
