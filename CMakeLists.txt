@@ -190,6 +190,7 @@ add_library(tmvs_runtime OBJECT
   src/menu.cpp
   src/thumbnails.cpp
   src/photo.cpp
+  src/smoothcopy.cpp
   src/update.cpp
   src/autoquality.cpp
   src/audio.cpp
@@ -624,6 +625,12 @@ add_executable(tmvs_replaytest tools/replaytest.cpp src/misc/replay.cpp)
 target_link_libraries(tmvs_replaytest PRIVATE tmvs_core shell32)
 target_compile_options(tmvs_replaytest PRIVATE ${TMVS_OPTIONS})
 
+# Smooth replay copies (src/misc/smoothghost.cpp; the copies themselves come from tools/smoothreplay, a
+# 64-bit project of its own): the file's streams, the sample encodings and a copy of a replay made in the test.
+add_executable(tmvs_smoothtest tools/smoothtest.cpp src/misc/smoothghost.cpp src/misc/replay.cpp)
+target_link_libraries(tmvs_smoothtest PRIVATE tmvs_core)
+target_compile_options(tmvs_smoothtest PRIVATE ${TMVS_OPTIONS})
+
 # The minimap's picture from above (misc/topview.cpp) on a plain D3D9 device: two quads drawn like the
 # game's blocks land at their place, the higher over the lower, and the device state comes back (development tool).
 if(TMVS_MISC_TOOLS)
@@ -731,7 +738,7 @@ function(tmvs_add_test name)
   endif()
 endfunction()
 foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest initest keystest
-          inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest)
+          inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()
 if(Python3_FOUND)
