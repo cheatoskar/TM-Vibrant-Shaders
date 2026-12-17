@@ -62,6 +62,11 @@ public:
     Phase phase() const { return m_phase; }
     const Totals& totals() const { return m_totals; }
     void resetTotals() { m_totals = Totals(); }
+    // Every cycle with the engine's frame calls, presented or not and however long (the video export:
+    // its frames take seconds at 4K, and with the motion blur's sub-frames most are never presented).
+    // Only the plugin's export timing resets it.
+    const Totals& allTotals() const { return m_all; }
+    void resetAllTotals() { m_all = Totals(); }
 
 private:
     struct Cycle {
@@ -69,6 +74,9 @@ private:
         double mod[static_cast<int>(Phase::Count)] = {};
         double blocked = 0.0, presentCall = 0.0;
         bool presentCallSeen = false;
+        // The same without the long-segment cut (allTotals).
+        double rawPhase[static_cast<int>(Phase::Count)] = {};
+        double rawMod[static_cast<int>(Phase::Count)] = {};
         bool presented = false, shaded = false, marks = false, broken = false;
     };
     void addPhase(Phase p, int64_t from, int64_t to);
@@ -87,6 +95,7 @@ private:
     bool m_havePresent = false;
     Cycle m_cycle;
     Totals m_totals;
+    Totals m_all;
 };
 
 // The game thread's tracker (perflog drives it; set its clock with setMsPerTick).
