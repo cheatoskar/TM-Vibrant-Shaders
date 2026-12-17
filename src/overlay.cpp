@@ -14,6 +14,7 @@
 #include "misc/misc.h"
 #include "modpack.h"
 #include "photo.h"
+#include "smoothcopy.h"
 #include "thumbnails.h"
 #include "update.h"
 #include "imgui.h"
@@ -795,6 +796,7 @@ static bool legacySupports(const Field& f) {
 static void legacyHost(menu::Host& host) {
     host.resourcePacks = nullptr; // no mod packs hook
     host.vrState = nullptr;
+    host.smoothCopyStart = nullptr; // ForeverValidator knows only the Forever games' physics
     host.photoHideCar = true;     // the game's own visible bit of each car (engine.cpp, legacyHideCars)
     host.photoHideEditor = false; // no hook on the replay editor's panels
     host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
@@ -889,6 +891,10 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     if (misc::kAvailable) host.miscPage = [] { misc::drawPage(); };
     host.clipsPanel = [] { clips::drawRecording(); };
     host.clipsSaving = [] { clips::drawSaving(); };
+    host.smoothCopyStart = [] { smoothcopy::start(); };
+    host.smoothCopyBusy = [] { return smoothcopy::busy(); };
+    host.smoothCopyStatus = [] { return smoothcopy::status(); };
+    host.smoothCopyTool = [] { return smoothcopy::toolFound(); };
     host.vrState = [] { return !hook::handedOver() ? 0 : (hook::observeOnly() ? 1 : 2); };
     if (engine::legacy()) legacyHost(host);
     host.hideDetached = capturing;

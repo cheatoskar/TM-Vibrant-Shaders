@@ -101,6 +101,12 @@ struct Host {
     // recording settings, and its saving (keys, the last runs, the last clips).
     std::function<void()> clipsPanel;
     std::function<void()> clipsSaving;
+    // Smooth replay copies (src/smoothcopy.h; null: not in this game): start one, whether one runs,
+    // the last result line, whether the tool is there.
+    std::function<void()> smoothCopyStart;
+    std::function<bool()> smoothCopyBusy;
+    std::function<std::string()> smoothCopyStatus;
+    std::function<bool()> smoothCopyTool;
     // The VR mod (TrackMania Forever OpenXR): 0 not running, 1 running with only the menu in the
     // headset, 2 with the effects in both eyes. Null: this game has none.
     std::function<int()> vrState;

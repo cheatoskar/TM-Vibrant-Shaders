@@ -2760,6 +2760,29 @@ bool drawVideoPage(Config& config, Settings& s) {
                                    {{"VideoExportBest", nullptr}, {"VideoShutter", nullptr}, {"VideoLensDof", nullptr},
                                     {"VideoGrain", nullptr}, {"VideoAspect", nullptr}, {"VideoSoundRender", nullptr},
                                     {"VideoFastExport", nullptr}}));
+    // Smooth replay copies (src/smoothcopy.h): Forever only, the tool is a separate download.
+    if (g_host->smoothCopyStart) {
+        panels.push_back({"Replays", config.videoSmoothReplay ? 4.0f : 1.0f, [&config] {
+                              switchRow("Smooth replay", &config.videoSmoothReplay,
+                                        "Copies a replay with the car every 10 ms instead of 100 ms. Smoother slow motion and high frame rates.");
+                              if (!config.videoSmoothReplay) return false;
+                              rowIndent();
+                              const bool busy = g_host->smoothCopyBusy && g_host->smoothCopyBusy();
+                              const bool tool = g_host->smoothCopyTool && g_host->smoothCopyTool();
+                              ImGui::BeginDisabled(busy || !tool);
+                              if (ImGui::Button("Make smooth copy")) g_host->smoothCopyStart();
+                              ImGui::EndDisabled();
+                              if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                  showTip(tool ? "Pick a replay. The copy is saved next to it, the original stays as it is."
+                                               : "Needs tmvs_smoothreplay.exe in the TMVS folder.");
+                              const std::string status = g_host->smoothCopyStatus ? g_host->smoothCopyStatus() : std::string();
+                              if (!status.empty()) {
+                                  rowIndent();
+                                  ImGui::TextWrapped("%s", status.c_str());
+                              }
+                              return false;
+                          }});
+    }
     return panelColumns(panels, 380.0f);
 }
 
