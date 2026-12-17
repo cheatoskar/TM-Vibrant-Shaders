@@ -6358,7 +6358,15 @@ void processSceneOne(IDirect3DDevice9* device) {
 // (the first frame of the video doesn't fade in from the editor's view).
 void updateVideoExport() {
     engine::VideoExport v;
-    const bool on = Config::get().settings.videoExportBest && engine::videoExport(v);
+    // The export's file, its mixed sound and the Cpu/Gpu synchro: also without Best export quality.
+    const bool running = engine::videoExport(v);
+    if (running && v.step > 0.0) {
+        videofile::steppedFrame(v.step);
+    } else if (!running) {
+        videofile::noExport();
+    }
+    engine::skipGpuSync(running && v.step > 0.0 && Config::get().settings.videoFastExport);
+    const bool on = Config::get().settings.videoExportBest && running;
     ExportStats& stats = g_exportStats;
     // The frame that just ended, if it was one of the video's.
     if (g_exporting && g_frameStepped) {

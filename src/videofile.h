@@ -48,6 +48,15 @@ struct FrameSource {
     void (*gameImage)(void* pixels, int width, int height, int bytesPerPixel, int top, int count) = nullptr;
 };
 void setFrameSource(const FrameSource& source);
+
+// The plugin, at the start of each frame on the video's clock (after the game's update for it):
+// the game's clock advances `step` seconds with this frame. With the sound rendered (VideoSoundRender,
+// src/oalrender.h) the sound of those `step` seconds is mixed now and goes into the MP4; always: the
+// export's timing for the log.
+void steppedFrame(double step);
+// The plugin, at the start of each frame without an export running: a mixed export whose file the
+// game never closed gives the sound back (the live output would stay silent).
+void noExport();
 // The open export's frames still on their way go into its encoder now (FrameSource::flush): the
 // plugin calls it when the frames on the video's clock end.
 void flushOwnFrames();

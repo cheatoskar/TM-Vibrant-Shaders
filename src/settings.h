@@ -113,6 +113,12 @@ struct Settings {
     bool videoHdr = false;         // HDR10 video (PQ, BT.2020; HEVC or AV1 in 10 bits, the mod's own frames)
     float videoHdrPeak = 1000.0f;  // HDR10: the brightest light in nits (the tone curve's top, the file's metadata)
     float videoHdrWhite = 203.0f;  // HDR10: the game's white (the SDR image's 1.0) in nits; 203 is BT.2408's reference white
+    // The export's sound mixed by OpenAL Soft on the video's clock while the frames render (src/oalrender.h),
+    // no real-time pass afterwards. Read at the game's start (the game's sound then plays through OpenAL Soft).
+    bool videoSoundRender = true;
+    // The export does not wait for the GPU after each of the game's frames (its Cpu/Gpu synchro): the CPU
+    // prepares the next sample while the GPU draws. The same picture.
+    bool videoFastExport = true;
     bool autoQuality = true;       // lower the effect quality when the frame rate drops below the target
     float targetFps = 60.0f;
     // The game's 3D image and every effect at this fraction of the screen's resolution, brought back

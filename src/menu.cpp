@@ -333,6 +333,7 @@ bool isRelevant(const Field& f, const Settings& s) {
     if (is("VideoFfmpegPreset")) return mp4 && s.videoEncoder == 1;
     if (is("VideoShutter") || is("VideoLensDof") || is("VideoGrain")) return mp4 && s.videoOwnFrames;
     if (is("VideoHdr")) return mp4; // the Dynamic range dropdown (with Blend samples in HDR)
+    if (is("VideoSoundRender")) return mp4; // the game's AVI keeps its own sound pass
     if (is("VideoHdrPeak") || is("VideoHdrWhite")) return s.videoCodec >= 2 && s.video10Bit && s.videoOwnFrames && s.videoHdr;
     if (is("TargetFPS")) return s.autoQuality;
     if (is("FsrSharpness")) return s.renderScale < 0.99f;
@@ -487,6 +488,8 @@ const char* tooltipFor(const char* key) {
         {"VideoFfmpegPreset", "Encoder effort. Fast keeps up with any export; Best (slow) packs the most quality per megabyte but the export waits for it."},
         {"VideoOwnFrames", "Blends the export's samples in HDR before tone curve, bloom and grading. Lights streak like on a real camera and the file gets 10 bits or dither. Needed for HDR10 and lens depth of field. Off: the game blends 8-bit frames."},
         {"VideoShutter", "How much of each frame the motion blur covers. 360 blurs the whole frame (smoothest); 180 is the film look, crisper and faster to export. Needs motion blur in Shoot video."},
+        {"VideoSoundRender", "Mixes the game's sound while the frames render, in sync at any speed. No real-time sound pass at the end. Takes effect after a game restart."},
+        {"VideoFastExport", "The game stops waiting for the graphics card after each frame of the export. Same picture, less waiting."},
         {"VideoLensDof", "Depth of field from the samples themselves: true bokeh, no halos at edges. Needs 16 or more samples per frame (high quality 4x4 or more in Shoot video); with fewer, a normal blur."},
         {"VideoGrain", "How much film grain goes into the video (1 = as on screen). Grain costs file size: 0.5 keeps the feel, 0 is smallest."},
         {"VideoAspect", "Crops the video to a wider picture from the centre; the file has no black bars. Pick a larger size in Shoot video for the width you want."},
@@ -2755,7 +2758,8 @@ bool drawVideoPage(Config& config, Settings& s) {
                                     {"VideoHdrWhite", nullptr}}));
     panels.push_back(settingsPanel("Rendering", s,
                                    {{"VideoExportBest", nullptr}, {"VideoShutter", nullptr}, {"VideoLensDof", nullptr},
-                                    {"VideoGrain", nullptr}, {"VideoAspect", nullptr}}));
+                                    {"VideoGrain", nullptr}, {"VideoAspect", nullptr}, {"VideoSoundRender", nullptr},
+                                    {"VideoFastExport", nullptr}}));
     return panelColumns(panels, 380.0f);
 }
 
