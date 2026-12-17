@@ -358,6 +358,17 @@ DWORD g_lastPress = 0;
 DWORD g_lastPoll = 0;
 bool g_focusLost = false;
 int g_pressLines = 0;
+// Key messages polling has not confirmed yet (messageKey): one per action.
+struct MessageKey {
+    bool active = false;
+    unsigned vk = 0;
+    DWORD at = 0;
+    DWORD polls = 0; // g_pollCount when the message came
+};
+MessageKey g_message[kCount];
+DWORD g_pollCount = 0;
+bool g_pollBlind = false;
+constexpr DWORD kPollGraceMs = 150;
 } // namespace
 
 void poll(bool typing) {
@@ -365,6 +376,7 @@ void poll(bool typing) {
     const DWORD now = GetTickCount();
     const DWORD gap = g_lastPoll ? now - g_lastPoll : 0;
     g_lastPoll = now;
+    g_pollCount++;
     const bool focus = gameHasFocus();
     const bool away = g_focusLost; // the game was in the back since the last poll
     g_focusLost = false;
@@ -396,6 +408,37 @@ void poll(bool typing) {
                      down ? "" : " pressed and let go between two frames", gap);
         }
     }
+    // Key messages polling did not see: done from the message once the grace period is over and
+    // at least one poll came after it (polling that fired just before or after the message has
+    // set g_polledAt, then the message is a duplicate).
+    for (int i = 0; i < kCount; i++) {
+        MessageKey& m = g_message[i];
+        if (!m.active) continue;
+        const DWORD seen = m.vk < 256 ? g_polledAt[m.vk] : 0;
+        if (seen && static_cast<long>(seen - m.at) >= -static_cast<long>(kPollGraceMs)) {
+            m.active = false;
+            continue;
+        }
+        if (g_pollCount == m.polls || now - m.at < kPollGraceMs) continue;
+        m.active = false;
+        if (g_capturing || g_hostOwned || !kInfo[i].available) continue;
+        if (!g_pollBlind) {
+            g_pollBlind = true;
+            TMVS_LOG("keys: polling does not see the keys (another program's hook, e.g. RivaTuner): hotkeys now come from the game's window messages");
+        }
+        g_pending[i] = true;
+        g_lastPress = now;
+    }
+}
+
+void messageKey(unsigned vk, Action a) {
+    const int i = static_cast<int>(a);
+    if (i < 0 || i >= kCount || vk > 255 || g_capturing || g_hostOwned) return;
+    const DWORD now = GetTickCount();
+    // Polling fired for this key just before the message: already done.
+    const DWORD seen = g_polledAt[vk];
+    if (seen && now - seen <= kPollGraceMs) return;
+    g_message[i] = {true, vk, now, g_pollCount};
 }
 
 bool take(Action a) {

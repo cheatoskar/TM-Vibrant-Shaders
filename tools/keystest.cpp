@@ -164,6 +164,27 @@ int main() {
     setGameWindow(nullptr);
     CHECK(gameHasFocus());
 #endif
+    // A key message polling never sees (a hook that blinds GetAsyncKeyState, e.g. RivaTuner): done from the
+    // message after the grace period, once; not at once, not while a key is being captured.
+    resetDefaults();
+    setGameWindow(nullptr);
+    poll(false);
+    take(Action::Menu);
+    messageKey(VK_F8, Action::Menu);
+    poll(false);
+    CHECK(!take(Action::Menu)); // within the grace period
+    Sleep(200);
+    poll(false);
+    CHECK(take(Action::Menu));
+    poll(false);
+    CHECK(!take(Action::Menu)); // exactly once
+    beginCapture(Action::Menu);
+    messageKey(VK_F8, Action::Menu);
+    Sleep(200);
+    poll(false);
+    poll(false);
+    CHECK(!take(Action::Menu)); // not while capturing
+    cancelCapture();
     DeleteFileW(ini);
 
     printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);

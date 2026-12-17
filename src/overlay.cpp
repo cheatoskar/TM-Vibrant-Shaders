@@ -397,6 +397,7 @@ const char* g_menuWhy = nullptr;
 void hotkeyMessage(unsigned vk, keys::Action action, LPARAM lparam) {
     const bool posted = ((lparam >> 16) & 0xFF) == 0;
     if (posted) keys::push(action);
+    else keys::messageKey(vk, action); // a real press: done from here if polling is blind (RivaTuner)
     static int s_lines = 0;
     if (s_lines >= 100) return;
     s_lines++;
@@ -490,6 +491,11 @@ bool ours(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         case keys::Action::PhotoPanel:
             hotkeyMessage(static_cast<unsigned>(wparam), action, lparam);
             return true;
+        case keys::Action::Capture:
+        case keys::Action::Reload:
+        case keys::Action::Trace:
+            keys::messageKey(static_cast<unsigned>(wparam), action); // the game still gets the key
+            break;
         default:
             break;
         }

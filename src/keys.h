@@ -78,6 +78,11 @@ bool take(Action a);
 // An action that came as a window message nobody pressed (scan code 0: dev.ini's key actions,
 // posted): polling never sees those, so they wait for take() too.
 void push(Action a);
+// A real key press arrived as a window message (WM_KEYDOWN, no repeat) for `a`, which the caller
+// resolved. Polling normally sees the key too; when it does not (another program's hook, e.g.
+// RivaTuner, makes GetAsyncKeyState read nothing in the game), the action is done from the
+// message after a short grace period, once. Needs poll() to run every frame.
+void messageKey(unsigned vk, Action a);
 // Horizon Host owns the hotkeys (src/horizonplugin.cpp: they are registered with it, it calls push()):
 // poll() and resolve() see none of ours, so the keys reach the game and Horizon untouched.
 void setHostOwned(bool owned);
