@@ -513,6 +513,20 @@ struct VideoFileHooks {
 void setVideoFileHooks(const VideoFileHooks& hooks);
 bool videoFileHooked(); // false: another build, the game's AVI as always
 
+// The running export's sound button (the dialog's IsAudioStream, params +0x34): off, DoShoot skips its
+// real-time sound pass after the frames. The mod turns it off when it mixes the sound itself while the
+// frames render, and back on at the export's end (the dialog keeps the player's choice). False: no
+// export runs or its settings are not where expected.
+bool setVideoSound(bool on);
+
+// The game's Cpu/Gpu synchro during the video export (VideoFastExport): skip = the game does not wait
+// for the GPU after its frames (as with its setting "None"; the driver still keeps the CPU at most a
+// few frames ahead), so the CPU works out the next sample while the GPU draws the last. Off: the
+// player's setting as always. gpuSyncHooked: the hook is in (CVisionViewportDx9::SyncGpuWaitQuery).
+void skipGpuSync(bool skip);
+bool gpuSyncHooked();
+unsigned gpuSyncSkipped(); // waits skipped since the last call (for the log)
+
 // True while the export runs (its fiber ran this frame or the one before), with its settings.
 // False without the hook or when the game's memory doesn't look as expected.
 bool videoExport(VideoExport& out);
