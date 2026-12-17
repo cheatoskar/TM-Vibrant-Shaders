@@ -1343,8 +1343,8 @@ int main(int argc, char** argv) {
                         return 1000.0 * static_cast<double>(t.QuadPart) / static_cast<double>(freq.QuadPart);
                     };
                     // 0 straight; 1 pipelined with the game's Cpu/Gpu synchro Immediate (the CPU waits for the
-                    // GPU at the end of each frame, as the game does unless Fast export skips it); 2 pipelined
-                    // without it (Fast export).
+                    // GPU at the end of each frame, as the game does); 2 pipelined without it (what the removed
+                    // Fast export setting did in the game, docs/performance.md).
                     IDirect3DQuery9* sync = nullptr;
                     device->CreateQuery(D3DQUERYTYPE_EVENT, &sync);
                     for (int variant = 0; variant < 3; variant++) {

@@ -168,31 +168,24 @@ The mod writes the setting into the log (`perf: the game's Cpu/Gpu synchro is ..
 doesn't change it while you play: that is the game's setting. Under Immediate the mod can't move its work out of the way
 either: its passes depend on the frame's scene, and the game waits for all of the frame anyway.
 
-The one exception is the video export's frames with *Fast export* (`VideoFastExport`, on by default): there the wait is
-skipped (an inline hook on `CVisionViewportDx9::SyncGpuWaitQuery`, TMNF 0x0098b890, TMUF 0x0098b550, which returns at
-once; the game does the same itself when it calls it with wait = 0). Input delay means nothing there, and the CPU's
-work on the next sample (the game's logic and scene, the mod's lighting setup) overlaps the GPU's on the last. The
-picture is the same; the export's read-backs still wait for their own frames. Outside the stepped frames (the dialog,
-the editor, a real-time sound pass) the game's setting applies again. The export's timing in the log
-(`video export timing: ...`, at the file's close) says how long the frames took, per engine frame and per video frame,
-and the CPU's split over every frame of the export (game logic, rendering, the mod's share, the wait for the GPU):
-export once with *Fast export* on and once off to compare.
+The video export keeps the game's setting too. A test build skipped the wait during the export's frames (*Fast
+export*: an inline hook on `CVisionViewportDx9::SyncGpuWaitQuery`, TMNF 0x0098b890, TMUF 0x0098b550, returning at
+once as the game does itself with wait = 0). The offline bench promised a lot (`tmvs_preview <cap> out.bmp --video --own
+--repeat n --export 60 --cpu ms`, capture_448, 2560 x 1440, GTX 1080 Ti, 2026-12-17; the bench runs the pipelined
+read-back with and without an event query waited for after each frame):
 
-Measured offline (`tmvs_preview <cap> out.bmp --video --own --repeat n --export 60 --cpu ms`, capture_448, 2560 x 1440,
-GTX 1080 Ti, 2026-12-17; the bench now also runs the pipelined read-back with an event query waited for after each
-frame, the game's *Immediate*):
-
-| Samples | CPU a frame | Read back straight | Pipelined, Immediate (the game until now) | Pipelined, no wait (Fast export) |
+| Samples | CPU a frame | Read back straight | Pipelined, Immediate | Pipelined, no wait |
 |---|---|---|---|---|
 | 2 x 2 | 15 ms | 46.5 ms a frame | 44.5 ms | 28.7 ms (-35 %) |
 | 2 x 2 | 5 ms | 34.7 ms | 34.9 ms | 29.1 ms (-17 %) |
 | 3 x 3 | 15 ms | 71.3 ms | 72.0 ms | 55.2 ms (-23 %) |
 | 3 x 3 | 5 ms | 64.3 ms | 63.4 ms | 54.7 ms (-14 %) |
 
-So under the game's default synchro the pipelined read-back of 1.4.2 gained almost nothing in the game: the game's
-own wait after the frame serialised the CPU and the GPU again. In the game itself the CPU part is the game's logic and
-scene plus the mod's, and with the motion blur every sub-frame is an engine frame with its own wait; the export's log
-line has the real numbers.
+In the game it brought nothing: my test (2026-12-17, the same export twice) took 51 ms a frame with the skip and 37 ms
+without, and the export's log showed 0 ms of waiting for the GPU either way. The setting was removed again. The
+export's timing in the log (`video export timing: ...`, at the file's close) says how long the frames on the video's
+clock took, per engine frame and per video frame, and the CPU's split over those frames (game logic,
+rendering, the mod's share, the wait for the GPU).
 
 ## The perf line in the log
 

@@ -116,9 +116,6 @@ struct Settings {
     // The export's sound mixed by OpenAL Soft on the video's clock while the frames render (src/oalrender.h),
     // no real-time pass afterwards. Read at the game's start (the game's sound then plays through OpenAL Soft).
     bool videoSoundRender = true;
-    // The export does not wait for the GPU after each of the game's frames (its Cpu/Gpu synchro): the CPU
-    // prepares the next sample while the GPU draws. The same picture.
-    bool videoFastExport = true;
     bool autoQuality = true;       // lower the effect quality when the frame rate drops below the target
     float targetFps = 60.0f;
     // The game's 3D image and every effect at this fraction of the screen's resolution, brought back

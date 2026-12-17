@@ -60,7 +60,6 @@ struct Export {
     // The export's timing (the log at the close): the frames on the video's clock, wall time.
     unsigned stepped = 0;
     int64_t firstStep = 0, lastStep = 0, closing = 0;
-    unsigned gpuSyncSkipped = 0;
 };
 std::vector<Export> g_exports;
 FrameSource g_source;
@@ -411,10 +410,10 @@ void logTiming(const Export& e, int64_t closed) {
     const double closing = static_cast<double>(closed - e.closing) * ms / 1000.0;
     const int videoFrames = written(e);
     TMVS_LOG("video export timing: the frames %.1f s (%u engine frames, %.1f ms each; %d video frames, %.1f ms each), then %.1f s until the "
-             "file closed (%s), the file's close %.1f s; Cpu/Gpu synchro skipped %u times",
+             "file closed (%s), the file's close %.1f s",
              frames, e.stepped, e.stepped > 1 ? frames * 1000.0 / (e.stepped - 1) : 0.0, videoFrames,
              videoFrames > 0 ? frames * 1000.0 / videoFrames : 0.0, after,
-             e.rendered ? "no sound pass: the sound was mixed with the frames" : "the game's sound pass, if its sound was on", closing, e.gpuSyncSkipped);
+             e.rendered ? "no sound pass: the sound was mixed with the frames" : "the game's sound pass, if its sound was on", closing);
     const perfcpu::Totals& t = perfcpu::tracker().allTotals();
     if (t.cycles > 0) {
         const auto phase = [&t](perfcpu::Phase p) { return t.phase[static_cast<int>(p)] / t.cycles; };
@@ -527,10 +526,8 @@ void steppedFrame(double step) {
         if (e.stepped++ == 0) {
             e.firstStep = now;
             perfcpu::tracker().resetAllTotals();
-            engine::gpuSyncSkipped();
         }
         e.lastStep = now;
-        e.gpuSyncSkipped += engine::gpuSyncSkipped();
         if (!e.rendered || step <= 0.0) continue;
         const int frames = e.clock.advance(step);
         if (frames <= 0) continue;

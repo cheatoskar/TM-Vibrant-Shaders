@@ -2990,39 +2990,6 @@ size_t syncRingOffset() {
     return g_build ? 0x930 : 0;
 }
 
-// CVisionViewportDx9::SyncGpuWaitQuery(int wait) (TMNF 0x0098b890, TMUF 0x0098b550, found by the masked
-// byte match of tools/port_address.py over 128 bytes): waits until the GPU reached the query its ring
-// issued some frames ago (the Cpu/Gpu synchro). Called with wait = 0 the game itself leaves the ring
-// as it is; skipping the call does the same, and the next wait after the export finds a query long done.
-using SyncGpuWaitFn = void(__fastcall*)(void*, void*, int);
-SyncGpuWaitFn g_syncGpuWait = nullptr;
-volatile bool g_skipGpuSync = false;
-unsigned g_gpuSyncSkipped = 0;
-constexpr uintptr_t kSyncGpuWait[] = {0x0098b890, 0x0098b550}; // kBuilds order: Nations, United
-// sub esp, 0x18; push ebp; mov ebp, ecx; push esi; lea esi, [ebp + 0x930] (the ring, syncRingOffset)
-constexpr unsigned char kSyncGpuWaitPrologue[] = {0x83, 0xec, 0x18, 0x55, 0x8b, 0xe9, 0x56, 0x8d, 0xb5, 0x30, 0x09, 0x00, 0x00};
-constexpr size_t kSyncGpuWaitHooked = 6; // whole instructions: sub esp / push ebp / mov ebp, ecx
-
-void __fastcall syncGpuWaitDetour(void* self, void* edx, int wait) {
-    if (g_skipGpuSync) {
-        g_gpuSyncSkipped++;
-        return;
-    }
-    g_syncGpuWait(self, edx, wait);
-}
-
-void installGpuSyncHook() {
-    if (!g_build || g_legacy) return;
-    const size_t build = static_cast<size_t>(g_build - kBuilds);
-    if (build >= sizeof(kSyncGpuWait) / sizeof(kSyncGpuWait[0])) return;
-    BYTE* target = reinterpret_cast<BYTE*>(rebase(kSyncGpuWait[build]));
-    if (!readable(target, sizeof(kSyncGpuWaitPrologue)) || memcmp(target, kSyncGpuWaitPrologue, sizeof(kSyncGpuWaitPrologue)) != 0) {
-        TMVS_LOG("engine: CVisionViewportDx9::SyncGpuWaitQuery does not match this executable: the export keeps the game's Cpu/Gpu synchro");
-        return;
-    }
-    g_syncGpuWait = reinterpret_cast<SyncGpuWaitFn>(jumpToDetour(target, kSyncGpuWaitHooked, reinterpret_cast<void*>(&syncGpuWaitDetour)));
-}
-
 void __fastcall frameEndDetour(void* self, void* edx) {
     perfcpu::tracker().point(perfcpu::Point::FrameEndEnter, perfcpu::now());
     g_syncViewport = self;
@@ -4822,7 +4789,6 @@ bool install(const Callbacks& callbacks) {
     g_loadDecoration = reinterpret_cast<LoadDecorationFn>(inlineHook(kLoadDecorationSite, reinterpret_cast<void*>(&loadDecorationDetour)));
     g_setChallenge = reinterpret_cast<SetChallengeFn>(inlineHook(kSetChallengeSite, reinterpret_cast<void*>(&setChallengeDetour)));
     g_freeCamSet = reinterpret_cast<FreeCamFn>(inlineHook(kFreeCamSite, reinterpret_cast<void*>(&freeCamDetour)));
-    installGpuSyncHook();
     g_zclip = reinterpret_cast<ZClipFn>(inlineHook(kZClipSite, reinterpret_cast<void*>(&zclipDetour)));
     g_drawShader = reinterpret_cast<DrawShaderFn>(inlineHook(kDrawShaderSite, reinterpret_cast<void*>(&drawShaderDetour)));
     blockorder::setIdNameFunction(rebase(g_build->idGetString));
@@ -7480,20 +7446,6 @@ bool setVideoSound(bool on) {
         return false;
     }
     return true;
-}
-
-void skipGpuSync(bool skip) {
-    g_skipGpuSync = skip && g_syncGpuWait;
-}
-
-bool gpuSyncHooked() {
-    return g_syncGpuWait != nullptr;
-}
-
-unsigned gpuSyncSkipped() {
-    const unsigned n = g_gpuSyncSkipped;
-    g_gpuSyncSkipped = 0;
-    return n;
 }
 
 bool videoFileHooked() {

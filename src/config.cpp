@@ -149,7 +149,6 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("VideoHdrPeak", "HDR peak (nits)", "Cinematic", Float, videoHdrPeak, 400.0f, 4000.0f),
         TMVS_FIELD("VideoHdrWhite", "HDR paper white (nits)", "Cinematic", Float, videoHdrWhite, 100.0f, 400.0f),
         TMVS_FIELD("VideoSoundRender", "Render sound", "Cinematic", Bool, videoSoundRender, 0.0f, 1.0f),
-        TMVS_FIELD("VideoFastExport", "Fast export", "Cinematic", Bool, videoFastExport, 0.0f, 1.0f),
 
         TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
         TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
@@ -1697,7 +1696,6 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoShutter = keepVideo.videoShutter;
     s.videoLensDof = keepVideo.videoLensDof;
     s.videoSoundRender = keepVideo.videoSoundRender;
-    s.videoFastExport = keepVideo.videoFastExport;
     s.videoGrain = keepVideo.videoGrain;
     s.videoAspect = keepVideo.videoAspect;
     s.videoHdr = keepVideo.videoHdr;
@@ -2369,7 +2367,6 @@ void Config::load() {
     }
     settings.videoLensDof = GetPrivateProfileIntW(L"Settings", L"VideoLensDof", 1, ini) != 0;
     settings.videoSoundRender = GetPrivateProfileIntW(L"Settings", L"VideoSoundRender", 1, ini) != 0;
-    settings.videoFastExport = GetPrivateProfileIntW(L"Settings", L"VideoFastExport", 1, ini) != 0;
     if (GetPrivateProfileStringW(L"Settings", L"VideoGrain", L"", target, 32, ini)) {
         settings.videoGrain = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
     }
