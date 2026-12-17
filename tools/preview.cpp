@@ -1342,7 +1342,15 @@ int main(int argc, char** argv) {
                         QueryPerformanceCounter(&t);
                         return 1000.0 * static_cast<double>(t.QuadPart) / static_cast<double>(freq.QuadPart);
                     };
-                    for (int pipelined = 0; pipelined < 2; pipelined++) {
+                    // 0 straight; 1 pipelined with the game's Cpu/Gpu synchro Immediate (the CPU waits for the
+                    // GPU at the end of each frame, as the game does unless Fast export skips it); 2 pipelined
+                    // without it (Fast export).
+                    IDirect3DQuery9* sync = nullptr;
+                    device->CreateQuery(D3DQUERYTYPE_EVENT, &sync);
+                    for (int variant = 0; variant < 3; variant++) {
+                        const bool pipelined = variant > 0;
+                        const bool gpuSync = variant == 1;
+                        if (gpuSync && !sync) continue;
                         PlaneReadback read;
                         packedFrames = 0;
                         double readMs = 0.0;
@@ -1364,6 +1372,11 @@ int main(int argc, char** argv) {
                                 while (read.pending() > 0 && read.oldestDone()) read.pop(take);
                             }
                             readMs += now() - readStart;
+                            if (gpuSync) {
+                                sync->Issue(D3DISSUE_END);
+                                while (sync->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE) {
+                                }
+                            }
                         }
                         const double readStart = now();
                         while (read.pending() > 0) read.pop(take);
@@ -1371,10 +1384,11 @@ int main(int argc, char** argv) {
                         const double total = now() - start;
                         printf("export %s: %d frames (%u packed), %.1f ms a frame, reading back %.1f ms a frame (%.1f of it waiting in the "
                                "lock; %u found the copy unfinished, at most %d on the way), %.1f ms of CPU work a frame\n",
-                               pipelined ? "pipelined" : "straight", exportFrames, packedFrames, total / exportFrames, readMs / exportFrames,
+                               variant == 0 ? "straight" : gpuSync ? "pipelined, Cpu/Gpu synchro Immediate" : "pipelined, no Cpu/Gpu synchro", exportFrames, packedFrames, total / exportFrames, readMs / exportFrames,
                                read.lockMs / exportFrames, read.waited, read.pendingPeak, cpuMs);
                         read.release();
                     }
+                    if (sync) sync->Release();
                 }
                 const RECT all = {0, 0, static_cast<LONG>(cap.width), static_cast<LONG>(cap.height)};
                 if (ownHdr) {

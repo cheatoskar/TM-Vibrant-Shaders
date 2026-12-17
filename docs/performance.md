@@ -178,6 +178,22 @@ the editor, a real-time sound pass) the game's setting applies again. The export
 and the CPU's split over every frame of the export (game logic, rendering, the mod's share, the wait for the GPU):
 export once with *Fast export* on and once off to compare.
 
+Measured offline (`tmvs_preview <cap> out.bmp --video --own --repeat n --export 60 --cpu ms`, capture_448, 2560 x 1440,
+GTX 1080 Ti, 2026-12-17; the bench now also runs the pipelined read-back with an event query waited for after each
+frame, the game's *Immediate*):
+
+| Samples | CPU a frame | Read back straight | Pipelined, Immediate (the game until now) | Pipelined, no wait (Fast export) |
+|---|---|---|---|---|
+| 2 x 2 | 15 ms | 46.5 ms a frame | 44.5 ms | 28.7 ms (-35 %) |
+| 2 x 2 | 5 ms | 34.7 ms | 34.9 ms | 29.1 ms (-17 %) |
+| 3 x 3 | 15 ms | 71.3 ms | 72.0 ms | 55.2 ms (-23 %) |
+| 3 x 3 | 5 ms | 64.3 ms | 63.4 ms | 54.7 ms (-14 %) |
+
+So under the game's default synchro the pipelined read-back of 1.4.2 gained almost nothing in the game: the game's
+own wait after the frame serialised the CPU and the GPU again. In the game itself the CPU part is the game's logic and
+scene plus the mod's, and with the motion blur every sub-frame is an engine frame with its own wait; the export's log
+line has the real numbers.
+
 ## The perf line in the log
 
 Every 2000 frames in a race `tmvs.log` gets a line like
