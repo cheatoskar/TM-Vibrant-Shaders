@@ -165,8 +165,18 @@ Where it is stored (the game reads it at start):
   *Cpu/Gpu synchro* setting.
 
 The mod writes the setting into the log (`perf: the game's Cpu/Gpu synchro is ...`) and into every perf line. It
-doesn't change it: that is the game's setting. Under Immediate the mod can't move its work out of the way either: its
-passes depend on the frame's scene, and the game waits for all of the frame anyway.
+doesn't change it while you play: that is the game's setting. Under Immediate the mod can't move its work out of the way
+either: its passes depend on the frame's scene, and the game waits for all of the frame anyway.
+
+The one exception is the video export's frames with *Fast export* (`VideoFastExport`, on by default): there the wait is
+skipped (an inline hook on `CVisionViewportDx9::SyncGpuWaitQuery`, TMNF 0x0098b890, TMUF 0x0098b550, which returns at
+once; the game does the same itself when it calls it with wait = 0). Input delay means nothing there, and the CPU's
+work on the next sample (the game's logic and scene, the mod's lighting setup) overlaps the GPU's on the last. The
+picture is the same; the export's read-backs still wait for their own frames. Outside the stepped frames (the dialog,
+the editor, a real-time sound pass) the game's setting applies again. The export's timing in the log
+(`video export timing: ...`, at the file's close) says how long the frames took, per engine frame and per video frame,
+and the CPU's split over every frame of the export (game logic, rendering, the mod's share, the wait for the GPU):
+export once with *Fast export* on and once off to compare.
 
 ## The perf line in the log
 

@@ -229,7 +229,44 @@ measurement), found with a Goertzel filter, and is not run without asking first.
   still waiting, or they would come twice. During an export the rain is not faded out when the
   game is in the background (`audio::setAlwaysInFront`).
 
-### Offline sound: what it would take (plan, not built)
+### Rendered sound (VideoSoundRender, built 2026-12-17)
+
+Option 1 below, built: *Render sound* on the Video page (on by default, read at the game's start).
+`src/oalrender.cpp` points the exe's OpenAL imports at OpenAL Soft (`soft_oal.dll` beside the mod, the
+official 32-bit build 1.25.2): the 22 `al*` imports go straight to it, the 10 `alc*` imports that take a
+device or context (`alcOpenDevice`, `alcCloseDevice`, `alcCreateContext`, `alcDestroyContext`,
+`alcMakeContextCurrent`, `alcProcessContext`, `alcGetString`, `alcGetIntegerv`, `alcGetError`,
+`alcIsExtensionPresent`) are routed by device, so the capture device of `soundcapture.cpp` still reaches
+the game's own OpenAL. The game's `alcOpenDevice` gets a loopback device (`alcLoopbackOpenDeviceSOFT`,
+16-bit stereo at 48 kHz, OpenAL Soft's output limiter on), its `alcCreateContext` the loopback's format
+in front of its own attributes. `src/oalsoft.cpp` plays the loopback on a WASAPI thread of the mod (shared
+mode, 30 ms buffer, the default playback device, reopened when Windows' default changes or the device is
+lost; without a device the mix runs on and is dropped, so the game's streams keep going).
+
+During an export with an MP4 and the dialog's sound on, `videofile::opened` clears `IsAudioStream`
+(params +0x34; given back at the file's close, or when the export falls back to the game's AVI): no
+sound pass. The output thread sends silence, and at the start of every stepped frame (after the game's
+update for it, `videofile::steppedFrame` from `updateVideoExport`) the export pulls exactly the step's
+sound frames from the mixer (`StepClock`: the clock's sum in sound frames, rounded once over the run).
+The sound goes into the encoder as far as the written frames cover it (frame n ends at n / fps), and at
+the close it is padded with silence to the last written frame: picture and sound have the same length.
+
+Measured offline (`tmvs_oalrendertest`, inaudible): a click started in stepped frame k comes out at
+k x step x 48000 + 48 frames for 60 fps, 9 sub-frames at 60 fps, 29.97 fps, 24 fps and 25 sub-frames at
+30 fps (the 48 frames, 1 ms, are the output limiter's look-ahead, the same in every case); the totals
+never drift; a looped 1 kHz tone mixed in 1/540 s pieces keeps its pitch with no seams; the MP4's AAC
+track has the clicks at 1001 ms and 2001 ms.
+
+What changes for the player: all of the game's sound is mixed by OpenAL Soft instead of Creative's
+router (its own resampler and panning; EFX is there, so the game's EAX reverb is heard, which Generic
+Software never had), in stereo (a 5.1 speaker set gets the front pair), on the mod's output thread. Not
+in the rendered sound: the mod's weather sound (rain, thunder; `src/audio.cpp` plays through waveOut).
+Fallbacks, each logged: no `soft_oal.dll`, no loopback, the game opened its device before the mod
+started (ModLoader loading late), a context of the game's own OpenAL appearing: the game's OpenAL as
+before, and the export records the sound in real time. The latency measurement of the real-time pass
+uses OpenAL Soft's functions while it is active.
+
+### Offline sound: what it would take (plan, now built as option 1 above)
 
 Today the sound pass costs the clip's length once more in real time and the sound is a recording.
 An offline mix would render the game's sound in step with the fixed clock while the frames are
