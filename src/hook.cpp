@@ -1,5 +1,6 @@
 #include "hook.h"
 #include "inlinehook.h"
+#include "devicechain.h"
 #include "gameshaders.h"
 #include "proxy.h"
 #include "tracer.h"
@@ -798,16 +799,32 @@ void recoverAhead(IDirect3DDevice9* device) {
 
 // --- Detours ---------------------------------------------------------------
 
+void checkResetPath(IDirect3DDevice9* device); // below: our Reset back into the chain when its jump is gone
+
 HRESULT APIENTRY testCooperativeLevelDetour(IDirect3DDevice9* device) {
     const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*)>(device, kTestCooperativeLevel)(device);
     if (foreignDevice(device) || g_inAhead) return hr;
-    if (hr == D3DERR_DEVICENOTRESET) releaseAhead("TestCooperativeLevel: not reset");
+    if (hr == D3DERR_DEVICENOTRESET) {
+        // Before every Reset the game tries (also after a failed one: the device's table may hold d3d9's own
+        // methods again then): our Reset into the table when the jump on its code is gone (src/devicechain.h).
+        checkResetPath(device);
+        releaseAhead("TestCooperativeLevel: not reset");
+    }
     else if (hr == D3D_OK) recoverAhead(device);
     return hr;
 }
 
-HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
-    if (foreignDevice(device)) return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+// Present and Reset have two ways in (src/devicechain.h): the inline jump at their code (presentDetour,
+// resetDetour, going on into its trampoline) and, once the jump was found cut out, our pointer in the
+// device's method table (presentTableDetour, resetTableDetour, going on to what the slot held). Our work
+// runs once per call: a call that comes back into either while it runs on this thread passes through.
+using ResetFn = HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+using PresentFn = HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
+thread_local int t_inReset = 0, t_inPresent = 0;
+devicechain::TableEntry g_tableReset, g_tablePresent;
+
+HRESULT resetBody(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params, ResetFn next) {
+    devicechain::Depth depth(t_inReset);
     g_inAhead = true; // our own Reset: the release and set-up below, not the ones ahead
     if (g_callbacks.preReset) g_callbacks.preReset();
     freeLeftoverTargets("before the Reset");
@@ -817,7 +834,7 @@ HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pa
     // alive (a hook the call went around) makes every Reset fail: the game keeps retrying, the
     // window stays white or black.
     const D3DPRESENT_PARAMETERS asked = params ? *params : D3DPRESENT_PARAMETERS{};
-    HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+    HRESULT hr = next(device, params);
     static unsigned s_failed = 0; // failed Resets in a row
     if (FAILED(hr) && params && device->TestCooperativeLevel() == D3DERR_DEVICENOTRESET) {
         // Once more after releasing everything of ours again, so the game is never stuck because
@@ -825,7 +842,7 @@ HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pa
         if (g_callbacks.preReset) g_callbacks.preReset();
         const size_t freed = freeLeftoverTargets("after the failed Reset");
         *params = asked; // d3d9 may have written the back buffer size into them
-        const HRESULT again = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)>(device, kReset)(device, params);
+        const HRESULT again = next(device, params);
         if (!s_failed || SUCCEEDED(again)) {
             TMVS_LOG("Reset: tried once more after releasing this mod's resources again (%zu left over) -> 0x%08lx%s", freed, again,
                      SUCCEEDED(again) ? "" : "; not this mod's then: CenterSpeed, Horizon Host or another mod keeps one alive");
@@ -865,11 +882,20 @@ HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pa
     return hr;
 }
 
-HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const RECT* dst, HWND window, const RGNDATA* dirty) {
-    if (foreignDevice(device)) {
-        return original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
-            device, src, dst, window, dirty);
-    }
+HRESULT APIENTRY resetDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
+    const ResetFn next = original<ResetFn>(device, kReset);
+    if (t_inReset || foreignDevice(device)) return next(device, params);
+    return resetBody(device, params, next);
+}
+
+HRESULT APIENTRY resetTableDetour(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) {
+    const ResetFn next = reinterpret_cast<ResetFn>(devicechain::tableNext(g_tableReset, t_inReset > 0, originalFor(device, kReset)));
+    if (t_inReset || foreignDevice(device)) return next(device, params);
+    return resetBody(device, params, next);
+}
+
+HRESULT presentBody(IDirect3DDevice9* device, const RECT* src, const RECT* dst, HWND window, const RGNDATA* dirty, PresentFn next) {
+    devicechain::Depth depth(t_inPresent);
     InterlockedIncrement(&g_diagPresents);
     g_device = device;
     // Released ahead of a Reset: nothing of ours is made again before the device works (it would be alive at the Reset).
@@ -884,11 +910,22 @@ HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const 
     drawStatsFrame();
     // The driver's Present on its own (the perf line): with the GPU three frames behind it waits here.
     const int64_t presentStart = perfcpu::now();
-    const HRESULT hr = original<HRESULT(APIENTRY*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*)>(device, kPresent)(
-        device, src, dst, window, dirty);
+    const HRESULT hr = next(device, src, dst, window, dirty);
     perfcpu::tracker().presentCall(static_cast<double>(perfcpu::now() - presentStart) * perfcpu::msPerTick());
     if (hr == D3DERR_DEVICELOST) releaseAhead("Present: the device is lost");
     return hr;
+}
+
+HRESULT APIENTRY presentDetour(IDirect3DDevice9* device, const RECT* src, const RECT* dst, HWND window, const RGNDATA* dirty) {
+    const PresentFn next = original<PresentFn>(device, kPresent);
+    if (t_inPresent || foreignDevice(device)) return next(device, src, dst, window, dirty);
+    return presentBody(device, src, dst, window, dirty, next);
+}
+
+HRESULT APIENTRY presentTableDetour(IDirect3DDevice9* device, const RECT* src, const RECT* dst, HWND window, const RGNDATA* dirty) {
+    const PresentFn next = reinterpret_cast<PresentFn>(devicechain::tableNext(g_tablePresent, t_inPresent > 0, originalFor(device, kPresent)));
+    if (t_inPresent || foreignDevice(device)) return next(device, src, dst, window, dirty);
+    return presentBody(device, src, dst, window, dirty, next);
 }
 
 // The game's last render-target textures as it asked for them (gameTargetCreation): an automatic
@@ -1431,8 +1468,9 @@ void hookDevice(IDirect3DDevice9* device) {
             }
         }
         if (done) continue;
-        if (function == d.function) {
-            known++; // our own detour in the table already (the fallback, same table)
+        if (function == d.function || function == reinterpret_cast<void*>(&presentTableDetour) ||
+            function == reinterpret_cast<void*>(&resetTableDetour)) {
+            known++; // our own detour in the table already (the fallback, or put there by diagFrame; same table)
             continue;
         }
         const char* why = "";
@@ -2034,7 +2072,99 @@ bool gameTargetCreation(const IDirect3DBaseTexture9* texture, UINT* levels, DWOR
     return false;
 }
 
+// --- Our Present and Reset back into the chain (src/devicechain.h) -------------------------------
+namespace {
+
+devicechain::TableEntry& tableEntry(Slot slot) {
+    return slot == kReset ? g_tableReset : g_tablePresent;
+}
+
+void* tableDetour(Slot slot) {
+    return slot == kReset ? reinterpret_cast<void*>(&resetTableDetour) : reinterpret_cast<void*>(&presentTableDetour);
+}
+
+bool writeSlot(void** at, void* value) {
+    return writePointer(at, value);
+}
+
+// Every inline hook of ours on this slot's code still has its jump (false when there is none).
+bool inlineIntact(Slot slot) {
+    const SlotHooks& s = g_slots[slot];
+    if (!s.count) return false;
+    for (int i = 0; i < s.count; i++) {
+        if (!inlinehook::intact(s.hooks[i])) return false;
+    }
+    return true;
+}
+
+devicechain::Holder holderOf(Slot slot, void** table, void* now) {
+    const SlotHooks& s = g_slots[slot];
+    bool ourCode = false, intact = false;
+    for (int i = 0; i < s.count; i++) {
+        if (s.hooks[i].function != now) continue;
+        ourCode = true;
+        intact = inlinehook::intact(s.hooks[i]);
+    }
+    const Detour* d = detourOf(slot);
+    return devicechain::classify(tableEntry(slot), table, now, g_vtableSlot[slot] && d ? d->function : nullptr, ourCode, intact);
+}
+
+bool gameTable(void*** table) {
+    if (g_hosted || !g_gameDevice) return false;
+    return readPointer(g_gameDevice, reinterpret_cast<void**>(table)) && *table;
+}
+
+// Our table detour in front of what the slot holds now (logged).
+bool insertIntoTable(Slot slot, void** table, void* now, const char* why) {
+    devicechain::TableEntry& e = tableEntry(slot);
+    if (!devicechain::insert(e, table, slot, tableDetour(slot), now, &writeSlot)) return false;
+    char holder[220];
+    describeCode(now, holder, sizeof(holder));
+    TMVS_LOG("hook: our %s put into the device's method table in front of %s, which it calls on (%s; %d of at most %d times)",
+             slot == kReset ? "Reset" : "Present", holder, why, e.inserts, devicechain::kMaxInserts);
+    return true;
+}
+
+// diagFrame: no Present through any of our entries for 120 engine frames.
+void presentsGoAround() {
+    void** table = nullptr;
+    void* present = nullptr;
+    if (!gameTable(&table) || !readPointer(&table[kPresent], &present)) return;
+    if (!devicechain::presentNeedsInsert(holderOf(kPresent, table, present), devicechain::kFramesWithoutPresent, g_tablePresent)) return;
+    if (!insertIntoTable(kPresent, table, present, "no Present came through our hook for 120 engine frames")) return;
+    // Reset with it: the code our Reset jump is on may be written over the same way (RivaTuner did, at the first Reset).
+    void* reset = nullptr;
+    if (!readPointer(&table[kReset], &reset) || g_tableReset.inserts >= devicechain::kMaxInserts) return;
+    const devicechain::Holder h = holderOf(kReset, table, reset);
+    if (h != devicechain::Holder::OurTable && h != devicechain::Holder::OnTopOfOurs) insertIntoTable(kReset, table, reset, "with our Present");
+}
+
+bool tableHolds(Slot slot) {
+    void** table = nullptr;
+    void* now = nullptr;
+    return gameTable(&table) && readPointer(&table[slot], &now) && holderOf(slot, table, now) == devicechain::Holder::OurTable;
+}
+
+void checkResetPath(IDirect3DDevice9* device) {
+    void** table = nullptr;
+    void* reset = nullptr;
+    if (device != g_gameDevice || !gameTable(&table) || !readPointer(&table[kReset], &reset)) return;
+    if (!devicechain::resetNeedsInsert(holderOf(kReset, table, reset), inlineIntact(kReset), g_tableReset)) return;
+    insertIntoTable(kReset, table, reset, "the device needs a Reset and the jump of ours on Reset's code is gone");
+}
+
+} // namespace
+
 void remove() {
+    // Our table detours out while they are still in the slot (another mod's hook on top of them calls them: left).
+    for (Slot slot : {kReset, kPresent}) {
+        devicechain::TableEntry& e = tableEntry(slot);
+        void* now = nullptr;
+        if (e.table && readPointer(&e.table[slot], &now) && !devicechain::remove(e, now, &writeSlot)) {
+            TMVS_LOG("hook: another mod's hook sits on our %s in the device's method table: left in place", slot == kReset ? "Reset" : "Present");
+        }
+        e.table = nullptr;
+    }
     // The second hooks (LateCopy) out again while they are still ours (their jump into this module).
     for (int which = 0; which < 2; which++) {
         unsigned char* site = g_bodySite[which];
@@ -2100,6 +2230,7 @@ void diagFrame() {
             if (g_hosted && (d.slot == kReset || d.slot == kPresent)) continue; // the host's
             void* now = nullptr;
             if (!readPointer(&t[d.slot], &now) || now == d.function) continue;
+            if ((d.slot == kReset || d.slot == kPresent) && now == tableEntry(d.slot).detour) continue;
             if (g_vtableSlot[d.slot]) {
                 if (now == g_tableOriginal[d.slot] && t == g_vtable && writePointer(&t[d.slot], d.function)) {
                     rewritten++;
@@ -2115,10 +2246,13 @@ void diagFrame() {
             }
         }
     }
-    // Reset and Present inline: our jump still at their entry, or another mod's on top of it.
+    // Reset and Present inline: our jump still at their entry, or another mod's on top of it (or our
+    // detour in the method table, put there when the jump was found gone).
     bool resetIntact = true, presentIntact = true;
     for (int i = 0; i < g_slots[kReset].count; i++) resetIntact = resetIntact && inlinehook::intact(g_slots[kReset].hooks[i]);
     for (int i = 0; i < g_slots[kPresent].count; i++) presentIntact = presentIntact && inlinehook::intact(g_slots[kPresent].hooks[i]);
+    resetIntact = resetIntact || tableHolds(kReset);
+    presentIntact = presentIntact || tableHolds(kPresent);
     const int state = (readable ? 0 : 1) | (elsewhere ? 2 : 0) | (resetIntact ? 0 : 4) | (presentIntact ? 0 : 8);
     static int s_state = 0;
     if (rewritten && diagLineAllowed()) {
@@ -2153,11 +2287,16 @@ void diagFrame() {
         s_lastPresents = presents;
         s_framesWithout = 0;
         s_silent = false;
-    } else if (++s_framesWithout == 120 && diagLineAllowed()) {
+    } else if (++s_framesWithout == devicechain::kFramesWithoutPresent) {
         s_silent = true;
-        TMVS_LOG("hook diag: 120 engine frames without a Present through our hook (%ld so far): the game's Presents go around "
-                 "it, or it draws without presenting",
-                 static_cast<long>(presents));
+        if (diagLineAllowed()) {
+            TMVS_LOG("hook diag: 120 engine frames without a Present through our hook (%ld so far): the game's Presents go around "
+                     "it, or it draws without presenting",
+                     static_cast<long>(presents));
+        }
+        // Around it: our Present (and Reset) in front of what the device's table holds now, once per
+        // such stretch (src/devicechain.h). A game that just doesn't present loses nothing by it.
+        presentsGoAround();
     }
 }
 

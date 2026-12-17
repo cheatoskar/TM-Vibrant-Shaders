@@ -547,6 +547,12 @@ add_executable(tmvs_inlinehooktest tools/inlinehooktest.cpp)
 target_link_libraries(tmvs_inlinehooktest PRIVATE tmvs_core)
 target_compile_options(tmvs_inlinehooktest PRIVATE ${TMVS_OPTIONS})
 
+# Device chain test: our Present and Reset stay in the chain with Horizon Host and RivaTuner in either order,
+# put back into the method table when the jump on their code is cut out (src/devicechain.h; development tool).
+add_executable(tmvs_devicechaintest tools/devicechaintest.cpp)
+target_link_libraries(tmvs_devicechaintest PRIVATE tmvs_core)
+target_compile_options(tmvs_devicechaintest PRIVATE ${TMVS_OPTIONS})
+
 # Horizon Host handshake test: finding the host late, the old host without exports, the UI state and the
 # capture calls, against a fake host.dll (and an old HorizonHost.dll) built next to it (development tool).
 # --real <host.dll>: against horizon-host's own build.
@@ -777,7 +783,7 @@ function(tmvs_add_test name)
   endif()
 endfunction()
 foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest initest keystest
-          inlinehooktest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
+          inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()
 if(Python3_FOUND)
