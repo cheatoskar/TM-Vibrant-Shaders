@@ -3012,6 +3012,7 @@ void __fastcall syncGpuWaitDetour(void* self, void* edx, int wait) {
 }
 
 void installGpuSyncHook() {
+    if (!g_build || g_legacy) return;
     const size_t build = static_cast<size_t>(g_build - kBuilds);
     if (build >= sizeof(kSyncGpuWait) / sizeof(kSyncGpuWait[0])) return;
     BYTE* target = reinterpret_cast<BYTE*>(rebase(kSyncGpuWait[build]));

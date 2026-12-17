@@ -259,8 +259,10 @@ track has the clicks at 1001 ms and 2001 ms.
 
 What changes for the player: all of the game's sound is mixed by OpenAL Soft instead of Creative's
 router (its own resampler and panning; EFX is there, so the game's EAX reverb is heard, which Generic
-Software never had), in stereo (a 5.1 speaker set gets the front pair), on the mod's output thread. Not
-in the rendered sound: the mod's weather sound (rain, thunder; `src/audio.cpp` plays through waveOut).
+Software never had), in stereo (a 5.1 speaker set gets the front pair), on the mod's output thread. The
+mod's weather sound (`src/audio.cpp`, live through waveOut as before) goes into the rendered sound from
+a second mixer of its own on the export's clock (`audio::exportMix`: the same rain and wind levels,
+the thunders the live sound gets, its soft limit, 44.1 kHz read at 48 kHz), added to the game's mix.
 Fallbacks, each logged: no `soft_oal.dll`, no loopback, the game opened its device before the mod
 started (ModLoader loading late), a context of the game's own OpenAL appearing: the game's OpenAL as
 before, and the export records the sound in real time. The latency measurement of the real-time pass

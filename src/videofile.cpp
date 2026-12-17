@@ -1,5 +1,6 @@
 #include "videofile.h"
 #include "modules/modules.h"
+#include "audio.h"
 #include "clips/race.h"
 #include "config.h"
 #include "engine.h"
@@ -88,6 +89,7 @@ void giveSoundBack(Export& e, const char* why) {
     e.hasSound = false;
     e.pending.clear();
     oalrender::setExporting(false);
+    audio::exportEnd();
     const bool restored = engine::setVideoSound(true);
     if (why) TMVS_LOG("video file: %s: the game records the sound in real time after the frames%s", why, restored ? "" : " (its sound button could not be set back)");
 }
@@ -199,6 +201,7 @@ void opened(void* file, const wchar_t* path, bool ok) {
             e.sound.nAvgBytesPerSec = e.sound.nSamplesPerSec * e.sound.nBlockAlign;
             e.hasSound = true;
             oalrender::setExporting(true);
+            audio::exportBegin(); // the mod's weather sound goes in too
             TMVS_LOG("video file: the sound is mixed with the frames (%s), no sound pass after them", oalrender::describe().c_str());
         } else {
             TMVS_LOG("video file: the export's sound button not found where expected: the game records the sound in real time");
@@ -443,6 +446,7 @@ void closed(void* file) {
                      written(e), e.fps > 0.0 ? written(e) / e.fps : 0.0, e.soundWritten / static_cast<double>(oalrender::rate()),
                      have < due ? (", " + std::to_string((due - have) * 1000 / oalrender::rate()) + " ms of silence added at the end").c_str() : "");
             oalrender::setExporting(false);
+            audio::exportEnd();
             engine::setVideoSound(true); // the dialog's button as the player left it
             e.rendered = false;
             e.hasSound = e.soundWritten > 0;
@@ -536,6 +540,7 @@ void steppedFrame(double step) {
             static int s_failed = 0;
             if (s_failed++ < 3) TMVS_LOG("video file: the sound could not be mixed (OpenAL Soft no longer active): silence");
         }
+        audio::exportMix(e.pending.data() + at, frames, oalrender::rate());
         writeRendered(e);
     }
 }
