@@ -502,11 +502,11 @@ int main(int argc, char** argv) {
     host.resourcePacks = &packs;
     host.clipsPanel = [] { clips::drawRecording(); };
     host.clipsSaving = [] { clips::drawSaving(); };
-    // The Video page's smooth replay panel, switched on, after a copy was made.
+    // The Video page's 100 Hz replay panel, switched on, after a copy was made.
     config.videoSmoothReplay = true;
     host.smoothCopyStart = [] {};
     host.smoothCopyBusy = [] { return false; };
-    host.smoothCopyStatus = [] { return std::string("OK: A01-Race_driver(00'24''12) (TMVS smooth).Replay.Gbx"); };
+    host.smoothCopyStatus = [] { return std::string("OK: A01-Race_driver(00'24''12) (TMVS 100Hz).Replay.Gbx"); };
     host.smoothCopyTool = [] { return true; };
     host.horizon = true;
 

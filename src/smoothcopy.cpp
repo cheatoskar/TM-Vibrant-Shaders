@@ -27,11 +27,13 @@ bool fileExists(const std::wstring& path) {
 }
 
 std::wstring toolPath() {
-    const wchar_t* name = L"tmvs_smoothreplay.exe";
-    const std::wstring beside = plugin::moduleDir() + L"\\" + name;
-    if (fileExists(beside)) return beside;
-    const std::wstring data = log::dataDir() + L"\\" + name;
-    if (fileExists(data)) return data;
+    // tmvs_smoothreplay.exe: the tool's name in my test builds before 2.2.0.
+    for (const wchar_t* name : {L"tmvs_replay100hz.exe", L"tmvs_smoothreplay.exe"}) {
+        const std::wstring beside = plugin::moduleDir() + L"\\" + name;
+        if (fileExists(beside)) return beside;
+        const std::wstring data = log::dataDir() + L"\\" + name;
+        if (fileExists(data)) return data;
+    }
     return std::wstring();
 }
 
@@ -81,7 +83,7 @@ std::string runTool(const std::wstring& tool, const std::wstring& replay) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
-    TMVS_LOG("smooth copy: %s -> exit %lu\n%s", narrow(replay).c_str(), code, out.substr(out.size() > 3000 ? out.size() - 3000 : 0).c_str());
+    TMVS_LOG("100 Hz copy: %s -> exit %lu\n%s", narrow(replay).c_str(), code, out.substr(out.size() > 3000 ? out.size() - 3000 : 0).c_str());
     // The last line.
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     const size_t nl = out.find_last_of('\n');
@@ -109,7 +111,7 @@ void start() {
     if (g_busy.exchange(true)) return;
     const std::wstring tool = toolPath();
     if (tool.empty()) {
-        setStatus("ERROR: tmvs_smoothreplay.exe is not in the TMVS folder");
+        setStatus("ERROR: tmvs_replay100hz.exe is not in the TMVS folder");
         g_busy = false;
         return;
     }
@@ -124,7 +126,7 @@ void start() {
         ofn.lpstrFile = file;
         ofn.nMaxFile = static_cast<DWORD>(sizeof(file) / sizeof(file[0]));
         ofn.lpstrInitialDir = folder.c_str();
-        ofn.lpstrTitle = L"Make smooth copy";
+        ofn.lpstrTitle = L"Make 100 Hz copy";
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
         if (!GetOpenFileNameW(&ofn)) {
             setStatus("");

@@ -1,4 +1,4 @@
-// Smooth replay copies (src/misc/smoothghost.cpp) without the game or ForeverValidator: the stored
+// 100 Hz replay copies (src/misc/smoothghost.cpp) without the game or ForeverValidator: the stored
 // zlib and literal-only LZO streams decode back, the sample encodings round-trip, the wheels
 // interpolate the short way round, the copy's name never hits an existing file, and a small replay
 // made here comes out with its new samples, no input events and validable="0".
@@ -96,10 +96,10 @@ void testNames() {
     CreateDirectoryW(dir.c_str(), nullptr);
     const std::wstring original = dir + L"\\Run(00'12''34).Replay.Gbx";
     const std::wstring first = copyPath(original, L"");
-    check(first == dir + L"\\Run(00'12''34) (TMVS smooth).Replay.Gbx", "copy name");
+    check(first == dir + L"\\Run(00'12''34) (TMVS 100Hz).Replay.Gbx", "copy name");
     FILE* f = _wfopen(first.c_str(), L"wb");
     if (f) fclose(f);
-    check(copyPath(original, L"") == dir + L"\\Run(00'12''34) (TMVS smooth 2).Replay.Gbx", "never an existing file");
+    check(copyPath(original, L"") == dir + L"\\Run(00'12''34) (TMVS 100Hz 2).Replay.Gbx", "never an existing file");
     DeleteFileW(first.c_str());
     RemoveDirectoryW(dir.c_str());
 }

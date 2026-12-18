@@ -1,4 +1,4 @@
-"""Smooth replay copies on your own replays (development test, tools/smoothreplay).
+"""100 Hz replay copies on your own replays (development test, tools/smoothreplay).
 
     python test_smoothreplay.py <tmvs_smoothreplay.exe> <out folder> [replay ...] [--count N]
 
@@ -101,7 +101,7 @@ def main():
         return 77
     if not replays:
         folder = os.path.join(os.path.expanduser('~'), 'Documents', 'TrackMania', 'Tracks', 'Replays')
-        found = sorted(p for p in glob.glob(os.path.join(folder, '*.Replay.Gbx')) if 'TMVS smooth' not in p)
+        found = sorted(p for p in glob.glob(os.path.join(folder, '*.Replay.Gbx')) if 'TMVS smooth' not in p and 'TMVS 100Hz' not in p)
         if not found:
             print('SKIP: no replays in', folder)
             return 77

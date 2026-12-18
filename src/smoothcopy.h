@@ -1,9 +1,9 @@
 #pragma once
 #include <string>
 
-// The Video page's "Make smooth copy" (TrackMania Nations/United Forever): pick a replay, run
+// The Video page's "Make 100 Hz copy" (TrackMania Nations/United Forever): pick a replay, run
 // tmvs_smoothreplay.exe (tools/smoothreplay, 64-bit, beside the mod's DLL or in the TMVS data
-// folder) on it in the background, and show its last line. The copy, "<name> (TMVS smooth).Replay.Gbx",
+// folder) on it in the background, and show its last line. The copy, "<name> (TMVS 100Hz).Replay.Gbx",
 // lands beside the replay; the original is not touched (src/misc/smoothghost.h).
 namespace tmshaders {
 namespace smoothcopy {

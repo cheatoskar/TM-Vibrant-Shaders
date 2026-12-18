@@ -1,4 +1,4 @@
-// tmvs_smoothreplay: a smooth copy of a TrackMania Forever replay (one car sample every 10 ms instead
+// tmvs_smoothreplay: a 100 Hz copy of a TrackMania Forever replay (one car sample every 10 ms instead
 // of 100 ms) for slow motion and high frame rate video. 64-bit: the physics come from ForeverValidator
 // through fv_shim.dll (a 64-bit build, loaded at run time, not shipped with TMVS).
 //
@@ -7,9 +7,9 @@
 //   tmvs_smoothreplay --check <copy> [--original <replay>] [--packs ...] [--fv ...]
 //
 // The run is simulated from the replay's inputs; when the simulated finish is not the replay's race
-// time, nothing is written. The copy: "<name> (TMVS smooth).Replay.Gbx" beside the original (or in
+// time, nothing is written. The copy: "<name> (TMVS 100Hz).Replay.Gbx" beside the original (or in
 // --out-dir), never over an existing file. It has no input events and says validable="0": it cannot
-// be validated, it is only a ghost to watch (docs/engine-video-export.md, "Smooth replay copies").
+// be validated, it is only a ghost to watch (docs/engine-video-export.md, "100 Hz replay copies").
 // The last line of the output is the result ("OK: ..." or "ERROR: ..."), for the TMVS menu.
 //
 // Exit codes: 0 written (or checked), 1 refused or failed, 2 bad arguments, 77 a test input missing.
@@ -488,6 +488,6 @@ int wmain(int argc, wchar_t** argv) {
         if (!ok) return fail("unknown argument " + narrow(a), 2);
     }
     if (opt.replay.empty() && opt.check.empty())
-        return fail("usage: tmvs_smoothreplay <replay> [--packs <folder>] [--fv <fv_shim.dll>] [--out-dir <folder>] [--report] [--dry-run]", 2);
+        return fail("usage: tmvs_replay100hz <replay> [--packs <folder>] [--fv <fv_shim.dll>] [--out-dir <folder>] [--report] [--dry-run]", 2);
     return run(opt);
 }

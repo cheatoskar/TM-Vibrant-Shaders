@@ -101,7 +101,7 @@ struct Host {
     // recording settings, and its saving (keys, the last runs, the last clips).
     std::function<void()> clipsPanel;
     std::function<void()> clipsSaving;
-    // Smooth replay copies (src/smoothcopy.h; null: not in this game): start one, whether one runs,
+    // 100 Hz replay copies (src/smoothcopy.h; null: not in this game): start one, whether one runs,
     // the last result line, whether the tool is there.
     std::function<void()> smoothCopyStart;
     std::function<bool()> smoothCopyBusy;

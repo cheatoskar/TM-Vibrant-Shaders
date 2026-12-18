@@ -592,7 +592,7 @@ std::wstring copyPath(const std::wstring& original, const std::wstring& outDir) 
         stem = name.substr(0, name.size() - 4);
     }
     for (int n = 1; n < 1000; n++) {
-        const std::wstring path = dir + stem + (n == 1 ? L" (TMVS smooth)" : L" (TMVS smooth " + std::to_wstring(n) + L")") + L".Replay.Gbx";
+        const std::wstring path = dir + stem + (n == 1 ? L" (TMVS 100Hz)" : L" (TMVS 100Hz " + std::to_wstring(n) + L")") + L".Replay.Gbx";
         FILE* f = _wfopen(path.c_str(), L"rb");
         if (!f) return path;
         fclose(f);

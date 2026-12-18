@@ -1,4 +1,4 @@
-# tmvs_smoothreplay: smooth replay copies (tools/smoothreplay/smoothreplay.cpp). A project of its own:
+# tmvs_smoothreplay: 100 Hz replay copies (tools/smoothreplay/smoothreplay.cpp). A project of its own:
 # it is 64-bit (ForeverValidator's fv_shim.dll is), the mod is 32-bit (-A Win32).
 #   cmake -S tools/smoothreplay -B <build> -A x64 && cmake --build <build> --config Release
 #   ctest --test-dir <build> -C Release    (needs fv_shim.dll, the TMUF packs and replays in
@@ -28,6 +28,8 @@ add_executable(tmvs_smoothreplay smoothreplay.cpp
   "${TMVS_ROOT}/src/misc/smoothghost.cpp"
   "${TMVS_ROOT}/src/misc/replay.cpp"
   "${TMVS_ROOT}/src/image.cpp")
+# The file users see: tmvs_replay100hz.exe (the Video page's 100 Hz replay looks for it).
+set_target_properties(tmvs_smoothreplay PROPERTIES OUTPUT_NAME tmvs_replay100hz)
 target_include_directories(tmvs_smoothreplay PRIVATE "${TMVS_ROOT}/src" ${stb_SOURCE_DIR})
 target_compile_definitions(tmvs_smoothreplay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_compile_options(tmvs_smoothreplay PRIVATE /W4 /EHsc /permissive- /utf-8)

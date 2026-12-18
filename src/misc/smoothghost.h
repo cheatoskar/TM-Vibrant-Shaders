@@ -3,9 +3,9 @@
 #include <string>
 #include <vector>
 
-// Smooth replay copies (TrackMania Nations/United Forever): a replay's ghost stores the car every 100 ms
+// 100 Hz replay copies (TrackMania Nations/United Forever): a replay's ghost stores the car every 100 ms
 // and the game interpolates in between, so slow motion and high frame rates show the car moving in
-// straight pieces. A smooth copy has one sample per physics tick (10 ms), each from a re-simulation of
+// straight pieces. A 100 Hz copy has one sample per physics tick (10 ms), each from a re-simulation of
 // the run (ForeverValidator, tools/smoothreplay); the game plays it as any ghost (CGameGhost +0x44 is
 // the period, StateGetIndexFromTime divides by it).
 //
@@ -86,7 +86,7 @@ bool parseReplay(const std::vector<uint8_t>& file, ReplayParts& out, std::string
 // The copy: `samples` every `periodMs`, no input events, validable="0".
 bool writeCopy(const ReplayParts& in, const std::vector<Sample>& samples, int periodMs, std::vector<uint8_t>& out, std::string& error);
 
-// "<folder>\<name> (TMVS smooth).Replay.Gbx" (never an existing file: " 2", " 3", ...). `outDir`
+// "<folder>\<name> (TMVS 100Hz).Replay.Gbx" (never an existing file: " 2", " 3", ...). `outDir`
 // empty: beside the original.
 std::wstring copyPath(const std::wstring& original, const std::wstring& outDir);
 

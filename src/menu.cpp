@@ -2758,21 +2758,22 @@ bool drawVideoPage(Config& config, Settings& s) {
     panels.push_back(settingsPanel("Rendering", s,
                                    {{"VideoExportBest", nullptr}, {"VideoShutter", nullptr}, {"VideoLensDof", nullptr},
                                     {"VideoGrain", nullptr}, {"VideoAspect", nullptr}, {"VideoSoundRender", nullptr}}));
-    // Smooth replay copies (src/smoothcopy.h): Forever only, the tool is a separate download.
-    if (g_host->smoothCopyStart) {
+    // 100 Hz replay copies (src/smoothcopy.h): Forever only, and only with the tool beside the mod (it is
+    // not in the release: it needs ForeverValidator's fv_shim.dll and a United Forever install).
+    if (g_host->smoothCopyStart && g_host->smoothCopyTool && g_host->smoothCopyTool()) {
         panels.push_back({"Replays", config.videoSmoothReplay ? 4.0f : 1.0f, [&config] {
-                              switchRow("Smooth replay", &config.videoSmoothReplay,
-                                        "Copies a replay with the car every 10 ms instead of 100 ms. Smoother slow motion and high frame rates.");
+                              switchRow("100 Hz replay", &config.videoSmoothReplay,
+                                        "Copies a replay with the car every 10 ms instead of 100 ms. For slow motion and high frame rates.");
                               if (!config.videoSmoothReplay) return false;
                               rowIndent();
                               const bool busy = g_host->smoothCopyBusy && g_host->smoothCopyBusy();
                               const bool tool = g_host->smoothCopyTool && g_host->smoothCopyTool();
                               ImGui::BeginDisabled(busy || !tool);
-                              if (ImGui::Button("Make smooth copy")) g_host->smoothCopyStart();
+                              if (ImGui::Button("Make 100 Hz copy")) g_host->smoothCopyStart();
                               ImGui::EndDisabled();
                               if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                                   showTip(tool ? "Pick a replay. The copy is saved next to it, the original stays as it is."
-                                               : "Needs tmvs_smoothreplay.exe in the TMVS folder.");
+                                               : "Needs tmvs_replay100hz.exe in the TMVS folder.");
                               const std::string status = g_host->smoothCopyStatus ? g_host->smoothCopyStatus() : std::string();
                               if (!status.empty()) {
                                   rowIndent();
