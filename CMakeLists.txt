@@ -309,7 +309,7 @@ if(Python3_Interpreter_FOUND)
     COMMAND "${CMAKE_COMMAND}" -E touch "${TMVS_RESET_STAMP}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/msaa.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/hook.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_reset_release.py"
     COMMENT "check_reset_release"
     VERBATIM)
   add_custom_target(check_reset_release ALL DEPENDS "${TMVS_RESET_STAMP}")
