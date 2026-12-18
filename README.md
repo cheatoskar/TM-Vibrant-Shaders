@@ -76,7 +76,7 @@ The [TM Horizon](https://github.com/cheatoskar/tm-horizon) launcher installs and
 
 ### As Horizon modules
 
-With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.1.1-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
+With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.3.0-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
 
 ---
 
@@ -91,7 +91,7 @@ With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, d
 | **Water** | Pools, rivers and the TMUF seas get waves, refraction and reflections, with the stands and ramps around a pool mirrored in it. The mod knows water by the game's own water surface, so dirt, grass or roads at the same height stay what they are. |
 | **Sky** | Volumetric clouds. Clear sky, starry night with shooting stars, aurora, a black hole that bends light and lights the scene, and the Ring World: Saturn, Jupiter, an ice giant or an exotic planet, seen from far away, next to the rings or right above them. Night skies work on day maps. |
 | **Camera** | HDR bloom, auto exposure, filmic tone curve, colour looks from `.cube` LUT files. SMAA anti-aliasing, AMD CAS sharpening, a render scale with AMD FSR 1 upscaling. Motion blur and depth of field that switch on by themselves in replays and the video export. |
-| **Video** | MP4 export from the replay editor's *Shoot video* (Nations / United): the mod renders and sums every sample and motion blur sub-frame, H.264, HEVC or AV1 on the graphics card (NVENC driven directly on NVIDIA) or through your own ffmpeg, 10 bits and HDR10, film shutter, lens depth of field and cinema crop, the game's own sound. |
+| **Video** | MP4 export from the replay editor's *Shoot video* (Nations / United): the mod renders and sums every sample and motion blur sub-frame, H.264, HEVC or AV1 on the graphics card (NVENC driven directly on NVIDIA) or through your own ffmpeg, 10 bits and HDR10, film shutter, lens depth of field and cinema crop, the game's own sound mixed while the frames render (OpenAL Soft), in step at any render speed. |
 | **Extras** | A neon light trail behind your car for the whole run. Track reflections up to a mirror finish. Grass detail and mowing stripes. |
 | **Comfort** | `F8` menu with a gallery of every preset: a picture of each, its GPU load, and a live preview in the game while you point at it. *Customize* for the main settings, *Studio* for every setting in panels side by side, with a search box and a reset arrow for every changed setting. The menu tells you when a new version is out (one request to GitHub per game start, can be switched off). Auto quality holds your frame rate. A live per-effect cost panel. A preset per map mood (day, sunset, night). Your own presets as files, or any look as one line of text to paste into a chat (*Copy share code*). Map authors can ship a look inside their map ([Author's Shader](#authors-shader)). |
 
@@ -195,7 +195,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 
 ## Compatibility
 
-| Game | Standalone (2.1.1) | Horizon modules (2.2.1) |
+| Game | Standalone (2.2.0) | Horizon modules (2.3.0) |
 |---|---|---|
 | TrackMania Nations Forever | Yes, ModLoader product or `d3d9.dll` | Yes (Horizon Client through TMLoader) |
 | TrackMania United Forever | Yes (the mod detects the game build and the map's environment) | Yes (Horizon Client through TMLoader) |
@@ -274,7 +274,7 @@ This mod was developed with the help of [Claude Code](https://claude.com/claude-
 
 ## Credits
 
-- [Dear ImGui](https://github.com/ocornut/imgui) (MIT) for the menu, [minimp3](https://github.com/lieff/minimp3) (CC0) for the sound. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [Dear ImGui](https://github.com/ocornut/imgui) (MIT) for the menu, [minimp3](https://github.com/lieff/minimp3) (CC0) for the sound, [OpenAL Soft](https://openal-soft.org) (LGPL, a separate DLL) for the video export's sound. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Rain and thunder recordings from [freesound.org](https://freesound.org) (CC0) by Rubaoliva, loganzsound, seth-m, Fission9, TRP, Kinoton, Martineerok, kingsrow and bastipictures. See [sounds/CREDITS.md](sounds/CREDITS.md).
 - Anti-aliasing and sharpening: SMAA (Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez; the reference shader and its area and search textures), FXAA 3.11 (Timothy Lottes) and AMD FidelityFX CAS; the render scale's upscaling is AMD FidelityFX FSR 1. The look is inspired by the Minecraft shader packs Sildur's Vibrant, BSL and IterationT; no code from them is used.
 - TrackMania is a trademark of Ubisoft / Nadeo. This is a fan project and has nothing to do with them.

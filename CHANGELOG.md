@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 and modules 2.3.0 (2026-12-18)
+
+**Added (TMNF, TMUF)**
+- **Rendered sound in the video export** (*Video* page, *Render sound*, `VideoSoundRender`, on by default): the game's sound is mixed while the frames render, on the video's clock. It stays in step at any render speed, and the real-time sound pass after the frames is gone (picture and sound have the same length). The mod's rain and thunder are mixed in too. For this the game's OpenAL sound plays through OpenAL Soft 1.25.2 (`soft_oal.dll` beside the mod: the official build, unmodified, a separate DLL under the LGPL; its licence is `OpenAL-Soft-LICENSE.txt` beside it, its source is attached to the release). What changes while you play: the sound is mixed by OpenAL Soft instead of Windows' Generic Software device, in stereo, and the game's reverb effects can be heard. It takes effect at the next game start. Off: the game's own OpenAL as before. With the game's AVI format the export keeps the game's own sound pass; with only `TMVibrantShaders.dll` installed (no `soft_oal.dll`) the export records the sound in real time as before. The setup and the ModLoader install `soft_oal.dll` with the mod. My test 2026-12-17: sound mixed in, as long as the video, no sound pass after the frames. `tmvs.log`: `sound render: OpenAL Soft ... mixes the game's sound`.
+- **100 Hz replay copies** (not in the download): a replay's ghost stores the car every 100 ms, a copy made with `tmvs_replay100hz.exe` every 10 ms (re-simulated with ForeverValidator), for slow motion and high frame rates. The copy is saved as `<name> (TMVS 100Hz).Replay.Gbx` beside the original and can never pass as a run (no inputs, not validable). The Video page shows the *Replays* panel (*100 Hz replay*, *Make 100 Hz copy*) only when the tool is beside the mod; it is not in this release, since it needs ForeverValidator's `fv_shim.dll` and a TrackMania United Forever install. [docs/engine-video-export.md](docs/engine-video-export.md#100-hz-replay-copies-toolssmoothreplay-srcmiscsmoothghostcpp)
+
+**Fixed (Nations/United Forever, Nations ESWC, Sunrise, Original)**
+- **Hotkeys with RivaTuner** (MSI Afterburner's on-screen display): RivaTuner's hook hides the keyboard from the mod's key polling inside the game, so F8, F7 and every other hotkey did nothing (also in 2.1.1). The mod now takes a hotkey from the game's window messages when polling does not see it. `tmvs.log`: `keys: polling does not see the keys ...`. My test 2026-12-17: F8 works with RivaTuner on.
+- **The mod no longer drops out next to RivaTuner and Horizon Host**: when the mod hooked the game before Horizon Host, RivaTuner wrote its own hook back over it a few seconds after the start: no menu, no keys, and the video export hung at its device reset. The mod now puts its Present and Reset back into the chain when they stop being called (after 120 frames without a Present, at most 8 times per method and session, each time in the log).
+- **Video export timing in the log**: `video export timing` counts from the first written frame (it counted from the opening of the export dialog) and says whether the sound was mixed with the frames or recorded after them.
+
 ## 2.1.1 and modules 2.2.1 (2026-12-10)
 
 **Added (TMNF, TMUF, Nations ESWC)**

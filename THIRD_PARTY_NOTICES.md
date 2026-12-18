@@ -139,12 +139,20 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 ## OpenAL Soft
 
-`soft_oal.dll` beside the mod: the official 32-bit build of OpenAL Soft 1.25.2 (https://openal-soft.org,
-source at https://github.com/kcat/openal-soft, tag 1.25.2), unmodified and not linked into the mod. With
-*Render sound* on (Video page) the game's sound plays through it, and the video export mixes the
-sound with it while the frames render. Licensed under the GNU Library General Public
-License version 2 (LGPL, the text in its COPYING); that text comes along as `OpenAL-Soft-COPYING.txt`. You may replace
-the DLL with your own build of OpenAL Soft (any version with ALC_SOFT_loopback) under the same name.
+`soft_oal.dll` beside the mod: the official 32-bit Windows build of OpenAL Soft 1.25.2
+(https://openal-soft.org/openal-binaries/openal-soft-1.25.2-bin.zip), unmodified and not linked into the
+mod: the mod loads it at run time. With *Render sound* on (Video page, on by default) the game's sound plays
+through it, and the video export mixes the sound with it while the frames render.
+
+OpenAL Soft is licensed under the GNU Library General Public License, version 2 or (at your option) any
+later version. `OpenAL-Soft-LICENSE.txt` beside the DLL holds that text, the licence of the modified PFFFT
+it contains, and the notices of the {fmt} library and Microsoft's GSL it is built with (the notice part is
+`packaging/openal-soft-notice.txt` in this repo).
+
+Source code of this version: https://openal-soft.org/openal-releases/openal-soft-1.25.2.tar.bz2 and
+https://github.com/kcat/openal-soft/tree/1.25.2; the same archive is attached to every release of this mod
+that ships the DLL (`openal-soft-1.25.2.tar.bz2`). You may replace the DLL with your own build of OpenAL Soft
+under the same name (it needs the ALC_SOFT_loopback extension; without it the game's own OpenAL stays in place).
 
 ## Inspiration
 

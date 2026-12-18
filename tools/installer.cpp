@@ -440,7 +440,11 @@ int gameInstall(const std::wstring& dir) {
         std::wstring softSrc = src.substr(0, src.find_last_of(L"\\/")) + L"\\soft_oal.dll";
         if (!exists(softSrc)) softSrc = sourceProduct() + L"\\" + TM_SHADERS_VERSION + L"\\soft_oal.dll";
         const std::wstring softTarget = dir + L"\\soft_oal.dll";
-        if (exists(softSrc) && (!exists(softTarget) || isOpenAlSoft(softTarget))) CopyFileW(softSrc.c_str(), softTarget.c_str(), FALSE);
+        if (exists(softSrc) && (!exists(softTarget) || isOpenAlSoft(softTarget)) && CopyFileW(softSrc.c_str(), softTarget.c_str(), FALSE)) {
+            // Its licence goes along (LGPL).
+            const std::wstring licence = softSrc.substr(0, softSrc.find_last_of(L"\\/")) + L"\\OpenAL-Soft-LICENSE.txt";
+            if (exists(licence)) CopyFileW(licence.c_str(), (dir + L"\\OpenAL-Soft-LICENSE.txt").c_str(), FALSE);
+        }
     }
 
     HKEY key = nullptr;
@@ -460,7 +464,10 @@ int gameRemove(const std::wstring& dir) {
     const std::wstring target = dir + dllName;
     const std::wstring backup = dir + dllName + L".tmvs-backup";
     if (exists(target) && isOurDll(target) && !DeleteFileW(target.c_str())) return kFailed;
-    if (!isMp && exists(dir + L"\\soft_oal.dll") && isOpenAlSoft(dir + L"\\soft_oal.dll")) DeleteFileW((dir + L"\\soft_oal.dll").c_str());
+    if (!isMp && exists(dir + L"\\soft_oal.dll") && isOpenAlSoft(dir + L"\\soft_oal.dll")) {
+        DeleteFileW((dir + L"\\soft_oal.dll").c_str());
+        DeleteFileW((dir + L"\\OpenAL-Soft-LICENSE.txt").c_str());
+    }
     // Sunrise, Original: the game's own d3d9.dll back under its name.
     const std::wstring chain = chainPath(dir);
     if (!isMp && exists(chain) && !exists(target)) MoveFileW(chain.c_str(), target.c_str());

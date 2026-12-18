@@ -77,6 +77,7 @@ Get-FileHash .\TM-Vibrant-Shaders.zip -Algorithm SHA256
 
 1. Copy `TM Vibrant Shaders\<version>\TMVibrantShaders.dll` from the zip into your TrackMania folder, next to `TmForever.exe`.
 2. Rename it to **`d3d9.dll`**.
+3. For the video export's rendered sound also copy `soft_oal.dll` and `OpenAL-Soft-LICENSE.txt` from the same folder next to it (keep their names).
 
 ## TrackMania 2 (ManiaPlanet 4)
 

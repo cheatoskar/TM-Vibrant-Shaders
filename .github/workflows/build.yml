@@ -74,7 +74,8 @@ jobs:
           Write-Host "OK - both DLLs carry $want"
 
       # dist/: TM-Vibrant-Shaders.zip (TMNF/TMUF and TM2), TMVibrantShaders.dll, TMVS-<version>-horizon.zip
-      # (the four Horizon Host modules, docs/horizon-modules.md), SHA256SUMS.txt
+      # (the four Horizon Host modules, docs/horizon-modules.md), openal-soft-<version>.tar.bz2 (the source
+      # of the soft_oal.dll both zips carry, LGPL), SHA256SUMS.txt
       - name: Package
         run: cmake --build build --config Release --target release_zip
 
@@ -120,6 +121,7 @@ jobs:
             dist/TMVibrantShaders.dll
             dist/TM-Clips.zip
             dist/TMVS-*-horizon.zip
+            dist/openal-soft-*.tar.bz2
             dist/SHA256SUMS.txt
           body_path: dist/release-notes.md
           fail_on_unmatched_files: true
@@ -128,7 +130,7 @@ jobs:
   # The ModLoader update server: modloader/index.json (stable releases) and
   # modloader/beta/index.json (with pre-releases) on GitHub Pages, served from the gh-pages
   # branch. Rebuilt after every tag's release from every release's TMVibrantShaders.dll (from
-  # 1.4.0-rc.2 on): the zip the ModLoader downloads (the DLL alone) is made here and served next
+  # 1.4.0-rc.2 on): the zip the ModLoader downloads (the DLL; from 2.2.0 on also soft_oal.dll and its licence, taken from the release's TM-Vibrant-Shaders.zip) is made here and served next
   # to the index, so the releases carry no zip people take by mistake. Run the workflow by hand
   # to rebuild it without a release.
   # One-time setup: Settings -> Pages -> Deploy from a branch -> gh-pages, / (root).
