@@ -513,6 +513,12 @@ struct VideoFileHooks {
 void setVideoFileHooks(const VideoFileHooks& hooks);
 bool videoFileHooked(); // false: another build, the game's AVI as always
 
+// The running export's sound button (the dialog's IsAudioStream, params +0x34): off, DoShoot skips its
+// real-time sound pass after the frames. The mod turns it off when it mixes the sound itself while the
+// frames render, and back on at the export's end (the dialog keeps the player's choice). False: no
+// export runs or its settings are not where expected.
+bool setVideoSound(bool on);
+
 // True while the export runs (its fiber ran this frame or the one before), with its settings.
 // False without the hook or when the game's memory doesn't look as expected.
 bool videoExport(VideoExport& out);

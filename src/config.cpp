@@ -148,6 +148,7 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("VideoHdr", "HDR10 video", "Cinematic", Bool, videoHdr, 0.0f, 1.0f),
         TMVS_FIELD("VideoHdrPeak", "HDR peak (nits)", "Cinematic", Float, videoHdrPeak, 400.0f, 4000.0f),
         TMVS_FIELD("VideoHdrWhite", "HDR paper white (nits)", "Cinematic", Float, videoHdrWhite, 100.0f, 400.0f),
+        TMVS_FIELD("VideoSoundRender", "Render sound", "Cinematic", Bool, videoSoundRender, 0.0f, 1.0f),
 
         TMVS_FIELD("AntiAliasing", "Anti-aliasing", "Image quality", Int, antiAliasing, 0.0f, 1.0f),
         TMVS_FIELD("MSAASamples", "Anti-aliasing quality", "Image quality", Int, msaaSamples, 2.0f, 8.0f),
@@ -1694,6 +1695,7 @@ void applyPreset(Settings& s, Preset preset) {
     s.videoOwnFrames = keepVideo.videoOwnFrames;
     s.videoShutter = keepVideo.videoShutter;
     s.videoLensDof = keepVideo.videoLensDof;
+    s.videoSoundRender = keepVideo.videoSoundRender;
     s.videoGrain = keepVideo.videoGrain;
     s.videoAspect = keepVideo.videoAspect;
     s.videoHdr = keepVideo.videoHdr;
@@ -2249,6 +2251,7 @@ void Config::load() {
     photoHideHud = GetPrivateProfileIntW(L"General", L"PhotoHideHud", 1, ini) != 0;
     photoHideEditor = GetPrivateProfileIntW(L"General", L"PhotoHideEditor", 0, ini) != 0;
     photoHideCar = GetPrivateProfileIntW(L"General", L"PhotoHideCar", 0, ini) != 0;
+    videoSmoothReplay = GetPrivateProfileIntW(L"General", L"VideoSmoothReplay", 0, ini) != 0;
     photoTiles = static_cast<int>(GetPrivateProfileIntW(L"General", L"PhotoTiles", 2, ini));
     photoTiles = photoTiles < 2 ? 2 : (photoTiles > 4 ? 4 : photoTiles);
     keepCaptures = std::max(0, static_cast<int>(GetPrivateProfileIntW(L"General", L"KeepCaptures", 20, ini)));
@@ -2363,6 +2366,7 @@ void Config::load() {
         settings.videoShutter = std::clamp(static_cast<float>(_wtof(target)), 45.0f, 360.0f);
     }
     settings.videoLensDof = GetPrivateProfileIntW(L"Settings", L"VideoLensDof", 1, ini) != 0;
+    settings.videoSoundRender = GetPrivateProfileIntW(L"Settings", L"VideoSoundRender", 1, ini) != 0;
     if (GetPrivateProfileStringW(L"Settings", L"VideoGrain", L"", target, 32, ini)) {
         settings.videoGrain = std::clamp(static_cast<float>(_wtof(target)), 0.0f, 1.0f);
     }
@@ -2499,6 +2503,7 @@ void Config::save() {
     ini.set(L"General", L"PhotoHideHud", photoHideHud ? L"1" : L"0");
     ini.set(L"General", L"PhotoHideEditor", photoHideEditor ? L"1" : L"0");
     ini.set(L"General", L"PhotoHideCar", photoHideCar ? L"1" : L"0");
+    ini.set(L"General", L"VideoSmoothReplay", videoSmoothReplay ? L"1" : L"0");
     wchar_t photo[32];
     swprintf(photo, 32, L"%d", photoTiles);
     ini.set(L"General", L"PhotoTiles", photo);

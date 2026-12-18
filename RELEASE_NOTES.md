@@ -1,20 +1,14 @@
-## TM Vibrant Shaders 2.1.1 and Horizon modules 2.2.1
+## TM Vibrant Shaders 2.2.0 and Horizon modules 2.3.0
 
-The minimap and calm split times on the older games, and a cleaner picture there.
+The video export renders the game's sound with the frames, and the hotkeys work next to RivaTuner.
 
-**Nations ESWC, Sunrise, Original**
-- **The minimap** (*Misc*, *Minimap*) in replays and the video export, as on Forever: the map's real blocks seen from above (*Real look*), the sea around Sunrise's Island, Bay and Coast maps. Never while you drive (TMX).
-- **Split times no longer flicker**, and the Session panel holds still.
-- **The road keeps its texture** at night and without *Game HDR*, no bright tyre-mark shapes with *Game HDR* (*Road highlight fix*, new), no washed-out ground in daylight, no light halo around pillars.
-- Blue banners and boards no longer glow like neon; no mod mowing stripes over the game's own grass; no dark zone where the fine grass ends (ESWC).
-- **Game shadows** (new, off by default): turns off the game's stair-stepped sun shadows, the mod's shadows do the job.
+**Nations/United Forever**
+- **Rendered sound** (*Video* page, *Render sound*, on by default): the game's sound is mixed while the video's frames render, in step at any render speed, with no sound pass after the frames. The mod's rain and thunder are in it too.
+- For this the game's sound plays through OpenAL Soft (`soft_oal.dll`, comes with the setup, the ModLoader and the Horizon modules). You may hear the game's reverb, which Windows' default sound device never played. It takes effect at the next game start; switch it off for the game's own sound output.
 
-**All games**
-- **The minimap can be moved**: drag it with the menu open. On Forever it also shows in replays watched from the menu.
-- **Opacity** for the split times and the Session panel; both and the minimap follow the menu's theme (Stadium, Exchange, Classic).
-- **Grass reach** (Forever and ESWC, *Game integration*): the fine grass around the car up to 3x as far. It costs FPS, 1.5x or 2x is the sensible range.
-- **Golden Hour** looks like a late sun instead of an orange filter, **Replay Cinema** like film.
-- With Horizon Client 0.4.3: Horizon's widgets (Input Display, the run widgets) in videos and photos, chosen with *Show in videos* / *Show in photos* (right-click on a widget). Not tested in my game yet.
+**All Direct3D 9 games (Forever, ESWC, Sunrise, Original)**
+- **Hotkeys with RivaTuner / MSI Afterburner**: F8, F7 and the other keys work while RivaTuner's overlay runs.
+- **No drop-outs next to RivaTuner and Horizon Host**: the menu and the keys no longer stop a few seconds after the start, and the video export no longer hangs.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`, TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
 
@@ -25,9 +19,11 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.2.1-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.3.0-horizon.zip` (four modules for Horizon's plugins folder) |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
+
+`TMVibrantShaders.dll` alone has no rendered sound (that needs `soft_oal.dll` from the zip). `openal-soft-1.25.2.tar.bz2` is the source code of OpenAL Soft (LGPL), you don't need it to play.
 
 ### Install (Nations & United Forever)
 
@@ -43,4 +39,4 @@ Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 
-What 2.1 brought: [2.1.0 release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.0). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
+What 2.1 brought: [2.1.0](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.0) and [2.1.1](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.1). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).

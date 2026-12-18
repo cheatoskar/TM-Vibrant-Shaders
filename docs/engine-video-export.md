@@ -229,7 +229,46 @@ measurement), found with a Goertzel filter, and is not run without asking first.
   still waiting, or they would come twice. During an export the rain is not faded out when the
   game is in the background (`audio::setAlwaysInFront`).
 
-### Offline sound: what it would take (plan, not built)
+### Rendered sound (VideoSoundRender, built 2026-12-17)
+
+Option 1 below, built: *Render sound* on the Video page (on by default, read at the game's start).
+`src/oalrender.cpp` points the exe's OpenAL imports at OpenAL Soft (`soft_oal.dll` beside the mod, the
+official 32-bit build 1.25.2): the 22 `al*` imports go straight to it, the 10 `alc*` imports that take a
+device or context (`alcOpenDevice`, `alcCloseDevice`, `alcCreateContext`, `alcDestroyContext`,
+`alcMakeContextCurrent`, `alcProcessContext`, `alcGetString`, `alcGetIntegerv`, `alcGetError`,
+`alcIsExtensionPresent`) are routed by device, so the capture device of `soundcapture.cpp` still reaches
+the game's own OpenAL. The game's `alcOpenDevice` gets a loopback device (`alcLoopbackOpenDeviceSOFT`,
+16-bit stereo at 48 kHz, OpenAL Soft's output limiter on), its `alcCreateContext` the loopback's format
+in front of its own attributes. `src/oalsoft.cpp` plays the loopback on a WASAPI thread of the mod (shared
+mode, 30 ms buffer, the default playback device, reopened when Windows' default changes or the device is
+lost; without a device the mix runs on and is dropped, so the game's streams keep going).
+
+During an export with an MP4 and the dialog's sound on, `videofile::opened` clears `IsAudioStream`
+(params +0x34; given back at the file's close, or when the export falls back to the game's AVI): no
+sound pass. The output thread sends silence, and at the start of every stepped frame (after the game's
+update for it, `videofile::steppedFrame` from `updateVideoExport`) the export pulls exactly the step's
+sound frames from the mixer (`StepClock`: the clock's sum in sound frames, rounded once over the run).
+The sound goes into the encoder as far as the written frames cover it (frame n ends at n / fps), and at
+the close it is padded with silence to the last written frame: picture and sound have the same length.
+
+Measured offline (`tmvs_oalrendertest`, inaudible): a click started in stepped frame k comes out at
+k x step x 48000 + 48 frames for 60 fps, 9 sub-frames at 60 fps, 29.97 fps, 24 fps and 25 sub-frames at
+30 fps (the 48 frames, 1 ms, are the output limiter's look-ahead, the same in every case); the totals
+never drift; a looped 1 kHz tone mixed in 1/540 s pieces keeps its pitch with no seams; the MP4's AAC
+track has the clicks at 1001 ms and 2001 ms.
+
+What changes for the player: all of the game's sound is mixed by OpenAL Soft instead of Creative's
+router (its own resampler and panning; EFX is there, so the game's EAX reverb is heard, which Generic
+Software never had), in stereo (a 5.1 speaker set gets the front pair), on the mod's output thread. The
+mod's weather sound (`src/audio.cpp`, live through waveOut as before) goes into the rendered sound from
+a second mixer of its own on the export's clock (`audio::exportMix`: the same rain and wind levels,
+the thunders the live sound gets, its soft limit, 44.1 kHz read at 48 kHz), added to the game's mix.
+Fallbacks, each logged: no `soft_oal.dll`, no loopback, the game opened its device before the mod
+started (ModLoader loading late), a context of the game's own OpenAL appearing: the game's OpenAL as
+before, and the export records the sound in real time. The latency measurement of the real-time pass
+uses OpenAL Soft's functions while it is active.
+
+### Offline sound: what it would take (plan, now built as option 1 above)
 
 Today the sound pass costs the clip's length once more in real time and the sound is a recording.
 An offline mix would render the game's sound in step with the fixed clock while the frames are
@@ -480,3 +519,29 @@ Calibrated on the measurement above (1440p60): 80 (the default) ≈ VMAF 96 or m
 NVENC's cap is twice the Media Foundation rate (137 Mbit/s at 80, 1440p60), only against bursts. HEVC: NVENC the same CQ (80: 60.6 Mbit/s, 96.53), the MFT 0.9 of the rate, x265 CRF 19 at 80, SVT-AV1 CRF 33. AMD's and Intel's MFTs are not measured and get NVIDIA's rates.
 
 To measure again: `build/Release/tmvs_encbench.exe <reference.mp4> <outdir> --ffmpeg <ffmpeg.exe> --batch variants.txt`, one variant per line (`name quality=80 codec=hevc nvenc=0 bframes=3 aq=1 lookahead=8 q=23 backend=ffmpeg extra="-preset slow"` ...); it prints and appends to `<outdir>\results.tsv`.
+
+## 100 Hz replay copies (tools/smoothreplay, src/misc/smoothghost.cpp)
+
+A replay's ghost keeps the car every 100 ms; the game interpolates in between (CGameGhost +0x44 is the period, `StateGetIndexFromTime` at 0x675dc0 divides the time by it). In slow motion or at 120 fps and more that shows: the car moves in straight pieces and turns in steps. A 100 Hz copy has a sample every 10 ms, one per physics tick, so the game interpolates over 10 ms instead.
+
+**What the file is.** `tmvs_replay100hz.exe <replay>` (64-bit, its own CMake project under tools/smoothreplay; called `tmvs_smoothreplay.exe` in my test builds before 2.2.0, still found under that name) loads ForeverValidator's `fv_shim.dll` (ABI 8, structure sizes checked), re-simulates the run from the replay's inputs and refuses unless the simulated finish tick is the replay's race time (a replay with its race time changed by 10 ms is refused). The new file `<name> (TMVS 100Hz).Replay.Gbx` goes beside the original (never over an existing file); the original is only read. In the copy:
+
+- the ghost's samples (chunk 0x0303F005) every 10 ms, zlib as stored blocks, the body as one LZO literal run (both valid for any decoder);
+- the game's own samples kept byte for byte at their times (every tenth sample);
+- the samples in between encoded from the simulation the way `CSceneVehicleCar::SaveState` (0x7cf090, mode 9) writes them: `CHmsDyna::SaveState` (position, `WriteQuat_6`, two `WriteVec3_4`) and `SVehicleSimpleState::SaveToStruct` (0x7ced70: speeds, rpm, inputs, dampers, wheel materials, contact and sliding bits, turbo);
+- the fields the simulation does not give, interpolated from the two original samples around (wheel rotations the short way round the circle, bytes 0x13, 0x14 and the front wheel angle) or taken from the nearer one (gearbox and flag bits, 0x11, 0x12, 0x15, 0x20 low bits, 0x21 high bits, 0x22);
+- after the finish (the game keeps recording about a second) everything interpolated from the original samples, since no simulation covers that stretch.
+
+Ghost sample k is the car after the tick at 100 k − 10 ms (sample 0: the start); this lines up bit for bit with ForeverValidator's states.
+
+**Why it cannot pass as a run.** The copy has no input events (chunk 0x03092019 keeps its action names, the entry count is 0 and the entries are gone), and its header says `validable="0"`. Nothing can re-simulate it: ForeverValidator opens it with 0 inputs and never reaches the finish (the tool checks that on every copy it writes), and the game's and TMX's checks have nothing to replay. The name says what it is.
+
+**Checked statically (my test, 13 of my replays, 2026-12-17):**
+
+- the simulated finish equals the race time on all 13; the position of every original sample (up to the finish) is reproduced bit for bit, maximum position difference 0.000000 m;
+- of the simulated fields per sample: position, forward and side speed, rpm, inputs, dampers, contact, turbo 100 %; rotation, speed and turn speed 96-100 % (±1 in the last digit: the game rounds on the x87); wheel materials 99-100 %; the sliding bits 82-97 % (the game's flag is not quite ForeverValidator's; the copy also sets it where the nearer original sample has it);
+- the copy reads back with TMVS's replay reader (src/misc/replay.cpp: race time, period 10, sample count) and an independent GBX reader (DeltaZero's); no step between two samples is larger than the car can go in 10 ms.
+
+**Not tested in the game yet:** that TrackMania plays and edits the copy (replay editor, Shoot video) like any replay. Statically the period is used everywhere the ghost is read, but the game may still look at the input events somewhere.
+
+**Not shipped in the release zip:** the tool needs ForeverValidator's `fv_shim.dll` (my 64-bit build, with its libcrypto and zlib) and a complete TrackMania United Forever `Packs` folder (ForeverValidator does not run on a Nations Forever install alone). With `tmvs_replay100hz.exe` (and `fv_shim.dll` beside it or in `%LOCALAPPDATA%\tmnf-fv-build\dist`) in the TMVS folder or beside the mod's DLL, the Video page shows the *Replays* panel with the *100 Hz replay* switch and *Make 100 Hz copy*; without the tool the panel is hidden. Tests: `tools/smoothtest.cpp` (in the main build, no game files) and `tools/smoothreplay/test_smoothreplay.py` (ctest of the 64-bit project, on the replays in `Documents\TrackMania\Tracks\Replays`; copies go to the build folder).

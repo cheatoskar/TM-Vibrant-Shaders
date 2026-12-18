@@ -110,8 +110,13 @@ def check_paths():
                 return hook[start:i]
         return ""
     problems = []
-    if "g_callbacks.preReset" not in fn("resetDetour"):
-        problems.append("resetDetour does not call preReset")
+    # Since 2.2.0 Present and Reset have two entries each (the inline jump and, when another hook cut that out,
+    # the method table: src/devicechain.h); both go through one body.
+    if "g_callbacks.preReset" not in fn("resetBody"):
+        problems.append("resetBody does not call preReset")
+    for entry in ("resetDetour", "resetTableDetour"):
+        if "resetBody(" not in fn(entry):
+            problems.append("%s does not go through resetBody" % entry)
     if "g_callbacks.preReset" not in fn("hostedBeforeReset"):
         problems.append("hostedBeforeReset (Horizon Host's before_reset) does not call preReset")
     if "g_callbacks.preReset" not in fn("releaseAhead"):
@@ -121,8 +126,11 @@ def check_paths():
         problems.append("testCooperativeLevelDetour does not release ahead on D3DERR_DEVICENOTRESET")
     if "{kTestCooperativeLevel," not in hook:
         problems.append("TestCooperativeLevel is not in kDetours")
-    if "releaseAhead(" not in fn("presentDetour"):
-        problems.append("presentDetour does not release ahead on D3DERR_DEVICELOST")
+    if "releaseAhead(" not in fn("presentBody"):
+        problems.append("presentBody does not release ahead on D3DERR_DEVICELOST")
+    for entry in ("presentDetour", "presentTableDetour"):
+        if "presentBody(" not in fn(entry):
+            problems.append("%s does not go through presentBody" % entry)
     for p in problems:
         print("check_reset_release: %s (src/hook.cpp): a Reset that goes around one hook fails while our resources live" % p)
     if problems:

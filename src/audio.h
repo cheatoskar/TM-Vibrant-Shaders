@@ -1,6 +1,7 @@
 #pragma once
 #include "settings.h"
 #include <windows.h>
+#include <cstdint>
 
 namespace tmshaders {
 namespace audio {
@@ -20,6 +21,14 @@ bool renderWav(const wchar_t* path, float rain, float volume, float wind = 0.0f)
 bool decodeToWav(const wchar_t* mp3Path, const wchar_t* wavPath);
 // Previewer: play as if the game were in front (the console window belongs to another process).
 void setAlwaysInFront(bool on);
+
+// The video export's rendered sound (src/oalrender.h): a second mixer of the weather sound on the
+// export's clock, added to the game's sound. exportMix adds `frames` interleaved stereo frames at
+// `rate` (resampled from the weather's 44.1 kHz) with the same level, thunders and soft limit as the
+// live sound, which keeps playing as before. Game thread only.
+void exportBegin();
+void exportMix(int16_t* pcm, int frames, int rate);
+void exportEnd();
 
 } // namespace audio
 } // namespace tmshaders

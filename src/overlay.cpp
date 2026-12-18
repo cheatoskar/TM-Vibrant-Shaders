@@ -14,6 +14,7 @@
 #include "misc/misc.h"
 #include "modpack.h"
 #include "photo.h"
+#include "smoothcopy.h"
 #include "thumbnails.h"
 #include "update.h"
 #include "imgui.h"
@@ -396,6 +397,7 @@ const char* g_menuWhy = nullptr;
 void hotkeyMessage(unsigned vk, keys::Action action, LPARAM lparam) {
     const bool posted = ((lparam >> 16) & 0xFF) == 0;
     if (posted) keys::push(action);
+    else keys::messageKey(vk, action); // a real press: done from here if polling is blind (RivaTuner)
     static int s_lines = 0;
     if (s_lines >= 100) return;
     s_lines++;
@@ -489,6 +491,11 @@ bool ours(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         case keys::Action::PhotoPanel:
             hotkeyMessage(static_cast<unsigned>(wparam), action, lparam);
             return true;
+        case keys::Action::Capture:
+        case keys::Action::Reload:
+        case keys::Action::Trace:
+            keys::messageKey(static_cast<unsigned>(wparam), action); // the game still gets the key
+            break;
         default:
             break;
         }
@@ -795,6 +802,7 @@ static bool legacySupports(const Field& f) {
 static void legacyHost(menu::Host& host) {
     host.resourcePacks = nullptr; // no mod packs hook
     host.vrState = nullptr;
+    host.smoothCopyStart = nullptr; // ForeverValidator knows only the Forever games' physics
     host.photoHideCar = true;     // the game's own visible bit of each car (engine.cpp, legacyHideCars)
     host.photoHideEditor = false; // no hook on the replay editor's panels
     host.photoAutoMode = engine::legacyFeatures().freeCam; // its free camera's switch, where found
@@ -889,6 +897,10 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     if (misc::kAvailable) host.miscPage = [] { misc::drawPage(); };
     host.clipsPanel = [] { clips::drawRecording(); };
     host.clipsSaving = [] { clips::drawSaving(); };
+    host.smoothCopyStart = [] { smoothcopy::start(); };
+    host.smoothCopyBusy = [] { return smoothcopy::busy(); };
+    host.smoothCopyStatus = [] { return smoothcopy::status(); };
+    host.smoothCopyTool = [] { return smoothcopy::toolFound(); };
     host.vrState = [] { return !hook::handedOver() ? 0 : (hook::observeOnly() ? 1 : 2); };
     if (engine::legacy()) legacyHost(host);
     host.hideDetached = capturing;

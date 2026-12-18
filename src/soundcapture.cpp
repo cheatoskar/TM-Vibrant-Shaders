@@ -1,4 +1,5 @@
 #include "soundcapture.h"
+#include "oalrender.h"
 #include "engine.h"
 #include "hook.h"
 #include "log.h"
@@ -90,7 +91,9 @@ constexpr int kAlBuffer = 0x1009, kAlGain = 0x100A, kAlSourceRelative = 0x202, k
 constexpr int kAlcFrequency = 0x1007, kAlcDeviceSpecifier = 0x1005;
 
 double measureLatency(loopback::Capture& capture, std::string& why) {
-    HMODULE al = GetModuleHandleW(L"OpenAL32.dll");
+    // The game's sound through OpenAL Soft (oalrender.h): its context is there, not in the game's OpenAL32.dll.
+    HMODULE al = oalrender::module();
+    if (!al) al = GetModuleHandleW(L"OpenAL32.dll");
     const auto get = [al](const char* name) { return al ? GetProcAddress(al, name) : nullptr; };
     const auto genSources = reinterpret_cast<AlGenFn>(get("alGenSources"));
     const auto deleteSources = reinterpret_cast<AlDeleteFn>(get("alDeleteSources"));

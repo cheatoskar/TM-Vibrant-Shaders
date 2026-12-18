@@ -7432,6 +7432,22 @@ void setVideoFileHooks(const VideoFileHooks& hooks) {
     g_videoFile = hooks;
 }
 
+bool setVideoSound(bool on) {
+    if (g_legacy || !g_doShoot || !g_shooter || g_engineFrames - g_shootFrame > 3) return false;
+    BYTE* shooter = static_cast<BYTE*>(g_shooter);
+    __try {
+        if (!readable(shooter, kShooterParams + sizeof(void*))) return false;
+        BYTE* params = *reinterpret_cast<BYTE* const*>(shooter + kShooterParams);
+        if (!params || !readable(params, kVideoParamsSize)) return false;
+        int* sound = reinterpret_cast<int*>(params + 0x34);
+        if (*sound != 0 && *sound != 1) return false; // not the boolean we know
+        *sound = on ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+
 bool videoFileHooked() {
     return g_aviOpen && g_aviVideoOpen && g_aviVideoWrite && g_aviAudioOpen && g_aviAudioWrite && g_aviDestroy;
 }

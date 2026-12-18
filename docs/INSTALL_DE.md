@@ -46,7 +46,7 @@ Liegt das Spiel unter *Programme*, fragt Windows nach Admin-Rechten. Warnt Windo
 ## Installation von Hand
 
 - **Mit ModLoader:** Den Ordner `TM Vibrant Shaders` aus der ZIP nach `%LOCALAPPDATA%\TMLoader\database\TmForever\products\` kopieren (in die Adresszeile des Explorers einfügen) und die Mod im ModLoader anhaken.
-- **Ohne ModLoader:** `TM Vibrant Shaders\<Version>\TMVibrantShaders.dll` neben die `TmForever.exe` kopieren und in **`d3d9.dll`** umbenennen.
+- **Ohne ModLoader:** `TM Vibrant Shaders\<Version>\TMVibrantShaders.dll` neben die `TmForever.exe` kopieren und in **`d3d9.dll`** umbenennen. Für den gerenderten Ton im Videoexport auch `soft_oal.dll` und `OpenAL-Soft-LICENSE.txt` aus demselben Ordner daneben legen (Namen behalten).
 
 Nur einen der beiden Wege nutzen. Eine andere `d3d9.dll` (zum Beispiel ReShade) kann nicht gleichzeitig im selben Spielordner liegen. Mit anderen ModLoader-Mods läuft der Mod zusammen, auch mit dem Tacho-Mod CenterSpeed: Dann öffnet `F5` das Menü, weil CenterSpeed `F8` belegt.
 

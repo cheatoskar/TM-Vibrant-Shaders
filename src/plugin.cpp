@@ -331,7 +331,8 @@ struct ExportStats {
     unsigned frames = 0;      // rendered frames of the export
     unsigned stepped = 0;     // of them on the video's clock
     unsigned before = 0;      // before it stepped (its dialog, the first frame)
-    unsigned after = 0;       // after it stepped: the game plays the clip again in real time for its sound
+    unsigned after = 0;       // after it stepped: the game plays the clip again in real time for its sound, or (sound mixed) closes the file
+    bool soundMixed = false;  // the sound was mixed with the frames: no sound pass after them
     double clockStart = 0.0;  // the effects' clock at its start
     double gameStart = 0.0;   // the game's clock at its start
     double clockEnd = 0.0, gameEnd = 0.0; // both at its last stepped frame
@@ -6358,7 +6359,14 @@ void processSceneOne(IDirect3DDevice9* device) {
 // (the first frame of the video doesn't fade in from the editor's view).
 void updateVideoExport() {
     engine::VideoExport v;
-    const bool on = Config::get().settings.videoExportBest && engine::videoExport(v);
+    // The export's file and its mixed sound: also without Best export quality.
+    const bool running = engine::videoExport(v);
+    if (running && v.step > 0.0) {
+        videofile::steppedFrame(v.step);
+    } else if (!running) {
+        videofile::noExport();
+    }
+    const bool on = Config::get().settings.videoExportBest && running;
     ExportStats& stats = g_exportStats;
     // The frame that just ended, if it was one of the video's.
     if (g_exporting && g_frameStepped) {
@@ -6409,11 +6417,14 @@ void updateVideoExport() {
         videofile::flushOwnFrames();
         // Expected: n x n samples a frame with the supersampling inside a frame, else one (the
         // sub-frames are frames of their own). Frames before and after the video's: its dialog,
-        // and DoShoot playing the clip again in real time to record the sound.
-        TMVS_LOG("video export ended: %u frames (%u before it shot, %u on the video's clock, %u after: the sound pass), while it shot the "
+        // and DoShoot playing the clip again in real time to record the sound (with the sound mixed
+        // with the frames there is no such pass, only the few frames until it closes the file).
+        TMVS_LOG("video export ended: %u frames (%u before it shot, %u on the video's clock, %u after: %s), while it shot the "
                  "effects' clock advanced %.2f s, the game's %.2f s; main cameras shaded in a frame of the video %d..%d (expected %d), "
                  "rendered at most %d, other cameras of the video's size at most %d",
-                 stats.frames, stats.before, stats.stepped, stats.after, stats.clockEnd - stats.clockStart, stats.gameEnd - stats.gameStart,
+                 stats.frames, stats.before, stats.stepped, stats.after,
+                 stats.soundMixed ? "until the file closed, no sound pass (the sound was mixed with the frames)" : "the sound pass, if the game's sound was on",
+                 stats.clockEnd - stats.clockStart, stats.gameEnd - stats.gameStart,
                  (std::max)(stats.samplesLeast, 0), stats.samplesSeen, g_export.samplesPerFrame, stats.rendersSeen, stats.othersSeen);
         TMVS_LOG("video export: %u main cameras took the engine's matrices (%u had none set within them), %u copied from a float "
                  "target; the last shaded target %ux%u format %d",
@@ -6460,6 +6471,7 @@ void updateVideoExport() {
         }
         stats.clockEnd = g_videoClock;
         stats.gameEnd = v.gameClock;
+        stats.soundMixed = videofile::soundMixed();
     } else if (g_videoClock >= 0.0) {
         g_clockOffset = static_cast<float>(g_videoClock - static_cast<double>(seconds()));
         g_videoClock = -1.0;

@@ -154,9 +154,36 @@ void resetTotals() {
     expect(tr.totals().cycles == 2, "the totals start again (the cycle open at the reset counts after it)");
 }
 
+// The video export's timing (allTotals): every frame cycle counts, shaded or not, presented or not,
+// however long (a 4K export frame takes seconds), and only resetAllTotals starts it over.
+void allTotals() {
+    Tracker tr;
+    int64_t t = 0;
+    t = frame(tr, t, true);
+    tr.resetAllTotals();
+    t = frame(tr, t, false);                   // a sub-frame: never presented as shaded
+    t = frame(tr, t, true, false);
+    // A long frame: 400 ms of rendering (dropped by the perf line, kept here).
+    tr.point(Point::FrameBeginEnter, t);
+    tr.point(Point::FrameBeginDone, t + 1);
+    tr.point(Point::FrameEndEnter, t + 401);
+    tr.point(Point::FrameEndDone, t + 402);
+    t += 405;
+    tr.point(Point::FrameBeginEnter, t);
+    const Totals& a = tr.allTotals();
+    expect(a.cycles == 4, "every frame closed since the reset (the one open at the reset too)");
+    expect(near(phase(a, Phase::Render), 3 * 6.0 + 400.0), "the long frame's rendering is kept");
+    expect(near(a.total(), 3 * 20.0 + 405.0), "every phase of the four");
+    expect(near(mod(a, Phase::Render), 3 * 2.0), "the mod's time in rendering");
+    expect(near(a.blocked, 0.75), "blocked three times 0.25");
+    tr.resetTotals();
+    expect(tr.allTotals().cycles == 4, "the perf line's reset leaves them");
+}
+
 } // namespace
 
 int main() {
+    allTotals();
     engineFrames();
     unshadedLeftOut();
     longGapLeftOut();

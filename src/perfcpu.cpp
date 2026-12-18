@@ -18,6 +18,7 @@ double Totals::total() const {
 
 void Tracker::addPhase(Phase p, int64_t from, int64_t to) {
     const double d = ms(to - from);
+    if (d >= 0.0) m_cycle.rawPhase[static_cast<int>(p)] += d;
     if (d < 0.0 || d > kLongMs) {
         m_cycle.broken = true;
         return;
@@ -27,6 +28,20 @@ void Tracker::addPhase(Phase p, int64_t from, int64_t to) {
 
 void Tracker::close() {
     const Cycle& c = m_cycle;
+    if (c.marks) {
+        Totals& a = m_all;
+        a.cycles++;
+        for (int i = 0; i < static_cast<int>(Phase::Count); i++) {
+            a.phase[i] += c.rawPhase[i];
+            a.mod[i] += c.rawMod[i];
+        }
+        a.blocked += c.blocked;
+        if (c.presentCallSeen) {
+            a.presentCall += c.presentCall;
+            a.presentCalls++;
+        }
+        a.marks = true;
+    }
     if (c.presented && c.shaded && !c.broken) {
         Totals& t = m_totals;
         t.cycles++;
@@ -81,6 +96,7 @@ void Tracker::modLeave(int64_t now) {
     if (m_depth <= 0) return;
     if (--m_depth == 0) {
         const double d = ms(now - m_modStart);
+        if (d >= 0.0) m_cycle.rawMod[static_cast<int>(m_modPhase)] += d;
         if (d >= 0.0 && d <= kLongMs) m_cycle.mod[static_cast<int>(m_modPhase)] += d;
         else m_cycle.broken = true;
     }

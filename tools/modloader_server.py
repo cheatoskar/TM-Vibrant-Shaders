@@ -5,11 +5,13 @@ A ModLoader server is a folder URL whose index.json lists products and their ver
 (format of https://fullspeed.mooo.com/modloader/index.json, api 1). For every version the
 ModLoader downloads `download_link` (a zip), checks its SHA-256 against `hash_sha256`, unpacks it
 into database/TmForever/products/<product>/<version>/ and writes the version entry next to it
-as description.yaml. So the zip holds only the version folder's files (here: the DLL), flat.
+as description.yaml. So the zip holds only the version folder's files, flat: the DLL, and from
+EXTRAS_FROM on the files beside it in the setup zip's version folder (soft_oal.dll and its licence).
 
-  zip       TMVibrantShaders.dll -> TMVS-modloader.zip (byte-identical for the same DLL)
+  zip       TMVibrantShaders.dll [+ extras] -> TMVS-modloader.zip (byte-identical for the same files)
   index     index.json (stable releases) and beta/index.json (stable + pre-releases) from the
-            GitHub releases' TMVibrantShaders.dll (from MIN_VERSION on). Each version's zip is
+            GitHub releases' TMVibrantShaders.dll (from MIN_VERSION on; from EXTRAS_FROM on also
+            the other files of the version folder in the release's TM-Vibrant-Shaders.zip). Each version's zip is
             written next to the index (files/<version>/TMVS-modloader.zip) and served from there,
             so the releases carry no ModLoader zip that people download by mistake; changelogs
             from CHANGELOG.md
@@ -32,6 +34,10 @@ REPO = "cheatoskar/TM-Vibrant-Shaders"
 PRODUCT = "TM Vibrant Shaders"  # the product folder name; the setup installs into the same folder
 ASSET = "TMVS-modloader.zip"
 DLL = "TMVibrantShaders.dll"
+SETUP_ZIP = "TM-Vibrant-Shaders.zip"  # the release's setup zip: "TM Vibrant Shaders/<version>/..." inside
+# From this version on the ModLoader zip also carries the version folder's other files (soft_oal.dll,
+# OpenAL-Soft-LICENSE.txt). Older versions keep their DLL-only zips, byte for byte.
+EXTRAS_FROM = (2, 2, 0)
 GAME = "TmForever"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHANGELOG_LIMIT = 6000  # characters per version; the ModLoader shows it as plain text
@@ -83,18 +89,41 @@ def read_version_yaml(path):
 # ---------------------------------------------------------------------------------------------
 # zip
 
-def make_zip(dll, out):
-    """The DLL alone at the zip's root, fixed timestamp: the same DLL gives the same bytes."""
-    info = zipfile.ZipInfo(DLL, date_time=(2020, 1, 1, 0, 0, 0))
-    info.compress_type = zipfile.ZIP_DEFLATED
-    info.external_attr = 0o644 << 16
-    info.create_system = 0
+def make_zip(dll, out, extras=()):
+    """The DLL at the zip's root, then `extras` ([(name, bytes)], sorted by name), fixed timestamps:
+    the same files give the same bytes."""
     with open(dll, "rb") as f:
-        data = f.read()
+        files = [(DLL, f.read())] + sorted(extras)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        for name, data in files:
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            info.create_system = 0
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     return sha256_file(out)
+
+
+def version_folder_extras(setup_zip, version):
+    """The files beside the DLL in the setup zip's "TM Vibrant Shaders/<version>/" (not the DLL, not
+    description.yaml, no sub-folders): [(name, bytes)]."""
+    prefix = f"{PRODUCT}/{version}/"
+    out = []
+    with zipfile.ZipFile(setup_zip) as z:
+        for n in z.namelist():
+            name = n.replace("\\", "/")
+            if not name.startswith(prefix) or name.endswith("/"):
+                continue
+            rest = name[len(prefix):]
+            if "/" in rest or rest in (DLL, "description.yaml"):
+                continue
+            out.append((rest, z.read(n)))
+    return sorted(out)
+
+
+def wants_extras(version):
+    return semver_key(version)[:3] >= EXTRAS_FROM
 
 
 def sha256_file(path):
@@ -253,7 +282,7 @@ def build_index(releases, product_meta, version_meta, sections, zip_for):
         if not dll or semver_key(version) < semver_key(MIN_VERSION):
             skipped.append(tag)
             continue
-        link, digest = zip_for(version, dll)
+        link, digest = zip_for(version, dll, rel)
         entry = {
             "executable": version_meta["executable"],
             "dependencies": version_meta["dependencies"],
@@ -421,9 +450,17 @@ def cmd_index(args):
     cache = args.cache or os.path.join(tempfile.gettempdir(), "tmvs-modloader-cache")
     base = (args.base_url or default_base_url(args.repo)).rstrip("/")
 
-    def zip_for(version, dll):
+    def zip_for(version, dll, rel):
         rel_path = f"{FILES}/{version}/{ASSET}"
-        digest = make_zip(fetch_asset(dll, cache, local), os.path.join(args.out_dir, *rel_path.split("/")))
+        extras = []
+        if wants_extras(version):
+            setup = next((a for a in rel.get("assets", []) if a.get("name") == SETUP_ZIP), None)
+            if not setup:
+                raise SystemExit(f"{version}: no {SETUP_ZIP} in the release (its version folder's other files go into the ModLoader zip)")
+            extras = version_folder_extras(fetch_asset(setup, cache, local), version)
+        digest = make_zip(fetch_asset(dll, cache, local), os.path.join(args.out_dir, *rel_path.split("/")), extras)
+        if extras:
+            print(f"{version}: {DLL} + {', '.join(n for n, _ in extras)}")
         return f"{base}/{rel_path}", digest
 
     stable, beta, skipped = build_index(releases, product_meta, version_meta, sections, zip_for)
@@ -477,18 +514,32 @@ def cmd_selftest(args):
     os.remove(zip_path + ".again")
     print(f"zip: {zip_path} ({os.path.getsize(zip_path)} bytes, sha256 {digest})")
 
-    def release(tag, pre, with_dll=True):
+    def release(tag, pre, with_dll=True, with_setup=False):
         assets = [{"name": "SHA256SUMS.txt", "browser_download_url": f"https://github.com/{REPO}/releases/download/{tag}/SHA256SUMS.txt"}]
         if with_dll:
             assets.append({"name": DLL, "browser_download_url": f"https://github.com/{REPO}/releases/download/{tag}/{DLL}"})
+        if with_setup:
+            assets.append({"name": SETUP_ZIP, "browser_download_url": f"https://github.com/{REPO}/releases/download/{tag}/{SETUP_ZIP}"})
         return {"tag_name": tag, "prerelease": pre, "draft": False, "body": "Notes for " + tag + "\n<details>x</details>",
                 "html_url": f"https://github.com/{REPO}/releases/tag/{tag}", "assets": assets}
 
     releases = [release("v1.4.1-beta.1", True), release("v1.4.0", False), release("v1.3.0", False),
-                release("v1.4.0-rc.2", True, with_dll=False), {"tag_name": "v1.5.0", "draft": True, "assets": []}]
+                release("v1.4.0-rc.2", True, with_dll=False), {"tag_name": "v1.5.0", "draft": True, "assets": []},
+                release("v2.2.0", False, with_setup=True)]
     rel_path = os.path.join(work, "releases.json")
     write_json(rel_path, releases)
+    # 2.2.0's setup zip: the product folder with soft_oal.dll and its licence beside the DLL.
+    setup_path = os.path.join(work, SETUP_ZIP)
+    extras_want = [("OpenAL-Soft-LICENSE.txt", b"licence"), ("soft_oal.dll", b"MZ soft")]
+    with zipfile.ZipFile(setup_path, "w") as z:
+        z.writestr(f"{PRODUCT}/description.yaml", "name: x")
+        z.writestr(f"{PRODUCT}/2.2.0/description.yaml", "executable: x")
+        z.write(dll, f"{PRODUCT}/2.2.0/{DLL}")
+        for name, data in extras_want:
+            z.writestr(f"{PRODUCT}/2.2.0/{name}", data)
+        z.writestr("README.txt", "readme")
     local = [f"{a['browser_download_url']}={dll}" for r in releases for a in r["assets"] if a["name"] == DLL]
+    local += [f"{a['browser_download_url']}={setup_path}" for r in releases for a in r["assets"] if a["name"] == SETUP_ZIP]
     site = os.path.join(work, "site", "modloader")
     base = default_base_url(REPO)
     ns = argparse.Namespace(releases=rel_path, repo=REPO, description=os.path.join(ROOT, "packaging", "description.yaml"),
@@ -499,13 +550,19 @@ def cmd_selftest(args):
     stable = json.load(open(os.path.join(site, "index.json"), encoding="utf-8"))
     beta = json.load(open(os.path.join(site, "beta", "index.json"), encoding="utf-8"))
     problems = []
-    if list(stable["products"][PRODUCT]["versions"]) != ["1.4.0"]:
-        problems.append("stable index must list only 1.4.0")
-    if list(beta["products"][PRODUCT]["versions"]) != ["1.4.0", "1.4.1-beta.1"]:
-        problems.append("beta index must list 1.4.0 and 1.4.1-beta.1, ascending")
+    if list(stable["products"][PRODUCT]["versions"]) != ["1.4.0", "2.2.0"]:
+        problems.append("stable index must list 1.4.0 and 2.2.0")
+    if list(beta["products"][PRODUCT]["versions"]) != ["1.4.0", "1.4.1-beta.1", "2.2.0"]:
+        problems.append("beta index must list 1.4.0, 1.4.1-beta.1 and 2.2.0, ascending")
     for v, e in beta["products"][PRODUCT]["versions"].items():
-        if e["download_link"] != f"{base}/{FILES}/{v}/{ASSET}" or e["hash_sha256"] != digest:
-            problems.append(f"{v}: the zip must be served next to the index and be the DLL's zip")
+        if e["download_link"] != f"{base}/{FILES}/{v}/{ASSET}":
+            problems.append(f"{v}: the zip must be served next to the index")
+        if v != "2.2.0" and e["hash_sha256"] != digest:
+            problems.append(f"{v}: the zip must be the DLL's zip")
+    with zipfile.ZipFile(os.path.join(site, FILES, "2.2.0", ASSET)) as z:
+        names = z.namelist()
+        if names != [DLL] + [n for n, _ in extras_want] or z.read(DLL) != open(dll, "rb").read():
+            problems.append(f"2.2.0: the zip must hold the DLL, then soft_oal.dll and its licence ({names})")
     cl = stable["products"][PRODUCT]["versions"]["1.4.0"]["changelog"]
     if "**" in cl or "`" in cl or "Release notes: https://github.com/" not in cl:
         problems.append("changelog is not plain text with the release link")

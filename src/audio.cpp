@@ -465,7 +465,68 @@ bool writeWav(const wchar_t* path, const std::vector<int16_t>& pcm) {
     return true;
 }
 
+// The export's weather mixer (exportBegin .. exportEnd): its own Mixer, fed by the same values as
+// the live one, at 44.1 kHz, read at the export's rate by linear interpolation.
+struct ExportMixer {
+    Mixer mix;
+    int serial = 0;
+    float volume = 0.0f;
+    std::vector<float> source; // interleaved stereo at kRate, already limited (-1 .. 1)
+    double position = 0.0;     // in source frames
+    std::vector<float> scratch;
+};
+ExportMixer* g_exportMixer = nullptr;
+
 } // namespace
+
+void exportBegin() {
+    exportEnd();
+    g_exportMixer = new ExportMixer();
+    g_exportMixer->mix.loadRain();
+    g_exportMixer->serial = g_thunderSerial.load();
+    g_exportMixer->volume = g_volume.load();
+}
+
+void exportEnd() {
+    delete g_exportMixer;
+    g_exportMixer = nullptr;
+}
+
+void exportMix(int16_t* pcm, int frames, int rate) {
+    ExportMixer* e = g_exportMixer;
+    if (!e || frames <= 0 || rate <= 0) return;
+    const int serial = g_thunderSerial.load();
+    if (serial != e->serial) {
+        e->serial = serial;
+        e->mix.startThunder(g_thunderDistance.load(), g_thunderPan.load());
+    }
+    const double stepSource = static_cast<double>(kRate) / rate;
+    const size_t needed = static_cast<size_t>(e->position + stepSource * frames) + 2;
+    constexpr int kChunk = 256;
+    while (e->source.size() / 2 < needed) {
+        e->scratch.assign(static_cast<size_t>(kChunk) * 2, 0.0f);
+        e->mix.render(e->scratch.data(), kChunk, g_rain.load(), g_wind.load());
+        const float target = g_volume.load();
+        for (int i = 0; i < kChunk * 2; i++) {
+            e->volume += (target - e->volume) * 0.0005f;
+            const float v = tanhf(e->scratch[static_cast<size_t>(i)] * e->volume);
+            e->source.push_back(std::isfinite(v) ? v : 0.0f);
+        }
+    }
+    for (int i = 0; i < frames; i++) {
+        const size_t a = static_cast<size_t>(e->position);
+        const float f = static_cast<float>(e->position - static_cast<double>(a));
+        for (int c = 0; c < 2; c++) {
+            const float s0 = e->source[a * 2 + c], s1 = e->source[(a + 1) * 2 + c];
+            const float v = (s0 + (s1 - s0) * f) * 32000.0f + pcm[i * 2 + c];
+            pcm[i * 2 + c] = static_cast<int16_t>(fmaxf(fminf(v, 32767.0f), -32768.0f));
+        }
+        e->position += stepSource;
+    }
+    const size_t used = static_cast<size_t>(e->position);
+    e->source.erase(e->source.begin(), e->source.begin() + static_cast<ptrdiff_t>(used * 2));
+    e->position -= static_cast<double>(used);
+}
 
 void setAlwaysInFront(bool on) {
     g_alwaysInFront = on;

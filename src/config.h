@@ -145,6 +145,8 @@ public:
     float photoDof = 0.5f;
     bool mapFileNames = true; // photos and videos named after the map (else photo_001, video_...)
     bool splitPhotoLabels = true; // the compare split's names burnt into photos (TMNF)
+    // Video page: the 100 Hz replay switch shows Make 100 Hz copy (src/smoothcopy.h; not in presets).
+    bool videoSmoothReplay = false;
     // Colour look-up table on top of every preset: a .cube file in TMVS\luts ("" = none)
     // and how much of it (0..1).
     std::string lutFile;
