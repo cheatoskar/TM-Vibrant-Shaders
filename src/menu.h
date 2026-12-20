@@ -122,6 +122,9 @@ struct Host {
     std::function<ImTextureID(int)> icon;
     // What auto quality turned off right now (null: nothing, or no auto quality in this game).
     std::function<const char*()> autoQualityReduced;
+    // The open map's shadows are still those of the other time of day (its lightmap was baked at load
+    // with or without real night, and the look switched since): a short line for the player, null none.
+    std::function<const char*()> mapLightNote;
     // The comments of the map open in the editor (Author's Shader).
     std::function<bool(std::string&)> mapComments;
     std::function<bool(const std::string&)> setMapComments;

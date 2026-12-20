@@ -877,6 +877,11 @@ void fillHost(menu::Host& host, IDirect3DDevice9* device, bool capturing) {
     host.icon = [device](int size) { return static_cast<ImTextureID>(reinterpret_cast<intptr_t>(thumbnails::icon(device, size))); };
     const AutoQuality* aq = g_status.autoQuality;
     host.autoQualityReduced = [aq]() -> const char* { return aq && aq->reducedCount() ? aq->summary() : nullptr; };
+    host.mapLightNote = []() -> const char* {
+        if (!engine::lightmapStale()) return nullptr;
+        return engine::mapLitAtNight() ? "This map keeps its day shadows until you load it again."
+                                       : "This map keeps its night shadows until you load it again.";
+    };
     host.mapComments = [](std::string& comments) { return engine::currentMapComments(comments); };
     host.setMapComments = [](const std::string& comments) { return engine::setCurrentMapComments(comments); };
     host.fNumber = [](float dof) { return photo::fNumber(dof); };

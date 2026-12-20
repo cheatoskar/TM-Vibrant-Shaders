@@ -687,6 +687,11 @@ add_executable(tmvs_sharetest tools/sharetest.cpp)
 target_link_libraries(tmvs_sharetest PRIVATE tmvs_core)
 target_compile_options(tmvs_sharetest PRIVATE ${TMVS_OPTIONS})
 
+# Presets per map type against Discard, Reset preset, hand picks and share codes (development tool).
+add_executable(tmvs_moodpicktest tools/moodpicktest.cpp)
+target_link_libraries(tmvs_moodpicktest PRIVATE tmvs_core)
+target_compile_options(tmvs_moodpicktest PRIVATE ${TMVS_OPTIONS})
+
 # Intensity test (TMVS 2.0): Extreme is each preset as tuned, High the same without the space skies,
 # Medium and Low only toward neutral (development tool).
 add_executable(tmvs_intensitytest tools/intensitytest.cpp)
@@ -791,7 +796,7 @@ target_compile_options(tmvs_modulelogictest PRIVATE ${TMVS_OPTIONS})
 # The test tools write their log and data next to them (tools/testenv.cpp), never into the player's
 # Documents\TrackMania\TMVS. Not the two that read the player's own files on purpose (packtest: the
 # resource packs, replaytest: the replays).
-set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
+set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_initest tmvs_sharetest tmvs_moodpicktest tmvs_intensitytest tmvs_clipstest tmvs_clipsbench
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
   tmvs_readbacktest tmvs_perfcputest tmvs_shaderpatchtest)
 if(TMVS_MISC_TOOLS)
@@ -816,7 +821,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest moodpicktest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()
