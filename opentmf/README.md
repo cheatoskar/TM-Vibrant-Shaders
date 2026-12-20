@@ -95,13 +95,14 @@ cmake --build <build> --config Release --target tmvs_presetdump tmvs_preview
 python tools/opentmf/make_looks.py <build>/Release/tmvs_presetdump.exe      (also writes plugin.json)
 cargo build --release --offline --manifest-path tools/opentmf/wgsl-check/Cargo.toml
 tmvs-wgsl-check validate opentmf/tmvs-look
-python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.exe <work dir> capture_449.tmcap ...
+python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.exe <work dir> capture_462.tmcap ...
 ```
 
 ## How close it is
 
-`tools/opentmf/parity.py` on four of my captures (2560x1440: 449 day with the sun in view, 462 sunset, 463 night,
-444 day without the sun). Both sides start from the same HDR image: the game's picture, linearised, with TMVS'
+`tools/opentmf/parity.py` on my captures 462 (sunset) and 463 (night), 2560x1440 (re-run 2026-12-20 with the pack of
+this folder; the first run also had 449, day with the sun in view, and 444, day without it, whose files are no longer
+on disk; the worst values below were from 463 in both runs, only the sunset and day cases are one capture fewer). Both sides start from the same HDR image: the game's picture, linearised, with TMVS'
 lighting pass cut out in a copy of `tmvs.hlsl` that only the script uses (that pass also tames the sun glare the
 game bakes into the road, which no screen pass can do). "Effect" is how much the case changes TMVS' own image
 (mean difference to its neutral image, 8-bit steps), the rest is TMVS against the pack, worst of the four captures.
@@ -125,7 +126,7 @@ game bakes into the road, which no screen pass can do). "Effect" is how much the
 | Vignette 0.8 | 6.2 - 12.3 | 0.68 | 5 | 1.04 % | 0.68 % |
 | FilmGrain 0.15 | 3.5 - 5.1 | 7.14 | 24 | 58 % | 8.6 % |
 | Sharpen 1 | 0.03 - 0.43 | 0.52 | 3 | 0.93 % | 0.58 % |
-| DepthOfField 1, focus 12 m | 7.9 - 18.6 | 0.78 | 5 | 1.23 % | 0.03 % |
+| DepthOfField 1, focus 12 m | 9.2 - 14.8 | 0.65 | 4 | 0.68 % | 0.01 % |
 | LUT (a warm test look) | 5.3 - 6.8 | 0.58 | 5 | 1.01 % | 0.45 % |
 | Vibrant, Medium | 3.0 - 5.1 | 0.94 | 17 | 2.57 % | 1.06 % |
 | Vibrant, Extreme | 4.8 - 7.3 | 1.18 | 22 | 2.77 % | 1.41 % |
@@ -133,19 +134,21 @@ game bakes into the road, which no screen pass can do). "Effect" is how much the
 | Golden Hour, High | 4.1 - 4.9 | 0.84 | 6 | 1.07 % | 0.61 % |
 | Dreamy, Medium | 6.9 - 9.3 | 0.86 | 6 | 1.15 % | 0.73 % |
 | Night, Medium | 1.5 - 3.0 | 0.65 | 3 | 0.85 % | 0.54 % |
-| Replay Cinema, Extreme | 5.9 - 10.7 | 1.38 | 8 | 3.78 % | 0.23 % |
+| Replay Cinema, Extreme | 5.9 - 8.2 | 1.15 | 4 | 0.83 % | 0.17 % |
 
-On the three day and sunset captures every case except grain stays below 0.05 % of pixels off by more than 4
-(depth of field and Replay Cinema: up to 1.2 and 3.8 %, the bokeh's sample noise). The worst values above are
+On the sunset capture every case except grain stays below 0.05 % of pixels off by more than 4
+(depth of field and Replay Cinema: 0.7 and 0.8 %, the bokeh's sample noise; the depth of field is closer than in the
+first run since the blur reads the closest depth of each 2x2 block like TMVS). The worst values above are
 all from the night capture 463, and there only on floodlights and neon: TMVS lifts what the game drew nearly
 white on night maps when *Game light sources* is off (`NightSurfaces`), which the reference had to be (its
 lamp light needs the lighting pass). With TMVS' default (on) that step does not run. Saturation 1.5 pushes these
 lamps furthest. Film grain is the same noise function on a different frame clock: equally strong (the
 same mean change), not the same pixels. The lens flare shows only where far light above 2.5 meets a visible sun
-(449, 462); OpenTMF's scene rarely gets that bright (see above).
+(462); OpenTMF's scene rarely gets that bright (see above).
 
-Not compared: `GameHdr` on (the wide shoulder needs the game's float image in the previewer), auto exposure
-and auto focus over time (the pack has none), and everything the reference had cut out.
+Not compared: `GameHdr` on (the wide shoulder needs the game's float image, which neither the previewer here nor
+OpenTMF has), auto exposure and auto focus over time (one frame per run here; the host check above shows that a still
+scene gives the same picture after one and after sixty frames), and everything the reference had cut out.
 
 ## In the real OpenTMF host
 
