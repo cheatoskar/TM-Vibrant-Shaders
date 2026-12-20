@@ -1,0 +1,18 @@
+[package]
+name = "tmvs-wgsl-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Checks the OpenTMF shader pack of TMVS without OpenTMF: naga validation and an offscreen runner."
+
+[workspace]
+
+[dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "dx12", "vulkan", "wgsl"] }
+naga = { version = "31", features = ["wgsl-in"] }
+pollster = "1"
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+serde_json = "1"
+
+[profile.release]
+debug = false

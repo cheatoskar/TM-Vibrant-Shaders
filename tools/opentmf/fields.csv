@@ -1,0 +1,178 @@
+key,label,category,kind,min,max
+ShadowStrength,"Sun shadows",Lighting,float,0,1
+LongShadows,"Long shadows",Lighting,float,0,1
+AOStrength,"Ambient occlusion",Lighting,float,0,2
+NeonLight,"Neon light spill",Lighting,float,0,2
+CarHeadlights,"Car headlights",Lighting,float,0,1
+CarHeadlightRange,"Headlight range (m)",Lighting,float,20,200
+CarHeadlightBeam,"Headlight beam",Lighting,float,0,1
+GlobalIllumination,"Bounce light",Lighting,float,0,2
+SunLight,"Sun tint",Lighting,float,0,1.5
+AmbientTint,"Ambient tint",Lighting,float,0,1.5
+ShadowLength,"Shadow length (m)",Lighting,float,1,30
+LongShadowRange,"Long shadow range (m)",Lighting,float,30,250
+LongShadowQuality,"Gap-free long shadows",Lighting,int,0,1
+ShadowFilter,"Shadow filter",Lighting,int,0,1
+AORadius,"AO radius (m)",Lighting,float,0.300000012,5
+SunColor,"Sun colour",Lighting,color,0,1
+GameSunColor,"Game sun colour",Lighting,float,0,1
+SkyColor,"Sky colour",Lighting,color,0,1
+SunElevation,"Sun height",Lighting,float,-1,90
+SunAzimuth,"Sun direction",Lighting,float,-1,360
+SkyMode,"Sky",Sky,int,0,5
+SkyEnhance,"Sky enhancement",Sky,float,0,1
+SkyBrightness,"Sky brightness",Sky,float,0.200000003,3
+SkyNight,"Night darkening",Sky,float,-1,1
+NightDepth,"Night depth",Sky,float,0,1
+SkyRotation,"Sky rotation",Sky,float,0,360
+SunGlow,"Sun glow",Sky,float,0,2
+CloudAmount,"Sky clouds",Sky,float,0,1
+StarAmount,"Stars",Sky,float,0,3
+AuroraSpeed,"Aurora movement",Sky,float,0,4
+SkyEffectSize,"Black hole size",Sky,float,0,6
+BlackHoleAzimuth,"Black hole direction",Sky,float,0,360
+BlackHoleElevation,"Black hole height",Sky,float,-10,60
+PlanetType,"Planet",Sky,int,0,3
+PlanetSize,"Planet size",Sky,float,0,2.5
+PlanetView,"Ring world view",Sky,int,0,2
+PlanetAzimuth,"Planet direction",Sky,float,0,360
+PlanetElevation,"Planet height",Sky,float,-10,60
+VolumetricClouds,"Volumetric clouds",Sky,float,0,1
+CloudCoverage,"Cloud coverage",Sky,float,0.0500000007,1
+CloudHeight,"Cloud height (m)",Sky,float,300,4000
+FogDensity,"Haze density",Haze and light shafts,float,0,6
+HazeDistance,"Haze distance",Haze and light shafts,float,0.100000001,1
+FogHeightFalloff,"Haze height falloff",Haze and light shafts,float,0,3
+FogSunScatter,"Haze sun scattering",Haze and light shafts,float,0,2
+GodRays,"Light shafts",Haze and light shafts,float,0,2
+GodRayDecay,"Light shaft length",Haze and light shafts,float,0.899999976,0.995000005
+VolumetricLight,"Volumetric light",Haze and light shafts,float,0,2
+Bloom,"Bloom",Bloom and lens,float,0,0.400000006
+BloomRadius,"Bloom radius",Bloom and lens,float,0.300000012,1.20000005
+HighlightBoost,"Light intensity",Bloom and lens,float,0,8
+BorderGlow,"Neon strip glow",Bloom and lens,float,0,5
+Floodlights,"Floodlights",Bloom and lens,float,0,3
+LampGlare,"Lamp glare",Bloom and lens,float,0,1
+LampHaze,"Lamp haze glow",Bloom and lens,float,0,4
+LampSkyHalos,"Lamp halos over the sky",Bloom and lens,bool,0,1
+LensFlare,"Lens flare",Bloom and lens,float,0,1.5
+ChromaticAberration,"Chromatic aberration",Bloom and lens,float,0,1
+Vignette,"Vignette",Bloom and lens,float,0,1
+FilmGrain,"Film grain",Bloom and lens,float,0,0.150000006
+Exposure,"Exposure (EV)",Colour,float,-2,2
+Contrast,"Contrast",Colour,float,0.699999988,1.5
+Saturation,"Saturation",Colour,float,0,2
+Vibrance,"Vibrance",Colour,float,-0.5,1
+Temperature,"Temperature",Colour,float,-1,1
+Tint,"Tint",Colour,float,-1,1
+AutoExposure,"Auto exposure",Colour,float,0,1
+Lift,"Lift",Colour,float,-0.100000001,0.100000001
+Gamma,"Gamma",Colour,float,0.600000024,1.60000002
+Gain,"Gain",Colour,float,0.600000024,1.60000002
+SplitToning,"Split toning",Colour,float,0,1
+ToneKnee,"Highlight roll-off",Colour,float,0.300000012,0.899999976
+NightSurfaces,"Floodlit surfaces",Colour,float,0.400000006,1
+ToneCurve,"Tone curve",Colour,int,0,2
+Rain,"Rain",Weather and surfaces,float,0,2
+Snow,"Snow",Weather and surfaces,float,0,2
+Wetness,"Wet roads",Weather and surfaces,float,0,1
+Puddles,"Puddles",Weather and surfaces,float,0,1
+SnowCover,"Snow on the ground",Weather and surfaces,float,0,1
+Lightning,"Lightning",Weather and surfaces,float,0,1
+Wind,"Wind",Weather and surfaces,float,0,1
+LensDrops,"Lens drops",Weather and surfaces,bool,0,1
+WeatherShelter,"Dry under roofs",Weather and surfaces,bool,0,1
+Spray,"Car spray",Weather and surfaces,float,0,1
+WeatherSound,"Weather volume",Weather and surfaces,float,0,2
+Reflections,"Track reflections",Weather and surfaces,float,0,2
+ReflectionBlur,"Reflection blur",Weather and surfaces,float,0,1
+WaterSurfaces,"Water",Weather and surfaces,float,0,1
+WaterClarity,"Water clarity",Weather and surfaces,float,0,1
+WaterLook,"Water look",Weather and surfaces,int,0,3
+WaterCalm,"Water calm",Weather and surfaces,float,0,1
+WaterSplash,"Water splash",Weather and surfaces,float,0,1
+GrassDetail,"Grass detail",Weather and surfaces,float,0,1
+MowingStripes,"Mowing stripes",Weather and surfaces,float,0,1
+NeonTrail,"Neon trail",Neon trail,float,0,3
+TrailColor,"Trail colour",Neon trail,color,0,1
+TrailWidth,"Trail width (m)",Neon trail,float,0.0500000007,1
+TrailTyres,"Tyre lines",Neon trail,bool,0,1
+TrailDuration,"Trail fade (s)",Neon trail,float,0,120
+TrailKeepRuns,"Earlier runs kept",Neon trail,int,0,5
+MotionBlur,"Motion blur",Cinematic,float,0,1.5
+DepthOfField,"Depth of field",Cinematic,float,0,1
+FocusDistance,"Focus distance (m)",Cinematic,float,0,200
+DofAutofocus,"Focus on",Cinematic,int,0,1
+BokehSize,"Max blur (px)",Cinematic,float,2,24
+CinematicOnlyInReplays,"Cinematic in replays only",Cinematic,bool,0,1
+VideoCodec,"Video format",Cinematic,int,0,3
+VideoQuality,"Video quality",Cinematic,int,0,100
+Video10Bit,"10-bit video",Cinematic,bool,0,1
+VideoBitrate,"Video bitrate (Mbit/s)",Cinematic,float,0,200
+VideoEncoder,"Video encoder",Cinematic,int,0,1
+VideoFfmpegPreset,"ffmpeg preset",Cinematic,int,0,2
+VideoExportBest,"Best export quality",Cinematic,bool,0,1
+VideoOwnFrames,"Blend samples in HDR",Cinematic,bool,0,1
+VideoShutter,"Shutter angle",Cinematic,float,45,360
+VideoLensDof,"Lens depth of field",Cinematic,bool,0,1
+VideoGrain,"Video grain",Cinematic,float,0,1
+VideoAspect,"Video crop",Cinematic,int,0,2
+VideoHdr,"HDR10 video",Cinematic,bool,0,1
+VideoHdrPeak,"HDR peak (nits)",Cinematic,float,400,4000
+VideoHdrWhite,"HDR paper white (nits)",Cinematic,float,100,400
+VideoSoundRender,"Render sound",Cinematic,bool,0,1
+AntiAliasing,"Anti-aliasing",Image quality,int,0,1
+MSAASamples,"Anti-aliasing quality",Image quality,int,2,8
+TextureFiltering,"Texture filtering",Image quality,int,0,16
+RoadSheenFix,"Road sheen fix",Image quality,int,0,1
+TAA,"Temporal AA",Image quality,bool,0,1
+TAAJitter,"TAA jitter",Image quality,bool,0,1
+TAAOverlayFix,"TAA overlay fix",Image quality,bool,0,1
+TAANoFXAA,"TAA replaces FXAA",Image quality,bool,0,1
+TAASharpen,"TAA sharpening",Image quality,float,0,1
+TAARawSamples,"TAA raw samples",Image quality,bool,0,1
+TAACrisp,"TAA crispness",Image quality,float,0,1
+FXAA,"Edge smoothing",Image quality,bool,0,1
+SMAA,"SMAA instead of FXAA",Image quality,bool,0,1
+Sharpen,"Sharpening",Image quality,float,0,1
+Quality,"Effect quality",Image quality,int,0,2
+AutoQuality,"Auto quality",Image quality,bool,0,1
+TargetFPS,"Target FPS",Image quality,float,30,240
+RenderScale,"Render scale (FSR)",Image quality,float,0.5,1
+FsrSharpness,"FSR sharpening",Image quality,float,0,1
+GameNight,"Real night",Game integration,bool,0,1
+EngineMoon,"Game moonlight",Game integration,int,0,2
+GameSkyClouds,"Game sunset clouds",Game integration,bool,0,1
+GameHdr,"Game HDR",Game integration,bool,0,1
+EngineLights,"Game light sources",Game integration,bool,0,1
+CleanHighlights,"Clean highlights",Game integration,bool,0,1
+CasterShadows,"Long mesh shadows",Game integration,bool,0,1
+CasterAlphaTest,"Fence shadows",Game integration,bool,0,1
+CleanWater,"Clean water",Game integration,bool,0,1
+WaterFarReflections,"Far water reflections",Game integration,bool,0,1
+SharpWaterMirror,"Sharp mirror",Game integration,bool,0,1
+OverlapFix,"Overlapping blocks: last placed on top",Game integration,bool,0,1
+GhostTint,"Ghost colour",Game integration,bool,0,1
+GhostColor,"Colour",Game integration,color,0,1
+GhostVisibility,"Ghost visibility",Game integration,float,0,1
+ReadableGameDepth,"Effects in replays",Game integration,bool,0,1
+ShadeMenuBars,"Replay menu shading",Game integration,bool,0,1
+VrEffects,"Effects in VR",Game integration,bool,0,1
+VrComfort,"Comfort",Game integration,bool,0,1
+VrQuality,"Quality in VR",Game integration,int,0,2
+VrTaa,"TAA in VR",Game integration,bool,0,1
+VrLensDrops,"Rain on the windshield",Game integration,bool,0,1
+VrLensDistance,"Drop distance",Game integration,float,0,3
+DisableGameFX,"Turn off game FX",Game integration,bool,0,1
+ViewDistance,"View distance",Game integration,int,0,4
+BlockDetail,"Block detail",Game integration,int,0,4
+GrassReach,"Grass reach",Game integration,int,0,3
+DisableGameMSAA,"Turn off game MSAA",Game integration,bool,0,1
+GameMaterials,"Game materials",Game integration,bool,0,1
+LegacyMaterials,"Ground materials",Game integration,bool,0,1
+LegacyGameShadows,"Game shadows",Game integration,bool,0,1
+LegacyHdrClamp,"Road highlight fix",Game integration,bool,0,1
+LegacyWetDirtRoads,"Wet dirt roads",Game integration,bool,0,1
+LegacyGloss,"Road gloss",Game integration,float,0,1
+GameGBuffer,"Game normals",Game integration,bool,0,1
+GameLight,"Night on game light",Game integration,bool,0,1
