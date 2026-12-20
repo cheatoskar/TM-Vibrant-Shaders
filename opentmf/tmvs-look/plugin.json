@@ -11,7 +11,7 @@
   ],
   "online": "online-ok",
   "description": "The TMVS colour grade, tone curve, bloom, lens effects, depth of field and sharpening, with the TMVS presets at every Intensity level.",
-  "author": "cheatoskar",
+  "author": "The TM Horizon authors",
   "license": "MIT",
   "homepage": "https://github.com/cheatoskar/TM-Vibrant-Shaders",
   "enabled_by_default": false,
@@ -96,9 +96,26 @@
         "scale": 0.03125
       },
       {
-        "name": "meter",
+        "name": "focus_next",
         "format": "r32float",
         "scale": 0.015625
+      },
+      {
+        "name": "focus",
+        "format": "r32float",
+        "scale": 1.0,
+        "persistent": true
+      },
+      {
+        "name": "adapt_next",
+        "format": "r32float",
+        "scale": 0.015625
+      },
+      {
+        "name": "adapted",
+        "format": "r32float",
+        "scale": 1.0,
+        "persistent": true
       },
       {
         "name": "display",
@@ -114,13 +131,36 @@
     ],
     "passes": [
       {
+        "name": "dof-focus",
+        "shader": "passes/dof.wgsl",
+        "entry": "fs_focus",
+        "inputs": [
+          "scene",
+          "scene",
+          "depth",
+          "focus"
+        ],
+        "output": "focus_next",
+        "slot": "hdr"
+      },
+      {
+        "name": "dof-focus-store",
+        "shader": "passes/store.wgsl",
+        "inputs": [
+          "focus_next"
+        ],
+        "output": "focus",
+        "slot": "hdr"
+      },
+      {
         "name": "dof-blur",
         "shader": "passes/dof.wgsl",
         "entry": "fs_blur",
         "inputs": [
           "scene",
           "scene",
-          "depth"
+          "depth",
+          "focus"
         ],
         "output": "dof_a",
         "slot": "hdr"
@@ -132,7 +172,8 @@
         "inputs": [
           "dof_a",
           "dof_a",
-          "depth"
+          "depth",
+          "focus"
         ],
         "output": "dof_b",
         "slot": "hdr"
@@ -143,7 +184,8 @@
         "inputs": [
           "scene",
           "dof_b",
-          "depth"
+          "depth",
+          "focus"
         ],
         "output": "cine",
         "slot": "hdr"
@@ -273,9 +315,19 @@
         "name": "exposure-meter",
         "shader": "passes/meter.wgsl",
         "inputs": [
-          "bd4"
+          "bd4",
+          "adapted"
         ],
-        "output": "meter",
+        "output": "adapt_next",
+        "slot": "hdr"
+      },
+      {
+        "name": "exposure-store",
+        "shader": "passes/store.wgsl",
+        "inputs": [
+          "adapt_next"
+        ],
+        "output": "adapted",
         "slot": "hdr"
       },
       {
@@ -286,7 +338,7 @@
           "bu1",
           "bd3",
           "depth",
-          "meter"
+          "adapted"
         ],
         "output": "scene",
         "slot": "hdr"
@@ -296,7 +348,7 @@
         "shader": "passes/display.wgsl",
         "inputs": [
           "scene",
-          "lut:neutral"
+          "lut:@Lut"
         ],
         "output": "display",
         "slot": "after-scene"
@@ -473,6 +525,16 @@
         "max": 1.20000005
       },
       {
+        "name": "BorderGlow",
+        "type": "float",
+        "label": "Neon strip glow",
+        "group": "Bloom and lens",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 5.0,
+        "host": "improved.glow"
+      },
+      {
         "name": "LensFlare",
         "type": "float",
         "label": "Lens flare",
@@ -586,7 +648,8 @@
         "type": "bool",
         "label": "Game HDR",
         "group": "Game integration",
-        "default": true
+        "default": true,
+        "description": "No effect in OpenTMF: the wide tone shoulder needs the game's float image, which the host does not have."
       },
       {
         "name": "Lut",
@@ -615,6 +678,12 @@
         "Sunset": "golden-hour",
         "Night": "night"
       },
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "extreme"
+      ],
       "user_folder": true
     }
   }

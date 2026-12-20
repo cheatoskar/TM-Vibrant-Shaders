@@ -33,6 +33,7 @@ PARAMS = [
     ("GameSunColor", "float", None),
     ("Bloom", "float", None),
     ("BloomRadius", "float", None),
+    ("BorderGlow", "float", "improved.glow"),
     ("LensFlare", "float", None),
     ("ChromaticAberration", "float", None),
     ("Vignette", "float", None),
@@ -78,6 +79,8 @@ def main():
             p["max"] = float(fd["max"])
         if host:
             p["host"] = host
+        if key == "GameHdr":
+            p["description"] = "No effect in OpenTMF: the wide tone shoulder needs the game's float image, which the host does not have."
         params.append(p)
     params.append({"name": "Lut", "type": "lut", "default": -1, "group": "Colour", "label": "Colour look (LUT)",
                    "description": "-1 = none. Not part of presets (settings.ini [General] Lut in TMVS)."})
@@ -93,13 +96,21 @@ def main():
         targets.append({"name": "bd%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
     for i in range(1, 6):
         targets.append({"name": "bu%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
-    targets.append({"name": "meter", "format": "r32float", "scale": 0.015625})
+    # The one value a pack keeps between frames is a persistent 1x1 r32float (spec 8.3, tmvs-needs H5): the eased auto
+    # focus and the eased exposure. A pass cannot read and write one target, so each is computed into a small plain
+    # target and copied (store.wgsl).
+    targets.append({"name": "focus_next", "format": "r32float", "scale": 0.015625})
+    targets.append({"name": "focus", "format": "r32float", "scale": 1.0, "persistent": True})
+    targets.append({"name": "adapt_next", "format": "r32float", "scale": 0.015625})
+    targets.append({"name": "adapted", "format": "r32float", "scale": 1.0, "persistent": True})
     targets.append({"name": "display", "format": "rgba16float", "scale": 1.0})
 
     passes = [
-        {"name": "dof-blur", "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth"], "output": "dof_a", "slot": "hdr"},
-        {"name": "dof-smooth", "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth"], "output": "dof_b", "slot": "hdr"},
-        {"name": "dof-composite", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-focus", "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
+        {"name": "dof-focus-store", "shader": "passes/store.wgsl", "inputs": ["focus_next"], "output": "focus", "slot": "hdr"},
+        {"name": "dof-blur", "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
+        {"name": "dof-smooth", "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
+        {"name": "dof-composite", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
         {"name": "bloom-down-1", "shader": "passes/bloom.wgsl", "entry": "fs_down_first", "inputs": ["cine", "cine"], "output": "bd1", "slot": "hdr"},
     ]
     for i in range(2, 7):
@@ -110,9 +121,10 @@ def main():
         passes.append({"name": "bloom-up-%d" % i, "shader": "passes/bloom.wgsl", "entry": "fs_up", "inputs": [lower, "bd%d" % i],
                        "output": "bu%d" % i, "slot": "hdr"})
     passes += [
-        {"name": "exposure-meter", "shader": "passes/meter.wgsl", "inputs": ["bd4"], "output": "meter", "slot": "hdr"},
-        {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "meter"], "output": "scene", "slot": "hdr"},
-        {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:neutral"], "output": "display", "slot": "after-scene"},
+        {"name": "exposure-meter", "shader": "passes/meter.wgsl", "inputs": ["bd4", "adapted"], "output": "adapt_next", "slot": "hdr"},
+        {"name": "exposure-store", "shader": "passes/store.wgsl", "inputs": ["adapt_next"], "output": "adapted", "slot": "hdr"},
+        {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted"], "output": "scene", "slot": "hdr"},
+        {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:@Lut"], "output": "display", "slot": "after-scene"},
         {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["display", "depth"], "output": "scene", "slot": "after-scene"},
     ]
 
@@ -128,7 +140,7 @@ def main():
         "games": ["opentmf"],
         "online": "online-ok",
         "description": "The TMVS colour grade, tone curve, bloom, lens effects, depth of field and sharpening, with the TMVS presets at every Intensity level.",
-        "author": "cheatoskar",
+        "author": "The TM Horizon authors",
         "license": "MIT",
         "homepage": "https://github.com/cheatoskar/TM-Vibrant-Shaders",
         "enabled_by_default": False,
@@ -145,6 +157,7 @@ def main():
                 "folder": "looks",
                 "default": "vibrant",
                 "per_mood": {"Day": "vibrant", "Sunrise": "golden-hour", "Sunset": "golden-hour", "Night": "night"},
+                "levels": ["low", "medium", "high", "extreme"],
                 "user_folder": True,
             },
         },

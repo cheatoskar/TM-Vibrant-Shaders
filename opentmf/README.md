@@ -9,20 +9,32 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 
 | TMVS (settings) | Pass(es) | Slot |
 |---|---|---|
-| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, PS_Cinematic) | hdr |
+| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `dof-focus` + `dof-focus-store` (PS_Focus, eased), `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
 | Bloom: `Bloom`, `BloomRadius` | `bloom-down-1..6`, `bloom-up-5..1` (PS_BloomDown, PS_BloomUp) | hdr |
-| Auto exposure: `AutoExposure` (meter) | `exposure-meter` (PS_Luminance) | hdr |
+| Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
 | Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
 | Colour look (LUT): `Lut`, `LutAmount`; film grain and dither: `FilmGrain` | `display` | after-scene |
 | Sharpen (CAS): `Sharpen` | `sharpen` (PS_Sharpen) | after-scene |
 
-`GodRays`, `GodRayDecay` and `AOStrength` are params bound to the host's improved look (`host: improved.*`):
-OpenTMF already has TMVS' light shafts and ambient occlusion there, the pack does not draw them a second time.
+`GodRays`, `GodRayDecay`, `AOStrength` and `BorderGlow` are params bound to the host's improved look
+(`host: improved.shafts`, `improved.shaft_decay`, `improved.ao`, `improved.glow`): OpenTMF already has TMVS' light
+shafts, ambient occlusion and the glow of neon strips and lamps there, the pack does not draw them a second time.
+`improved.glow` is one factor on the host's neon and lamp glow (default 1); TMVS has separate knobs (`BorderGlow` for
+the neon strips, `LampGlare`, `LampHaze`, `Floodlights` for the lamps). The pack binds `BorderGlow` (default 1 = the
+host's own strength; 1.5 Night; 2 Aurora, Horizon and Neon at Medium, 3 at Extreme; 0.3 to 0 Horror): in the
+built-in presets `LampGlare` and `LampHaze` never change, `Floodlights` only in Horror and at Extreme in Night,
+Neon and Aurora (0.5), so this one factor follows the presets. The lamps share the factor (the host scales them
+with it as well), which is the one limit that comes from the host. Checked in the host: `BorderGlow=0` against `3`
+on the night track moves the mean brightness 0.152 to 0.182 and nothing is drawn twice (no pass of the pack draws
+neon or lamps).
 
 Looks: `looks/<preset>.ini` is the preset at Intensity Medium (the default of a new TMVS installation),
 `looks/<preset>-low|-medium|-high|-extreme.ini` the four levels, all 15 built-in presets, in TMVS' preset format
 (`[Preset]`, `[Info] Description=`). They hold only the keys the pack has. `per_mood` picks Vibrant by day,
-Golden Hour at sunrise and sunset, Night at night.
+Golden Hour at sunrise and sunset, Night at night. The manifest says `looks.levels: ["low","medium","high","extreme"]`:
+the host takes `<look>-<level>.ini` for the chosen look and level (`shader.look`, `shader.level`; default Medium), so
+look `vibrant` + level `high` works. The old way (look `vibrant-high`, no level) still works, since those files
+stay and the host loads `<name>.ini` when the level is not set.
 
 ## What is not in it
 
@@ -31,14 +43,33 @@ direction and the camera's height), shadows, light, the sun glare tame on the ro
 modes, weather, water and reflections, the neon trail, motion blur, TAA, anti-aliasing. Some of it OpenTMF
 already draws itself (its improved look), the rest needs host functions. Differences inside the ported passes:
 
-- **Auto exposure** is measured every frame and not eased over 0.6 s (packs keep nothing between frames):
-  after a cut the exposure jumps at once. The same for the auto focus of the depth of field (0.25 s in TMVS).
-- **Depth of field with `CinematicOnlyInReplays`** (on by default) stays off until the host tells the pack that a
-  replay or the video export runs. No focus on the car and no click focus (photo mode).
-- **Lens flare** comes only from light above 2.5 on 1/8 resolution. In TMVS that is the sun's disc and lamps with
-  the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly stay away.
-- **LUT:** the pack binds `luts/neutral.cube` until the host can bind the one `Lut` picks (TMVS' `luts` folder).
-- **Grain** is the same hash as TMVS, but the frame clock differs, so the noise is not the same pixels.
+- **Auto exposure and auto focus** are eased over time as in TMVS (`1 - exp(-dt * 1.6)` and `1 - exp(-dt * 4)`,
+  src/pipeline.cpp:4275 and :4105), in the one 1x1 `r32float` target a pack may keep between frames (`persistent`;
+  `exposure-store`, `dof-focus-store` copy the new value into it). It starts as 0, so the stored exposure is the
+  value plus 200 (0 = nothing stored yet, TMVS' reset flag). TMVS also resets on a map change and a device reset;
+  the pack cannot see those, so after a cut the value eases like in a long frame.
+- **Depth of field** runs in a replay, the replay editor and the video export, and in a race or menu only with
+  `CinematicOnlyInReplays` off (`frame.mode.x`; src/plugin.cpp:6253). The video export takes TMVS' "best" settings
+  (64 and 32 samples without per-pixel turn, src/pipeline.cpp:4114). The blur reads the depth like TMVS: the
+  closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). Not in the pack: focus on
+  the car (`DofAutofocus`: needs the car's position) and click focus (photo mode); the blur is always half
+  resolution (TMVS' video export and photo mode use full resolution, a target's size is fixed in the manifest);
+  camera motion blur (needs the world matrices).
+- **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
+  sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
+  stay away.
+- **Tone curve with `GameHdr`:** TMVS takes the wide shoulder (3.0 instead of 1.7) only when the lighting pass has
+  the game's float image (`u_Clean.y`, shaders/tmvs.hlsl:4701). OpenTMF's materials are LDR (its spec 8.2), there is
+  no such image, so the pack always uses 1.7 and `GameHdr` (kept for the name and the default) has no effect. An
+  earlier version of the pack took `GameHdr` (default on) as the switch for 3.0, which was not TMVS' behaviour and
+  flattened the highlights.
+- **Night lamp floor** (`NightSurfaces`, shaders/tmvs.hlsl:4868) needs the game's own image next to the lit one
+  (`s8`); TMVS runs it only with *Game light sources* off. The pack does not have it, the older games' white
+  keeping (`u_Pass1.z`: ESWC, Sunrise, Original) and the HDR10 branch neither.
+- **LUT:** `Lut` picks a LUT by index (`lut:@Lut`): the pack's own (index 0 is the identity) and then the player's
+  `.cube` files from `<data>/plugins/data/tmvs-look/luts` (TMVS' `luts` folder), -1 = none.
+- **Auto exposure at night** takes `frame.mood.x` = Night for TMVS' `nightSky || mapNight` (src/pipeline.cpp:698).
+- **Grain** is the same hash as TMVS and the same clock (`frame.time.x`), the noise is the same function.
 
 The host requirements are in my hand-off list for the OpenTMF side (not in this repo).
 
@@ -49,7 +80,12 @@ The host requirements are in my hand-off list for the OpenTMF side (not in this 
 - `tmvs-look/looks/*.ini`: written by `tools/opentmf/make_looks.py` from the mod's own preset code
   (`tools/presetdump.cpp`, `tmvs_presetdump`: applyPreset + applyIntensity for every preset and level).
 - `tools/opentmf/wgsl-check`: Rust, wgpu 31 and naga 31 (the versions OpenTMF uses). `validate` checks every pass
-  with the host's prelude, `run` runs the pack headless on a frame, `compare` measures two images.
+  with the host's prelude (a copy of OpenTMF's `prelude.rs` of f891dc9, with `frame.mode` and `exposure.w`) and
+  that no `depth` or `r32float` input is sampled (the host binds those unfiltered); `run` runs the pack headless
+  on a frame (persistent targets as 1x1 starting at 0, `lut:@Param`, `--frame-mode 0..4`), `compare` measures two
+  images.
+- Host check: OpenTMF's own `tmf-shaderpack` crate (f891dc9, read with `git show` and built outside its repo with a
+  ten-line `Pack::load` + every look at every level) accepts the pack. Not part of this repo (GPL-3.0 code).
 - `tools/opentmf/tmcap.py`: a TMVS capture (F12, `.tmcap`) as the runner's input (image, OpenTMF depth, frame values).
 - `tools/opentmf/parity.py`: the pack against the mod's HLSL (`tmvs_preview`), effect by effect.
 - `tools/opentmf/package.py`: the ZIP and its index entry (`2.3.0+any`) for OpenTMF's plugin index, locally.
@@ -110,3 +146,54 @@ same mean change), not the same pixels. The lens flare shows only where far ligh
 
 Not compared: `GameHdr` on (the wide shoulder needs the game's float image in the previewer), auto exposure
 and auto focus over time (the pack has none), and everything the reference had cut out.
+
+## In the real OpenTMF host
+
+The pack loads and runs in OpenTMF (`render-bench --shader-pack opentmf/tmvs-look --shader-look <look> --shader-level
+<level>`, the build of 2026-12-20 17:27, which is before the host's final commit f891dc9; the host's own
+`tmf-shaderpack` crate of f891dc9, built outside the OpenTMF repo, loads the manifest and all 75 looks at every level
+without a warning or an unknown key). Checked there: the look and level pick, `frame.mode.x` (no depth of field in
+mode 0, depth of field in 1 and 3, mode 3 a little smoother with its 64 samples), the persistent focus and exposure
+(one frame after a reset and sixty frames later give the same picture of a still scene, difference 0), the bound
+glow, and that `depth` and the `r32float` targets are only ever read with `textureLoad` (the host binds them
+unfiltered next to its one linear clamp sampler). The bloom pyramid, the 3D LUT (edge texel centres as in
+shaders/tmvs.hlsl:4895) and the 13-tap samples read filterable `rgba16float` and behave as in D3D9.
+
+Looks at Medium in the host's scenes (1920x1080, C15 at sunset, Sweet by day, "an easy night of tech" at night, the
+host's improved look on) against the host's own picture without a pack, and TMVS' full pipeline (`tmvs_preview`,
+Intensity Medium) against the game's own picture of my captures 462 (sunset) and 463 (night). Brightness is the mean
+of luma (x = against the base picture), contrast the standard deviation of luma, saturation the mean HSV
+saturation. The numbers are one scene each, the pictures are in `G:\Coding\_build\tmvs-opentmf-wgsl\host\`.
+
+| Scene, look | Luma | Contrast | Saturation | Clipped (> 0.98) |
+|---|---|---|---|---|
+| OpenTMF sunset, base | 0.495 | 0.186 | 0.112 | 2.8 % |
+| OpenTMF sunset, Vibrant / Realistic / Golden Hour / Night | x0.93 / 0.91 / 0.93 / 0.98 | x0.86 / 0.87 / 0.87 / 0.86 | x1.12 / 0.95 / 1.10 / 1.13 | 0 % |
+| OpenTMF day, base | 0.499 | 0.226 | 0.307 | 2.1 % |
+| OpenTMF day, Vibrant / Realistic / Golden Hour / Night | x0.91 / 0.89 / 0.91 / 0.94 | x0.91 / 0.92 / 0.94 / 0.94 | x1.16 / 0.96 / 1.03 / 1.06 | 0 % |
+| OpenTMF night, base | 0.162 | 0.172 | 0.287 | 0.9 % |
+| OpenTMF night, Vibrant / Realistic / Golden Hour / Night | x0.96 / 0.93 / 0.96 / 1.06 | x0.93 / 0.91 / 0.93 / 0.99 | x1.09 / 0.92 / 1.00 / 0.98 | 0 - 0.02 % |
+| TMVS 462 (sunset), game image | 0.419 | 0.239 | 0.276 | 1.5 % |
+| TMVS 462, Vibrant / Realistic / Golden Hour | x0.95 / 0.92 / 0.98 | x1.01 / 0.96 / 0.94 | x1.19 / 0.93 / 1.06 | 0.2 - 0.3 % |
+| TMVS 463 (night), game image | 0.213 | 0.135 | 0.213 | 0.8 % |
+| TMVS 463, Vibrant / Realistic / Night | x1.01 / 0.93 / 0.89 | x0.97 / 0.98 / 0.99 | x1.25 / 1.09 / 1.32 | 0.1 - 0.2 % |
+
+The colour mood, brightness and saturation go the way TMVS goes: Realistic a little darker and less saturated than
+Vibrant, Vibrant more saturated, highlights tamed. Where it differs, and why (measured, nothing was tuned to a
+picture):
+
+- **Contrast and highlights.** By day and at sunset the pack lowers the contrast to x0.86 - 0.94, TMVS keeps it
+  (x0.94 - 1.01), and the brightest 1 % of the picture ends at 0.77 - 0.85 where TMVS ends at 0.83 - 0.91. That is the
+  host's scene, not the pack: OpenTMF's materials are LDR (white = 1.0, its spec 8.2), the pack's tone curve puts 1.0
+  at 0.72 linear, and nothing is above it. In TMVS the lighting pass and the game's float image (`GameHdr`) put light
+  above 1 into the same curve (sun light, bounce, lamps). On identical images the pack and the HLSL differ by 0.5
+  steps on average (table below), so the curve is the same; the missing input is what is different.
+- **Saturation** of Vibrant is x1.09 - 1.16 against x1.19 - 1.25 in TMVS, same cause (less light in the lit parts, so less
+  chroma after the curve) plus the host's sky.
+- **Warming (Golden Hour) and darkening (Night by day):** TMVS' Golden Hour warms the sunset capture (red/blue 0.91 to 1.03)
+  and its Night look darkens a day capture to x0.27; in the pack Golden Hour moves red/blue by 0.02 and Night by day only
+  x0.94 - 0.98. Both come from the parts of the presets that are not screen passes (sun light and ambient tint, `SkyNight` and
+  `NightDepth` day-for-night, long shadows), which the pack does not have and OpenTMF does not offer as pack functions
+  yet (spec 8.5). On a real night map the Night look matches (x1.06 against TMVS' x0.89 on its night capture).
+- **Bloom** is the same pass; the share of clipped pixels falls from 2 - 3 % to 0 % in the host (0.2 - 0.3 % in TMVS); no
+  check of the halos' strength against TMVS was made.

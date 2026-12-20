@@ -3,7 +3,7 @@
 // The host's own tone curve and colour grade after the hdr slot must then do nothing (tmvs-needs.md).
 //
 // inputs: cine (the scene after the depth of field, linear light), bu1 (bloom, 1/2), bd3 (pyramid level 1/8,
-//         lens flare), depth, meter (auto exposure)
+//         lens flare), depth, adapted (auto exposure, the log luminance + 200 meter.wgsl stored)
 //
 // Not here, because they are not screen passes: the light shafts (GodRays, the host's improved.shafts adds them
 // before this slot), the lamp glare and haze glow (LampGlare, LampHaze: the game's lamp light), the night-map
@@ -12,7 +12,9 @@
 @group(1) @binding(1) var bloom_tex: texture_2d<f32>;
 @group(1) @binding(2) var flare_tex: texture_2d<f32>;
 @group(1) @binding(3) var depth_tex: texture_2d<f32>;
-@group(1) @binding(4) var meter_tex: texture_2d<f32>;
+@group(1) @binding(4) var adapted_tex: texture_2d<f32>;
+
+const STORED_OFFSET: f32 = 200.0;
 
 const SKY_Z: f32 = 60000.0;
 
@@ -53,7 +55,9 @@ fn shoulder_curve(x: vec3<f32>, top: f32) -> vec3<f32> {
     // Linear below the knee, then a long exponential shoulder that only reaches white for real light.
     let knee = select(0.5, clamp(params.ToneKnee, 0.2, 0.95), params.ToneKnee > 0.0);
     let over = max(x - knee, vec3<f32>(0.0));
-    let width = select(1.7, 3.0, params.GameHdr != 0);
+    // TMVS: 3.0 only when the lighting pass has the game's float image (u_Clean.y, GameHdr), else 1.7. OpenTMF's
+    // materials are LDR, there is no such image: always 1.7 (shaders/tmvs.hlsl:4701; README, "What is not in it").
+    let width = 1.7;
     let shoulder = knee + (top - knee) * (1.0 - exp(-over / ((top - knee) * width)));
     return select(shoulder, x, x < vec3<f32>(knee));
 }
@@ -130,7 +134,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         c += lens_flare(uv) * params.LensFlare * 0.35 * fade;
     }
     // Exposure: manual EV and part auto exposure towards middle grey (night stays dark).
-    let avg_log = textureLoad(meter_tex, vec2<i32>(0, 0), 0).r;
+    let avg_log = textureLoad(adapted_tex, vec2<i32>(0, 0), 0).r - STORED_OFFSET;
     let auto_amount = params.AutoExposure * select(1.0, 0.3, frame.mood.x > 2.5);
     let auto_ev = clamp(log2(0.2) - avg_log, -1.5, 0.15) * auto_amount;
     c *= exp2(params.Exposure) * exp2(auto_ev);

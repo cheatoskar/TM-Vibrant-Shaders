@@ -5,7 +5,7 @@
 //!       parsed and validated with naga 31 (the version OpenTMF uses), entry point present, nothing the host refuses
 //!       (storage buffers, storage textures, atomics).
 //!   tmvs-wgsl-check run <pack dir> <input dir> <out.png> [--look <file.ini>] [--set Key=Value ...] [--mood 0..3]
-//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--dump <target> <file.png>]
+//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--frame-mode 0..4] [--dump <target> <file.png>]
 //!       runs the pack's passes as the host would (hdr slot, the host's step 3 as clamp only, after-scene slot) on
 //!       <input dir>/color.png (the game's image), depth.r32 (reversed Z, 0 = sky) and frame.json
 //!       (tools/opentmf/tmcap.py export), headless with wgpu 31, and writes the finished frame.
@@ -178,6 +178,40 @@ fn validate(dir: &Path) -> Result<(), String> {
             .unwrap_or(0);
         if max_binding > inputs {
             problems.push(format!("the shader binds {max_binding} inputs at group(1), the pass lists {inputs}"));
+        }
+        // Depth and r32float targets are bound unfiltered by the host (the shared sampler is linear): reading one with
+        // textureSample* fails when the host builds the pipeline, textureLoad is the way.
+        let target_format = |n: &str| -> Option<String> {
+            pack.manifest["shader"]["targets"].as_array()?.iter().find(|t| t["name"] == n).map(|t| t["format"].as_str().unwrap_or("rgba16float").to_string())
+        };
+        let input_names: Vec<String> = pass["inputs"].as_array().cloned().unwrap_or_default().iter().map(|i| i.as_str().unwrap_or("").to_string()).collect();
+        let mut sampled: Vec<u32> = Vec::new();
+        for f in module.functions.iter().map(|(_, f)| f).chain(module.entry_points.iter().map(|e| &e.function)) {
+            for (_, ex) in f.expressions.iter() {
+                if let naga::Expression::ImageSample { image, .. } = ex {
+                    if let naga::Expression::GlobalVariable(h) = f.expressions[*image] {
+                        if let Some(b) = &module.global_variables[h].binding {
+                            if b.group == 1 {
+                                sampled.push(b.binding);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for k in sampled {
+            if let Some(n) = input_names.get(k as usize) {
+                let unfiltered = n == "depth" || target_format(n).as_deref() == Some("r32float");
+                if unfiltered {
+                    problems.push(format!("input {k} ({n}) is r32float/depth, bound unfiltered, but the shader samples it (use textureLoad)"));
+                }
+            }
+        }
+        // A persistent target: only r32float, and read at most as 1x1 (textureLoad at 0,0).
+        for t in pack.manifest["shader"]["targets"].as_array().cloned().unwrap_or_default() {
+            if t["persistent"].as_bool().unwrap_or(false) && t["format"] != "r32float" {
+                problems.push(format!("persistent target {} is not r32float", t["name"]));
+            }
         }
         if problems.is_empty() {
             let key = format!("{file}:{entry}");
@@ -481,6 +515,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut dumps: Vec<(String, PathBuf)> = Vec::new();
     let mut lut_override: Option<PathBuf> = None;
     let mut input_scale = 1.0f32;
+    let mut frame_mode = 0.0f32;
     let mut i = 3;
     while i < args.len() {
         match args[i].as_str() {
@@ -506,6 +541,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 lut_override = Some(PathBuf::from(&args[i + 1]));
                 i += 1;
             }
+            "--frame-mode" => {
+                frame_mode = args[i + 1].parse().map_err(|_| "--frame-mode 0..4")?;
+                i += 1;
+            }
             "--input-scale" => {
                 input_scale = args[i + 1].parse().map_err(|_| "--input-scale k")?;
                 i += 1;
@@ -528,7 +567,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let frame_bytes = |slot: f32| -> Vec<u8> {
         let night = if mood > 2.5 { 1.0 } else { 0.0 };
         let sunset = if (mood - 2.0).abs() < 0.5 || mood < 0.5 { 1.0 } else { 0.0 };
-        let v: [f32; 40] = [
+        let v: [f32; 44] = [
             w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, // size
             fj["time"].as_f64().unwrap_or(0.0) as f32, 1.0 / 60.0, 0.0, 0.0, // time
             near, 0.0, near, 0.0, // depth_lin: linear = z / (d + w)
@@ -538,7 +577,8 @@ fn run(args: &[String]) -> Result<(), String> {
             f("sun_view", 0), f("sun_view", 1), f("sun_view", 2), 0.0, // sun_view
             0.6, 0.65, 0.7, 0.0, // fog
             mood, night, sunset, 0.0, // mood
-            1.0, 0.8, slot, 0.0, // exposure
+            1.0, 0.8, slot, 1.0, // exposure (w: a pack owns the tone curve)
+            frame_mode, 0.0, 0.0, 0.0, // mode
         ];
         v.iter().flat_map(|x| x.to_le_bytes()).collect()
     };
@@ -689,8 +729,10 @@ fn run(args: &[String]) -> Result<(), String> {
         let name = t["name"].as_str().ok_or("target without name")?.to_string();
         let scale = t["scale"].as_f64().unwrap_or(1.0);
         let format = target_format(t["format"].as_str().unwrap_or("rgba16float"))?;
-        let tw = ((w as f64 * scale).ceil() as u32).max(1);
-        let th = ((h as f64 * scale).ceil() as u32).max(1);
+        // A persistent target is 1x1 and starts as zero (this runner renders one frame).
+        let persistent = t["persistent"].as_bool().unwrap_or(false);
+        let tw = if persistent { 1 } else { ((w as f64 * scale).ceil() as u32).max(1) };
+        let th = if persistent { 1 } else { ((h as f64 * scale).ceil() as u32).max(1) };
         targets.insert(name.clone(), make_tex(&g, &name, tw, th, format));
     }
     let mut luts: HashMap<String, (wgpu::Texture, wgpu::TextureView)> = HashMap::new();
@@ -717,7 +759,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 } else if inp == "depth" {
                     views.push((&depth.view, d2, false));
                 } else if let Some(l) = inp.strip_prefix("lut:") {
-                    let lut = luts.get(l).ok_or(format!("{name}: no lut {l}"))?;
+                    // lut:@Param is the LUT the param picks (an index into the pack's LUTs, -1 = the neutral one).
+                    let wanted: String = if let Some(param) = l.strip_prefix('@') {
+                        let idx: i64 = values.get(&param.to_lowercase()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(-1.0) as i64;
+                        let list = pack.manifest["shader"]["luts"].as_array().cloned().unwrap_or_default();
+                        let pick = if idx >= 0 { list.get(idx as usize) } else { list.iter().find(|x| x["name"] == "neutral").or(list.first()) };
+                        pick.and_then(|x| x["name"].as_str()).ok_or(format!("{name}: no lut for {l}"))?.to_string()
+                    } else {
+                        l.to_string()
+                    };
+                    let lut = luts.get(&wanted).ok_or(format!("{name}: no lut {wanted}"))?;
                     views.push((&lut.1, wgpu::TextureViewDimension::D3, true));
                 } else {
                     let t = targets.get(inp).ok_or(format!("{name}: no input {inp}"))?;
