@@ -47,7 +47,7 @@ def main():
                     "dependencies": [],
                     "download_link": "https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/download/v%s/%s" % (version, name),
                     "hash_sha256": digest,
-                    "changelog": "TMVS looks as an OpenTMF shader pack.",
+                    "changelog": "TMVS looks as an OpenTMF shader pack: all 15 presets at four Intensity levels (look + level), eased auto exposure and focus, depth of field in replays and the video export, neon and lamp glow bound to the host.",
                 }
             },
         }
