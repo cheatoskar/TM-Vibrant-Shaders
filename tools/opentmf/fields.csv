@@ -176,3 +176,4 @@ LegacyWetDirtRoads,"Wet dirt roads",Game integration,bool,0,1
 LegacyGloss,"Road gloss",Game integration,float,0,1
 GameGBuffer,"Game normals",Game integration,bool,0,1
 GameLight,"Night on game light",Game integration,bool,0,1
+SkyColorDrop,"Sky colour drop",Sky,float,0,30

@@ -43,6 +43,10 @@ PARAMS = [
     ("BokehSize", "float", None),
     ("CinematicOnlyInReplays", "bool", None),
     ("Sharpen", "float", None),
+    # Edge smoothing (TMVS Image quality, config.cpp:153, 164-165): passes fxaa, smaa-edges, smaa-weights, smaa-blend.
+    ("AntiAliasing", "int", None),
+    ("FXAA", "bool", None),
+    ("SMAA", "bool", None),
     ("GodRays", "float", "improved.shafts"),
     ("GodRayDecay", "float", "improved.shaft_decay"),
     ("AOStrength", "float", "improved.ao"),
@@ -50,7 +54,7 @@ PARAMS = [
 ]
 
 # The TMVS settings the host renders itself: `tmvs.<Key>` (OpenTMF docs/PLUGIN-API.md 8.6 and crates/tmf-shaderpack/src/tmvs.rs
-# at 520e164, 81 keys). A pack param with "host": "tmvs.<Key>" drives the host's TMVS world passes; they run only when at
+# at dafcecd, 82 keys; SkyColorDrop is new there, a preset field without an ini key, tools/presetdump.cpp prints it). A pack param with "host": "tmvs.<Key>" drives the host's TMVS world passes; they run only when at
 # least one such param exists. Every key is bound (BorderGlow too: while the chain runs the host's improved.glow does nothing); the ones that the screen passes already use (SunColor, SkyColor,
 # GameSunColor, GameHdr, CinematicOnlyInReplays) keep their place in PARAMS, the others are appended in the host's order.
 HOST_KEYS = [
@@ -64,7 +68,7 @@ HOST_KEYS = [
     "Lightning", "Wind", "LensDrops", "WeatherShelter", "Spray", "WeatherSound", "Reflections", "ReflectionBlur",
     "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
-    "TAARawSamples", "Quality",
+    "TAARawSamples", "Quality", "SkyColorDrop",
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
@@ -107,7 +111,11 @@ def main():
         if host:
             p["host"] = host
         if key == "GameHdr":
-            p["description"] = "Bound to the host's TMVS passes (tmvs.GameHdr). The pack's own tone shoulder does not use it: TMVS takes the wide shoulder only from the game's float image (shaders/tmvs.hlsl:4701)."
+            p["description"] = "Bound to the host's TMVS passes (tmvs.GameHdr): the host draws the game's float image with it. The tone shoulder is 3.0 wide with it, else 1.7 (shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292)."
+        if key in ("FXAA", "SMAA"):
+            p["description"] = "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
+        if key == "AntiAliasing":
+            p["description"] = "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
         params.append(p)
     params.append({"name": "Lut", "type": "lut", "default": -1, "group": "Colour", "label": "Colour look (LUT)",
                    "description": "-1 = none. Not part of presets (settings.ini [General] Lut in TMVS)."})
@@ -130,7 +138,9 @@ def main():
     targets.append({"name": "focus", "format": "r32float", "scale": 1.0, "persistent": True})
     targets.append({"name": "adapt_next", "format": "r32float", "scale": 0.015625})
     targets.append({"name": "adapted", "format": "r32float", "scale": 1.0, "persistent": True})
-    targets.append({"name": "display", "format": "rgba16float", "scale": 1.0})
+    # The display-referred image and the edge smoothing's targets: A8R8G8B8 in TMVS (src/pipeline.cpp:299-300, 1281).
+    for name in ("display", "aa", "smaa_edges", "smaa_weights", "aa_out"):
+        targets.append({"name": name, "format": "rgba8unorm", "scale": 1.0})
 
     passes = [
         {"name": "dof-focus", "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
@@ -152,7 +162,13 @@ def main():
         {"name": "exposure-store", "shader": "passes/store.wgsl", "inputs": ["adapt_next"], "output": "adapted", "slot": "hdr"},
         {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted", "lamps"], "output": "scene", "slot": "hdr"},
         {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:@Lut"], "output": "display", "slot": "after-scene"},
-        {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["display", "depth"], "output": "scene", "slot": "after-scene"},
+        # TMVS' chain Final -> [FXAA | SMAA] -> Sharpen (src/pipeline.cpp:4356); each pass copies when its edge smoothing is off.
+        {"name": "fxaa", "shader": "passes/fxaa.wgsl", "inputs": ["display"], "output": "aa", "slot": "after-scene"},
+        {"name": "smaa-edges", "shader": "passes/smaa_edges.wgsl", "inputs": ["display"], "output": "smaa_edges", "slot": "after-scene"},
+        {"name": "smaa-weights", "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
+         "output": "smaa_weights", "slot": "after-scene"},
+        {"name": "smaa-blend", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
+        {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["aa_out", "depth"], "output": "scene", "slot": "after-scene"},
     ]
 
     manifest = {
@@ -178,6 +194,11 @@ def main():
             "needs": ["depth"],
             "targets": targets,
             "luts": [{"name": "neutral", "file": "luts/neutral.cube"}],
+            # SMAA's look-up textures (tools/opentmf/make_smaa_textures.py from src/smaa/*.h; MIT, THIRD_PARTY_NOTICES.md).
+            "textures": [
+                {"name": "smaa_area", "file": "textures/smaa_area.png", "srgb": False},
+                {"name": "smaa_search", "file": "textures/smaa_search.png", "srgb": False, "filter": "nearest"},
+            ],
             "passes": passes,
             "params": params,
             "looks": {

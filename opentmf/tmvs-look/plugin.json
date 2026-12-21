@@ -119,7 +119,27 @@
       },
       {
         "name": "display",
-        "format": "rgba16float",
+        "format": "rgba8unorm",
+        "scale": 1.0
+      },
+      {
+        "name": "aa",
+        "format": "rgba8unorm",
+        "scale": 1.0
+      },
+      {
+        "name": "smaa_edges",
+        "format": "rgba8unorm",
+        "scale": 1.0
+      },
+      {
+        "name": "smaa_weights",
+        "format": "rgba8unorm",
+        "scale": 1.0
+      },
+      {
+        "name": "aa_out",
+        "format": "rgba8unorm",
         "scale": 1.0
       }
     ],
@@ -127,6 +147,19 @@
       {
         "name": "neutral",
         "file": "luts/neutral.cube"
+      }
+    ],
+    "textures": [
+      {
+        "name": "smaa_area",
+        "file": "textures/smaa_area.png",
+        "srgb": false
+      },
+      {
+        "name": "smaa_search",
+        "file": "textures/smaa_search.png",
+        "srgb": false,
+        "filter": "nearest"
       }
     ],
     "passes": [
@@ -355,10 +388,49 @@
         "slot": "after-scene"
       },
       {
+        "name": "fxaa",
+        "shader": "passes/fxaa.wgsl",
+        "inputs": [
+          "display"
+        ],
+        "output": "aa",
+        "slot": "after-scene"
+      },
+      {
+        "name": "smaa-edges",
+        "shader": "passes/smaa_edges.wgsl",
+        "inputs": [
+          "display"
+        ],
+        "output": "smaa_edges",
+        "slot": "after-scene"
+      },
+      {
+        "name": "smaa-weights",
+        "shader": "passes/smaa_weights.wgsl",
+        "inputs": [
+          "smaa_edges",
+          "texture:smaa_area",
+          "texture:smaa_search"
+        ],
+        "output": "smaa_weights",
+        "slot": "after-scene"
+      },
+      {
+        "name": "smaa-blend",
+        "shader": "passes/smaa_blend.wgsl",
+        "inputs": [
+          "aa",
+          "smaa_weights"
+        ],
+        "output": "aa_out",
+        "slot": "after-scene"
+      },
+      {
         "name": "sharpen",
         "shader": "passes/sharpen.wgsl",
         "inputs": [
-          "display",
+          "aa_out",
           "depth"
         ],
         "output": "scene",
@@ -619,6 +691,32 @@
         "max": 1.0
       },
       {
+        "name": "AntiAliasing",
+        "type": "int",
+        "label": "Anti-aliasing",
+        "group": "Image quality",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "description": "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
+      },
+      {
+        "name": "FXAA",
+        "type": "bool",
+        "label": "Edge smoothing",
+        "group": "Image quality",
+        "default": true,
+        "description": "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
+      },
+      {
+        "name": "SMAA",
+        "type": "bool",
+        "label": "SMAA instead of FXAA",
+        "group": "Image quality",
+        "default": true,
+        "description": "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
+      },
+      {
         "name": "GodRays",
         "type": "float",
         "label": "Light shafts",
@@ -655,7 +753,7 @@
         "group": "Game integration",
         "default": true,
         "host": "tmvs.GameHdr",
-        "description": "Bound to the host's TMVS passes (tmvs.GameHdr). The pack's own tone shoulder does not use it: TMVS takes the wide shoulder only from the game's float image (shaders/tmvs.hlsl:4701)."
+        "description": "Bound to the host's TMVS passes (tmvs.GameHdr): the host draws the game's float image with it. The tone shoulder is 3.0 wide with it, else 1.7 (shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292)."
       },
       {
         "name": "ShadowStrength",
@@ -1386,6 +1484,16 @@
         "min": 0,
         "max": 2,
         "host": "tmvs.Quality"
+      },
+      {
+        "name": "SkyColorDrop",
+        "type": "float",
+        "label": "Sky colour drop",
+        "group": "Sky",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 30.0,
+        "host": "tmvs.SkyColorDrop"
       },
       {
         "name": "Lut",

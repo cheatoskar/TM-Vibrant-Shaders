@@ -64,7 +64,9 @@ def main():
     values = {}
     for row in csv.DictReader(io.StringIO(presets_csv)):
         values.setdefault((row["preset"], int(row["level"])), {})[row["key"]] = row["value"]
-    keys = [k for k in kinds if k not in ("Lut", "LutAmount")]
+    # Not in a look: the colour look (Lut, LutAmount) and the edge smoothing (AntiAliasing is an installation setting,
+    # config.cpp isSystemField; FXAA and SMAA are set from it in the game, settings.h:262-276 applyAntiAliasing).
+    keys = [k for k in kinds if k not in ("Lut", "LutAmount", "AntiAliasing", "FXAA", "SMAA")]
     os.makedirs(os.path.join(PACK, "looks"), exist_ok=True)
     for old in os.listdir(os.path.join(PACK, "looks")):
         if old.endswith(".ini"):

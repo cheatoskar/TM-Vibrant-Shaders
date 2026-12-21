@@ -19,6 +19,9 @@ int main(int argc, char** argv) {
         for (const Field& f : fields()) {
             printf("%s,\"%s\",%s,%s,%.9g,%.9g\n", f.key, f.label, f.category, kKinds[f.kind], f.min, f.max);
         }
+        // Preset fields without an ini key (no row in the field table): SkyColorDrop (Golden Hour 7, config.cpp:1803;
+        // pipeline.cpp:830-838). TMVS has no slider for it, the range is OpenTMF's (tmf-shaderpack tmvs.rs, 0..30).
+        printf("SkyColorDrop,\"Sky colour drop\",Sky,float,0,30\n");
         return 0;
     }
     printf("preset,level,key,value\n");
@@ -41,6 +44,7 @@ int main(int argc, char** argv) {
                     printf("%.9g\n", *reinterpret_cast<const float*>(base + f.offset));
                 }
             }
+            printf("%s,%d,SkyColorDrop,%.9g\n", presetName(static_cast<Preset>(p)), level, s.skyColorDrop);
         }
     }
     return 0;

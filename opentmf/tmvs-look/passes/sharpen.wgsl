@@ -1,5 +1,6 @@
 // TMVS contrast-adaptive sharpening (shaders/tmvs.hlsl PS_Sharpen without the lens drops), slot after-scene.
-// inputs: display (sRGB values from display.wgsl), depth -> scene (linear light: the host's sRGB view encodes it
+// inputs: aa_out (sRGB values: display.wgsl, then FXAA or SMAA when on, as TMVS' chain Final -> [FXAA | SMAA] ->
+// Sharpen, src/pipeline.cpp:4356), depth -> scene (linear light: the host's sRGB view encodes it
 // back to the same values). Full up to 60 m, none from 250 m and on the sky.
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
 @group(1) @binding(1) var depth_tex: texture_2d<f32>;

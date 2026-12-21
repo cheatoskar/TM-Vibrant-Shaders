@@ -176,6 +176,7 @@ Vibrant,0,LegacyWetDirtRoads,1
 Vibrant,0,LegacyGloss,0.25
 Vibrant,0,GameGBuffer,0
 Vibrant,0,GameLight,0
+Vibrant,0,SkyColorDrop,0
 Vibrant,1,ShadowStrength,0.879999995
 Vibrant,1,LongShadows,0.699999988
 Vibrant,1,AOStrength,0.899999976
@@ -353,6 +354,7 @@ Vibrant,1,LegacyWetDirtRoads,1
 Vibrant,1,LegacyGloss,0.25
 Vibrant,1,GameGBuffer,0
 Vibrant,1,GameLight,0
+Vibrant,1,SkyColorDrop,0
 Vibrant,2,ShadowStrength,0.920000017
 Vibrant,2,LongShadows,0.800000012
 Vibrant,2,AOStrength,0.949999988
@@ -530,6 +532,7 @@ Vibrant,2,LegacyWetDirtRoads,1
 Vibrant,2,LegacyGloss,0.25
 Vibrant,2,GameGBuffer,0
 Vibrant,2,GameLight,0
+Vibrant,2,SkyColorDrop,0
 Vibrant,3,ShadowStrength,0.949999988
 Vibrant,3,LongShadows,0.800000012
 Vibrant,3,AOStrength,1
@@ -707,6 +710,7 @@ Vibrant,3,LegacyWetDirtRoads,1
 Vibrant,3,LegacyGloss,0.25
 Vibrant,3,GameGBuffer,0
 Vibrant,3,GameLight,0
+Vibrant,3,SkyColorDrop,0
 Realistic,0,ShadowStrength,0.800000012
 Realistic,0,LongShadows,0.600000024
 Realistic,0,AOStrength,0.850000024
@@ -884,6 +888,7 @@ Realistic,0,LegacyWetDirtRoads,1
 Realistic,0,LegacyGloss,0.25
 Realistic,0,GameGBuffer,0
 Realistic,0,GameLight,0
+Realistic,0,SkyColorDrop,0
 Realistic,1,ShadowStrength,0.899999976
 Realistic,1,LongShadows,0.699999988
 Realistic,1,AOStrength,0.949999988
@@ -1061,6 +1066,7 @@ Realistic,1,LegacyWetDirtRoads,1
 Realistic,1,LegacyGloss,0.25
 Realistic,1,GameGBuffer,0
 Realistic,1,GameLight,0
+Realistic,1,SkyColorDrop,0
 Realistic,2,ShadowStrength,0.970000029
 Realistic,2,LongShadows,0.800000012
 Realistic,2,AOStrength,1.04999995
@@ -1238,6 +1244,7 @@ Realistic,2,LegacyWetDirtRoads,1
 Realistic,2,LegacyGloss,0.25
 Realistic,2,GameGBuffer,0
 Realistic,2,GameLight,0
+Realistic,2,SkyColorDrop,0
 Realistic,3,ShadowStrength,1
 Realistic,3,LongShadows,0.800000012
 Realistic,3,AOStrength,1.10000002
@@ -1415,6 +1422,7 @@ Realistic,3,LegacyWetDirtRoads,1
 Realistic,3,LegacyGloss,0.25
 Realistic,3,GameGBuffer,0
 Realistic,3,GameLight,0
+Realistic,3,SkyColorDrop,0
 Golden Hour,0,ShadowStrength,0.75
 Golden Hour,0,LongShadows,0.800000012
 Golden Hour,0,AOStrength,1
@@ -1592,6 +1600,7 @@ Golden Hour,0,LegacyWetDirtRoads,1
 Golden Hour,0,LegacyGloss,0.25
 Golden Hour,0,GameGBuffer,0
 Golden Hour,0,GameLight,0
+Golden Hour,0,SkyColorDrop,7
 Golden Hour,1,ShadowStrength,0.75
 Golden Hour,1,LongShadows,0.800000012
 Golden Hour,1,AOStrength,1
@@ -1769,6 +1778,7 @@ Golden Hour,1,LegacyWetDirtRoads,1
 Golden Hour,1,LegacyGloss,0.25
 Golden Hour,1,GameGBuffer,0
 Golden Hour,1,GameLight,0
+Golden Hour,1,SkyColorDrop,7
 Golden Hour,2,ShadowStrength,0.75
 Golden Hour,2,LongShadows,0.800000012
 Golden Hour,2,AOStrength,1
@@ -1946,6 +1956,7 @@ Golden Hour,2,LegacyWetDirtRoads,1
 Golden Hour,2,LegacyGloss,0.25
 Golden Hour,2,GameGBuffer,0
 Golden Hour,2,GameLight,0
+Golden Hour,2,SkyColorDrop,7
 Golden Hour,3,ShadowStrength,0.75
 Golden Hour,3,LongShadows,0.800000012
 Golden Hour,3,AOStrength,1
@@ -2123,6 +2134,7 @@ Golden Hour,3,LegacyWetDirtRoads,1
 Golden Hour,3,LegacyGloss,0.25
 Golden Hour,3,GameGBuffer,0
 Golden Hour,3,GameLight,0
+Golden Hour,3,SkyColorDrop,7
 Dreamy,0,ShadowStrength,0.949999988
 Dreamy,0,LongShadows,0.800000012
 Dreamy,0,AOStrength,0.699999988
@@ -2300,6 +2312,7 @@ Dreamy,0,LegacyWetDirtRoads,1
 Dreamy,0,LegacyGloss,0.25
 Dreamy,0,GameGBuffer,0
 Dreamy,0,GameLight,0
+Dreamy,0,SkyColorDrop,0
 Dreamy,1,ShadowStrength,0.949999988
 Dreamy,1,LongShadows,0.800000012
 Dreamy,1,AOStrength,0.699999988
@@ -2477,6 +2490,7 @@ Dreamy,1,LegacyWetDirtRoads,1
 Dreamy,1,LegacyGloss,0.25
 Dreamy,1,GameGBuffer,0
 Dreamy,1,GameLight,0
+Dreamy,1,SkyColorDrop,0
 Dreamy,2,ShadowStrength,0.949999988
 Dreamy,2,LongShadows,0.800000012
 Dreamy,2,AOStrength,0.699999988
@@ -2654,6 +2668,7 @@ Dreamy,2,LegacyWetDirtRoads,1
 Dreamy,2,LegacyGloss,0.25
 Dreamy,2,GameGBuffer,0
 Dreamy,2,GameLight,0
+Dreamy,2,SkyColorDrop,0
 Dreamy,3,ShadowStrength,0.949999988
 Dreamy,3,LongShadows,0.800000012
 Dreamy,3,AOStrength,0.699999988
@@ -2831,6 +2846,7 @@ Dreamy,3,LegacyWetDirtRoads,1
 Dreamy,3,LegacyGloss,0.25
 Dreamy,3,GameGBuffer,0
 Dreamy,3,GameLight,0
+Dreamy,3,SkyColorDrop,0
 Neon,0,ShadowStrength,0.949999988
 Neon,0,LongShadows,0.800000012
 Neon,0,AOStrength,1.29999995
@@ -3008,6 +3024,7 @@ Neon,0,LegacyWetDirtRoads,1
 Neon,0,LegacyGloss,0.25
 Neon,0,GameGBuffer,0
 Neon,0,GameLight,0
+Neon,0,SkyColorDrop,0
 Neon,1,ShadowStrength,0.949999988
 Neon,1,LongShadows,0.800000012
 Neon,1,AOStrength,1.29999995
@@ -3185,6 +3202,7 @@ Neon,1,LegacyWetDirtRoads,1
 Neon,1,LegacyGloss,0.25
 Neon,1,GameGBuffer,0
 Neon,1,GameLight,0
+Neon,1,SkyColorDrop,0
 Neon,2,ShadowStrength,0.949999988
 Neon,2,LongShadows,0.800000012
 Neon,2,AOStrength,1.29999995
@@ -3362,6 +3380,7 @@ Neon,2,LegacyWetDirtRoads,1
 Neon,2,LegacyGloss,0.25
 Neon,2,GameGBuffer,0
 Neon,2,GameLight,0
+Neon,2,SkyColorDrop,0
 Neon,3,ShadowStrength,0.949999988
 Neon,3,LongShadows,0.800000012
 Neon,3,AOStrength,1.29999995
@@ -3539,6 +3558,7 @@ Neon,3,LegacyWetDirtRoads,1
 Neon,3,LegacyGloss,0.25
 Neon,3,GameGBuffer,0
 Neon,3,GameLight,0
+Neon,3,SkyColorDrop,0
 Horizon,0,ShadowStrength,0.949999988
 Horizon,0,LongShadows,0.899999976
 Horizon,0,AOStrength,1.39999998
@@ -3716,6 +3736,7 @@ Horizon,0,LegacyWetDirtRoads,1
 Horizon,0,LegacyGloss,0.25
 Horizon,0,GameGBuffer,0
 Horizon,0,GameLight,0
+Horizon,0,SkyColorDrop,0
 Horizon,1,ShadowStrength,0.949999988
 Horizon,1,LongShadows,0.899999976
 Horizon,1,AOStrength,1.39999998
@@ -3893,6 +3914,7 @@ Horizon,1,LegacyWetDirtRoads,1
 Horizon,1,LegacyGloss,0.25
 Horizon,1,GameGBuffer,0
 Horizon,1,GameLight,0
+Horizon,1,SkyColorDrop,0
 Horizon,2,ShadowStrength,0.949999988
 Horizon,2,LongShadows,0.899999976
 Horizon,2,AOStrength,1.39999998
@@ -4070,6 +4092,7 @@ Horizon,2,LegacyWetDirtRoads,1
 Horizon,2,LegacyGloss,0.25
 Horizon,2,GameGBuffer,0
 Horizon,2,GameLight,0
+Horizon,2,SkyColorDrop,0
 Horizon,3,ShadowStrength,0.949999988
 Horizon,3,LongShadows,0.899999976
 Horizon,3,AOStrength,1.39999998
@@ -4247,6 +4270,7 @@ Horizon,3,LegacyWetDirtRoads,1
 Horizon,3,LegacyGloss,0.25
 Horizon,3,GameGBuffer,0
 Horizon,3,GameLight,0
+Horizon,3,SkyColorDrop,0
 Aurora,0,ShadowStrength,0.949999988
 Aurora,0,LongShadows,0.800000012
 Aurora,0,AOStrength,1
@@ -4424,6 +4448,7 @@ Aurora,0,LegacyWetDirtRoads,1
 Aurora,0,LegacyGloss,0.25
 Aurora,0,GameGBuffer,0
 Aurora,0,GameLight,0
+Aurora,0,SkyColorDrop,0
 Aurora,1,ShadowStrength,0.949999988
 Aurora,1,LongShadows,0.800000012
 Aurora,1,AOStrength,1
@@ -4601,6 +4626,7 @@ Aurora,1,LegacyWetDirtRoads,1
 Aurora,1,LegacyGloss,0.25
 Aurora,1,GameGBuffer,0
 Aurora,1,GameLight,0
+Aurora,1,SkyColorDrop,0
 Aurora,2,ShadowStrength,0.949999988
 Aurora,2,LongShadows,0.800000012
 Aurora,2,AOStrength,1
@@ -4778,6 +4804,7 @@ Aurora,2,LegacyWetDirtRoads,1
 Aurora,2,LegacyGloss,0.25
 Aurora,2,GameGBuffer,0
 Aurora,2,GameLight,0
+Aurora,2,SkyColorDrop,0
 Aurora,3,ShadowStrength,0.949999988
 Aurora,3,LongShadows,0.800000012
 Aurora,3,AOStrength,1
@@ -4955,6 +4982,7 @@ Aurora,3,LegacyWetDirtRoads,1
 Aurora,3,LegacyGloss,0.25
 Aurora,3,GameGBuffer,0
 Aurora,3,GameLight,0
+Aurora,3,SkyColorDrop,0
 Competition,0,ShadowStrength,0.400000006
 Competition,0,LongShadows,0.800000012
 Competition,0,AOStrength,0.800000012
@@ -5132,6 +5160,7 @@ Competition,0,LegacyWetDirtRoads,1
 Competition,0,LegacyGloss,0.25
 Competition,0,GameGBuffer,0
 Competition,0,GameLight,0
+Competition,0,SkyColorDrop,0
 Competition,1,ShadowStrength,0.400000006
 Competition,1,LongShadows,0.800000012
 Competition,1,AOStrength,0.800000012
@@ -5309,6 +5338,7 @@ Competition,1,LegacyWetDirtRoads,1
 Competition,1,LegacyGloss,0.25
 Competition,1,GameGBuffer,0
 Competition,1,GameLight,0
+Competition,1,SkyColorDrop,0
 Competition,2,ShadowStrength,0.400000006
 Competition,2,LongShadows,0.800000012
 Competition,2,AOStrength,0.800000012
@@ -5486,6 +5516,7 @@ Competition,2,LegacyWetDirtRoads,1
 Competition,2,LegacyGloss,0.25
 Competition,2,GameGBuffer,0
 Competition,2,GameLight,0
+Competition,2,SkyColorDrop,0
 Competition,3,ShadowStrength,0.400000006
 Competition,3,LongShadows,0.800000012
 Competition,3,AOStrength,0.800000012
@@ -5663,6 +5694,7 @@ Competition,3,LegacyWetDirtRoads,1
 Competition,3,LegacyGloss,0.25
 Competition,3,GameGBuffer,0
 Competition,3,GameLight,0
+Competition,3,SkyColorDrop,0
 Performance,0,ShadowStrength,0.949999988
 Performance,0,LongShadows,0
 Performance,0,AOStrength,1
@@ -5840,6 +5872,7 @@ Performance,0,LegacyWetDirtRoads,1
 Performance,0,LegacyGloss,0.25
 Performance,0,GameGBuffer,0
 Performance,0,GameLight,0
+Performance,0,SkyColorDrop,0
 Performance,1,ShadowStrength,0.949999988
 Performance,1,LongShadows,0
 Performance,1,AOStrength,1
@@ -6017,6 +6050,7 @@ Performance,1,LegacyWetDirtRoads,1
 Performance,1,LegacyGloss,0.25
 Performance,1,GameGBuffer,0
 Performance,1,GameLight,0
+Performance,1,SkyColorDrop,0
 Performance,2,ShadowStrength,0.949999988
 Performance,2,LongShadows,0
 Performance,2,AOStrength,1
@@ -6194,6 +6228,7 @@ Performance,2,LegacyWetDirtRoads,1
 Performance,2,LegacyGloss,0.25
 Performance,2,GameGBuffer,0
 Performance,2,GameLight,0
+Performance,2,SkyColorDrop,0
 Performance,3,ShadowStrength,0.949999988
 Performance,3,LongShadows,0
 Performance,3,AOStrength,1
@@ -6371,6 +6406,7 @@ Performance,3,LegacyWetDirtRoads,1
 Performance,3,LegacyGloss,0.25
 Performance,3,GameGBuffer,0
 Performance,3,GameLight,0
+Performance,3,SkyColorDrop,0
 Rainy,0,ShadowStrength,0.300000012
 Rainy,0,LongShadows,0
 Rainy,0,AOStrength,1
@@ -6548,6 +6584,7 @@ Rainy,0,LegacyWetDirtRoads,1
 Rainy,0,LegacyGloss,0.25
 Rainy,0,GameGBuffer,0
 Rainy,0,GameLight,0
+Rainy,0,SkyColorDrop,0
 Rainy,1,ShadowStrength,0.300000012
 Rainy,1,LongShadows,0
 Rainy,1,AOStrength,1
@@ -6725,6 +6762,7 @@ Rainy,1,LegacyWetDirtRoads,1
 Rainy,1,LegacyGloss,0.25
 Rainy,1,GameGBuffer,0
 Rainy,1,GameLight,0
+Rainy,1,SkyColorDrop,0
 Rainy,2,ShadowStrength,0.300000012
 Rainy,2,LongShadows,0
 Rainy,2,AOStrength,1
@@ -6902,6 +6940,7 @@ Rainy,2,LegacyWetDirtRoads,1
 Rainy,2,LegacyGloss,0.25
 Rainy,2,GameGBuffer,0
 Rainy,2,GameLight,0
+Rainy,2,SkyColorDrop,0
 Rainy,3,ShadowStrength,0.300000012
 Rainy,3,LongShadows,0
 Rainy,3,AOStrength,1
@@ -7079,6 +7118,7 @@ Rainy,3,LegacyWetDirtRoads,1
 Rainy,3,LegacyGloss,0.25
 Rainy,3,GameGBuffer,0
 Rainy,3,GameLight,0
+Rainy,3,SkyColorDrop,0
 Replay Cinema,0,ShadowStrength,0.949999988
 Replay Cinema,0,LongShadows,0.800000012
 Replay Cinema,0,AOStrength,1.20000005
@@ -7256,6 +7296,7 @@ Replay Cinema,0,LegacyWetDirtRoads,1
 Replay Cinema,0,LegacyGloss,0.25
 Replay Cinema,0,GameGBuffer,0
 Replay Cinema,0,GameLight,0
+Replay Cinema,0,SkyColorDrop,0
 Replay Cinema,1,ShadowStrength,0.949999988
 Replay Cinema,1,LongShadows,0.800000012
 Replay Cinema,1,AOStrength,1.20000005
@@ -7433,6 +7474,7 @@ Replay Cinema,1,LegacyWetDirtRoads,1
 Replay Cinema,1,LegacyGloss,0.25
 Replay Cinema,1,GameGBuffer,0
 Replay Cinema,1,GameLight,0
+Replay Cinema,1,SkyColorDrop,0
 Replay Cinema,2,ShadowStrength,0.949999988
 Replay Cinema,2,LongShadows,0.800000012
 Replay Cinema,2,AOStrength,1.20000005
@@ -7610,6 +7652,7 @@ Replay Cinema,2,LegacyWetDirtRoads,1
 Replay Cinema,2,LegacyGloss,0.25
 Replay Cinema,2,GameGBuffer,0
 Replay Cinema,2,GameLight,0
+Replay Cinema,2,SkyColorDrop,0
 Replay Cinema,3,ShadowStrength,0.949999988
 Replay Cinema,3,LongShadows,0.800000012
 Replay Cinema,3,AOStrength,1.20000005
@@ -7787,6 +7830,7 @@ Replay Cinema,3,LegacyWetDirtRoads,1
 Replay Cinema,3,LegacyGloss,0.25
 Replay Cinema,3,GameGBuffer,0
 Replay Cinema,3,GameLight,0
+Replay Cinema,3,SkyColorDrop,0
 Storm,0,ShadowStrength,0.100000001
 Storm,0,LongShadows,0
 Storm,0,AOStrength,1
@@ -7964,6 +8008,7 @@ Storm,0,LegacyWetDirtRoads,1
 Storm,0,LegacyGloss,0.25
 Storm,0,GameGBuffer,0
 Storm,0,GameLight,0
+Storm,0,SkyColorDrop,0
 Storm,1,ShadowStrength,0.100000001
 Storm,1,LongShadows,0
 Storm,1,AOStrength,1
@@ -8141,6 +8186,7 @@ Storm,1,LegacyWetDirtRoads,1
 Storm,1,LegacyGloss,0.25
 Storm,1,GameGBuffer,0
 Storm,1,GameLight,0
+Storm,1,SkyColorDrop,0
 Storm,2,ShadowStrength,0.100000001
 Storm,2,LongShadows,0
 Storm,2,AOStrength,1
@@ -8318,6 +8364,7 @@ Storm,2,LegacyWetDirtRoads,1
 Storm,2,LegacyGloss,0.25
 Storm,2,GameGBuffer,0
 Storm,2,GameLight,0
+Storm,2,SkyColorDrop,0
 Storm,3,ShadowStrength,0.100000001
 Storm,3,LongShadows,0
 Storm,3,AOStrength,1
@@ -8495,6 +8542,7 @@ Storm,3,LegacyWetDirtRoads,1
 Storm,3,LegacyGloss,0.25
 Storm,3,GameGBuffer,0
 Storm,3,GameLight,0
+Storm,3,SkyColorDrop,0
 Snowstorm,0,ShadowStrength,0.150000006
 Snowstorm,0,LongShadows,0
 Snowstorm,0,AOStrength,1.10000002
@@ -8672,6 +8720,7 @@ Snowstorm,0,LegacyWetDirtRoads,1
 Snowstorm,0,LegacyGloss,0.25
 Snowstorm,0,GameGBuffer,0
 Snowstorm,0,GameLight,0
+Snowstorm,0,SkyColorDrop,0
 Snowstorm,1,ShadowStrength,0.150000006
 Snowstorm,1,LongShadows,0
 Snowstorm,1,AOStrength,1.10000002
@@ -8849,6 +8898,7 @@ Snowstorm,1,LegacyWetDirtRoads,1
 Snowstorm,1,LegacyGloss,0.25
 Snowstorm,1,GameGBuffer,0
 Snowstorm,1,GameLight,0
+Snowstorm,1,SkyColorDrop,0
 Snowstorm,2,ShadowStrength,0.150000006
 Snowstorm,2,LongShadows,0
 Snowstorm,2,AOStrength,1.10000002
@@ -9026,6 +9076,7 @@ Snowstorm,2,LegacyWetDirtRoads,1
 Snowstorm,2,LegacyGloss,0.25
 Snowstorm,2,GameGBuffer,0
 Snowstorm,2,GameLight,0
+Snowstorm,2,SkyColorDrop,0
 Snowstorm,3,ShadowStrength,0.150000006
 Snowstorm,3,LongShadows,0
 Snowstorm,3,AOStrength,1.10000002
@@ -9203,6 +9254,7 @@ Snowstorm,3,LegacyWetDirtRoads,1
 Snowstorm,3,LegacyGloss,0.25
 Snowstorm,3,GameGBuffer,0
 Snowstorm,3,GameLight,0
+Snowstorm,3,SkyColorDrop,0
 Horror,0,ShadowStrength,0
 Horror,0,LongShadows,0
 Horror,0,AOStrength,1.39999998
@@ -9380,6 +9432,7 @@ Horror,0,LegacyWetDirtRoads,1
 Horror,0,LegacyGloss,0.25
 Horror,0,GameGBuffer,0
 Horror,0,GameLight,0
+Horror,0,SkyColorDrop,0
 Horror,1,ShadowStrength,0
 Horror,1,LongShadows,0
 Horror,1,AOStrength,1.39999998
@@ -9557,6 +9610,7 @@ Horror,1,LegacyWetDirtRoads,1
 Horror,1,LegacyGloss,0.25
 Horror,1,GameGBuffer,0
 Horror,1,GameLight,0
+Horror,1,SkyColorDrop,0
 Horror,2,ShadowStrength,0
 Horror,2,LongShadows,0
 Horror,2,AOStrength,1.39999998
@@ -9734,6 +9788,7 @@ Horror,2,LegacyWetDirtRoads,1
 Horror,2,LegacyGloss,0.25
 Horror,2,GameGBuffer,0
 Horror,2,GameLight,0
+Horror,2,SkyColorDrop,0
 Horror,3,ShadowStrength,0
 Horror,3,LongShadows,0
 Horror,3,AOStrength,1.39999998
@@ -9911,6 +9966,7 @@ Horror,3,LegacyWetDirtRoads,1
 Horror,3,LegacyGloss,0.25
 Horror,3,GameGBuffer,0
 Horror,3,GameLight,0
+Horror,3,SkyColorDrop,0
 Night,0,ShadowStrength,0.949999988
 Night,0,LongShadows,0.800000012
 Night,0,AOStrength,1.10000002
@@ -10088,6 +10144,7 @@ Night,0,LegacyWetDirtRoads,1
 Night,0,LegacyGloss,0.25
 Night,0,GameGBuffer,0
 Night,0,GameLight,0
+Night,0,SkyColorDrop,0
 Night,1,ShadowStrength,0.949999988
 Night,1,LongShadows,0.800000012
 Night,1,AOStrength,1.10000002
@@ -10265,6 +10322,7 @@ Night,1,LegacyWetDirtRoads,1
 Night,1,LegacyGloss,0.25
 Night,1,GameGBuffer,0
 Night,1,GameLight,0
+Night,1,SkyColorDrop,0
 Night,2,ShadowStrength,0.949999988
 Night,2,LongShadows,0.800000012
 Night,2,AOStrength,1.10000002
@@ -10442,6 +10500,7 @@ Night,2,LegacyWetDirtRoads,1
 Night,2,LegacyGloss,0.25
 Night,2,GameGBuffer,0
 Night,2,GameLight,0
+Night,2,SkyColorDrop,0
 Night,3,ShadowStrength,0.949999988
 Night,3,LongShadows,0.800000012
 Night,3,AOStrength,1.10000002
@@ -10619,3 +10678,4 @@ Night,3,LegacyWetDirtRoads,1
 Night,3,LegacyGloss,0.25
 Night,3,GameGBuffer,0
 Night,3,GameLight,0
+Night,3,SkyColorDrop,0

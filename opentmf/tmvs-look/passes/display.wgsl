@@ -1,5 +1,7 @@
 // TMVS display steps (shaders/tmvs.hlsl PS_Final after the vignette), slot after-scene.
-// inputs: scene, lut:<chosen> -> display (sRGB values: the colour look and the film grain); sharpen.wgsl follows.
+// inputs: scene, lut:<chosen> -> display (rgba8unorm like TMVS' m_ldr, src/pipeline.cpp:299: sRGB values, the colour
+// look and the film grain, their luma in alpha as PS_Final writes it for FXAA, shaders/tmvs.hlsl:4910); fxaa.wgsl,
+// smaa.wgsl and sharpen.wgsl follow.
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
 @group(1) @binding(1) var lut_tex: texture_3d<f32>;
 
@@ -36,5 +38,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let l = luma(srgb);
     let amount = params.FilmGrain * smoothstep(0.0, 0.45, l) * (1.2 - l);
     srgb += grain * (amount + 1.0 / 255.0);
-    return vec4<f32>(saturate(srgb), 1.0);
+    srgb = saturate(srgb);
+    return vec4<f32>(srgb, luma(srgb));
 }

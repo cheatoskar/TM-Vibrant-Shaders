@@ -14,6 +14,7 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 | Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
 | Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
 | Colour look (LUT): `Lut`, `LutAmount`; film grain and dither: `FilmGrain` | `display` | after-scene |
+| Edge smoothing: `AntiAliasing`, `FXAA`, `SMAA` | `fxaa` (PS_FXAA), `smaa-edges`, `smaa-weights`, `smaa-blend` (PS_SmaaEdges, PS_SmaaWeights, PS_SmaaBlend: SMAA 1x, Ultra) | after-scene |
 | Sharpen (CAS): `Sharpen` | `sharpen` (PS_Sharpen) | after-scene |
 
 `GodRays`, `GodRayDecay` and `AOStrength` are params bound to the host (`host: improved.shafts`, `improved.shaft_decay`,
@@ -27,23 +28,25 @@ draws neon or lamps.
 
 **TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF ccf94a9, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
 renders TMVS' lighting, sky, haze and weather itself, ported literally from `shaders/tmvs.hlsl`, and runs them only when
-an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 81 keys the host
-knows (`host: tmvs.<Key>`; 108 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
+an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 82 keys the host
+knows at dafcecd (`host: tmvs.<Key>`; 112 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
 `tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
 values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. Every look file
-carries every param but `Lut` and `LutAmount` (101 keys), because the host's `apply_look` sets only the keys a file has
+carries every param but `Lut`, `LutAmount` and the edge smoothing's `AntiAliasing`, `FXAA`, `SMAA` (107 keys; TMVS keeps
+`AntiAliasing` out of presets, config.cpp `isSystemField`, and sets `FXAA`/`SMAA` from it, settings.h:262-276), because the host's `apply_look` sets only the keys a file has
 and a TMVS preset replaces the whole state; applying look A and then B gives the state of B on the defaults (checked for
 all 60 looks x 60, 3600 pairs, with the host's `tmf-shaderpack` of 1963ffb). Today the host draws geometry, own sky
 (`SkyMode` 1-5), volumetric clouds, haze and the sun and sky light pass; shadows, AO, GI, reflections, water, weather
-particles, lens drops, TAA and motion blur are translated but not in the picture yet, so those keys have no effect there
-(`GameHdr` is also still not used by the pack's own tone curve, see above).
+particles, lens drops, TAA and motion blur are translated but not in the picture yet, so those keys have no effect there.
+`SkyColorDrop` (Golden Hour 7) has no ini key in TMVS (no row in config.cpp's field table); `tools/presetdump.cpp` prints
+it next to the table's fields, so it comes from `applyPreset` like the rest.
 
 TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
-`VideoCodec` ... `VideoSoundRender` (136-151, host function); `AntiAliasing`, `MSAASamples`, `TextureFiltering`,
-`RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `FXAA`, `SMAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
-(153-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TextureFiltering`,
+`RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
+(154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 
@@ -59,7 +62,7 @@ stay and the host loads `<name>.ini` when the level is not set.
 
 Everything of TMVS that needs more than the image and its depth: haze and fog (height fog needs the world's up
 direction and the camera's height), shadows, light, the sun glare tame on the road, neon and lamp light, sky
-modes, weather, water and reflections, the neon trail, motion blur, TAA, anti-aliasing. Some of it OpenTMF
+modes, weather, water and reflections, the neon trail, motion blur, TAA. Some of it OpenTMF
 already draws itself (its improved look), the rest needs host functions. Differences inside the ported passes:
 
 - **Auto exposure and auto focus** are eased over time as in TMVS (`1 - exp(-dt * 1.6)` and `1 - exp(-dt * 4)`,
@@ -77,11 +80,25 @@ already draws itself (its improved look), the rest needs host functions. Differe
 - **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
   sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
   stay away.
-- **Tone curve with `GameHdr`:** TMVS takes the wide shoulder (3.0 instead of 1.7) only when the lighting pass has
-  the game's float image (`u_Clean.y`, shaders/tmvs.hlsl:4701). OpenTMF's materials are LDR (its spec 8.2), there is
-  no such image, so the pack always uses 1.7 and `GameHdr` (kept for the name and the default) has no effect. An
-  earlier version of the pack took `GameHdr` (default on) as the switch for 3.0, which was not TMVS' behaviour and
-  flattened the highlights.
+- **Tone curve with `GameHdr`:** TMVS takes the wide shoulder (3.0 instead of 1.7) when the lighting pass has the
+  game's float image (`u_Clean.y` = `in.hdr`, shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292, src/plugin.cpp:5941-5942).
+  OpenTMF draws that float image exactly while its TMVS chain runs with `tmvs.GameHdr` > 0.5 (renderer.rs:2431 at
+  dafcecd), and the chain runs whenever this pack is active (it binds `tmvs.*` keys), so `GameHdr` is the switch:
+  `select(1.7, 3.0, GameHdr != 0)`. (Until 520e164 the host had no float image, so the pack used 1.7 always.)
+- **Edge smoothing:** TMVS' chain is Final -> [FXAA | SMAA] -> [TAA] -> Sharpen (src/pipeline.cpp:4341-4409), so the
+  pack's `display` target is `rgba8unorm` like TMVS' `m_ldr` (A8R8G8B8, pipeline.cpp:299) with the luma in alpha
+  (PS_Final, tmvs.hlsl:4910), FXAA and SMAA read it, `sharpen` reads their output. In the game TMVS sets the switches
+  from `AntiAliasing` (`applyAntiAliasing`, settings.h:262-276: FXAA = AntiAliasing >= 1, SMAA on, TAA off), so on is
+  SMAA; FXAA only when SMAA's textures fail or for the video export's float frame (pipeline.cpp:4350). The pack keeps
+  `FXAA` and `SMAA` as params (default on, not in the looks) so that FXAA can be chosen and `tmvs_preview --set` runs
+  compare; with the defaults it does what the game does. SMAA's area and search textures are TMVS' own
+  (`src/smaa/AreaTex.h`, `SearchTex.h`, MIT, THIRD_PARTY_NOTICES.md "SMAA"), written byte for byte as PNG by
+  `tools/opentmf/make_smaa_textures.py` and declared `srgb: false`. Each of the four passes copies (or writes 0)
+  when its smoothing is off, since a pack pass always runs. **Missing from the host:** TMVS turns the edge smoothing
+  off where MSAA drew the camera's edges (`g_msaa.resolved`, src/plugin.cpp:6213) and in the video export with its
+  own supersampling (plugin.cpp:6292). The prelude has no MSAA sample count (`frame.mode.yzw` are 0), so the pack runs
+  SMAA over the host's MSAA; a value such as `frame.mode.y` = samples of the main pass (1 = none) would let it do what
+  TMVS does.
 - **Night lamp floor** (`NightSurfaces`, shaders/tmvs.hlsl:4868) needs the game's own image next to the lit one
   (`s8`); TMVS runs it only with *Game light sources* off. The pack does not have it, the older games' white
   keeping (`u_Pass1.z`: ESWC, Sunrise, Original) and the HDR10 branch neither.
@@ -105,6 +122,8 @@ The host requirements are in my hand-off list for the OpenTMF side (not in this 
   images.
 - Host check: OpenTMF's own `tmf-shaderpack` crate (1963ffb, read with `git show` and built outside its repo with a
   ten-line `Pack::load` + every look at every level) accepts the pack. Not part of this repo (GPL-3.0 code).
+- `tmvs-look/textures/smaa_area.png`, `smaa_search.png`: written by `tools/opentmf/make_smaa_textures.py` from
+  `src/smaa/AreaTex.h`, `SearchTex.h` (SMAA, MIT).
 - `tools/opentmf/tmcap.py`: a TMVS capture (F12, `.tmcap`) as the runner's input (image, OpenTMF depth, frame values).
 - `tools/opentmf/parity.py`: the pack against the mod's HLSL (`tmvs_preview`), effect by effect.
 - `tools/opentmf/package.py`: the ZIP and its index entry (`2.3.0+any`) for OpenTMF's plugin index, locally.
@@ -443,3 +462,35 @@ the host's own passes 0.53 ms. Largest chain passes: `PS_LightSurfaceEngine` 0.5
 `PS_OcclusionShadow` 0.20, `PS_Reflect` 0.15, `PS_GI` 0.11, `PS_Volumetric` 0.085, `PS_Clouds` 0.085. The frame rate of the
 run was 118 / 151 FPS (median 7.2 / 5.9 ms, p99 33 / 21 ms) against 284 / 264 at ccf94a9 with the GPU passes adding up to only about 3.6
 ms: the frame is not GPU-bound in this run (the host's CPU side or another process on the machine), I did not look into it.
+
+### Host dafcecd: GameHdr shoulder, SkyColorDrop, FXAA and SMAA (2026-12-21)
+
+Pack changes: the tone shoulder takes 3.0 with `GameHdr` (above, "Tone curve with `GameHdr`"); `SkyColorDrop` is bound to
+`tmvs.SkyColorDrop` (the only new key in 8.6 at dafcecd; 82 keys, 112 params; Golden Hour 7 at every level, every other
+look 0); FXAA and SMAA as four after-scene passes (above, "Edge smoothing"); `display` is `rgba8unorm` with the luma in
+alpha. Host check: `tmf-shaderpack` of dafcecd loads the pack with 0 warnings, 82 params bound to `tmvs.*`, all 75 looks at
+every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults; `validate` 25 passes.
+
+Against TMVS on my own captures: OpenTMF's `render-bench --tmcap-input` (dafcecd, `G:\Coding\_build\tmnf-rust\rb-dafcecd\`)
+feeds the capture's float image, added light, depth and materials into the host chain and the pack, `tmvs_preview` renders
+the same capture with the same preset at Medium (OpenTMF's `capab.sh`, my copy `compare7\capab7.sh`). Golden Hour with
+`SunElevation=-1` on both sides, since `tmvs_preview` does not apply the preset's sun height (preview.cpp:1076-1081). Mean
+absolute difference in 8-bit steps (and pixels off by more than 8), pack of c5d59e1 / this pack, 2560x1440, MSAA 8:
+
+| Capture | Vibrant | Golden Hour |
+|---|---|---|
+| 462 | 2.68 (14.0 %) / 0.80 (0.32 %) | 6.04 (26.1 %) / 0.85 (0.31 %) |
+| 463 | 1.45 (7.9 %) / 0.88 (0.16 %) | 8.59 (42.2 %) / 1.27 (0.60 %) |
+| 464 | 2.87 (15.7 %) / 0.80 (0.30 %) | 6.69 (26.6 %) / 0.85 (0.29 %) |
+| 465 | 2.88 (15.8 %) / 0.80 (0.32 %) | 6.21 (26.5 %) / 0.84 (0.29 %) |
+
+Both sides with their defaults, so TMVS' reference has SMAA and the old pack had none. With the edge smoothing off on both
+sides (`FXAA=0`) the old pack gives 2.28 - 2.50 (Vibrant, 462/464/465) and 5.68 - 8.35 (Golden Hour), this one 0.75 - 0.85.
+What did it: Golden Hour on 462 with `SkyColorDrop` 0 is 4.08 (with it 0.85); the rest is the shoulder (and the 8-bit display
+target). SMAA and FXAA themselves, as the change they make to each side's own image (with against without): SMAA changes
+5.12 % / 5.07 % of the pixels (pack / TMVS, 462 Vibrant; 4.79 / 4.74 % on 464, 2.60 / 2.56 % on 463), on the same pixels
+(4.63 % both), with a correlation of 0.95 and a mean absolute change of 0.469 / 0.464; FXAA (`SMAA=0`) on 464: 8.67 / 8.65 %,
+correlation 0.97. The remaining difference at the edges (0.2 - 0.3 % of the pixels over 8) is where the input differs
+slightly and the edge detection decides the other way. Pictures and numbers: `G:\Coding\_build\tmvs-opentmf-wgsl\compare7\`
+(`before\`, `after\`, `attrib\`, `before.txt`, `after.txt`, `aaeffect.py`). Not measured: GPU time of the four new passes
+(they run, copying, also with the edge smoothing off).

@@ -58,9 +58,11 @@ fn shoulder_curve(x: vec3<f32>, top: f32) -> vec3<f32> {
     // Linear below the knee, then a long exponential shoulder that only reaches white for real light.
     let knee = select(0.5, clamp(params.ToneKnee, 0.2, 0.95), params.ToneKnee > 0.0);
     let over = max(x - knee, vec3<f32>(0.0));
-    // TMVS: 3.0 only when the lighting pass has the game's float image (u_Clean.y, GameHdr), else 1.7. OpenTMF's
-    // materials are LDR, there is no such image: always 1.7 (shaders/tmvs.hlsl:4701; README, "What is not in it").
-    let width = 1.7;
+    // GameHdr: light above the game's white is real, not guessed; a longer shoulder spreads it (shaders/tmvs.hlsl:4706-4708).
+    // TMVS: u_Clean.y = 1 when the lighting pass has the game's float image (src/pipeline.cpp:3292, in.hdr from
+    // src/plugin.cpp:5941-5942). OpenTMF draws that float image exactly when the TMVS chain runs with tmvs.GameHdr > 0.5
+    // (its renderer.rs:2431); this pack binds tmvs.GameHdr, so the chain runs whenever the pack does.
+    let width = select(1.7, 3.0, params.GameHdr != 0);
     let shoulder = knee + (top - knee) * (1.0 - exp(-over / ((top - knee) * width)));
     return select(shoulder, x, x < vec3<f32>(knee));
 }
