@@ -29,10 +29,10 @@ draws neon or lamps.
 **TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF ccf94a9, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
 renders TMVS' lighting, sky, haze and weather itself, ported literally from `shaders/tmvs.hlsl`, and runs them only when
 an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 82 keys the host
-knows at dafcecd (`host: tmvs.<Key>`; 112 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
+knows at dafcecd (`host: tmvs.<Key>`; 114 params in total, `RoadSheenFix` and `TextureFiltering` since OpenTMF 9debca8): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
 `tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
 values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. Every look file
-carries every param but `Lut`, `LutAmount` and the edge smoothing's `AntiAliasing`, `FXAA`, `SMAA` (107 keys; TMVS keeps
+carries every param but `Lut`, `LutAmount`, the engine switches `RoadSheenFix`, `TextureFiltering` and the edge smoothing's `AntiAliasing`, `FXAA`, `SMAA` (107 keys; TMVS keeps
 `AntiAliasing` out of presets, config.cpp `isSystemField`, and sets `FXAA`/`SMAA` from it, settings.h:262-276), because the host's `apply_look` sets only the keys a file has
 and a TMVS preset replaces the whole state; applying look A and then B gives the state of B on the defaults (checked for
 all 60 looks x 60, 3600 pairs, with the host's `tmf-shaderpack` of 1963ffb). Today the host draws geometry, own sky
@@ -44,11 +44,18 @@ it next to the table's fields, so it comes from `applyPreset` like the rest.
 TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
-`VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TextureFiltering`,
-`RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
-(154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
+`AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness` (154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
+`RoadSheenFix` (default 1) and `TextureFiltering` (0-16, default 0) are params bound to the host's engine switches
+`tmvs.RoadSheenFix` and `tmvs.TextureFiltering` (OpenTMF 9debca8); like `AntiAliasing` they are installation settings
+in TMVS (config.cpp `isSystemField`, kept by `applyPreset`), so no look file sets them. Without the param the host
+leaves the road sheen fix off. `WaterCalm` and `SharpWaterMirror` act in the host since 9debca8.
+No counterpart in OpenTMF (PLUGIN-API 8.6): `BlockDetail` (OpenTMF always draws the finest detail), `GrassReach`
+(its grass has no detail levels), `DisableGameFX` (the host's bloom and colour filter are always off with a pack in
+the `hdr` slot). TMVS' aim for each is met, so they are notes, not deviations: the menu shows them locked on that
+state. `ViewDistance` waits for the host.
 
 Looks: `looks/<preset>.ini` is the preset at Intensity Medium (the default of a new TMVS installation),
 `looks/<preset>-low|-medium|-high|-extreme.ini` the four levels, all 15 built-in presets, in TMVS' preset format

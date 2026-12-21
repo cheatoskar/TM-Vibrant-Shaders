@@ -1512,6 +1512,28 @@
         "host": "tmvs.SkyColorDrop"
       },
       {
+        "name": "RoadSheenFix",
+        "type": "int",
+        "label": "Road sheen fix",
+        "group": "Image quality",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.RoadSheenFix",
+        "description": "Host engine switch (tmvs.RoadSheenFix, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks."
+      },
+      {
+        "name": "TextureFiltering",
+        "type": "int",
+        "label": "Texture filtering",
+        "group": "Image quality",
+        "default": 0,
+        "min": 0,
+        "max": 16,
+        "host": "tmvs.TextureFiltering",
+        "description": "Host engine switch (tmvs.TextureFiltering, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks."
+      },
+      {
         "name": "Lut",
         "type": "lut",
         "default": -1,

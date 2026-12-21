@@ -68,7 +68,7 @@ HOST_KEYS = [
     "Lightning", "Wind", "LensDrops", "WeatherShelter", "Spray", "WeatherSound", "Reflections", "ReflectionBlur",
     "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
-    "TAARawSamples", "Quality", "SkyColorDrop",
+    "TAARawSamples", "Quality", "SkyColorDrop", "RoadSheenFix", "TextureFiltering",
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
@@ -116,6 +116,8 @@ def main():
             p["description"] = "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
         if key in ("TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples"):
             p["description"] = "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
+        if key in ("RoadSheenFix", "TextureFiltering"):
+            p["description"] = "Host engine switch (tmvs.%s, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks." % key
         if key == "AntiAliasing":
             p["description"] = "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
         params.append(p)
