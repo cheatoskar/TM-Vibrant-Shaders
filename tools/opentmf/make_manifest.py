@@ -186,7 +186,7 @@ def main():
         "version": "2.3.0",
         "kind": "shader",
         "abi": 1,
-        "min_host": "0.6.0",
+        "min_host": "0.4.0",
         "games": ["opentmf"],
         "online": "online-ok",
         "description": "The TMVS colour grade, tone curve, bloom, lens effects, depth of field and sharpening, with the TMVS presets at every Intensity level.",
