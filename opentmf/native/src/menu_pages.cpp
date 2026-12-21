@@ -672,8 +672,12 @@ const LockedField* lockedField(const FieldDef& f) {
     }
     return nullptr;
 }
-// Bound in plugin.json to keys OpenTMF builds on 21./22.12.2026 (the list of what it has to provide).
-const char* const kWaiting[] = {"WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility"};
+// Bound in plugin.json to keys OpenTMF builds on 21./22.12.2026 (the list of what it has to provide). A key OpenTMF has
+// comes off this list, nothing else.
+const char* const kWaiting[] = {"GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "CarHeadlights", "CarHeadlightRange",
+                                "CarHeadlightBeam", "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration",
+                                "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "WeatherSound", "MSAASamples",
+                                "RenderScale", "FsrSharpness"};
 } // namespace
 
 Support support(const FieldDef& f) {

@@ -268,6 +268,7 @@ void syncHost() {
     watchHostLook();
     Look s = g_config.shownLook();
     applyAntiAliasing(s); // settings.h:262: the copy the frame renders with
+    if (s.i(F_AntiAliasing) < 1) s[F_MSAASamples] = 0.0f; // plugin.cpp:1962: no MSAA with anti-aliasing off
     // Every 120 frames all of it again: cheap, and undoes whatever else changed the host's values.
     if (++g_sync.frames % 120 == 0) invalidateParams();
     for (int i = 0; i < kFieldCount; i++) {

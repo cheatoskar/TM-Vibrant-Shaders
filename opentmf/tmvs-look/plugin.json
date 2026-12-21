@@ -1596,7 +1596,7 @@
         "group": "Game integration",
         "default": true,
         "host": "tmvs.WaterFarReflections",
-        "description": "Host switch (tmvs.WaterFarReflections), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        "description": "Host setting (tmvs.WaterFarReflections). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "GhostTint",
@@ -1605,7 +1605,7 @@
         "group": "Game integration",
         "default": false,
         "host": "tmvs.GhostTint",
-        "description": "Host switch (tmvs.GhostTint), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        "description": "Host setting (tmvs.GhostTint). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "GhostColor",
@@ -1619,7 +1619,7 @@
           1.0
         ],
         "host": "tmvs.GhostColor",
-        "description": "Host switch (tmvs.GhostColor), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        "description": "Host setting (tmvs.GhostColor). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "GhostVisibility",
@@ -1630,7 +1630,174 @@
         "min": 0.0,
         "max": 1.0,
         "host": "tmvs.GhostVisibility",
-        "description": "Host switch (tmvs.GhostVisibility), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        "description": "Host setting (tmvs.GhostVisibility). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "DofAutofocus",
+        "type": "int",
+        "label": "Focus on",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.DofAutofocus"
+      },
+      {
+        "name": "CarHeadlights",
+        "type": "float",
+        "label": "Car headlights",
+        "group": "Lighting",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.CarHeadlights"
+      },
+      {
+        "name": "CarHeadlightRange",
+        "type": "float",
+        "label": "Headlight range (m)",
+        "group": "Lighting",
+        "default": 90.0,
+        "min": 20.0,
+        "max": 200.0,
+        "host": "tmvs.CarHeadlightRange"
+      },
+      {
+        "name": "CarHeadlightBeam",
+        "type": "float",
+        "label": "Headlight beam",
+        "group": "Lighting",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.CarHeadlightBeam"
+      },
+      {
+        "name": "NeonTrail",
+        "type": "float",
+        "label": "Neon trail",
+        "group": "Neon trail",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 3.0,
+        "host": "tmvs.NeonTrail",
+        "description": "Host setting (tmvs.NeonTrail). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailColor",
+        "type": "color",
+        "label": "Trail colour",
+        "group": "Neon trail",
+        "default": [
+          0.1,
+          0.65,
+          1.0,
+          1.0
+        ],
+        "host": "tmvs.TrailColor",
+        "description": "Host setting (tmvs.TrailColor). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailWidth",
+        "type": "float",
+        "label": "Trail width (m)",
+        "group": "Neon trail",
+        "default": 0.2,
+        "min": 0.0500000007,
+        "max": 1.0,
+        "host": "tmvs.TrailWidth",
+        "description": "Host setting (tmvs.TrailWidth). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailTyres",
+        "type": "bool",
+        "label": "Tyre lines",
+        "group": "Neon trail",
+        "default": true,
+        "host": "tmvs.TrailTyres",
+        "description": "Host setting (tmvs.TrailTyres). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailDuration",
+        "type": "float",
+        "label": "Trail fade (s)",
+        "group": "Neon trail",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 120.0,
+        "host": "tmvs.TrailDuration",
+        "description": "Host setting (tmvs.TrailDuration). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailKeepRuns",
+        "type": "int",
+        "label": "Earlier runs kept",
+        "group": "Neon trail",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "host": "tmvs.TrailKeepRuns",
+        "description": "Host setting (tmvs.TrailKeepRuns). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "CasterAlphaTest",
+        "type": "bool",
+        "label": "Fence shadows",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.CasterAlphaTest",
+        "description": "Host setting (tmvs.CasterAlphaTest). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GameSkyClouds",
+        "type": "bool",
+        "label": "Game sunset clouds",
+        "group": "Game integration",
+        "default": false,
+        "host": "tmvs.GameSkyClouds",
+        "description": "Host setting (tmvs.GameSkyClouds). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "OverlapFix",
+        "type": "bool",
+        "label": "Overlapping blocks: last placed on top",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.OverlapFix",
+        "description": "Host setting (tmvs.OverlapFix). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "MSAASamples",
+        "type": "int",
+        "label": "Anti-aliasing quality",
+        "group": "Image quality",
+        "default": 4,
+        "min": 0,
+        "max": 8,
+        "host": "tmvs.MSAASamples",
+        "description": "Host setting (tmvs.MSAASamples). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks. 0: anti-aliasing is off."
+      },
+      {
+        "name": "RenderScale",
+        "type": "float",
+        "label": "Render scale (FSR)",
+        "group": "Image quality",
+        "default": 1.0,
+        "min": 0.5,
+        "max": 1.0,
+        "host": "tmvs.RenderScale",
+        "description": "Host setting (tmvs.RenderScale). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "FsrSharpness",
+        "type": "float",
+        "label": "FSR sharpening",
+        "group": "Image quality",
+        "default": 0.8,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.FsrSharpness",
+        "description": "Host setting (tmvs.FsrSharpness). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "Enabled",
