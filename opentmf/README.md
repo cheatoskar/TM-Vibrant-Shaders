@@ -198,5 +198,56 @@ picture):
   x0.94 - 0.98. Both come from the parts of the presets that are not screen passes (sun light and ambient tint, `SkyNight` and
   `NightDepth` day-for-night, long shadows), which the pack does not have and OpenTMF does not offer as pack functions
   yet (spec 8.5). On a real night map the Night look matches (x1.06 against TMVS' x0.89 on its night capture).
-- **Bloom** is the same pass; the share of clipped pixels falls from 2 - 3 % to 0 % in the host (0.2 - 0.3 % in TMVS); no
-  check of the halos' strength against TMVS was made.
+- **Bloom** is the same pass; the share of clipped pixels falls from 2 - 3 % to 0 % in the host (0.2 - 0.3 % in TMVS).
+  The halos' strength is compared below (re-run 2026-12-21 on the build 1963ffb).
+
+### Re-run on OpenTMF 1963ffb (2026-12-21)
+
+Same scenes, same command lines (`render-bench --fv ... --postfx --improved 1023 --anim-time 5`, 1920x1080, MSAA 4),
+the build of the Desktop folder (1963ffb: sky, clouds, haze, light pass A/B). Pictures and numbers:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare3\` (`host\`, `halo\`, `world\`, `tmvs\`, `stats-old-new.txt`, `halo.txt`).
+
+- **The new build changes nothing for this pack.** All 15 pictures (3 scenes x base + 4 looks) are pixel-identical to the
+  run of the 17:27 build (mean difference 0.00, every ratio above unchanged). That is by design of the host: its TMVS
+  world chain (`crates/tmf-render/src/tmvs/`) only runs when an active pack binds at least one `tmvs.<Key>` param
+  (docs/PLUGIN-API.md 8.6 at 1963ffb); `tmvs-look` binds none (its host params are `improved.*`), so nothing runs.
+  The contrast, highlight and saturation gap of the table above is therefore unchanged.
+- **Does the world chain close it? Partly.** Experiment, not part of the pack: a copy with `tmvs.SunColor`, `SkyColor`,
+  `GameSunColor`, `GameHdr` bound and `SunLight` 0.45, `AmbientTint` 0.40, `FogDensity` 0.0375, `FogSunScatter` 0.45,
+  `HazeDistance` 1, `FogHeightFalloff` 0.6, `HighlightBoost` 2.6 added (the Vibrant Medium values of `tmvs_presetdump`).
+  Vibrant, host picture against the base picture, pack alone / with the chain:
+
+  | Scene | Contrast | Brightest 1 % (absolute) | Saturation | Luma |
+  |---|---|---|---|---|
+  | sunset | x0.86 / x0.86 | 0.781 / 0.782 | x1.12 / **x1.24** (TMVS x1.19) | x0.93 / x0.94 |
+  | day | x0.91 / x0.88 | 0.836 / **0.916** (TMVS 0.83 - 0.91) | x1.16 / x1.17 | x0.91 / x0.91 |
+  | night | x0.93 / **x0.95** | 0.845 / 0.856 | x1.09 / x1.10 | x0.96 / x0.97 |
+
+  So light above 1 does what the cause analysis said for the highlights (day) and the sunset saturation; the contrast
+  does not move as a whole (sunset unchanged, day lower), so "LDR input" is one cause, not the only one. Shadows, AO
+  and GI are translated but not wired in the host yet, which also keeps the dark side of the contrast where it is.
+- **Bloom halo.** Change of the picture when `Bloom` goes from 0 to the look's value (Vibrant Medium 0.06), 99.9th
+  percentile of the luma change and share of pixels that change by more than 4/255:
+
+  | Picture | 99.9th pct. | Pixels > 4/255 |
+  |---|---|---|
+  | TMVS 462 sunset, Vibrant / Night | 0.066 / 0.022 | 2.6 % / 0.6 % |
+  | TMVS 463 night, Vibrant / Night | 0.056 / 0.080 | 1.6 % / 2.7 % |
+  | OpenTMF sunset, pack alone | 0.013 | 0.1 % |
+  | OpenTMF night, pack alone | 0.012 | 0.1 % |
+  | OpenTMF sunset, pack + `tmvs.*` chain | 0.050 | 1.1 % |
+  | OpenTMF night, pack + `tmvs.*` chain | 0.025 | 0.5 % |
+
+  The pass is the same (on identical HDR images the pack's bloom differs from TMVS' by 0.34 - 0.61 steps on average,
+  also at x16 light, table above), but in the host with LDR input it is about 5 times weaker than in TMVS (Vibrant), because there is
+  hardly any light above white to bloom. With the chain's light above 1 it comes to 45 - 76 % of TMVS' value (night - sunset).
+  The mean luma moves by -1.0 to -1.7 % with bloom on in both (the bloom also pulls the highlights down), same sign.
+- **Neon glow** is not the pack's. The host's `improved.glow` (the pack binds `BorderGlow` to it) is the host's own
+  implementation of neon and lamp glow, TMVS' `BorderGlow` only covers the neon strips (lamps have `LampGlare`,
+  `LampHaze`, `Floodlights`, which stay as they are in both runs). `BorderGlow` 0 against the look's value, Vibrant:
+  host night 99.9th pct. 0.26, 19 % of pixels over 4/255, mean luma +8 %; TMVS 463 night 0.13, 1.6 %, +0.6 %;
+  host sunset 0.16, 12 %; TMVS 462 sunset 0.005, 0.04 %. Night look (factor 1.5): host 0.35 / 24 % / +11 %, TMVS 463
+  0.18 / 1.6 % / +0.7 %. So the host's glow is about twice as bright at its peaks and covers ten times more of the picture
+  than TMVS' neon glow. Caveat: different maps (my captures 462/463 against C15 and "an easy night of tech"), and the host
+  glow includes lamps. The host's glow is its own pass, so this stays a host-side difference; the pack has no way to
+  change the shape (one factor only).
