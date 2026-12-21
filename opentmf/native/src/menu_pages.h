@@ -24,6 +24,7 @@ struct MenuContext {
     std::string version;
     bool showOverlay = false;          // the menu window (TMVS: config.showOverlay, F8; not saved)
     bool keyboardCaptured = false;     // capture_keyboard holds the keys for the window: Esc closes it
+    const char* autoQualityReduced = nullptr; // the effects auto quality turned off, nullptr none
     int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
 };
 

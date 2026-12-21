@@ -16,8 +16,10 @@
 #include <string>
 #include <vector>
 
+#include "misc_internal.h"
 #include "opentmf_imgui.h"
 #include "opentmf_plugin.h"
+#include "plugin_log.h"
 #include "tmvs_model.h"
 
 extern "C" const OtmfPluginInfo* otmf_plugin_info(void);
@@ -32,6 +34,9 @@ extern "C" int32_t tmvs_test_window_open(void);
 extern "C" void tmvs_test_page(int32_t page);
 extern "C" void tmvs_test_full(int32_t on);
 extern "C" int32_t tmvs_test_pictures(void);
+extern "C" void tmvs_test_value(const char* key, float value);
+extern "C" int32_t tmvs_test_reduced(void);
+extern "C" const char* tmvs_test_summary(void);
 
 namespace fs = std::filesystem;
 using namespace tmvs;
@@ -327,7 +332,12 @@ uint32_t imguiLayout(uint32_t* out, uint32_t count) {
 const OtmfStyle* style() { return &g_style; }
 const OtmfUiMetrics* uiMetrics() { return &g_metrics; }
 const OtmfGameInfo* gameInfo() { return &g_game; }
-int32_t gameState() { return g_inMap ? 2 : 0; }
+int32_t g_state = OTMF_STATE_SOLO_RACE;
+uint32_t g_hostFlags = 0;
+double g_t = 100.0; // the plugin's clock (s)
+double g_frameSeconds = 1.0 / 60.0;
+uint32_t g_frameFlags = 0;
+int32_t gameState() { return g_inMap ? g_state : 0; }
 int32_t isOnline() { return 0; }
 int32_t actionsAllowed(OtmfPluginHandle) { return 1; }
 const OtmfMapInfo* currentMap(OtmfPluginHandle) { return g_inMap ? &g_map : nullptr; }
@@ -354,7 +364,7 @@ OtmfResult openPage(OtmfPluginHandle, const char* key) {
     return OTMF_OK;
 }
 void notify(OtmfPluginHandle, const OtmfToast*) {}
-uint32_t hostFlags() { return 0; }
+uint32_t hostFlags() { return g_hostFlags; }
 int32_t currentView() { return 0; }
 const OtmfVideoFrame* videoFrame() { return nullptr; }
 void disableSelf(OtmfPluginHandle, const char* reason) {
@@ -441,6 +451,7 @@ HostNext makeHostNext(bool capture) {
 // One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
 void frame(const OtmfPluginCallbacks& cb, int count = 1) {
     for (int n = 0; n < count; n++) {
+        setTestClock(g_t += g_frameSeconds);
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1920, 1080);
         io.DeltaTime = 1.0f / 60.0f;
@@ -457,10 +468,15 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
         }
         if (cb.draw_overlay) cb.draw_overlay();
         ImGui::Render();
+        OtmfFrameInfo info = {};
+        info.size = sizeof(info);
+        info.flags = g_frameFlags;
+        info.gpu_frame_ms = -1.0;
+        if (cb.on_frame) cb.on_frame(&info);
     }
 }
 
-void event(const OtmfPluginCallbacks& cb, uint32_t type) {
+void event(const OtmfPluginCallbacks& cb, uint32_t type, int32_t timeMs = -1) {
     // shader.rs set_mood: at a map load the host applies the mood's look to packs in auto mode, before the plugins hear of it.
     if (type == OTMF_EVENT_MAP_LOADED && g_attached && g_auto) {
         const std::string file = lookFile(moodLook(), g_level);
@@ -472,6 +488,7 @@ void event(const OtmfPluginCallbacks& cb, uint32_t type) {
     OtmfEvent e = {};
     e.size = sizeof(e);
     e.type = type;
+    e.time_ms = timeMs;
     e.map = g_inMap && type == OTMF_EVENT_MAP_LOADED ? &g_map : nullptr;
     e.path = "";
     e.source = "";
@@ -498,6 +515,8 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
     check(otmf_plugin_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
     return cb;
 }
+
+#include "race_part.h"
 
 } // namespace
 
@@ -532,7 +551,7 @@ int main(int argc, char** argv) {
 
     const OtmfPluginInfo* info = otmf_plugin_info();
     check(info && std::strcmp(info->id, "tmvs-look") == 0, "plugin info: tmvs-look");
-    check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS), "caps: shader and game events");
+    check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS) && (info->caps & OTMF_CAP_FRAME), "caps: shader, game events, frame");
 
     // ---- a new installation on a day map; the host attaches the pack a few frames after init
     // the preset pictures where the package has them: thumbnails/ next to the library (here the test program)
@@ -706,6 +725,10 @@ int main(int argc, char** argv) {
     check(!g_loadLookCalls.empty() && g_loadLookCalls.back() == "dreamy-extreme", "ABI 1.0: shader_load_look(\"dreamy-extreme\")");
     check(near(g_params["Contrast"].v[0], expected("Dreamy", 3, F_Contrast)), "ABI 1.0: Contrast = Dreamy Extreme");
     cb.shutdown();
+
+    raceTests();
+    autoQualityTests();
+    check(g_wrongType.empty(), "still every param with its type");
 
     ImGui::DestroyContext();
     std::printf("%s (%d failed)\n", g_failures ? "FAILED" : "passed", g_failures);

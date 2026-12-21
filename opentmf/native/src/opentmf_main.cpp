@@ -5,8 +5,10 @@
 #define HZOT_DRAW_OVERLAY
 #define HZOT_ON_EVENT
 #define HZOT_SET_ENABLED
-// shader: the pack's params; game events: the map's mood, uid and comments (read-game).
-#define HZOT_EXTRA_CAPS (OTMF_CAP_SHADER | OTMF_CAP_GAME_EVENTS)
+#define HZOT_ON_FRAME
+// shader: the pack's params; game events: the map's mood, uid and comments, the race's times; frame: auto quality (both
+// read-game).
+#define HZOT_EXTRA_CAPS (OTMF_CAP_SHADER | OTMF_CAP_GAME_EVENTS | OTMF_CAP_FRAME)
 #define HORIZON_ON_OPENTMF_IMPLEMENTATION
 #include "horizon_on_opentmf.h"
 
@@ -19,9 +21,13 @@
 #include <string>
 #include <vector>
 
+#include "autoquality.h"
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
 #include "menu_pages.h"
+#include "misc.h"
+#include "plugin_log.h"
+#include "race.h"
 #include "thumbs.h"
 #include "tmvs_model.h"
 
@@ -77,6 +83,8 @@ struct HostStore : Store {
 HostStore g_store;
 Config g_config;
 MenuContext g_menu;
+AutoQuality g_autoQuality;
+PassTimes g_passTimes; // empty: OpenTMF gives plugins no GPU time per pass
 
 // --- the package folder (thumbnails) -----------------------------------------------------------------------------------
 std::string packageFolder() {
@@ -268,6 +276,7 @@ void syncHost() {
     watchHostLook();
     Look s = g_config.shownLook();
     applyAntiAliasing(s); // settings.h:262: the copy the frame renders with
+    g_autoQuality.apply(s); // only in this copy, the settings stay (plugin.cpp:6212)
     // Every 120 frames all of it again: cheap, and undoes whatever else changed the host's values.
     if (++g_sync.frames % 120 == 0) invalidateParams();
     for (int i = 0; i < kFieldCount; i++) {
@@ -373,7 +382,26 @@ void keyTexts() {
 
 double g_clock = 0.0;
 
+void logSink(const char* text) {
+    if (g_o && g_o->log) g_o->log(g_p, OTMF_LOG_INFO, text);
+}
+
+// Photo mode, a screenshot, a frame of a video: no windows of ours, and no auto quality decision.
+bool capturing() {
+    if (g_o && g_o->host_flags && (g_o->host_flags() & (OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO))) return true;
+    return g_o && g_o->video_frame && g_o->video_frame();
+}
+
 } // namespace
+
+// Auto quality, once a frame after the drawing; its reductions go out with the next syncHost. Frames without focus, of a
+// load, of photo mode or a video are not measured: the gap starts its waiting time as in TMVS.
+void hzot_on_frame(const OtmfFrameInfo* frame) {
+    if (!g_running || !frame) return;
+    if ((frame->flags & (OTMF_FRAME_BACKGROUND | OTMF_FRAME_LOADING)) || capturing()) return;
+    g_autoQuality.onFrame(seconds(), race::shaded(), g_passTimes, g_config.settings, g_config.enabled);
+    g_menu.autoQualityReduced = g_autoQuality.reducedCount() ? g_autoQuality.summary() : nullptr;
+}
 
 extern "C" {
 
@@ -407,9 +435,15 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_menu.picture = &picture;
     g_menu.dataFolder = g_store.dataFolder();
     g_menu.version = TMVS_VERSION;
+    setLogSink(&logSink);
+    g_autoQuality = AutoQuality();
+    race::attach(g_o, g_p);
+    misc::boot(g_config, h);
     g_running = true;
     scanLuts();
-    h->subscribe(h->plugin, HORIZON_EVENT_BIT(HORIZON_EVENT_MAP_LOADED) | HORIZON_EVENT_BIT(HORIZON_EVENT_MENU_ENTERED));
+    h->subscribe(h->plugin, HORIZON_EVENT_BIT(HORIZON_EVENT_MAP_LOADED) | HORIZON_EVENT_BIT(HORIZON_EVENT_MENU_ENTERED) |
+                                HORIZON_EVENT_BIT(HORIZON_EVENT_RACE_START) | HORIZON_EVENT_BIT(HORIZON_EVENT_RESPAWN) |
+                                HORIZON_EVENT_BIT(HORIZON_EVENT_FINISH));
     // The pages are in the window (F8); under Mods one short entry opens it (OpenTMF's Mods tab strip has no room for
     // eleven page names).
     if (ck::abiAtLeast(h, 2) && h->register_panel) {
@@ -435,8 +469,11 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
     holdKeyboard(false);
+    misc::shutdown();
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
+    race::attach(nullptr, nullptr);
+    setLogSink(nullptr);
     if (g_o && g_o->release_texture) {
         for (auto& p : g_pictures) {
             if (p.second.texture) g_o->release_texture(g_p, p.second.texture);
@@ -455,6 +492,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
     if (!e || !g_running) return;
+    race::onEvent(static_cast<uint32_t>(e->type), e->time_ms); // Horizon's event numbers are OpenTMF's
     if (e->type == HORIZON_EVENT_MAP_LOADED) {
         readMap();
     } else if (e->type == HORIZON_EVENT_MENU_ENTERED) {
@@ -472,6 +510,10 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
         drawMenuWindow(g_menu);
         holdKeyboard(g_menu.showOverlay);
         endMenuFrame(g_menu);
+        misc::Frame f;
+        f.menuOpen = g_menu.showOverlay;
+        f.hide = capturing();
+        misc::draw(f);
     }
     syncHost();
     keyTexts();
@@ -517,6 +559,9 @@ HORIZON_EXPORT void tmvs_test_frame(double seconds) {
     syncHost();
     g_config.tick(g_store, g_clock);
 }
+HORIZON_EXPORT void tmvs_test_value(const char* key, float value) { g_config.setValue(key, value); }
+HORIZON_EXPORT int32_t tmvs_test_reduced(void) { return g_autoQuality.reducedCount(); }
+HORIZON_EXPORT const char* tmvs_test_summary(void) { return g_autoQuality.summary(); }
 #endif // TMVS_TEST_HOOKS
 
 } // extern "C"

@@ -991,7 +991,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
     const float panelPx = ImGui::GetFont()->FontSize * kFontScale * textScale();
     if (look.stadium()) heading(look, "Session", panelPx); // its own name, like the strips' map name
     // Labelled lines: what it is on the left (with a tooltip), the number on the right.
-    const auto row = [&look](const char* label, const char* tip, const char* value, const ImVec4* colour) {
+    const auto row = [&](const char* label, const char* tip, const char* value, const ImVec4* colour) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", label);

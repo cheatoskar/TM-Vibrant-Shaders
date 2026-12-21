@@ -12,6 +12,7 @@
 
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
+#include "misc.h"
 
 namespace tmvs {
 
@@ -681,6 +682,7 @@ Support support(const FieldDef& f) {
     for (const char* key : kWaiting) {
         if (same(key, f.key)) return Support::WaitsHost;
     }
+    if (same(f.key, "AutoQuality") || same(f.key, "TargetFPS")) return Support::Works; // autoquality.cpp, no param
     return f.inPack ? Support::Works : Support::NeedsHost;
 }
 
@@ -987,6 +989,10 @@ void drawPerformancePage(MenuContext& m) {
     look |= drawKey(m, "RenderScale");
     look |= drawKey(m, "FsrSharpness");
     edited(m, look);
+    if (m.config->settings.on(F_AutoQuality)) {
+        if (m.autoQualityReduced) ck::note(m.h, "Turned off by auto quality: %s", m.autoQualityReduced);
+        else ck::note(m.h, "All effects on.");
+    }
     ck::sectionHeading(m.h, "Cost per effect");
     ck::note(m.h, "%s: the GPU time of each pass.", kNeedsHost);
 }
@@ -1034,18 +1040,7 @@ void drawMiscPage(MenuContext& m) {
             hostSwitch(m, "Misc.MapRotate", "Rotate with car", true, "The car points up. Off: north up.");
         }
     }
-    ck::sectionHeading(m.h, "Split times");
-    if (hostSwitch(m, "Misc.Splits", "Split times", false, "Your time at each checkpoint against a reference, and each sector after the finish.")) {
-        hostSlider(m, "Misc.SplitWidth", "Width", 260.0f, 160.0f, 800.0f, "%.0f px", nullptr);
-        hostSlider(m, "Misc.SplitOpacity", "Opacity", 1.0f, 0.2f, 1.0f, "%.2f", "The background of the split times and the Session panel.");
-        hostSwitch(m, "Misc.SplitBar", "Sector clock", true, "Time in the current sector against the reference's sector time.");
-        hostSwitch(m, "Misc.SplitAttached", "Top right", true, "Off: where you drag it.");
-        if (hostSwitch(m, "Misc.Session", "Session panel", true, "Attempts, best, median and last times, theoretical best, sector speeds."))
-            hostSwitch(m, "Misc.SessionAttached", "Attach to split times", true, "Sits under the split times and moves with them.");
-    }
-    ck::sectionHeading(m.h, "Finish effects");
-    static const char* const kEffects[] = {"Off", "Subtle", "Big"};
-    hostCombo(m, "Misc.FinishEffect", "Finish effect", 0, kEffects, 3, "Confetti at the finish, fireworks for a new best. Never in photos or videos.");
+    misc::drawPage(m.h); // misc.cpp: split times and finish effects
 }
 
 // --- Clips (src/clips/clips.cpp:1072, defaults src/clips/settings.h:10) ----------------------------------------------------
@@ -1240,7 +1235,7 @@ void drawWindowHeader(MenuContext& m, const ck::Look& L, float sc) {
     ImGui::TextDisabled("%s", m.version.c_str());
 
     char fps[96];
-    std::snprintf(fps, sizeof(fps), "%.0f FPS", ImGui::GetIO().Framerate);
+    std::snprintf(fps, sizeof(fps), config.settings.on(F_AutoQuality) && m.autoQualityReduced ? "%.0f FPS  effects lowered" : "%.0f FPS", ImGui::GetIO().Framerate);
     const float h = ImGui::GetFrameHeight();
     const float right = ImGui::GetContentRegionMax().x;
     const float switchW = h * 1.8f, buttonW = h;

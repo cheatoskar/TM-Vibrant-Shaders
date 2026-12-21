@@ -1,0 +1,307 @@
+// A race for fake_host_test.cpp (included in its unnamed namespace): the car's state, checkpoint times, ghosts and events
+// as OpenTMF gives them (crates/tmf-client plugin_host.rs), and what the split times, the finish effect and auto quality do.
+
+OtmfCarState g_car = {};
+std::vector<int32_t> g_cps;
+struct FakeGhost {
+    int32_t finish;
+    std::vector<int32_t> cps;
+};
+std::vector<FakeGhost> g_ghosts;
+
+OtmfResult getCar(OtmfPluginHandle, int32_t car, OtmfCarState* out) {
+    if (car != 0 || !(g_car.flags & OTMF_CAR_VALID)) return OTMF_ERR_WRONG_STATE;
+    const uint32_t size = out->size;
+    *out = g_car;
+    out->size = size;
+    return OTMF_OK;
+}
+int32_t getCps(OtmfPluginHandle, int32_t, int32_t* out, int32_t capacity) {
+    for (int32_t i = 0; i < capacity && i < static_cast<int32_t>(g_cps.size()); i++) out[i] = g_cps[i];
+    return static_cast<int32_t>(g_cps.size());
+}
+int32_t ghostCount(OtmfPluginHandle) { return static_cast<int32_t>(g_ghosts.size()); }
+OtmfResult getGhost(OtmfPluginHandle, int32_t i, OtmfGhostInfo* out) {
+    if (i < 0 || i >= static_cast<int32_t>(g_ghosts.size())) return OTMF_ERR_INVALID_ARG;
+    out->finish_ms = g_ghosts[i].finish;
+    out->checkpoint_count = static_cast<int32_t>(g_ghosts[i].cps.size());
+    return OTMF_OK;
+}
+int32_t getGhostCps(OtmfPluginHandle, int32_t i, int32_t* out, int32_t capacity) {
+    if (i < 0 || i >= static_cast<int32_t>(g_ghosts.size())) return 0;
+    const std::vector<int32_t>& cps = g_ghosts[i].cps;
+    for (int32_t k = 0; k < capacity && k < static_cast<int32_t>(cps.size()); k++) out[k] = cps[k];
+    return static_cast<int32_t>(cps.size());
+}
+
+void addRace(OtmfHostApi& a) {
+    a.get_car_state = &getCar;
+    a.get_checkpoint_times = &getCps;
+    a.ghost_count = &ghostCount;
+    a.get_ghost = &getGhost;
+    a.get_ghost_checkpoints = &getGhostCps;
+}
+
+std::string splitField(const char* key) {
+    const std::string s = ";" + misc::splits::describe();
+    const std::string k = std::string(";") + key + "=";
+    const size_t at = s.find(k);
+    if (at == std::string::npos) return "?";
+    return s.substr(at + k.size(), s.find(';', at + 1) - at - k.size());
+}
+void checkField(const char* key, const std::string& want, const std::string& what) {
+    const std::string got = splitField(key);
+    check(got == want, what + " (" + key + " " + got + (got == want ? "" : ", not " + want) + ")");
+}
+bool drawn(const char* window) {
+    const ImGuiWindow* w = ImGui::FindWindowByName(window);
+    return w && w->Active;
+}
+
+// The car drives until the race clock shows ms, at kmh, 60 frames a second.
+void drive(const OtmfPluginCallbacks& cb, int ms, float kmh) {
+    g_car.speed_kmh = kmh;
+    while (g_car.race_time_ms < ms) {
+        g_car.race_time_ms = std::min(ms, g_car.race_time_ms + 17);
+        frame(cb);
+    }
+}
+void restart(const OtmfPluginCallbacks& cb) {
+    g_cps.clear();
+    g_car.flags = OTMF_CAR_VALID;
+    g_car.race_time_ms = -1500; // the countdown
+    g_car.speed_kmh = 0.0f;
+    g_car.respawns = 0;
+    frame(cb, 10);
+    g_car.race_time_ms = 0;
+    g_car.flags |= OTMF_CAR_RUNNING;
+    event(cb, OTMF_EVENT_RACE_START);
+    frame(cb);
+}
+void checkpoint(const OtmfPluginCallbacks& cb, int ms, float kmh) {
+    drive(cb, ms, kmh);
+    g_cps.push_back(ms);
+    event(cb, OTMF_EVENT_CHECKPOINT, ms);
+    frame(cb);
+}
+// The finish's time is in the list at once, the event comes later; the car's clock runs on.
+void finish(const OtmfPluginCallbacks& cb, int ms, float kmh, int late) {
+    drive(cb, ms, kmh);
+    g_cps.push_back(ms);
+    if (late) frame(cb); // the crossing
+    for (int i = 0; i < late; i++) {
+        g_car.race_time_ms += 34;
+        g_car.speed_kmh = kmh * 0.5f;
+        frame(cb);
+    }
+    g_car.flags |= OTMF_CAR_FINISHED;
+    g_car.flags &= ~OTMF_CAR_RUNNING;
+    event(cb, OTMF_EVENT_FINISH, ms);
+    frame(cb, 3);
+}
+
+void loadMap(const OtmfPluginCallbacks& cb, const char* uid) {
+    setMap(uid, "Day");
+    g_ghosts.clear();
+    event(cb, OTMF_EVENT_MAP_LOADED);
+    frame(cb);
+}
+
+void raceTests() {
+    std::printf("--- a race\n");
+    HostNext next = makeHostNext(true);
+    addRace(next.base);
+    OtmfPluginCallbacks cb = start(next.base);
+    for (uint32_t e : {OTMF_EVENT_MAP_LOADED, OTMF_EVENT_RACE_START, OTMF_EVENT_RESPAWN, OTMF_EVENT_FINISH})
+        check((g_subscribed & (1u << e)) != 0, "subscribed to event " + std::to_string(e));
+    loadMap(cb, "RaceMap");
+
+    restart(cb);
+    checkpoint(cb, 2000, 100.0f);
+    check(!drawn("Split times##tmvs"), "split times are off by default");
+    tmvs_test_value("Misc.Splits", 1.0f);
+    tmvs_test_value("Misc.FinishEffect", 2.0f);
+    restart(cb);
+    frame(cb, 2);
+    checkField("attempts", "0", "no attempt before the car starts");
+    checkpoint(cb, 10000, 180.0f);
+    checkField("cps", "10000", "first checkpoint");
+    checkField("speed", "180", "with the car's speed");
+    checkField("delta", "-", "no reference yet");
+    check(drawn("Split times##tmvs") && drawn("Session##tmvs"), "split times and Session panel drawn");
+    checkpoint(cb, 20000, 250.0f);
+    finish(cb, 30000, 300.0f, 25);
+    checkField("cps", "10000,20000,30000", "every checkpoint and the finish, once");
+    checkField("speed", "300", "the finish's speed is the crossing's");
+    checkField("finished", "1", "finished with the late event, no restart seen");
+    checkField("attempts", "1", "one attempt");
+    checkField("finishes", "30000", "one finish");
+    checkField("isbest", "1", "a first time is the best");
+    check(misc::confetti::count() > 0, "Big finish effect: confetti in the air");
+    check(readFile(g_data + "/splits/RaceMap.txt").find("10000 20000 30000") == 0, "best run saved in splits/RaceMap.txt");
+    frame(cb, 60);
+    checkField("finished", "1", "the splits stay after the finish");
+
+    std::printf("--- a second run: slower, with a respawn\n");
+    restart(cb);
+    checkField("cps", "", "restart: the splits are empty");
+    checkpoint(cb, 9500, 200.0f);
+    checkField("delta", "-500", "500 ms ahead of my best");
+    event(cb, OTMF_EVENT_RESPAWN);
+    g_car.respawns = 1;
+    checkpoint(cb, 21000, 200.0f);
+    checkField("delta", "1000", "1000 ms behind");
+    checkField("respawns", "1", "the respawn counted");
+    finish(cb, 31000, 300.0f, 0);
+    checkField("isbest", "0", "not the best");
+    checkField("finishes", "30000,31000", "two finishes");
+    checkField("best", "10000,20000,30000", "the best run stays");
+    checkField("sectors", "9500,10000,10000", "best sectors from both runs");
+
+    std::printf("--- restarted in the run, a new best, photo mode at the finish\n");
+    restart(cb);
+    checkpoint(cb, 9000, 200.0f);
+    restart(cb);
+    checkField("cps", "", "restart in the run: empty again");
+    checkpoint(cb, 9400, 200.0f);
+    checkpoint(cb, 19000, 200.0f);
+    misc::confetti::clear();
+    g_hostFlags = OTMF_HOST_FLAG_PHOTO;
+    finish(cb, 28000, 300.0f, 5);
+    check(!drawn("Split times##tmvs"), "photo mode: no windows");
+    g_hostFlags = 0;
+    frame(cb, 2);
+    check(misc::confetti::count() == 0, "no finish effect later either");
+    checkField("attempts", "4", "four attempts");
+    checkField("best", "9400,19000,28000", "a new best");
+    checkField("isbest", "1", "marked as the best");
+
+    std::printf("--- the ghosts\n");
+    tmvs_test_value("Misc.SplitCompare", 1.0f);
+    frame(cb);
+    checkField("ref", "best:9400,19000,28000", "no ghost: my best");
+    checkField("note", "no ghost in the race", "and it says so");
+    g_ghosts = {{29000, {9900, 19900, 29000}}, {-1, {5}}, {27000, {9100, 18000, 27000}}};
+    checkField("ref", "ghost:9100,18000,27000", "the fastest ghost with a time");
+    restart(cb);
+    checkpoint(cb, 9200, 200.0f);
+    checkField("delta", "100", "100 ms behind the ghost");
+    tmvs_test_value("Misc.SplitCompare", 0.0f);
+    frame(cb);
+    checkField("note", "no record yet", "TMX record: falls back to my best");
+    tmvs_test_value("Misc.SplitCompare", 2.0f);
+
+    std::printf("--- drawn in every theme, menu open and closed\n");
+    checkpoint(cb, 18800, 200.0f);
+    finish(cb, 29500, 210.0f, 3);
+    for (uint32_t theme : {OTMF_THEME_STADIUM, OTMF_THEME_EXCHANGE, OTMF_THEME_CLASSIC}) {
+        g_style.theme = theme;
+        for (int open = 0; open < 2; open++) {
+            g_hotkeys[1].cb(g_hotkeys[1].user);
+            tmvs_test_page(7);
+            for (int compare = 0; compare < 4; compare++) {
+                tmvs_test_value("Misc.SplitCompare", static_cast<float>(compare));
+                frame(cb, 2);
+            }
+            check(drawn("Split times##tmvs") && drawn("Session##tmvs"), "theme " + std::to_string(theme) + (open ? ", menu closed" : ", menu open"));
+        }
+    }
+    g_style.theme = OTMF_THEME_STADIUM;
+    tmvs_test_value("Misc.SplitCompare", 2.0f);
+
+    std::printf("--- a replay is watched\n");
+    const std::string before = splitField("finishes") + "/" + splitField("attempts");
+    g_state = OTMF_STATE_REPLAY;
+    g_car.flags = OTMF_CAR_VALID | OTMF_CAR_REPLAY;
+    g_cps = {1000, 2000};
+    g_car.race_time_ms = 2500;
+    frame(cb, 70);
+    check(splitField("finishes") + "/" + splitField("attempts") == before, "a replay is no run of mine");
+    g_state = OTMF_STATE_SOLO_RACE;
+
+    std::printf("--- another map, the menus, back, restart of the game\n");
+    g_car.flags = OTMF_CAR_VALID;
+    g_car.race_time_ms = -1500; // the new race's countdown
+    g_cps.clear();
+    loadMap(cb, "OtherMap");
+    checkField("uid", "OtherMap", "the other map");
+    checkField("best", "", "no best there");
+    checkField("attempts", "0", "a new session");
+    restart(cb);
+    checkpoint(cb, 5000, 100.0f);
+    g_inMap = false;
+    g_car = OtmfCarState{};
+    g_cps.clear();
+    g_state = OTMF_STATE_MAIN_MENU;
+    event(cb, OTMF_EVENT_MENU_ENTERED);
+    frame(cb, 2);
+    checkField("uid", "", "the menus: no map");
+    check(!drawn("Split times##tmvs"), "the menus: no split times");
+    g_state = OTMF_STATE_SOLO_RACE;
+    cb.shutdown();
+    cb = start(next.base);
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    frame(cb, 2);
+    checkField("best", "9400,19000,28000", "restart of the game: the best run is read again");
+    checkField("sectors", "9200,9600,9000", "and the best sectors");
+    check(drawn("Split times##tmvs"), "split times are still on");
+    cb.shutdown();
+}
+
+void autoQualityTests() {
+    std::printf("--- auto quality\n");
+    HostNext next = makeHostNext(true);
+    addRace(next.base);
+    OtmfPluginCallbacks cb = start(next.base);
+    loadMap(cb, "QualityMap");
+    tmvs_test_auto(0);
+    tmvs_test_select("Vibrant");
+    tmvs_test_level(static_cast<int32_t>(Intensity::High));
+    frame(cb, 200);
+    const std::map<std::string, std::string> saved = g_settings;
+    std::map<std::string, float> full;
+    for (auto& p : g_params) full[p.first] = p.second.v[0];
+    const auto lower = [&] {
+        int n = 0;
+        for (auto& p : g_params) n += p.second.v[0] < full[p.first] ? 1 : 0;
+        return n;
+    };
+    g_frameSeconds = 1.0 / 40.0;
+    frame(cb, 40 * 16); // 19.3 s since the map loaded
+    check(tmvs_test_reduced() == 0, "40 FPS, target 60: nothing in the first 20 s");
+    frame(cb, 40 * 24);
+    check(tmvs_test_reduced() >= 3 && lower() >= 3, std::string("then one effect after the other off: ") + tmvs_test_summary());
+    check(g_settings == saved, "nothing of it is saved");
+    check(stateField("preset") == "Vibrant", "the preset stays Vibrant");
+    g_hotkeys[1].cb(g_hotkeys[1].user); // the header and the Performance page say it
+    tmvs_test_page(4);
+    frame(cb, 3);
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_edit("AutoQuality", 0.0f);
+    frame(cb, 3);
+    check(tmvs_test_reduced() == 0 && lower() == 0, "auto quality off: every value back");
+    tmvs_test_edit("AutoQuality", 1.0f);
+    frame(cb, 40 * 30);
+    check(tmvs_test_reduced() > 0, "on again: cuts again");
+    g_frameSeconds = 1.0 / 144.0;
+    frame(cb, 144 * 120);
+    check(tmvs_test_reduced() == 0 && lower() == 0, "144 FPS: every effect back");
+    tmvs_test_edit("TargetFPS", 30.0f);
+    g_frameSeconds = 1.0 / 40.0;
+    frame(cb, 40 * 60);
+    check(tmvs_test_reduced() == 0, "target 30: 40 FPS is enough");
+    tmvs_test_edit("TargetFPS", 60.0f);
+    g_state = OTMF_STATE_MAIN_MENU;
+    frame(cb, 40 * 60);
+    check(tmvs_test_reduced() == 0, "the menus are not measured");
+    g_state = OTMF_STATE_SOLO_RACE;
+    g_frameFlags = OTMF_FRAME_BACKGROUND;
+    frame(cb, 40 * 60);
+    check(tmvs_test_reduced() == 0, "nor frames without focus");
+    g_frameFlags = 0;
+    frame(cb, 40 * 18);
+    check(tmvs_test_reduced() == 0, "and 20 s of waiting after them");
+    g_frameSeconds = 1.0 / 60.0;
+    cb.shutdown();
+}
