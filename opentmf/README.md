@@ -133,7 +133,8 @@ The host requirements are in my hand-off list for the OpenTMF side (not in this 
   `src/smaa/AreaTex.h`, `SearchTex.h` (SMAA, MIT).
 - `tools/opentmf/tmcap.py`: a TMVS capture (F12, `.tmcap`) as the runner's input (image, OpenTMF depth, frame values).
 - `tools/opentmf/parity.py`: the pack against the mod's HLSL (`tmvs_preview`), effect by effect.
-- `tools/opentmf/package.py`: the ZIP and its index entry (`2.3.0+any`) for OpenTMF's plugin index, locally.
+- `tools/opentmf/package.py`: the ZIPs (`any`, `windows-x64`, `android-arm64`) and their index entry for OpenTMF's
+  plugin index, locally (see the TMVS menu below).
 
 ```
 cmake --build <build> --config Release --target tmvs_presetdump tmvs_preview
@@ -142,6 +143,100 @@ cargo build --release --offline --manifest-path tools/opentmf/wgsl-check/Cargo.t
 tmvs-wgsl-check validate opentmf/tmvs-look
 python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.exe <work dir> capture_462.tmcap ...
 ```
+
+## The TMVS menu in OpenTMF (`native/`, hybrid package)
+
+`opentmf/native` is the TMVS menu as the native part of the package (PLUGIN-API 8.4, hybrid: `kind` `native` with the
+shader section). It is a port of `src/menu.cpp` and `src/config.cpp`. The pages, groups and order are the same, and
+so are the texts, tooltips, ranges, defaults and reset logic. It is built against OpenTMF's ABI 1.1 header (c15ad2d,
+`native/third_party/opentmf`) through the Horizon SDK's adapter `horizon_on_opentmf.h`, with ui-core (`ck::`) for
+the look of the Horizon plugin pages.
+
+- `src/tmvs_model.*`: config.cpp's port: presets, Intensity, presets per map type, manual pick per map, Custom,
+  revert to base, your presets (`<data>/plugins/data/tmvs-look/looks/<name>.ini`, the folder the host reads too),
+  share codes `TMVS1`, the Author's Shader `[TMVS:…]` in map comments, saving 1.5 s after the first change.
+- `src/tmvs_tables.*`: written by `tools/opentmf/make_menu_tables.py` from `fields.csv`, `presets_raw.csv`,
+  `kept.csv` (`tmvs_presetdump --raw/--kept`) and plugin.json: 178 fields, 15 presets, 187 tooltips.
+- `src/menu_pages.cpp`: the eleven pages as `HORIZON_PANEL_MENU_PAGE` tabs, in TMVS order: Shaders, Customize,
+  Studio, Maps, Performance, Video, Resource Packs, Misc, Clips, Settings, About.
+- `src/opentmf_main.cpp`: the state is saved in the plugin's settings and pushed to the host every frame.
+  - The look and level go through `shader_set_look`. "" means auto per mood, while the pick equals the pack's
+    `per_mood`. On ABI 1.0 it uses `shader_load_look("<look>-<level>")`.
+  - Then every pack param goes through `shader_set_*` with its plugin.json type, plus `Lut` and `LutAmount`.
+  - The params are pushed again when `shader_get_look` changes, and every 120 frames.
+  - F7 sets `Enabled` (`tmvs.Enabled`, OpenTMF e6251b1) and switches every pass of the pack with `shader_set_enabled`.
+  - F8 opens the Shaders page. Both keys go through `register_hotkey`, so they work in the menu and in the race.
+- Tests (`native/build.cmd`):
+  - `tmvs_model_test` covers the model.
+  - `tmvs_host_test` runs a fake host with the shader API (set_look/get_look as in 8.4, the look files, param
+    types from plugin.json, the host's switch per mood). It draws all eleven pages for every frame and checks:
+    - pick a look; pick a level;
+    - an edit makes Custom; reset;
+    - F7/F8;
+    - a restart keeps the choice;
+    - auto per mood (Day, Night, Sunset);
+    - ABI 1.0;
+    - no param with a wrong type.
+- Builds:
+  - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
+  - `libtmvs-look.so` (Android arm64, NDK 28, `c++_static`, stripped, `--exclude-libs,ALL`, `-Bsymbolic`)
+  - Both export only `otmf_plugin_info` and `otmf_plugin_init`.
+- `tools/opentmf/package.py` writes one ZIP per platform:
+  - `tmvs-look-<version>-windows-x64.zip` and `-android-arm64.zip`: the hybrid, with permissions `ui`,
+    `read-game` and `shader`, and the preset pictures in `thumbnails/`.
+  - `tmvs-look-<version>-any.zip`: the shader pack alone, as before.
+  - At the same version the reader takes its own platform before `any` (PLUGIN-API 11.2). Windows and Android get
+    the menu, the other platforms keep the pack.
+  - Same id: the look and level saved by the pack (`shader.look`, `shader.level`) carry over.
+
+### Left out
+
+- TAA switches: menu.cpp:65-71 `hiddenFromMenu`, as in TMVS.
+- Fields of the older games: `Legacy*` and `ToneCurve` (overlay.cpp:898), and the ESWC/Sunrise menu colours
+  (menu.cpp:3712-3727).
+- The VR section (menu.cpp:3207): only with the VR mod.
+- The 100 Hz replay copy (menu.cpp:2766-2777): Forever with the tool beside the mod.
+- Reload Ctrl+F9 and Trace F11 (keys.cpp:30-31), frame capture F12 (keys.cpp:29): developer tools.
+- Check for updates (menu.cpp:2920, 3048): OpenTMF's plugin list does that.
+
+### Not as in TMVS
+
+- Fixed state in OpenTMF, shown greyed out with a note:
+  - BlockDetail (Max)
+  - GrassReach (3x)
+  - DisableGameFX, ReadableGameDepth, DisableGameMSAA, GameGBuffer, CleanHighlights (on)
+  - ShadeMenuBars (off)
+  - These are D3D9 workarounds or engine limits that OpenTMF does not have.
+- Note, not a change: OpenTMF keeps EngineLights on, as the TMVS default does (settings.h:36, pipeline.cpp:3297).
+  Floodlit surfaces (NightSurfaces) only works without it (pipeline.cpp:4327), so in TMVS it has no effect at the
+  default either. Both rows are greyed out.
+- Folder buttons (menu.cpp:1784, 2040, 2560, 2944) are copy rows with the path. A plugin cannot open Explorer on
+  Android.
+- Preset pictures: the built-in ones ship as files in `thumbnails/` (TMVS: resources, thumbnails.cpp:81).
+  "Update picture" and the picture of a new preset (config.cpp:1492/1498) wait for a host screenshot.
+- Theme (menu.cpp:2915): the pages follow OpenTMF's style.
+- Sections are ck sections, not the foldable panels of the D3D9 menu.
+- Built-in slugs (`vibrant`, `golden-hour`, …) are rejected as names for your presets. The host would otherwise
+  load your file in place of the built-in look.
+
+### Waits for OpenTMF
+
+Every row without a host key shows "Needs OpenTMF" and is greyed out. The rows bound to a key OpenTMF is building
+show "Waits for OpenTMF":
+
+- WaterFarReflections
+- GhostTint, GhostColor, GhostVisibility
+- Debug view (`tmvs.DebugView`)
+
+The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
+
+- headlights, neon trail, DoF autofocus on the car
+- MSAA samples, render scale/FSR, auto quality
+- real night, moon, game clouds, fence shadows, overlap fix
+- weather sound, resource packs
+- video export, photo mode, clips
+- minimap and finish effects
+- GPU cost per effect, preset screenshots, writing the map comment for "Set as Author's Shader"
 
 ## How close it is
 

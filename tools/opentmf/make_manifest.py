@@ -69,6 +69,20 @@ HOST_KEYS = [
     "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
     "TAARawSamples", "Quality", "SkyColorDrop", "RoadSheenFix", "TextureFiltering",
+] + [
+    # ViewDistance: OpenTMF e6251b1. The others are bound before the host has them (OpenTMF builds them from 22.12.2026;
+    # until then the loader logs "host effect unknown, only the uniform is set" for each). NightSurfaces is not bound:
+    # OpenTMF keeps EngineLights on, and TMVS uses NightSurfaces only without it (src/pipeline.cpp:4327).
+    "ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility",
+]
+# Host keys that are no TMVS setting: Effects on/off (F7, settings.enabled) and Studio's Debug view (settings.debugView).
+EXTRA_HOST_PARAMS = [
+    {"name": "Enabled", "type": "bool", "default": True, "group": "Game integration", "label": "Effects",
+     "host": "tmvs.Enabled",
+     "description": "Effects on/off (F7 in TMVS, settings.enabled). OpenTMF e6251b1: 0 stops the host's TMVS parts, absent counts as 1; the native part switches the pack's passes itself. Not part of the looks."},
+    {"name": "DebugView", "type": "int", "default": 0, "min": 0, "max": 8, "group": "Game integration", "label": "Debug view",
+     "host": "tmvs.DebugView",
+     "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."},
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
@@ -116,11 +130,16 @@ def main():
             p["description"] = "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
         if key in ("TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples"):
             p["description"] = "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
+        if key == "ViewDistance":
+            p["description"] = "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        if key in ("WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility"):
+            p["description"] = "Host switch (tmvs.%s), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks." % key
         if key in ("RoadSheenFix", "TextureFiltering"):
             p["description"] = "Host engine switch (tmvs.%s, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks." % key
         if key == "AntiAliasing":
             p["description"] = "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
         params.append(p)
+    params += EXTRA_HOST_PARAMS
     params.append({"name": "Lut", "type": "lut", "default": -1, "group": "Colour", "label": "Colour look (LUT)",
                    "description": "-1 = none. Not part of presets (settings.ini [General] Lut in TMVS)."})
     params.append({"name": "LutAmount", "type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "group": "Colour", "label": "Amount"})

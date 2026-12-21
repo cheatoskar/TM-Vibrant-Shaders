@@ -1,0 +1,54 @@
+// The TMVS menu's pages (src/menu.cpp) drawn with Horizon's ck widgets on OpenTMF's menu: one menu page each, in TMVS'
+// order. What OpenTMF cannot do yet is in the menu too, with a short note under its label.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "horizon_plugin.h"
+#include "imgui.h"
+#include "tmvs_model.h"
+
+namespace tmvs {
+
+struct MenuContext {
+    const HorizonHostApi* h = nullptr; // for the ck widgets
+    Config* config = nullptr;
+    bool shaderAttached = false;       // the host took a shader_* call
+    std::string hostLook, hostLevel;   // shader_get_look (ABI 1.1)
+    bool hostAuto = false, hostLookKnown = false;
+    std::vector<std::string> luts;     // the LUT choices in the host's order: the pack's, then <data>/luts/*.cube
+    std::string menuKey = "F8", effectsKey = "F7";
+    ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
+    std::string dataFolder;            // <data>/plugins/data/tmvs-look
+    std::string version;
+    int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
+};
+
+// Works: OpenTMF does it. WaitsHost: bound to a host key OpenTMF is building. NeedsHost: no host key or function yet.
+// Locked: OpenTMF always has one state (it renders itself), shown with a note.
+enum class Support { Works, WaitsHost, NeedsHost, Locked };
+Support support(const FieldDef& f);
+bool supported(const FieldDef& f); // in OpenTMF's menu at all (menu.cpp supported + the TMNF host's rule)
+float lockedValue(const FieldDef& f);
+const char* lockedNote(const FieldDef& f);
+
+extern const char* const kNeedsHost;  // the status line under an entry OpenTMF has no function for yet
+extern const char* const kWaitsHost;  // ... under one bound to a host key OpenTMF is building
+
+void drawShadersPage(MenuContext& m);
+void drawCustomizePage(MenuContext& m);
+void drawStudioPage(MenuContext& m);
+void drawMapsPage(MenuContext& m);
+void drawPerformancePage(MenuContext& m);
+void drawVideoPage(MenuContext& m);
+void drawPacksPage(MenuContext& m);
+void drawMiscPage(MenuContext& m);
+void drawClipsPage(MenuContext& m);
+void drawSettingsPage(MenuContext& m);
+void drawAboutPage(MenuContext& m);
+
+// Clears the hover preview when no card was under the pointer this frame (called after the pages).
+void endMenuFrame(MenuContext& m);
+
+} // namespace tmvs

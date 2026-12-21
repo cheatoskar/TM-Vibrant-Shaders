@@ -1,0 +1,91 @@
+# The native part of the tmvs-look package for OpenTMF: the TMVS menu as a plugin (opentmf_plugin.h ABI 1.1 through the
+# Horizon SDK's horizon_on_opentmf.h), next to the shader pack in opentmf/tmvs-look.
+#
+#   Windows x64 (x64 Native Tools prompt, or build.cmd):
+#     cmake -S opentmf/native -B G:/Coding/_build/tmvs-menu/x64 -G Ninja -DCMAKE_BUILD_TYPE=Release
+#     cmake --build G:/Coding/_build/tmvs-menu/x64 && ctest --test-dir G:/Coding/_build/tmvs-menu/x64
+#   Android arm64 (NDK; compile and link only):
+#     cmake ... -DCMAKE_TOOLCHAIN_FILE=%ANDROID_NDK%/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a
+#               -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
+#
+# HORIZON_HOST: an export of horizon-host (its include/, ui-core/, sdk/opentmf/ and third_party/imgui, stb).
+# Output: <build>/out/tmvs-look.dll or libtmvs-look.so; tools/opentmf/package.py puts it into the package.
+cmake_minimum_required(VERSION 3.20)
+project(tmvs_look_opentmf LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# one static runtime per plugin on Windows (opentmf_imgui.h: ImGui memory goes through the host's allocator)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+set(HORIZON_HOST "G:/Coding/_build/tmvs-menu/hh" CACHE PATH "horizon-host export (SDK, ui-core, imgui, stb)")
+set(PACK ${CMAKE_CURRENT_SOURCE_DIR}/../tmvs-look)
+file(READ ${PACK}/plugin.json MANIFEST)
+string(JSON TMVS_VERSION GET "${MANIFEST}" version)
+message(STATUS "tmvs-look ${TMVS_VERSION}, horizon-host at ${HORIZON_HOST}")
+
+set(IMGUI ${HORIZON_HOST}/third_party/imgui)
+add_library(imgui STATIC ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp)
+target_include_directories(imgui SYSTEM PUBLIC ${IMGUI})
+
+# stb_image (vendored, not ours) without our warning flags
+add_library(tmvs_thumbs STATIC src/thumbs.cpp)
+target_include_directories(tmvs_thumbs PRIVATE ${HORIZON_HOST}/third_party/stb)
+
+if(ANDROID OR NOT CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
+    set(TMVS_RUN_TESTS OFF)
+else()
+    set(TMVS_RUN_TESTS ON)
+endif()
+enable_testing()
+
+function(tmvs_flags target)
+    # OpenTMF's header first (ABI 1.1, c15ad2d); the SDK's copy under sdk/opentmf/tests is older.
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opentmf ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${HORIZON_HOST}/sdk/opentmf ${HORIZON_HOST}/include ${HORIZON_HOST}/ui-core/include)
+    target_compile_definitions(${target} PRIVATE HORIZON_EXPORT= OTMF_PLUGIN_BUILD HZ_OPENTMF TMVS_VERSION="${TMVS_VERSION}")
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /utf-8 /EHsc /external:W0)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-invalid-offsetof)
+    endif()
+endfunction()
+
+set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp ${MODEL})
+
+# The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
+# (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.
+add_library(tmvs_look SHARED ${PLUGIN})
+tmvs_flags(tmvs_look)
+target_link_libraries(tmvs_look PRIVATE imgui tmvs_thumbs)
+# tmvs-look.dll; libtmvs-look.so (Android: the host copies every lib*.so of a package, PLUGIN-API 6.10)
+set_target_properties(tmvs_look PROPERTIES OUTPUT_NAME tmvs-look
+                      LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/out RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/out)
+if(MSVC)
+    # no .pdb path in the DLL, no import library next to it
+    target_link_options(tmvs_look PRIVATE /DEBUG:NONE /NOIMPLIB /PDBALTPATH:none)
+else()
+    set_target_properties(tmvs_look PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    target_link_options(tmvs_look PRIVATE -s -Wl,--exclude-libs,ALL -Wl,-Bsymbolic
+        -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/otmf_exports.map)
+endif()
+
+# The menu's model (config.cpp's port) alone.
+add_executable(tmvs_model_test tests/model_test.cpp ${MODEL})
+tmvs_flags(tmvs_model_test)
+
+# The plugin with a fake OpenTMF host that has the shader API (set_look/get_look emulated as PLUGIN-API 8.4 says).
+add_executable(tmvs_host_test tests/fake_host_test.cpp ${PLUGIN})
+tmvs_flags(tmvs_host_test)
+target_link_libraries(tmvs_host_test PRIVATE imgui tmvs_thumbs)
+target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${PACK}" TMVS_TEST_PACKAGE="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+if(TMVS_RUN_TESTS)
+    add_test(NAME tmvs_model_test COMMAND tmvs_model_test ${CMAKE_BINARY_DIR}/model_test_data)
+    add_test(NAME tmvs_host_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/host_test_data)
+endif()

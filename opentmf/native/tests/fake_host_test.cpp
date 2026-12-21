@@ -1,0 +1,621 @@
+// The tmvs-look plugin against a fake OpenTMF host that has the shader API: the pack's params with their types
+// (plugin.json), the look files of opentmf/tmvs-look/looks and shader_set_look / shader_get_look as PLUGIN-API 8.4
+// describes them (OpenTMF c15ad2d, crates/tmf-plugins/src/shader.rs). Settings live in a map that a "restart" keeps.
+// Draws every menu page each frame with a real Dear ImGui context. Exit code 0 = passed.
+#include "imgui.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "opentmf_imgui.h"
+#include "opentmf_plugin.h"
+#include "tmvs_model.h"
+
+extern "C" const OtmfPluginInfo* otmf_plugin_info(void);
+extern "C" int32_t otmf_plugin_init(const OtmfHostApi* host, OtmfPluginCallbacks* out);
+extern "C" const char* tmvs_test_state(void);
+extern "C" void tmvs_test_select(const char* preset);
+extern "C" void tmvs_test_level(int32_t level);
+extern "C" void tmvs_test_edit(const char* key, float value);
+extern "C" void tmvs_test_reset(void);
+extern "C" void tmvs_test_auto(int32_t on);
+
+namespace fs = std::filesystem;
+using namespace tmvs;
+
+namespace {
+
+int g_failures = 0;
+void check(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) g_failures++;
+}
+
+OtmfPluginHandle const kHandle = reinterpret_cast<OtmfPluginHandle>(0x5678);
+std::vector<std::string> g_log;
+std::map<std::string, std::string> g_settings; // the plugin's settings file: kept over a restart
+std::string g_data;                            // <data>/plugins/data/tmvs-look
+std::vector<OtmfPanelDef> g_panels;
+struct Hotkey {
+    std::string action, key;
+    OtmfCallback cb;
+    void* user;
+};
+std::vector<Hotkey> g_hotkeys;
+std::vector<std::string> g_opened;
+uint32_t g_subscribed = 0;
+int g_textures = 0;
+OtmfStyle g_style = {};
+OtmfUiMetrics g_metrics = {};
+OtmfGameInfo g_game = {};
+
+// ---- the map
+OtmfMapInfo g_map = {};
+bool g_inMap = false;
+std::string g_mapUid, g_mapMood, g_mapComments;
+void setMap(const char* uid, const char* mood, const char* comments = "") {
+    g_mapUid = uid;
+    g_mapMood = mood;
+    g_mapComments = comments;
+    g_map = OtmfMapInfo{};
+    g_map.size = sizeof(g_map);
+    g_map.path = "";
+    g_map.uid = g_mapUid.c_str();
+    g_map.name = uid;
+    g_map.author = "";
+    g_map.environment = "Stadium";
+    g_map.name_formatted = uid;
+    g_map.mood = g_mapMood.c_str();
+    g_map.map_type = "Race";
+    g_map.comments = g_mapComments.c_str();
+    g_inMap = true;
+}
+
+// ---- the shader section
+struct Param {
+    std::string type; // float, int, bool, enum, lut, color, vec4
+    float v[4] = {};
+};
+std::map<std::string, Param> g_params;
+std::map<std::string, bool> g_passes;
+bool g_attached = false;    // the host attached the pack (NOT_SUPPORTED before)
+std::string g_look = "vibrant", g_level = "medium";
+bool g_auto = true;
+std::vector<std::string> g_loadLookCalls, g_setLookCalls;
+int g_paramCalls = 0;
+std::map<std::string, int> g_wrongType;
+const char* const kLevels[] = {"low", "medium", "high", "extreme"};
+
+std::string readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+// Each top-level object of the array at "key" (plugin.json as make_manifest.py writes it), strings skipped.
+std::vector<std::string> objects(const std::string& json, const char* key) {
+    std::vector<std::string> out;
+    size_t at = json.find(std::string("\"") + key + "\"");
+    if (at == std::string::npos) return out;
+    at = json.find('[', at);
+    int depth = 0;
+    size_t start = 0;
+    for (size_t i = at + 1; i < json.size(); i++) {
+        const char c = json[i];
+        if (c == '"') {
+            for (i++; i < json.size() && json[i] != '"'; i++) {
+                if (json[i] == '\\') i++;
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            if (depth++ == 0) start = i;
+        } else if (c == '}' || c == ']') {
+            if (depth == 0) break;
+            if (--depth == 0) out.push_back(json.substr(start, i - start + 1));
+        }
+    }
+    return out;
+}
+
+std::string member(const std::string& obj, const char* key) {
+    const size_t k = obj.find(std::string("\"") + key + "\"");
+    if (k == std::string::npos) return std::string();
+    const size_t q1 = obj.find('"', obj.find(':', k) + 1);
+    return obj.substr(q1 + 1, obj.find('"', q1 + 1) - q1 - 1);
+}
+
+void loadParams() {
+    const std::string json = readFile(std::string(TMVS_PACK) + "/plugin.json");
+    for (const std::string& p : objects(json, "params")) g_params[member(p, "name")].type = member(p, "type");
+    for (const std::string& p : objects(json, "passes")) {
+        if (!member(p, "name").empty() && member(p, "host").empty()) g_passes[member(p, "name")] = true;
+    }
+}
+
+bool applyLookFile(const std::string& path) {
+    std::ifstream f(path);
+    if (!f) return false;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == ';' || line[0] == '[' || eq == std::string::npos) continue;
+        auto p = g_params.find(line.substr(0, eq));
+        if (p == g_params.end()) continue;
+        float v[4] = {0, 0, 0, 1};
+        std::sscanf(line.c_str() + eq + 1, "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]);
+        std::memcpy(p->second.v, v, sizeof(v));
+    }
+    return true;
+}
+
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// shader.rs: <user>/looks wins over <pack>/looks; <name>-<level>.ini, else <name>.ini.
+std::string lookFile(const std::string& name, const std::string& level) {
+    for (const std::string& dir : {g_data + "/looks", std::string(TMVS_PACK) + "/looks"}) {
+        if (fs::exists(fs::u8path(dir + "/" + name + "-" + level + ".ini"))) return dir + "/" + name + "-" + level + ".ini";
+        if (fs::exists(fs::u8path(dir + "/" + name + ".ini"))) return dir + "/" + name + ".ini";
+    }
+    return std::string();
+}
+
+std::string moodLook() {
+    if (!g_inMap) return "vibrant";
+    if (g_mapMood == "Night") return "night";
+    if (g_mapMood == "Sunrise" || g_mapMood == "Sunset") return "golden-hour";
+    return "vibrant";
+}
+
+OtmfResult setLook(OtmfPluginHandle, const char* look, const char* level) {
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    g_setLookCalls.push_back(std::string(look ? look : "(null)") + "|" + (level ? level : "(null)"));
+    std::string lv = g_level;
+    if (level) {
+        lv = lower(level);
+        bool known = false;
+        for (const char* l : kLevels) known = known || lv == l;
+        if (!known) return OTMF_ERR_INVALID_ARG;
+    }
+    const bool autoLook = !look || !*look;
+    std::string name = autoLook ? moodLook() : std::string(look);
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".ini") == 0) name.resize(name.size() - 4);
+    const std::string file = lookFile(name, lv);
+    if (file.empty()) return OTMF_ERR_INVALID_ARG;
+    applyLookFile(file);
+    g_look = name;
+    g_level = lv;
+    g_auto = autoLook;
+    g_settings["shader.look"] = autoLook ? "" : name;
+    g_settings["shader.level"] = lv;
+    return OTMF_OK;
+}
+
+OtmfResult getLook(OtmfPluginHandle, char* look, size_t lookSize, char* level, size_t levelSize, int32_t* autoLook) {
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    if (look && lookSize) std::snprintf(look, lookSize, "%s", g_look.c_str());
+    if (level && levelSize) std::snprintf(level, levelSize, "%s", g_level.c_str());
+    if (autoLook) *autoLook = g_auto ? 1 : 0;
+    return OTMF_OK;
+}
+
+OtmfResult loadLook(OtmfPluginHandle, const char* file) {
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    g_loadLookCalls.push_back(file);
+    std::string name = file;
+    for (const std::string& dir : {g_data + "/looks", std::string(TMVS_PACK) + "/looks"}) {
+        if (applyLookFile(dir + "/" + name + ".ini")) return OTMF_OK;
+    }
+    return OTMF_ERR_INVALID_ARG;
+}
+
+OtmfResult setParam(const char* name, const char* const* types, int typeCount, const float* v, int n) {
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    g_paramCalls++;
+    auto p = g_params.find(name);
+    if (p == g_params.end()) {
+        g_wrongType[std::string("unknown ") + name]++;
+        return OTMF_ERR_INVALID_ARG;
+    }
+    bool ok = false;
+    for (int i = 0; i < typeCount; i++) ok = ok || p->second.type == types[i];
+    if (!ok) {
+        g_wrongType[name]++;
+        return OTMF_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < n; i++) p->second.v[i] = v[i];
+    return OTMF_OK;
+}
+OtmfResult setFloat(OtmfPluginHandle, const char* name, float v) {
+    static const char* const t[] = {"float"};
+    return setParam(name, t, 1, &v, 1);
+}
+OtmfResult setInt(OtmfPluginHandle, const char* name, int32_t v) {
+    static const char* const t[] = {"int", "bool", "enum", "lut"};
+    const float f = static_cast<float>(v);
+    return setParam(name, t, 4, &f, 1);
+}
+OtmfResult setVec4(OtmfPluginHandle, const char* name, const float v[4]) {
+    static const char* const t[] = {"color", "vec4"};
+    return setParam(name, t, 2, v, 4);
+}
+OtmfResult getFloat(OtmfPluginHandle, const char* name, float* out) {
+    auto p = g_params.find(name);
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    if (p == g_params.end()) return OTMF_ERR_INVALID_ARG;
+    *out = p->second.v[0];
+    return OTMF_OK;
+}
+OtmfResult getInt(OtmfPluginHandle, const char* name, int32_t* out) {
+    auto p = g_params.find(name);
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    if (p == g_params.end()) return OTMF_ERR_INVALID_ARG;
+    *out = static_cast<int32_t>(p->second.v[0]);
+    return OTMF_OK;
+}
+OtmfResult getVec4(OtmfPluginHandle, const char* name, float out[4]) {
+    auto p = g_params.find(name);
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    if (p == g_params.end()) return OTMF_ERR_INVALID_ARG;
+    std::memcpy(out, p->second.v, sizeof(p->second.v));
+    return OTMF_OK;
+}
+OtmfResult setEnabled(OtmfPluginHandle, const char* pass, int32_t on) {
+    if (!g_attached) return OTMF_ERR_NOT_SUPPORTED;
+    auto p = g_passes.find(pass);
+    if (p == g_passes.end()) return OTMF_ERR_INVALID_ARG;
+    p->second = on != 0;
+    return OTMF_OK;
+}
+
+// ---- the rest of the host
+void hostLog(OtmfPluginHandle, int32_t level, const char* text) {
+    g_log.push_back(std::to_string(level) + " " + text);
+    std::printf("     log %d: %s\n", level, text);
+}
+int32_t getString(OtmfPluginHandle, const char* key, const char* fb, char* out, uint32_t size) {
+    auto it = g_settings.find(key);
+    const std::string v = it == g_settings.end() ? std::string(fb ? fb : "") : it->second;
+    if (out && size) std::snprintf(out, size, "%s", v.c_str());
+    return static_cast<int32_t>(v.size());
+}
+void setString(OtmfPluginHandle, const char* k, const char* v) { g_settings[k] = v ? v : ""; }
+int32_t getIntS(OtmfPluginHandle, const char* k, int32_t fb) {
+    auto it = g_settings.find(k);
+    return it == g_settings.end() ? fb : std::atoi(it->second.c_str());
+}
+void setIntS(OtmfPluginHandle, const char* k, int32_t v) { g_settings[k] = std::to_string(v); }
+float getFloatS(OtmfPluginHandle, const char* k, float fb) {
+    auto it = g_settings.find(k);
+    return it == g_settings.end() ? fb : static_cast<float>(std::atof(it->second.c_str()));
+}
+void setFloatS(OtmfPluginHandle, const char* k, float v) { g_settings[k] = std::to_string(v); }
+const char* dataFolder(OtmfPluginHandle) { return g_data.c_str(); }
+void* imguiContext() { return ImGui::GetCurrentContext(); }
+int32_t imguiVersion() { return IMGUI_VERSION_NUM; }
+void* allocFn(size_t n, void*) { return std::malloc(n); }
+void freeFn(void* p, void*) { std::free(p); }
+void imguiAllocators(void** a, void** f, void** u) {
+    *a = reinterpret_cast<void*>(&allocFn);
+    *f = reinterpret_cast<void*>(&freeFn);
+    *u = nullptr;
+}
+uint32_t imguiLayout(uint32_t* out, uint32_t count) {
+    uint32_t mine[OTMF_IMGUI_LAYOUT_COUNT];
+    otmf_imgui_layout_mine(mine);
+    for (uint32_t i = 0; i < count && i < OTMF_IMGUI_LAYOUT_COUNT; i++) out[i] = mine[i];
+    return OTMF_IMGUI_LAYOUT_COUNT;
+}
+const OtmfStyle* style() { return &g_style; }
+const OtmfUiMetrics* uiMetrics() { return &g_metrics; }
+const OtmfGameInfo* gameInfo() { return &g_game; }
+int32_t gameState() { return g_inMap ? 2 : 0; }
+int32_t isOnline() { return 0; }
+int32_t actionsAllowed(OtmfPluginHandle) { return 1; }
+const OtmfMapInfo* currentMap(OtmfPluginHandle) { return g_inMap ? &g_map : nullptr; }
+void subscribe(OtmfPluginHandle, uint32_t mask) { g_subscribed = mask; }
+int32_t registerHotkey(OtmfPluginHandle, const char* action, const char*, const char* key, OtmfCallback cb, void* user) {
+    g_hotkeys.push_back({action ? action : "", key ? key : "", cb, user});
+    return static_cast<int32_t>(g_hotkeys.size() - 1);
+}
+const char* hotkeyText(OtmfPluginHandle, int32_t handle) {
+    return handle >= 0 && handle < static_cast<int32_t>(g_hotkeys.size()) ? g_hotkeys[handle].key.c_str() : "";
+}
+int32_t menuOpen() { return 1; }
+uint64_t createTexture(OtmfPluginHandle, uint32_t w, uint32_t h, const void* rgba) {
+    if (!w || !h || !rgba) return 0;
+    return static_cast<uint64_t>(++g_textures);
+}
+void releaseTexture(OtmfPluginHandle, uint64_t) {}
+OtmfResult registerPanel(OtmfPluginHandle, const OtmfPanelDef* def) {
+    g_panels.push_back(*def);
+    return OTMF_OK;
+}
+OtmfResult openPage(OtmfPluginHandle, const char* key) {
+    g_opened.push_back(key ? key : "");
+    return OTMF_OK;
+}
+void notify(OtmfPluginHandle, const OtmfToast*) {}
+uint32_t hostFlags() { return 0; }
+int32_t currentView() { return 0; }
+const OtmfVideoFrame* videoFrame() { return nullptr; }
+void disableSelf(OtmfPluginHandle, const char* reason) {
+    check(false, std::string("disable_self: ") + (reason ? reason : ""));
+}
+
+OtmfHostApi makeHost(bool abi11) {
+    OtmfHostApi a = {};
+    a.size = abi11 ? sizeof(a) : static_cast<uint32_t>(offsetof(OtmfHostApi, shader_set_look));
+    a.abi = OTMF_ABI;
+    a.abi_minor = abi11 ? OTMF_ABI_MINOR : 0;
+    a.plugin = kHandle;
+    a.log = &hostLog;
+    a.get_string = &getString;
+    a.set_string = &setString;
+    a.get_int = &getIntS;
+    a.set_int = &setIntS;
+    a.get_float = &getFloatS;
+    a.set_float = &setFloatS;
+    a.data_folder = &dataFolder;
+    a.imgui_context = &imguiContext;
+    a.imgui_version = &imguiVersion;
+    a.imgui_allocators = &imguiAllocators;
+    a.imgui_layout = &imguiLayout;
+    a.style = &style;
+    a.ui_metrics = &uiMetrics;
+    a.game_info = &gameInfo;
+    a.get_game_state = &gameState;
+    a.is_online = &isOnline;
+    a.actions_allowed = &actionsAllowed;
+    a.current_map = &currentMap;
+    a.subscribe = &subscribe;
+    a.register_hotkey = &registerHotkey;
+    a.hotkey_text = &hotkeyText;
+    a.menu_open = &menuOpen;
+    a.create_texture_rgba = &createTexture;
+    a.release_texture = &releaseTexture;
+    a.register_panel = &registerPanel;
+    a.open_page = &openPage;
+    a.notify = &notify;
+    a.host_flags = &hostFlags;
+    a.current_view = &currentView;
+    a.video_frame = &videoFrame;
+    a.disable_self = &disableSelf;
+    a.shader_set_float = &setFloat;
+    a.shader_set_int = &setInt;
+    a.shader_set_vec4 = &setVec4;
+    a.shader_get_float = &getFloat;
+    a.shader_get_int = &getInt;
+    a.shader_get_vec4 = &getVec4;
+    a.shader_set_enabled = &setEnabled;
+    a.shader_load_look = &loadLook;
+    if (abi11) {
+        a.shader_set_look = &setLook;
+        a.shader_get_look = &getLook;
+    }
+    return a;
+}
+
+// One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
+void frame(const OtmfPluginCallbacks& cb, int count = 1) {
+    for (int n = 0; n < count; n++) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1920, 1080);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        for (const OtmfPanelDef& p : g_panels) {
+            ImGui::SetNextWindowSize(ImVec2(1000, 700));
+            ImGui::Begin(p.key);
+            p.draw(p.user);
+            ImGui::End();
+        }
+        if (cb.draw_overlay) cb.draw_overlay();
+        ImGui::Render();
+    }
+}
+
+void event(const OtmfPluginCallbacks& cb, uint32_t type) {
+    // shader.rs set_mood: at a map load the host applies the mood's look to packs in auto mode, before the plugins hear of it.
+    if (type == OTMF_EVENT_MAP_LOADED && g_attached && g_auto) {
+        const std::string file = lookFile(moodLook(), g_level);
+        if (!file.empty()) {
+            applyLookFile(file);
+            g_look = moodLook();
+        }
+    }
+    OtmfEvent e = {};
+    e.size = sizeof(e);
+    e.type = type;
+    e.map = g_inMap && type == OTMF_EVENT_MAP_LOADED ? &g_map : nullptr;
+    e.path = "";
+    e.source = "";
+    if (cb.on_event) cb.on_event(&e);
+}
+
+std::string stateField(const char* key) {
+    const std::string s = tmvs_test_state();
+    const std::string k = std::string(key) + "=";
+    size_t at = s.find(k);
+    if (at == std::string::npos) return "?";
+    at += k.size();
+    return s.substr(at, s.find(';', at) - at);
+}
+
+float expected(const char* preset, int level, FieldId f) { return kPresetValues[builtInIndex(preset)][level][f][0]; }
+bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+
+OtmfPluginCallbacks start(OtmfHostApi& host) {
+    g_panels.clear();
+    g_hotkeys.clear();
+    OtmfPluginCallbacks cb = {};
+    cb.size = sizeof(cb);
+    check(otmf_plugin_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
+    return cb;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    g_data = argc > 1 ? argv[1] : "host_test_data";
+    std::error_code ec;
+    fs::remove_all(g_data, ec);
+    fs::create_directories(g_data, ec);
+    loadParams();
+    check(g_params.size() > 100 && g_params.count("Contrast") && g_params.count("Enabled") && g_params.count("Lut"), "plugin.json params read");
+    check(!g_passes.empty(), "plugin.json passes read");
+
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    unsigned char* px;
+    int w, h;
+    ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    g_style.size = sizeof(g_style);
+    g_style.theme = OTMF_THEME_STADIUM;
+    g_style.scale = 1.0f;
+    g_metrics.size = sizeof(g_metrics);
+    g_metrics.scale = 1.0f;
+    g_game.size = sizeof(g_game);
+    g_game.game = OTMF_GAME_OPENTMF;
+    g_game.game_name = "OpenTMF";
+    g_game.host_version = "0.4.0";
+    g_game.platform = "test";
+    g_game.language = "en";
+    g_game.game_folder = "";
+    g_game.user_folder = "";
+    g_game.install_folder = "";
+
+    const OtmfPluginInfo* info = otmf_plugin_info();
+    check(info && std::strcmp(info->id, "tmvs-look") == 0, "plugin info: tmvs-look");
+    check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS), "caps: shader and game events");
+
+    // ---- a new installation on a day map; the host attaches the pack a few frames after init
+    OtmfHostApi host = makeHost(true);
+    setMap("DayMap", "Day");
+    OtmfPluginCallbacks cb = start(host);
+    check(g_panels.size() == 11 && std::string(g_panels[0].key) == "shaders" && std::string(g_panels[10].key) == "about", "11 menu pages, Shaders first");
+    check(g_hotkeys.size() == 2 && g_hotkeys[0].key == "F7" && g_hotkeys[1].key == "F8", "hotkeys F7 (effects) and F8 (menu)");
+    check(g_subscribed & (1u << OTMF_EVENT_MAP_LOADED), "subscribed to map loads");
+    frame(cb, 3);
+    check(g_paramCalls == 0, "no param set before the host attached the shader");
+    g_attached = true;
+    frame(cb, 2);
+    check(stateField("preset") == "Vibrant" && stateField("intensity") == "medium" && stateField("auto") == "1", "new install: Vibrant, Medium, per map type");
+    check(g_auto && g_look == "vibrant" && g_level == "medium", "host: auto look (vibrant), level medium");
+    check(g_settings["shader.look"].empty() && g_settings["shader.level"] == "medium", "host saved auto + medium");
+    check(near(g_params["Contrast"].v[0], expected("Vibrant", 1, F_Contrast)), "Contrast = Vibrant Medium");
+    check(g_textures > 0, "preset pictures made into textures");
+
+    // ---- set the look
+    tmvs_test_select("Neon");
+    frame(cb);
+    check(stateField("preset") == "Neon", "picked Neon");
+    check(!g_auto && g_look == "neon" && g_level == "medium", "host: look neon, level medium");
+    check(g_settings["shader.look"] == "neon", "host saved shader.look = neon");
+    check(near(g_params["Contrast"].v[0], expected("Neon", 1, F_Contrast)), "Contrast = Neon Medium");
+
+    // ---- set the level
+    tmvs_test_level(static_cast<int32_t>(Intensity::High));
+    frame(cb);
+    check(g_look == "neon" && g_level == "high" && !g_auto, "host: neon at high (the look passed again, not NULL)");
+    check(near(g_params["Contrast"].v[0], expected("Neon", 2, F_Contrast)), "Contrast = Neon High");
+    check(g_setLookCalls.back() == "neon|high", "set_look(\"neon\", \"high\")");
+
+    // ---- a change by hand: Custom, the host gets the value, the look stays
+    tmvs_test_edit("Contrast", 1.3f);
+    frame(cb);
+    check(stateField("preset") == "Custom", "an edit makes Custom");
+    check(near(g_params["Contrast"].v[0], 1.3f), "host Contrast follows the edit (1.3)");
+
+    // ---- reset
+    tmvs_test_reset();
+    frame(cb);
+    check(stateField("preset") == "Neon", "reset: back to Neon");
+    check(near(g_params["Contrast"].v[0], expected("Neon", 2, F_Contrast)), "reset: Contrast = Neon High again");
+
+    // ---- the host changes its params from outside (another look file): put back within 120 frames
+    g_params["Contrast"].v[0] = 0.5f;
+    frame(cb, 121);
+    check(near(g_params["Contrast"].v[0], expected("Neon", 2, F_Contrast)), "a host-side change is undone");
+
+    // ---- Effects off (F7): the passes and tmvs.Enabled
+    g_hotkeys[0].cb(g_hotkeys[0].user);
+    frame(cb);
+    bool allOff = true;
+    for (auto& p : g_passes) allOff = allOff && !p.second;
+    check(allOff && g_params["Enabled"].v[0] == 0.0f, "F7: every pass off, Enabled = 0");
+    g_hotkeys[0].cb(g_hotkeys[0].user);
+    frame(cb);
+    bool allOn = true;
+    for (auto& p : g_passes) allOn = allOn && p.second;
+    check(allOn && g_params["Enabled"].v[0] == 1.0f, "F7 again: every pass on, Enabled = 1");
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    check(!g_opened.empty() && g_opened.back() == "shaders", "F8 opens the Shaders page");
+
+    // ---- restart: the choice stays (presets per map type off, so the pick is not a per-map pick)
+    tmvs_test_auto(0);
+    tmvs_test_select("Aurora");
+    tmvs_test_level(static_cast<int32_t>(Intensity::Low));
+    frame(cb);
+    cb.shutdown();
+    g_attached = false;
+    g_look = "vibrant"; // a fresh host: its own default until the plugin says otherwise
+    g_auto = true;
+    cb = start(host);
+    g_attached = true;
+    frame(cb, 2);
+    check(stateField("preset") == "Aurora" && stateField("intensity") == "low" && stateField("auto") == "0", "restart: Aurora, Low, per map type off");
+    check(g_look == "aurora" && g_level == "low" && !g_auto, "restart: host aurora at low");
+    check(near(g_params["Contrast"].v[0], expected("Aurora", 0, F_Contrast)), "restart: Contrast = Aurora Low");
+
+    // ---- presets per map type: a night map, then auto on the host
+    tmvs_test_auto(1);
+    tmvs_test_level(static_cast<int32_t>(Intensity::Medium));
+    setMap("NightMap", "Night");
+    event(cb, OTMF_EVENT_MAP_LOADED);
+    frame(cb);
+    check(stateField("preset") == "Night" && stateField("mood") == moodName(Mood::Night), "night map: Night preset");
+    check(g_auto && g_look == "night" && g_level == "medium", "host: auto (night), medium");
+    check(near(g_params["Contrast"].v[0], expected("Night", 1, F_Contrast)), "Contrast = Night Medium");
+    setMap("SunsetMap", "Sunset");
+    event(cb, OTMF_EVENT_MAP_LOADED);
+    frame(cb);
+    check(stateField("preset") == "Golden Hour" && g_auto && g_look == "golden-hour", std::string("sunset map: Golden Hour, host auto (") + tmvs_test_state() + ", host " + g_look + ")");
+
+    check(near(g_params["Contrast"].v[0], expected("Golden Hour", 1, F_Contrast)), "Contrast = Golden Hour Medium");
+
+    // ---- no param the pack lacks, no wrong type
+    std::string wrong;
+    for (auto& kv : g_wrongType) wrong += kv.first + " ";
+    check(g_wrongType.empty(), "every param set with its plugin.json type" + (wrong.empty() ? std::string() : ": " + wrong));
+    cb.shutdown();
+
+    // ---- an OpenTMF before ABI 1.1: shader_load_look with <look>-<level>
+    g_attached = true;
+    g_loadLookCalls.clear();
+    OtmfHostApi old = makeHost(false);
+    cb = start(old);
+    tmvs_test_auto(0);
+    tmvs_test_select("Dreamy");
+    tmvs_test_level(static_cast<int32_t>(Intensity::Extreme));
+    frame(cb, 2);
+    check(!g_loadLookCalls.empty() && g_loadLookCalls.back() == "dreamy-extreme", "ABI 1.0: shader_load_look(\"dreamy-extreme\")");
+    check(near(g_params["Contrast"].v[0], expected("Dreamy", 3, F_Contrast)), "ABI 1.0: Contrast = Dreamy Extreme");
+    cb.shutdown();
+
+    ImGui::DestroyContext();
+    std::printf("%s (%d failed)\n", g_failures ? "FAILED" : "passed", g_failures);
+    return g_failures ? 1 : 0;
+}

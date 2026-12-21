@@ -1579,6 +1579,80 @@
         "description": "Host engine switch (tmvs.TextureFiltering, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks."
       },
       {
+        "name": "ViewDistance",
+        "type": "int",
+        "label": "View distance",
+        "group": "Game integration",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "host": "tmvs.ViewDistance",
+        "description": "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "WaterFarReflections",
+        "type": "bool",
+        "label": "Far water reflections",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.WaterFarReflections",
+        "description": "Host switch (tmvs.WaterFarReflections), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostTint",
+        "type": "bool",
+        "label": "Ghost colour",
+        "group": "Game integration",
+        "default": false,
+        "host": "tmvs.GhostTint",
+        "description": "Host switch (tmvs.GhostTint), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostColor",
+        "type": "color",
+        "label": "Colour",
+        "group": "Game integration",
+        "default": [
+          1.0,
+          0.25,
+          0.2,
+          1.0
+        ],
+        "host": "tmvs.GhostColor",
+        "description": "Host switch (tmvs.GhostColor), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostVisibility",
+        "type": "float",
+        "label": "Ghost visibility",
+        "group": "Game integration",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.GhostVisibility",
+        "description": "Host switch (tmvs.GhostVisibility), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "Enabled",
+        "type": "bool",
+        "default": true,
+        "group": "Game integration",
+        "label": "Effects",
+        "host": "tmvs.Enabled",
+        "description": "Effects on/off (F7 in TMVS, settings.enabled). OpenTMF e6251b1: 0 stops the host's TMVS parts, absent counts as 1; the native part switches the pack's passes itself. Not part of the looks."
+      },
+      {
+        "name": "DebugView",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "group": "Game integration",
+        "label": "Debug view",
+        "host": "tmvs.DebugView",
+        "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."
+      },
+      {
         "name": "Lut",
         "type": "lut",
         "default": -1,

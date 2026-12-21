@@ -1,0 +1,4 @@
+{
+    global: otmf_plugin_info; otmf_plugin_init;
+    local: *;
+};

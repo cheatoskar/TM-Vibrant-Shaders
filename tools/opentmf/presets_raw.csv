@@ -1,0 +1,2671 @@
+preset,level,key,value
+Vibrant,raw,ShadowStrength,0.949999988
+Vibrant,raw,LongShadows,0.800000012
+Vibrant,raw,AOStrength,1
+Vibrant,raw,NeonLight,0.449999988
+Vibrant,raw,CarHeadlights,0
+Vibrant,raw,CarHeadlightRange,90
+Vibrant,raw,CarHeadlightBeam,0.5
+Vibrant,raw,GlobalIllumination,0.5
+Vibrant,raw,SunLight,0.600000024
+Vibrant,raw,AmbientTint,0
+Vibrant,raw,ShadowLength,9
+Vibrant,raw,LongShadowRange,120
+Vibrant,raw,LongShadowQuality,1
+Vibrant,raw,ShadowFilter,1
+Vibrant,raw,AORadius,1.60000002
+Vibrant,raw,SunColor,1;0.860000014;0.660000026
+Vibrant,raw,GameSunColor,0.699999988
+Vibrant,raw,SkyColor,0.550000012;0.720000029;1
+Vibrant,raw,SunElevation,-1
+Vibrant,raw,SunAzimuth,0
+Vibrant,raw,SkyMode,0
+Vibrant,raw,SkyEnhance,0.600000024
+Vibrant,raw,SkyBrightness,1
+Vibrant,raw,SkyNight,-1
+Vibrant,raw,NightDepth,0.25
+Vibrant,raw,SkyRotation,0
+Vibrant,raw,SunGlow,0.899999976
+Vibrant,raw,CloudAmount,0.5
+Vibrant,raw,StarAmount,1
+Vibrant,raw,AuroraSpeed,1
+Vibrant,raw,SkyEffectSize,1
+Vibrant,raw,BlackHoleAzimuth,0
+Vibrant,raw,BlackHoleElevation,15.6000004
+Vibrant,raw,PlanetType,0
+Vibrant,raw,PlanetSize,0
+Vibrant,raw,PlanetView,1
+Vibrant,raw,PlanetAzimuth,35
+Vibrant,raw,PlanetElevation,14
+Vibrant,raw,VolumetricClouds,0.5
+Vibrant,raw,CloudCoverage,0.449999988
+Vibrant,raw,CloudHeight,1600
+Vibrant,raw,FogDensity,0.0500000007
+Vibrant,raw,HazeDistance,1
+Vibrant,raw,FogHeightFalloff,0.600000024
+Vibrant,raw,FogSunScatter,0.699999988
+Vibrant,raw,GodRays,2
+Vibrant,raw,GodRayDecay,0.899999976
+Vibrant,raw,VolumetricLight,0.600000024
+Vibrant,raw,Bloom,0.0900000036
+Vibrant,raw,BloomRadius,0.850000024
+Vibrant,raw,HighlightBoost,3.5
+Vibrant,raw,BorderGlow,1
+Vibrant,raw,Floodlights,1
+Vibrant,raw,LampGlare,0.699999988
+Vibrant,raw,LampHaze,1
+Vibrant,raw,LampSkyHalos,0
+Vibrant,raw,LensFlare,0.25
+Vibrant,raw,ChromaticAberration,0.0500000007
+Vibrant,raw,Vignette,0.25
+Vibrant,raw,FilmGrain,0.0120000001
+Vibrant,raw,Exposure,0
+Vibrant,raw,Contrast,1.05999994
+Vibrant,raw,Saturation,1.08000004
+Vibrant,raw,Vibrance,0.25
+Vibrant,raw,Temperature,0.0799999982
+Vibrant,raw,Tint,0
+Vibrant,raw,AutoExposure,0.5
+Vibrant,raw,Lift,0
+Vibrant,raw,Gamma,1
+Vibrant,raw,Gain,1
+Vibrant,raw,SplitToning,0.25
+Vibrant,raw,ToneKnee,0.5
+Vibrant,raw,NightSurfaces,0.800000012
+Vibrant,raw,ToneCurve,1
+Vibrant,raw,Rain,0
+Vibrant,raw,Snow,0
+Vibrant,raw,Wetness,0
+Vibrant,raw,Puddles,0
+Vibrant,raw,SnowCover,0
+Vibrant,raw,Lightning,0
+Vibrant,raw,Wind,0.5
+Vibrant,raw,LensDrops,0
+Vibrant,raw,WeatherShelter,1
+Vibrant,raw,Spray,0
+Vibrant,raw,WeatherSound,0.449999988
+Vibrant,raw,Reflections,0.649999976
+Vibrant,raw,ReflectionBlur,0.349999994
+Vibrant,raw,WaterSurfaces,1
+Vibrant,raw,WaterClarity,0.5
+Vibrant,raw,WaterLook,3
+Vibrant,raw,WaterCalm,0.699999988
+Vibrant,raw,WaterSplash,0.600000024
+Vibrant,raw,GrassDetail,0
+Vibrant,raw,MowingStripes,0.5
+Vibrant,raw,NeonTrail,0
+Vibrant,raw,TrailColor,0.100000001;0.649999976;1
+Vibrant,raw,TrailWidth,0.200000003
+Vibrant,raw,TrailTyres,1
+Vibrant,raw,TrailDuration,0
+Vibrant,raw,TrailKeepRuns,0
+Vibrant,raw,MotionBlur,0
+Vibrant,raw,DepthOfField,0
+Vibrant,raw,FocusDistance,0
+Vibrant,raw,DofAutofocus,0
+Vibrant,raw,BokehSize,12
+Vibrant,raw,CinematicOnlyInReplays,1
+Vibrant,raw,VideoCodec,1
+Vibrant,raw,VideoQuality,80
+Vibrant,raw,Video10Bit,0
+Vibrant,raw,VideoBitrate,0
+Vibrant,raw,VideoEncoder,0
+Vibrant,raw,VideoFfmpegPreset,1
+Vibrant,raw,VideoExportBest,1
+Vibrant,raw,VideoOwnFrames,1
+Vibrant,raw,VideoShutter,360
+Vibrant,raw,VideoLensDof,1
+Vibrant,raw,VideoGrain,0.5
+Vibrant,raw,VideoAspect,0
+Vibrant,raw,VideoHdr,0
+Vibrant,raw,VideoHdrPeak,1000
+Vibrant,raw,VideoHdrWhite,203
+Vibrant,raw,VideoSoundRender,1
+Vibrant,raw,AntiAliasing,1
+Vibrant,raw,MSAASamples,4
+Vibrant,raw,TextureFiltering,0
+Vibrant,raw,RoadSheenFix,1
+Vibrant,raw,TAA,0
+Vibrant,raw,TAAJitter,1
+Vibrant,raw,TAAOverlayFix,1
+Vibrant,raw,TAANoFXAA,1
+Vibrant,raw,TAASharpen,0.5
+Vibrant,raw,TAARawSamples,0
+Vibrant,raw,TAACrisp,0
+Vibrant,raw,FXAA,1
+Vibrant,raw,SMAA,1
+Vibrant,raw,Sharpen,0.800000012
+Vibrant,raw,Quality,2
+Vibrant,raw,AutoQuality,1
+Vibrant,raw,TargetFPS,60
+Vibrant,raw,RenderScale,1
+Vibrant,raw,FsrSharpness,0.800000012
+Vibrant,raw,GameNight,1
+Vibrant,raw,EngineMoon,1
+Vibrant,raw,GameSkyClouds,0
+Vibrant,raw,GameHdr,1
+Vibrant,raw,EngineLights,1
+Vibrant,raw,CleanHighlights,1
+Vibrant,raw,CasterShadows,1
+Vibrant,raw,CasterAlphaTest,1
+Vibrant,raw,CleanWater,1
+Vibrant,raw,WaterFarReflections,1
+Vibrant,raw,SharpWaterMirror,1
+Vibrant,raw,OverlapFix,1
+Vibrant,raw,GhostTint,0
+Vibrant,raw,GhostColor,1;0.25;0.200000003
+Vibrant,raw,GhostVisibility,0.5
+Vibrant,raw,ReadableGameDepth,1
+Vibrant,raw,ShadeMenuBars,1
+Vibrant,raw,VrEffects,0
+Vibrant,raw,VrComfort,1
+Vibrant,raw,VrQuality,1
+Vibrant,raw,VrTaa,0
+Vibrant,raw,VrLensDrops,1
+Vibrant,raw,VrLensDistance,0.75
+Vibrant,raw,DisableGameFX,1
+Vibrant,raw,ViewDistance,0
+Vibrant,raw,BlockDetail,0
+Vibrant,raw,GrassReach,0
+Vibrant,raw,DisableGameMSAA,1
+Vibrant,raw,GameMaterials,1
+Vibrant,raw,LegacyMaterials,1
+Vibrant,raw,LegacyGameShadows,0
+Vibrant,raw,LegacyHdrClamp,1
+Vibrant,raw,LegacyWetDirtRoads,1
+Vibrant,raw,LegacyGloss,0.25
+Vibrant,raw,GameGBuffer,0
+Vibrant,raw,GameLight,0
+Vibrant,raw,SkyColorDrop,0
+Realistic,raw,ShadowStrength,1
+Realistic,raw,LongShadows,0.800000012
+Realistic,raw,AOStrength,1.10000002
+Realistic,raw,NeonLight,0.400000006
+Realistic,raw,CarHeadlights,0
+Realistic,raw,CarHeadlightRange,90
+Realistic,raw,CarHeadlightBeam,0.5
+Realistic,raw,GlobalIllumination,0.699999988
+Realistic,raw,SunLight,0.550000012
+Realistic,raw,AmbientTint,0.449999988
+Realistic,raw,ShadowLength,9
+Realistic,raw,LongShadowRange,120
+Realistic,raw,LongShadowQuality,1
+Realistic,raw,ShadowFilter,1
+Realistic,raw,AORadius,1.60000002
+Realistic,raw,SunColor,1;0.959999979;0.899999976
+Realistic,raw,GameSunColor,1
+Realistic,raw,SkyColor,0.660000026;0.74000001;0.879999995
+Realistic,raw,SunElevation,-1
+Realistic,raw,SunAzimuth,0
+Realistic,raw,SkyMode,0
+Realistic,raw,SkyEnhance,0
+Realistic,raw,SkyBrightness,1
+Realistic,raw,SkyNight,-1
+Realistic,raw,NightDepth,0.25
+Realistic,raw,SkyRotation,0
+Realistic,raw,SunGlow,0.400000006
+Realistic,raw,CloudAmount,0.5
+Realistic,raw,StarAmount,1
+Realistic,raw,AuroraSpeed,1
+Realistic,raw,SkyEffectSize,1
+Realistic,raw,BlackHoleAzimuth,0
+Realistic,raw,BlackHoleElevation,15.6000004
+Realistic,raw,PlanetType,0
+Realistic,raw,PlanetSize,0
+Realistic,raw,PlanetView,1
+Realistic,raw,PlanetAzimuth,35
+Realistic,raw,PlanetElevation,14
+Realistic,raw,VolumetricClouds,0
+Realistic,raw,CloudCoverage,0.449999988
+Realistic,raw,CloudHeight,1600
+Realistic,raw,FogDensity,0.200000003
+Realistic,raw,HazeDistance,1
+Realistic,raw,FogHeightFalloff,0.600000024
+Realistic,raw,FogSunScatter,0.5
+Realistic,raw,GodRays,1.54999995
+Realistic,raw,GodRayDecay,0.99000001
+Realistic,raw,VolumetricLight,0.400000006
+Realistic,raw,Bloom,0.0500000007
+Realistic,raw,BloomRadius,0.850000024
+Realistic,raw,HighlightBoost,2.5
+Realistic,raw,BorderGlow,1
+Realistic,raw,Floodlights,1
+Realistic,raw,LampGlare,0.699999988
+Realistic,raw,LampHaze,1
+Realistic,raw,LampSkyHalos,0
+Realistic,raw,LensFlare,0
+Realistic,raw,ChromaticAberration,0
+Realistic,raw,Vignette,0.119999997
+Realistic,raw,FilmGrain,0
+Realistic,raw,Exposure,-0.230000004
+Realistic,raw,Contrast,1.05999994
+Realistic,raw,Saturation,0.930000007
+Realistic,raw,Vibrance,0
+Realistic,raw,Temperature,0
+Realistic,raw,Tint,0
+Realistic,raw,AutoExposure,0.5
+Realistic,raw,Lift,0
+Realistic,raw,Gamma,1
+Realistic,raw,Gain,1
+Realistic,raw,SplitToning,0
+Realistic,raw,ToneKnee,0.5
+Realistic,raw,NightSurfaces,0.800000012
+Realistic,raw,ToneCurve,1
+Realistic,raw,Rain,0
+Realistic,raw,Snow,0
+Realistic,raw,Wetness,0
+Realistic,raw,Puddles,0
+Realistic,raw,SnowCover,0
+Realistic,raw,Lightning,0
+Realistic,raw,Wind,0.5
+Realistic,raw,LensDrops,0
+Realistic,raw,WeatherShelter,1
+Realistic,raw,Spray,0
+Realistic,raw,WeatherSound,0.449999988
+Realistic,raw,Reflections,0
+Realistic,raw,ReflectionBlur,0.349999994
+Realistic,raw,WaterSurfaces,1
+Realistic,raw,WaterClarity,0.5
+Realistic,raw,WaterLook,3
+Realistic,raw,WaterCalm,0.699999988
+Realistic,raw,WaterSplash,0.600000024
+Realistic,raw,GrassDetail,0
+Realistic,raw,MowingStripes,0.349999994
+Realistic,raw,NeonTrail,0
+Realistic,raw,TrailColor,0.100000001;0.649999976;1
+Realistic,raw,TrailWidth,0.200000003
+Realistic,raw,TrailTyres,1
+Realistic,raw,TrailDuration,0
+Realistic,raw,TrailKeepRuns,0
+Realistic,raw,MotionBlur,0
+Realistic,raw,DepthOfField,0
+Realistic,raw,FocusDistance,0
+Realistic,raw,DofAutofocus,0
+Realistic,raw,BokehSize,12
+Realistic,raw,CinematicOnlyInReplays,1
+Realistic,raw,VideoCodec,1
+Realistic,raw,VideoQuality,80
+Realistic,raw,Video10Bit,0
+Realistic,raw,VideoBitrate,0
+Realistic,raw,VideoEncoder,0
+Realistic,raw,VideoFfmpegPreset,1
+Realistic,raw,VideoExportBest,1
+Realistic,raw,VideoOwnFrames,1
+Realistic,raw,VideoShutter,360
+Realistic,raw,VideoLensDof,1
+Realistic,raw,VideoGrain,0.5
+Realistic,raw,VideoAspect,0
+Realistic,raw,VideoHdr,0
+Realistic,raw,VideoHdrPeak,1000
+Realistic,raw,VideoHdrWhite,203
+Realistic,raw,VideoSoundRender,1
+Realistic,raw,AntiAliasing,1
+Realistic,raw,MSAASamples,4
+Realistic,raw,TextureFiltering,0
+Realistic,raw,RoadSheenFix,1
+Realistic,raw,TAA,0
+Realistic,raw,TAAJitter,1
+Realistic,raw,TAAOverlayFix,1
+Realistic,raw,TAANoFXAA,1
+Realistic,raw,TAASharpen,0.5
+Realistic,raw,TAARawSamples,0
+Realistic,raw,TAACrisp,0
+Realistic,raw,FXAA,1
+Realistic,raw,SMAA,1
+Realistic,raw,Sharpen,0.800000012
+Realistic,raw,Quality,2
+Realistic,raw,AutoQuality,1
+Realistic,raw,TargetFPS,60
+Realistic,raw,RenderScale,1
+Realistic,raw,FsrSharpness,0.800000012
+Realistic,raw,GameNight,1
+Realistic,raw,EngineMoon,1
+Realistic,raw,GameSkyClouds,0
+Realistic,raw,GameHdr,1
+Realistic,raw,EngineLights,1
+Realistic,raw,CleanHighlights,1
+Realistic,raw,CasterShadows,1
+Realistic,raw,CasterAlphaTest,1
+Realistic,raw,CleanWater,1
+Realistic,raw,WaterFarReflections,1
+Realistic,raw,SharpWaterMirror,1
+Realistic,raw,OverlapFix,1
+Realistic,raw,GhostTint,0
+Realistic,raw,GhostColor,1;0.25;0.200000003
+Realistic,raw,GhostVisibility,0.5
+Realistic,raw,ReadableGameDepth,1
+Realistic,raw,ShadeMenuBars,1
+Realistic,raw,VrEffects,0
+Realistic,raw,VrComfort,1
+Realistic,raw,VrQuality,1
+Realistic,raw,VrTaa,0
+Realistic,raw,VrLensDrops,1
+Realistic,raw,VrLensDistance,0.75
+Realistic,raw,DisableGameFX,1
+Realistic,raw,ViewDistance,0
+Realistic,raw,BlockDetail,0
+Realistic,raw,GrassReach,0
+Realistic,raw,DisableGameMSAA,1
+Realistic,raw,GameMaterials,1
+Realistic,raw,LegacyMaterials,1
+Realistic,raw,LegacyGameShadows,0
+Realistic,raw,LegacyHdrClamp,1
+Realistic,raw,LegacyWetDirtRoads,1
+Realistic,raw,LegacyGloss,0.25
+Realistic,raw,GameGBuffer,0
+Realistic,raw,GameLight,0
+Realistic,raw,SkyColorDrop,0
+Golden Hour,raw,ShadowStrength,0.75
+Golden Hour,raw,LongShadows,0.800000012
+Golden Hour,raw,AOStrength,1
+Golden Hour,raw,NeonLight,0.600000024
+Golden Hour,raw,CarHeadlights,0
+Golden Hour,raw,CarHeadlightRange,90
+Golden Hour,raw,CarHeadlightBeam,0.5
+Golden Hour,raw,GlobalIllumination,0.5
+Golden Hour,raw,SunLight,1
+Golden Hour,raw,AmbientTint,0.649999976
+Golden Hour,raw,ShadowLength,9
+Golden Hour,raw,LongShadowRange,120
+Golden Hour,raw,LongShadowQuality,1
+Golden Hour,raw,ShadowFilter,1
+Golden Hour,raw,AORadius,1.60000002
+Golden Hour,raw,SunColor,1;0.74000001;0.460000008
+Golden Hour,raw,GameSunColor,0.300000012
+Golden Hour,raw,SkyColor,0.5;0.620000005;1
+Golden Hour,raw,SunElevation,15
+Golden Hour,raw,SunAzimuth,-1
+Golden Hour,raw,SkyMode,1
+Golden Hour,raw,SkyEnhance,0.600000024
+Golden Hour,raw,SkyBrightness,1
+Golden Hour,raw,SkyNight,-1
+Golden Hour,raw,NightDepth,0.25
+Golden Hour,raw,SkyRotation,0
+Golden Hour,raw,SunGlow,1
+Golden Hour,raw,CloudAmount,0.600000024
+Golden Hour,raw,StarAmount,1
+Golden Hour,raw,AuroraSpeed,1
+Golden Hour,raw,SkyEffectSize,1
+Golden Hour,raw,BlackHoleAzimuth,0
+Golden Hour,raw,BlackHoleElevation,15.6000004
+Golden Hour,raw,PlanetType,0
+Golden Hour,raw,PlanetSize,0
+Golden Hour,raw,PlanetView,1
+Golden Hour,raw,PlanetAzimuth,35
+Golden Hour,raw,PlanetElevation,14
+Golden Hour,raw,VolumetricClouds,0
+Golden Hour,raw,CloudCoverage,0.449999988
+Golden Hour,raw,CloudHeight,1600
+Golden Hour,raw,FogDensity,0.300000012
+Golden Hour,raw,HazeDistance,1
+Golden Hour,raw,FogHeightFalloff,0.600000024
+Golden Hour,raw,FogSunScatter,1.79999995
+Golden Hour,raw,GodRays,1.89999998
+Golden Hour,raw,GodRayDecay,0.930000007
+Golden Hour,raw,VolumetricLight,1
+Golden Hour,raw,Bloom,0.0900000036
+Golden Hour,raw,BloomRadius,0.850000024
+Golden Hour,raw,HighlightBoost,3.5
+Golden Hour,raw,BorderGlow,1
+Golden Hour,raw,Floodlights,1
+Golden Hour,raw,LampGlare,0.699999988
+Golden Hour,raw,LampHaze,1
+Golden Hour,raw,LampSkyHalos,0
+Golden Hour,raw,LensFlare,0.400000006
+Golden Hour,raw,ChromaticAberration,0.0500000007
+Golden Hour,raw,Vignette,0.300000012
+Golden Hour,raw,FilmGrain,0.0120000001
+Golden Hour,raw,Exposure,0
+Golden Hour,raw,Contrast,1.10000002
+Golden Hour,raw,Saturation,1
+Golden Hour,raw,Vibrance,0.150000006
+Golden Hour,raw,Temperature,0.25
+Golden Hour,raw,Tint,0
+Golden Hour,raw,AutoExposure,0.5
+Golden Hour,raw,Lift,0
+Golden Hour,raw,Gamma,1
+Golden Hour,raw,Gain,1
+Golden Hour,raw,SplitToning,0.550000012
+Golden Hour,raw,ToneKnee,0.5
+Golden Hour,raw,NightSurfaces,0.800000012
+Golden Hour,raw,ToneCurve,1
+Golden Hour,raw,Rain,0
+Golden Hour,raw,Snow,0
+Golden Hour,raw,Wetness,0
+Golden Hour,raw,Puddles,0
+Golden Hour,raw,SnowCover,0
+Golden Hour,raw,Lightning,0
+Golden Hour,raw,Wind,0.5
+Golden Hour,raw,LensDrops,0
+Golden Hour,raw,WeatherShelter,1
+Golden Hour,raw,Spray,0
+Golden Hour,raw,WeatherSound,0.449999988
+Golden Hour,raw,Reflections,0.5
+Golden Hour,raw,ReflectionBlur,0.349999994
+Golden Hour,raw,WaterSurfaces,1
+Golden Hour,raw,WaterClarity,0.5
+Golden Hour,raw,WaterLook,3
+Golden Hour,raw,WaterCalm,0.699999988
+Golden Hour,raw,WaterSplash,0.600000024
+Golden Hour,raw,GrassDetail,0
+Golden Hour,raw,MowingStripes,0.5
+Golden Hour,raw,NeonTrail,0
+Golden Hour,raw,TrailColor,0.100000001;0.649999976;1
+Golden Hour,raw,TrailWidth,0.200000003
+Golden Hour,raw,TrailTyres,1
+Golden Hour,raw,TrailDuration,0
+Golden Hour,raw,TrailKeepRuns,0
+Golden Hour,raw,MotionBlur,0
+Golden Hour,raw,DepthOfField,0
+Golden Hour,raw,FocusDistance,0
+Golden Hour,raw,DofAutofocus,0
+Golden Hour,raw,BokehSize,12
+Golden Hour,raw,CinematicOnlyInReplays,1
+Golden Hour,raw,VideoCodec,1
+Golden Hour,raw,VideoQuality,80
+Golden Hour,raw,Video10Bit,0
+Golden Hour,raw,VideoBitrate,0
+Golden Hour,raw,VideoEncoder,0
+Golden Hour,raw,VideoFfmpegPreset,1
+Golden Hour,raw,VideoExportBest,1
+Golden Hour,raw,VideoOwnFrames,1
+Golden Hour,raw,VideoShutter,360
+Golden Hour,raw,VideoLensDof,1
+Golden Hour,raw,VideoGrain,0.5
+Golden Hour,raw,VideoAspect,0
+Golden Hour,raw,VideoHdr,0
+Golden Hour,raw,VideoHdrPeak,1000
+Golden Hour,raw,VideoHdrWhite,203
+Golden Hour,raw,VideoSoundRender,1
+Golden Hour,raw,AntiAliasing,1
+Golden Hour,raw,MSAASamples,4
+Golden Hour,raw,TextureFiltering,0
+Golden Hour,raw,RoadSheenFix,1
+Golden Hour,raw,TAA,0
+Golden Hour,raw,TAAJitter,1
+Golden Hour,raw,TAAOverlayFix,1
+Golden Hour,raw,TAANoFXAA,1
+Golden Hour,raw,TAASharpen,0.5
+Golden Hour,raw,TAARawSamples,0
+Golden Hour,raw,TAACrisp,0
+Golden Hour,raw,FXAA,1
+Golden Hour,raw,SMAA,1
+Golden Hour,raw,Sharpen,0.800000012
+Golden Hour,raw,Quality,2
+Golden Hour,raw,AutoQuality,1
+Golden Hour,raw,TargetFPS,60
+Golden Hour,raw,RenderScale,1
+Golden Hour,raw,FsrSharpness,0.800000012
+Golden Hour,raw,GameNight,1
+Golden Hour,raw,EngineMoon,1
+Golden Hour,raw,GameSkyClouds,0
+Golden Hour,raw,GameHdr,1
+Golden Hour,raw,EngineLights,1
+Golden Hour,raw,CleanHighlights,1
+Golden Hour,raw,CasterShadows,1
+Golden Hour,raw,CasterAlphaTest,1
+Golden Hour,raw,CleanWater,1
+Golden Hour,raw,WaterFarReflections,1
+Golden Hour,raw,SharpWaterMirror,1
+Golden Hour,raw,OverlapFix,1
+Golden Hour,raw,GhostTint,0
+Golden Hour,raw,GhostColor,1;0.25;0.200000003
+Golden Hour,raw,GhostVisibility,0.5
+Golden Hour,raw,ReadableGameDepth,1
+Golden Hour,raw,ShadeMenuBars,1
+Golden Hour,raw,VrEffects,0
+Golden Hour,raw,VrComfort,1
+Golden Hour,raw,VrQuality,1
+Golden Hour,raw,VrTaa,0
+Golden Hour,raw,VrLensDrops,1
+Golden Hour,raw,VrLensDistance,0.75
+Golden Hour,raw,DisableGameFX,1
+Golden Hour,raw,ViewDistance,0
+Golden Hour,raw,BlockDetail,0
+Golden Hour,raw,GrassReach,0
+Golden Hour,raw,DisableGameMSAA,1
+Golden Hour,raw,GameMaterials,1
+Golden Hour,raw,LegacyMaterials,1
+Golden Hour,raw,LegacyGameShadows,0
+Golden Hour,raw,LegacyHdrClamp,1
+Golden Hour,raw,LegacyWetDirtRoads,1
+Golden Hour,raw,LegacyGloss,0.25
+Golden Hour,raw,GameGBuffer,0
+Golden Hour,raw,GameLight,0
+Golden Hour,raw,SkyColorDrop,7
+Dreamy,raw,ShadowStrength,0.949999988
+Dreamy,raw,LongShadows,0.800000012
+Dreamy,raw,AOStrength,0.699999988
+Dreamy,raw,NeonLight,0.600000024
+Dreamy,raw,CarHeadlights,0
+Dreamy,raw,CarHeadlightRange,90
+Dreamy,raw,CarHeadlightBeam,0.5
+Dreamy,raw,GlobalIllumination,0.5
+Dreamy,raw,SunLight,0.400000006
+Dreamy,raw,AmbientTint,0.800000012
+Dreamy,raw,ShadowLength,9
+Dreamy,raw,LongShadowRange,120
+Dreamy,raw,LongShadowQuality,1
+Dreamy,raw,ShadowFilter,1
+Dreamy,raw,AORadius,1.60000002
+Dreamy,raw,SunColor,1;0.800000012;0.850000024
+Dreamy,raw,GameSunColor,0.300000012
+Dreamy,raw,SkyColor,0.449999988;0.850000024;1
+Dreamy,raw,SunElevation,-1
+Dreamy,raw,SunAzimuth,0
+Dreamy,raw,SkyMode,0
+Dreamy,raw,SkyEnhance,0.800000012
+Dreamy,raw,SkyBrightness,1
+Dreamy,raw,SkyNight,-1
+Dreamy,raw,NightDepth,0.25
+Dreamy,raw,SkyRotation,0
+Dreamy,raw,SunGlow,0.899999976
+Dreamy,raw,CloudAmount,0.5
+Dreamy,raw,StarAmount,1
+Dreamy,raw,AuroraSpeed,1
+Dreamy,raw,SkyEffectSize,1
+Dreamy,raw,BlackHoleAzimuth,0
+Dreamy,raw,BlackHoleElevation,15.6000004
+Dreamy,raw,PlanetType,0
+Dreamy,raw,PlanetSize,0
+Dreamy,raw,PlanetView,1
+Dreamy,raw,PlanetAzimuth,35
+Dreamy,raw,PlanetElevation,14
+Dreamy,raw,VolumetricClouds,0
+Dreamy,raw,CloudCoverage,0.449999988
+Dreamy,raw,CloudHeight,1600
+Dreamy,raw,FogDensity,0.800000012
+Dreamy,raw,HazeDistance,1
+Dreamy,raw,FogHeightFalloff,0.600000024
+Dreamy,raw,FogSunScatter,1
+Dreamy,raw,GodRays,1.29999995
+Dreamy,raw,GodRayDecay,0.99000001
+Dreamy,raw,VolumetricLight,0.800000012
+Dreamy,raw,Bloom,0.200000003
+Dreamy,raw,BloomRadius,1
+Dreamy,raw,HighlightBoost,3.5
+Dreamy,raw,BorderGlow,1
+Dreamy,raw,Floodlights,1
+Dreamy,raw,LampGlare,0.699999988
+Dreamy,raw,LampHaze,1
+Dreamy,raw,LampSkyHalos,0
+Dreamy,raw,LensFlare,0.25
+Dreamy,raw,ChromaticAberration,0.0799999982
+Dreamy,raw,Vignette,0.200000003
+Dreamy,raw,FilmGrain,0.0120000001
+Dreamy,raw,Exposure,0
+Dreamy,raw,Contrast,0.920000017
+Dreamy,raw,Saturation,1.14999998
+Dreamy,raw,Vibrance,0.349999994
+Dreamy,raw,Temperature,0.0500000007
+Dreamy,raw,Tint,0.25
+Dreamy,raw,AutoExposure,0.5
+Dreamy,raw,Lift,0.0299999993
+Dreamy,raw,Gamma,1
+Dreamy,raw,Gain,1
+Dreamy,raw,SplitToning,0.800000012
+Dreamy,raw,ToneKnee,0.5
+Dreamy,raw,NightSurfaces,0.800000012
+Dreamy,raw,ToneCurve,1
+Dreamy,raw,Rain,0
+Dreamy,raw,Snow,0
+Dreamy,raw,Wetness,0
+Dreamy,raw,Puddles,0
+Dreamy,raw,SnowCover,0
+Dreamy,raw,Lightning,0
+Dreamy,raw,Wind,0.5
+Dreamy,raw,LensDrops,0
+Dreamy,raw,WeatherShelter,1
+Dreamy,raw,Spray,0
+Dreamy,raw,WeatherSound,0.449999988
+Dreamy,raw,Reflections,0
+Dreamy,raw,ReflectionBlur,0.349999994
+Dreamy,raw,WaterSurfaces,1
+Dreamy,raw,WaterClarity,0.5
+Dreamy,raw,WaterLook,3
+Dreamy,raw,WaterCalm,0.699999988
+Dreamy,raw,WaterSplash,0.600000024
+Dreamy,raw,GrassDetail,0
+Dreamy,raw,MowingStripes,0.5
+Dreamy,raw,NeonTrail,0
+Dreamy,raw,TrailColor,0.100000001;0.649999976;1
+Dreamy,raw,TrailWidth,0.200000003
+Dreamy,raw,TrailTyres,1
+Dreamy,raw,TrailDuration,0
+Dreamy,raw,TrailKeepRuns,0
+Dreamy,raw,MotionBlur,0
+Dreamy,raw,DepthOfField,0
+Dreamy,raw,FocusDistance,0
+Dreamy,raw,DofAutofocus,0
+Dreamy,raw,BokehSize,12
+Dreamy,raw,CinematicOnlyInReplays,1
+Dreamy,raw,VideoCodec,1
+Dreamy,raw,VideoQuality,80
+Dreamy,raw,Video10Bit,0
+Dreamy,raw,VideoBitrate,0
+Dreamy,raw,VideoEncoder,0
+Dreamy,raw,VideoFfmpegPreset,1
+Dreamy,raw,VideoExportBest,1
+Dreamy,raw,VideoOwnFrames,1
+Dreamy,raw,VideoShutter,360
+Dreamy,raw,VideoLensDof,1
+Dreamy,raw,VideoGrain,0.5
+Dreamy,raw,VideoAspect,0
+Dreamy,raw,VideoHdr,0
+Dreamy,raw,VideoHdrPeak,1000
+Dreamy,raw,VideoHdrWhite,203
+Dreamy,raw,VideoSoundRender,1
+Dreamy,raw,AntiAliasing,1
+Dreamy,raw,MSAASamples,4
+Dreamy,raw,TextureFiltering,0
+Dreamy,raw,RoadSheenFix,1
+Dreamy,raw,TAA,0
+Dreamy,raw,TAAJitter,1
+Dreamy,raw,TAAOverlayFix,1
+Dreamy,raw,TAANoFXAA,1
+Dreamy,raw,TAASharpen,0.5
+Dreamy,raw,TAARawSamples,0
+Dreamy,raw,TAACrisp,0
+Dreamy,raw,FXAA,1
+Dreamy,raw,SMAA,1
+Dreamy,raw,Sharpen,0.800000012
+Dreamy,raw,Quality,2
+Dreamy,raw,AutoQuality,1
+Dreamy,raw,TargetFPS,60
+Dreamy,raw,RenderScale,1
+Dreamy,raw,FsrSharpness,0.800000012
+Dreamy,raw,GameNight,1
+Dreamy,raw,EngineMoon,1
+Dreamy,raw,GameSkyClouds,0
+Dreamy,raw,GameHdr,1
+Dreamy,raw,EngineLights,1
+Dreamy,raw,CleanHighlights,1
+Dreamy,raw,CasterShadows,1
+Dreamy,raw,CasterAlphaTest,1
+Dreamy,raw,CleanWater,1
+Dreamy,raw,WaterFarReflections,1
+Dreamy,raw,SharpWaterMirror,1
+Dreamy,raw,OverlapFix,1
+Dreamy,raw,GhostTint,0
+Dreamy,raw,GhostColor,1;0.25;0.200000003
+Dreamy,raw,GhostVisibility,0.5
+Dreamy,raw,ReadableGameDepth,1
+Dreamy,raw,ShadeMenuBars,1
+Dreamy,raw,VrEffects,0
+Dreamy,raw,VrComfort,1
+Dreamy,raw,VrQuality,1
+Dreamy,raw,VrTaa,0
+Dreamy,raw,VrLensDrops,1
+Dreamy,raw,VrLensDistance,0.75
+Dreamy,raw,DisableGameFX,1
+Dreamy,raw,ViewDistance,0
+Dreamy,raw,BlockDetail,0
+Dreamy,raw,GrassReach,0
+Dreamy,raw,DisableGameMSAA,1
+Dreamy,raw,GameMaterials,1
+Dreamy,raw,LegacyMaterials,1
+Dreamy,raw,LegacyGameShadows,0
+Dreamy,raw,LegacyHdrClamp,1
+Dreamy,raw,LegacyWetDirtRoads,1
+Dreamy,raw,LegacyGloss,0.25
+Dreamy,raw,GameGBuffer,0
+Dreamy,raw,GameLight,0
+Dreamy,raw,SkyColorDrop,0
+Neon,raw,ShadowStrength,0.949999988
+Neon,raw,LongShadows,0.800000012
+Neon,raw,AOStrength,1.29999995
+Neon,raw,NeonLight,0.349999994
+Neon,raw,CarHeadlights,0
+Neon,raw,CarHeadlightRange,90
+Neon,raw,CarHeadlightBeam,0.5
+Neon,raw,GlobalIllumination,1
+Neon,raw,SunLight,0.600000024
+Neon,raw,AmbientTint,0.800000012
+Neon,raw,ShadowLength,9
+Neon,raw,LongShadowRange,120
+Neon,raw,LongShadowQuality,1
+Neon,raw,ShadowFilter,1
+Neon,raw,AORadius,1.60000002
+Neon,raw,SunColor,1;0.860000014;0.660000026
+Neon,raw,GameSunColor,0.699999988
+Neon,raw,SkyColor,0.349999994;0.5;1
+Neon,raw,SunElevation,-1
+Neon,raw,SunAzimuth,0
+Neon,raw,SkyMode,2
+Neon,raw,SkyEnhance,0.600000024
+Neon,raw,SkyBrightness,1
+Neon,raw,SkyNight,0.5
+Neon,raw,NightDepth,0.25
+Neon,raw,SkyRotation,0
+Neon,raw,SunGlow,0.899999976
+Neon,raw,CloudAmount,0.5
+Neon,raw,StarAmount,3
+Neon,raw,AuroraSpeed,1
+Neon,raw,SkyEffectSize,1
+Neon,raw,BlackHoleAzimuth,0
+Neon,raw,BlackHoleElevation,15.6000004
+Neon,raw,PlanetType,0
+Neon,raw,PlanetSize,0
+Neon,raw,PlanetView,1
+Neon,raw,PlanetAzimuth,35
+Neon,raw,PlanetElevation,14
+Neon,raw,VolumetricClouds,0
+Neon,raw,CloudCoverage,0.449999988
+Neon,raw,CloudHeight,1600
+Neon,raw,FogDensity,0.600000024
+Neon,raw,HazeDistance,1
+Neon,raw,FogHeightFalloff,0.600000024
+Neon,raw,FogSunScatter,0.699999988
+Neon,raw,GodRays,2
+Neon,raw,GodRayDecay,0.99000001
+Neon,raw,VolumetricLight,0.600000024
+Neon,raw,Bloom,0.400000006
+Neon,raw,BloomRadius,0.649999976
+Neon,raw,HighlightBoost,3
+Neon,raw,BorderGlow,3
+Neon,raw,Floodlights,1
+Neon,raw,LampGlare,0.699999988
+Neon,raw,LampHaze,1
+Neon,raw,LampSkyHalos,0
+Neon,raw,LensFlare,0.25
+Neon,raw,ChromaticAberration,0
+Neon,raw,Vignette,0.300000012
+Neon,raw,FilmGrain,0.00999999978
+Neon,raw,Exposure,1.5
+Neon,raw,Contrast,1.08000004
+Neon,raw,Saturation,1.08000004
+Neon,raw,Vibrance,0.25
+Neon,raw,Temperature,-0.119999997
+Neon,raw,Tint,0
+Neon,raw,AutoExposure,0.5
+Neon,raw,Lift,0
+Neon,raw,Gamma,1
+Neon,raw,Gain,1
+Neon,raw,SplitToning,0.5
+Neon,raw,ToneKnee,0.5
+Neon,raw,NightSurfaces,0.800000012
+Neon,raw,ToneCurve,1
+Neon,raw,Rain,0
+Neon,raw,Snow,0
+Neon,raw,Wetness,0
+Neon,raw,Puddles,0
+Neon,raw,SnowCover,0
+Neon,raw,Lightning,0
+Neon,raw,Wind,0.5
+Neon,raw,LensDrops,0
+Neon,raw,WeatherShelter,1
+Neon,raw,Spray,0
+Neon,raw,WeatherSound,0.449999988
+Neon,raw,Reflections,0.800000012
+Neon,raw,ReflectionBlur,0.349999994
+Neon,raw,WaterSurfaces,1
+Neon,raw,WaterClarity,0.5
+Neon,raw,WaterLook,3
+Neon,raw,WaterCalm,0.699999988
+Neon,raw,WaterSplash,0.600000024
+Neon,raw,GrassDetail,0
+Neon,raw,MowingStripes,0.5
+Neon,raw,NeonTrail,0
+Neon,raw,TrailColor,0.100000001;0.649999976;1
+Neon,raw,TrailWidth,0.200000003
+Neon,raw,TrailTyres,1
+Neon,raw,TrailDuration,0
+Neon,raw,TrailKeepRuns,0
+Neon,raw,MotionBlur,0
+Neon,raw,DepthOfField,0
+Neon,raw,FocusDistance,0
+Neon,raw,DofAutofocus,0
+Neon,raw,BokehSize,12
+Neon,raw,CinematicOnlyInReplays,1
+Neon,raw,VideoCodec,1
+Neon,raw,VideoQuality,80
+Neon,raw,Video10Bit,0
+Neon,raw,VideoBitrate,0
+Neon,raw,VideoEncoder,0
+Neon,raw,VideoFfmpegPreset,1
+Neon,raw,VideoExportBest,1
+Neon,raw,VideoOwnFrames,1
+Neon,raw,VideoShutter,360
+Neon,raw,VideoLensDof,1
+Neon,raw,VideoGrain,0.5
+Neon,raw,VideoAspect,0
+Neon,raw,VideoHdr,0
+Neon,raw,VideoHdrPeak,1000
+Neon,raw,VideoHdrWhite,203
+Neon,raw,VideoSoundRender,1
+Neon,raw,AntiAliasing,1
+Neon,raw,MSAASamples,4
+Neon,raw,TextureFiltering,0
+Neon,raw,RoadSheenFix,1
+Neon,raw,TAA,0
+Neon,raw,TAAJitter,1
+Neon,raw,TAAOverlayFix,1
+Neon,raw,TAANoFXAA,1
+Neon,raw,TAASharpen,0.5
+Neon,raw,TAARawSamples,0
+Neon,raw,TAACrisp,0
+Neon,raw,FXAA,1
+Neon,raw,SMAA,1
+Neon,raw,Sharpen,0.800000012
+Neon,raw,Quality,2
+Neon,raw,AutoQuality,1
+Neon,raw,TargetFPS,60
+Neon,raw,RenderScale,1
+Neon,raw,FsrSharpness,0.800000012
+Neon,raw,GameNight,1
+Neon,raw,EngineMoon,1
+Neon,raw,GameSkyClouds,0
+Neon,raw,GameHdr,1
+Neon,raw,EngineLights,1
+Neon,raw,CleanHighlights,1
+Neon,raw,CasterShadows,1
+Neon,raw,CasterAlphaTest,1
+Neon,raw,CleanWater,1
+Neon,raw,WaterFarReflections,1
+Neon,raw,SharpWaterMirror,1
+Neon,raw,OverlapFix,1
+Neon,raw,GhostTint,0
+Neon,raw,GhostColor,1;0.25;0.200000003
+Neon,raw,GhostVisibility,0.5
+Neon,raw,ReadableGameDepth,1
+Neon,raw,ShadeMenuBars,1
+Neon,raw,VrEffects,0
+Neon,raw,VrComfort,1
+Neon,raw,VrQuality,1
+Neon,raw,VrTaa,0
+Neon,raw,VrLensDrops,1
+Neon,raw,VrLensDistance,0.75
+Neon,raw,DisableGameFX,1
+Neon,raw,ViewDistance,0
+Neon,raw,BlockDetail,0
+Neon,raw,GrassReach,0
+Neon,raw,DisableGameMSAA,1
+Neon,raw,GameMaterials,1
+Neon,raw,LegacyMaterials,1
+Neon,raw,LegacyGameShadows,0
+Neon,raw,LegacyHdrClamp,1
+Neon,raw,LegacyWetDirtRoads,1
+Neon,raw,LegacyGloss,0.25
+Neon,raw,GameGBuffer,0
+Neon,raw,GameLight,0
+Neon,raw,SkyColorDrop,0
+Horizon,raw,ShadowStrength,0.949999988
+Horizon,raw,LongShadows,0.899999976
+Horizon,raw,AOStrength,1.39999998
+Horizon,raw,NeonLight,0.349999994
+Horizon,raw,CarHeadlights,0
+Horizon,raw,CarHeadlightRange,90
+Horizon,raw,CarHeadlightBeam,0.5
+Horizon,raw,GlobalIllumination,0.5
+Horizon,raw,SunLight,0.600000024
+Horizon,raw,AmbientTint,0.699999988
+Horizon,raw,ShadowLength,25
+Horizon,raw,LongShadowRange,120
+Horizon,raw,LongShadowQuality,1
+Horizon,raw,ShadowFilter,1
+Horizon,raw,AORadius,1.60000002
+Horizon,raw,SunColor,1;0.860000014;0.660000026
+Horizon,raw,GameSunColor,0.699999988
+Horizon,raw,SkyColor,0.300000012;0.479999989;1
+Horizon,raw,SunElevation,-1
+Horizon,raw,SunAzimuth,0
+Horizon,raw,SkyMode,3
+Horizon,raw,SkyEnhance,0.600000024
+Horizon,raw,SkyBrightness,1
+Horizon,raw,SkyNight,0.5
+Horizon,raw,NightDepth,0.25
+Horizon,raw,SkyRotation,0
+Horizon,raw,SunGlow,0.899999976
+Horizon,raw,CloudAmount,0.5
+Horizon,raw,StarAmount,3
+Horizon,raw,AuroraSpeed,1
+Horizon,raw,SkyEffectSize,3
+Horizon,raw,BlackHoleAzimuth,145.5
+Horizon,raw,BlackHoleElevation,12.8000002
+Horizon,raw,PlanetType,0
+Horizon,raw,PlanetSize,1
+Horizon,raw,PlanetView,1
+Horizon,raw,PlanetAzimuth,20
+Horizon,raw,PlanetElevation,14
+Horizon,raw,VolumetricClouds,0
+Horizon,raw,CloudCoverage,0.449999988
+Horizon,raw,CloudHeight,1600
+Horizon,raw,FogDensity,0.899999976
+Horizon,raw,HazeDistance,1
+Horizon,raw,FogHeightFalloff,0.600000024
+Horizon,raw,FogSunScatter,0.699999988
+Horizon,raw,GodRays,1.35000002
+Horizon,raw,GodRayDecay,0.899999976
+Horizon,raw,VolumetricLight,0.600000024
+Horizon,raw,Bloom,0.150000006
+Horizon,raw,BloomRadius,0.850000024
+Horizon,raw,HighlightBoost,3
+Horizon,raw,BorderGlow,3
+Horizon,raw,Floodlights,1
+Horizon,raw,LampGlare,0.699999988
+Horizon,raw,LampHaze,1
+Horizon,raw,LampSkyHalos,0
+Horizon,raw,LensFlare,0.25
+Horizon,raw,ChromaticAberration,0
+Horizon,raw,Vignette,0.449999988
+Horizon,raw,FilmGrain,0.0149999997
+Horizon,raw,Exposure,0
+Horizon,raw,Contrast,1.17999995
+Horizon,raw,Saturation,1
+Horizon,raw,Vibrance,0.150000006
+Horizon,raw,Temperature,-0.0500000007
+Horizon,raw,Tint,0
+Horizon,raw,AutoExposure,0.5
+Horizon,raw,Lift,0
+Horizon,raw,Gamma,1
+Horizon,raw,Gain,1
+Horizon,raw,SplitToning,0.600000024
+Horizon,raw,ToneKnee,0.5
+Horizon,raw,NightSurfaces,0.800000012
+Horizon,raw,ToneCurve,1
+Horizon,raw,Rain,0
+Horizon,raw,Snow,0
+Horizon,raw,Wetness,0
+Horizon,raw,Puddles,0
+Horizon,raw,SnowCover,0
+Horizon,raw,Lightning,0
+Horizon,raw,Wind,0.5
+Horizon,raw,LensDrops,0
+Horizon,raw,WeatherShelter,1
+Horizon,raw,Spray,0
+Horizon,raw,WeatherSound,0.449999988
+Horizon,raw,Reflections,0.800000012
+Horizon,raw,ReflectionBlur,0.349999994
+Horizon,raw,WaterSurfaces,1
+Horizon,raw,WaterClarity,0.5
+Horizon,raw,WaterLook,3
+Horizon,raw,WaterCalm,0.699999988
+Horizon,raw,WaterSplash,0.600000024
+Horizon,raw,GrassDetail,0
+Horizon,raw,MowingStripes,0.5
+Horizon,raw,NeonTrail,0
+Horizon,raw,TrailColor,0.100000001;0.649999976;1
+Horizon,raw,TrailWidth,0.200000003
+Horizon,raw,TrailTyres,1
+Horizon,raw,TrailDuration,0
+Horizon,raw,TrailKeepRuns,0
+Horizon,raw,MotionBlur,0
+Horizon,raw,DepthOfField,0
+Horizon,raw,FocusDistance,0
+Horizon,raw,DofAutofocus,0
+Horizon,raw,BokehSize,12
+Horizon,raw,CinematicOnlyInReplays,1
+Horizon,raw,VideoCodec,1
+Horizon,raw,VideoQuality,80
+Horizon,raw,Video10Bit,0
+Horizon,raw,VideoBitrate,0
+Horizon,raw,VideoEncoder,0
+Horizon,raw,VideoFfmpegPreset,1
+Horizon,raw,VideoExportBest,1
+Horizon,raw,VideoOwnFrames,1
+Horizon,raw,VideoShutter,360
+Horizon,raw,VideoLensDof,1
+Horizon,raw,VideoGrain,0.5
+Horizon,raw,VideoAspect,0
+Horizon,raw,VideoHdr,0
+Horizon,raw,VideoHdrPeak,1000
+Horizon,raw,VideoHdrWhite,203
+Horizon,raw,VideoSoundRender,1
+Horizon,raw,AntiAliasing,1
+Horizon,raw,MSAASamples,4
+Horizon,raw,TextureFiltering,0
+Horizon,raw,RoadSheenFix,1
+Horizon,raw,TAA,0
+Horizon,raw,TAAJitter,1
+Horizon,raw,TAAOverlayFix,1
+Horizon,raw,TAANoFXAA,1
+Horizon,raw,TAASharpen,0.5
+Horizon,raw,TAARawSamples,0
+Horizon,raw,TAACrisp,0
+Horizon,raw,FXAA,1
+Horizon,raw,SMAA,1
+Horizon,raw,Sharpen,0.800000012
+Horizon,raw,Quality,2
+Horizon,raw,AutoQuality,1
+Horizon,raw,TargetFPS,60
+Horizon,raw,RenderScale,1
+Horizon,raw,FsrSharpness,0.800000012
+Horizon,raw,GameNight,1
+Horizon,raw,EngineMoon,1
+Horizon,raw,GameSkyClouds,0
+Horizon,raw,GameHdr,1
+Horizon,raw,EngineLights,1
+Horizon,raw,CleanHighlights,1
+Horizon,raw,CasterShadows,1
+Horizon,raw,CasterAlphaTest,1
+Horizon,raw,CleanWater,1
+Horizon,raw,WaterFarReflections,1
+Horizon,raw,SharpWaterMirror,1
+Horizon,raw,OverlapFix,1
+Horizon,raw,GhostTint,0
+Horizon,raw,GhostColor,1;0.25;0.200000003
+Horizon,raw,GhostVisibility,0.5
+Horizon,raw,ReadableGameDepth,1
+Horizon,raw,ShadeMenuBars,1
+Horizon,raw,VrEffects,0
+Horizon,raw,VrComfort,1
+Horizon,raw,VrQuality,1
+Horizon,raw,VrTaa,0
+Horizon,raw,VrLensDrops,1
+Horizon,raw,VrLensDistance,0.75
+Horizon,raw,DisableGameFX,1
+Horizon,raw,ViewDistance,0
+Horizon,raw,BlockDetail,0
+Horizon,raw,GrassReach,0
+Horizon,raw,DisableGameMSAA,1
+Horizon,raw,GameMaterials,1
+Horizon,raw,LegacyMaterials,1
+Horizon,raw,LegacyGameShadows,0
+Horizon,raw,LegacyHdrClamp,1
+Horizon,raw,LegacyWetDirtRoads,1
+Horizon,raw,LegacyGloss,0.25
+Horizon,raw,GameGBuffer,0
+Horizon,raw,GameLight,0
+Horizon,raw,SkyColorDrop,0
+Aurora,raw,ShadowStrength,0.949999988
+Aurora,raw,LongShadows,0.800000012
+Aurora,raw,AOStrength,1
+Aurora,raw,NeonLight,0.600000024
+Aurora,raw,CarHeadlights,0
+Aurora,raw,CarHeadlightRange,90
+Aurora,raw,CarHeadlightBeam,0.5
+Aurora,raw,GlobalIllumination,0.5
+Aurora,raw,SunLight,0.600000024
+Aurora,raw,AmbientTint,0.899999976
+Aurora,raw,ShadowLength,9
+Aurora,raw,LongShadowRange,120
+Aurora,raw,LongShadowQuality,1
+Aurora,raw,ShadowFilter,1
+Aurora,raw,AORadius,1.60000002
+Aurora,raw,SunColor,1;0.860000014;0.660000026
+Aurora,raw,GameSunColor,0.699999988
+Aurora,raw,SkyColor,0.300000012;0.850000024;0.75
+Aurora,raw,SunElevation,-1
+Aurora,raw,SunAzimuth,0
+Aurora,raw,SkyMode,4
+Aurora,raw,SkyEnhance,0.600000024
+Aurora,raw,SkyBrightness,1
+Aurora,raw,SkyNight,-1
+Aurora,raw,NightDepth,0.25
+Aurora,raw,SkyRotation,150
+Aurora,raw,SunGlow,0.899999976
+Aurora,raw,CloudAmount,0.5
+Aurora,raw,StarAmount,3
+Aurora,raw,AuroraSpeed,1
+Aurora,raw,SkyEffectSize,1
+Aurora,raw,BlackHoleAzimuth,0
+Aurora,raw,BlackHoleElevation,15.6000004
+Aurora,raw,PlanetType,0
+Aurora,raw,PlanetSize,0
+Aurora,raw,PlanetView,1
+Aurora,raw,PlanetAzimuth,35
+Aurora,raw,PlanetElevation,14
+Aurora,raw,VolumetricClouds,0
+Aurora,raw,CloudCoverage,0.449999988
+Aurora,raw,CloudHeight,1600
+Aurora,raw,FogDensity,0.5
+Aurora,raw,HazeDistance,1
+Aurora,raw,FogHeightFalloff,0.600000024
+Aurora,raw,FogSunScatter,0.699999988
+Aurora,raw,GodRays,1.5
+Aurora,raw,GodRayDecay,0.99000001
+Aurora,raw,VolumetricLight,0.600000024
+Aurora,raw,Bloom,0.109999999
+Aurora,raw,BloomRadius,0.850000024
+Aurora,raw,HighlightBoost,4
+Aurora,raw,BorderGlow,3
+Aurora,raw,Floodlights,1
+Aurora,raw,LampGlare,0.699999988
+Aurora,raw,LampHaze,1
+Aurora,raw,LampSkyHalos,0
+Aurora,raw,LensFlare,0.25
+Aurora,raw,ChromaticAberration,0
+Aurora,raw,Vignette,0.300000012
+Aurora,raw,FilmGrain,0.0120000001
+Aurora,raw,Exposure,0
+Aurora,raw,Contrast,1.08000004
+Aurora,raw,Saturation,1.14999998
+Aurora,raw,Vibrance,0.300000012
+Aurora,raw,Temperature,-0.200000003
+Aurora,raw,Tint,-0.150000006
+Aurora,raw,AutoExposure,0.5
+Aurora,raw,Lift,0
+Aurora,raw,Gamma,1
+Aurora,raw,Gain,1
+Aurora,raw,SplitToning,0.600000024
+Aurora,raw,ToneKnee,0.5
+Aurora,raw,NightSurfaces,0.800000012
+Aurora,raw,ToneCurve,1
+Aurora,raw,Rain,0
+Aurora,raw,Snow,0
+Aurora,raw,Wetness,0
+Aurora,raw,Puddles,0
+Aurora,raw,SnowCover,0
+Aurora,raw,Lightning,0
+Aurora,raw,Wind,0.5
+Aurora,raw,LensDrops,0
+Aurora,raw,WeatherShelter,1
+Aurora,raw,Spray,0
+Aurora,raw,WeatherSound,0.449999988
+Aurora,raw,Reflections,0.800000012
+Aurora,raw,ReflectionBlur,0.349999994
+Aurora,raw,WaterSurfaces,1
+Aurora,raw,WaterClarity,0.5
+Aurora,raw,WaterLook,3
+Aurora,raw,WaterCalm,0.699999988
+Aurora,raw,WaterSplash,0.600000024
+Aurora,raw,GrassDetail,0
+Aurora,raw,MowingStripes,0.5
+Aurora,raw,NeonTrail,0
+Aurora,raw,TrailColor,0.100000001;0.649999976;1
+Aurora,raw,TrailWidth,0.200000003
+Aurora,raw,TrailTyres,1
+Aurora,raw,TrailDuration,0
+Aurora,raw,TrailKeepRuns,0
+Aurora,raw,MotionBlur,0
+Aurora,raw,DepthOfField,0
+Aurora,raw,FocusDistance,0
+Aurora,raw,DofAutofocus,0
+Aurora,raw,BokehSize,12
+Aurora,raw,CinematicOnlyInReplays,1
+Aurora,raw,VideoCodec,1
+Aurora,raw,VideoQuality,80
+Aurora,raw,Video10Bit,0
+Aurora,raw,VideoBitrate,0
+Aurora,raw,VideoEncoder,0
+Aurora,raw,VideoFfmpegPreset,1
+Aurora,raw,VideoExportBest,1
+Aurora,raw,VideoOwnFrames,1
+Aurora,raw,VideoShutter,360
+Aurora,raw,VideoLensDof,1
+Aurora,raw,VideoGrain,0.5
+Aurora,raw,VideoAspect,0
+Aurora,raw,VideoHdr,0
+Aurora,raw,VideoHdrPeak,1000
+Aurora,raw,VideoHdrWhite,203
+Aurora,raw,VideoSoundRender,1
+Aurora,raw,AntiAliasing,1
+Aurora,raw,MSAASamples,4
+Aurora,raw,TextureFiltering,0
+Aurora,raw,RoadSheenFix,1
+Aurora,raw,TAA,0
+Aurora,raw,TAAJitter,1
+Aurora,raw,TAAOverlayFix,1
+Aurora,raw,TAANoFXAA,1
+Aurora,raw,TAASharpen,0.5
+Aurora,raw,TAARawSamples,0
+Aurora,raw,TAACrisp,0
+Aurora,raw,FXAA,1
+Aurora,raw,SMAA,1
+Aurora,raw,Sharpen,0.800000012
+Aurora,raw,Quality,2
+Aurora,raw,AutoQuality,1
+Aurora,raw,TargetFPS,60
+Aurora,raw,RenderScale,1
+Aurora,raw,FsrSharpness,0.800000012
+Aurora,raw,GameNight,1
+Aurora,raw,EngineMoon,1
+Aurora,raw,GameSkyClouds,0
+Aurora,raw,GameHdr,1
+Aurora,raw,EngineLights,1
+Aurora,raw,CleanHighlights,1
+Aurora,raw,CasterShadows,1
+Aurora,raw,CasterAlphaTest,1
+Aurora,raw,CleanWater,1
+Aurora,raw,WaterFarReflections,1
+Aurora,raw,SharpWaterMirror,1
+Aurora,raw,OverlapFix,1
+Aurora,raw,GhostTint,0
+Aurora,raw,GhostColor,1;0.25;0.200000003
+Aurora,raw,GhostVisibility,0.5
+Aurora,raw,ReadableGameDepth,1
+Aurora,raw,ShadeMenuBars,1
+Aurora,raw,VrEffects,0
+Aurora,raw,VrComfort,1
+Aurora,raw,VrQuality,1
+Aurora,raw,VrTaa,0
+Aurora,raw,VrLensDrops,1
+Aurora,raw,VrLensDistance,0.75
+Aurora,raw,DisableGameFX,1
+Aurora,raw,ViewDistance,0
+Aurora,raw,BlockDetail,0
+Aurora,raw,GrassReach,0
+Aurora,raw,DisableGameMSAA,1
+Aurora,raw,GameMaterials,1
+Aurora,raw,LegacyMaterials,1
+Aurora,raw,LegacyGameShadows,0
+Aurora,raw,LegacyHdrClamp,1
+Aurora,raw,LegacyWetDirtRoads,1
+Aurora,raw,LegacyGloss,0.25
+Aurora,raw,GameGBuffer,0
+Aurora,raw,GameLight,0
+Aurora,raw,SkyColorDrop,0
+Competition,raw,ShadowStrength,0.400000006
+Competition,raw,LongShadows,0.800000012
+Competition,raw,AOStrength,0.800000012
+Competition,raw,NeonLight,0.449999988
+Competition,raw,CarHeadlights,0
+Competition,raw,CarHeadlightRange,90
+Competition,raw,CarHeadlightBeam,0.5
+Competition,raw,GlobalIllumination,0
+Competition,raw,SunLight,0.200000003
+Competition,raw,AmbientTint,0.25
+Competition,raw,ShadowLength,9
+Competition,raw,LongShadowRange,120
+Competition,raw,LongShadowQuality,1
+Competition,raw,ShadowFilter,1
+Competition,raw,AORadius,1.60000002
+Competition,raw,SunColor,1;0.860000014;0.660000026
+Competition,raw,GameSunColor,0.699999988
+Competition,raw,SkyColor,0.550000012;0.720000029;1
+Competition,raw,SunElevation,-1
+Competition,raw,SunAzimuth,0
+Competition,raw,SkyMode,0
+Competition,raw,SkyEnhance,0.600000024
+Competition,raw,SkyBrightness,1
+Competition,raw,SkyNight,-1
+Competition,raw,NightDepth,0.25
+Competition,raw,SkyRotation,0
+Competition,raw,SunGlow,0.300000012
+Competition,raw,CloudAmount,0.5
+Competition,raw,StarAmount,1
+Competition,raw,AuroraSpeed,1
+Competition,raw,SkyEffectSize,1
+Competition,raw,BlackHoleAzimuth,0
+Competition,raw,BlackHoleElevation,15.6000004
+Competition,raw,PlanetType,0
+Competition,raw,PlanetSize,0
+Competition,raw,PlanetView,1
+Competition,raw,PlanetAzimuth,35
+Competition,raw,PlanetElevation,14
+Competition,raw,VolumetricClouds,0
+Competition,raw,CloudCoverage,0.449999988
+Competition,raw,CloudHeight,1600
+Competition,raw,FogDensity,0
+Competition,raw,HazeDistance,1
+Competition,raw,FogHeightFalloff,0.600000024
+Competition,raw,FogSunScatter,0.699999988
+Competition,raw,GodRays,0
+Competition,raw,GodRayDecay,0.99000001
+Competition,raw,VolumetricLight,0
+Competition,raw,Bloom,0.0299999993
+Competition,raw,BloomRadius,0.850000024
+Competition,raw,HighlightBoost,3.5
+Competition,raw,BorderGlow,1
+Competition,raw,Floodlights,1
+Competition,raw,LampGlare,0.699999988
+Competition,raw,LampHaze,1
+Competition,raw,LampSkyHalos,0
+Competition,raw,LensFlare,0
+Competition,raw,ChromaticAberration,0
+Competition,raw,Vignette,0
+Competition,raw,FilmGrain,0
+Competition,raw,Exposure,0
+Competition,raw,Contrast,1.03999996
+Competition,raw,Saturation,1.05999994
+Competition,raw,Vibrance,0.200000003
+Competition,raw,Temperature,0
+Competition,raw,Tint,0
+Competition,raw,AutoExposure,0
+Competition,raw,Lift,0
+Competition,raw,Gamma,1
+Competition,raw,Gain,1
+Competition,raw,SplitToning,0
+Competition,raw,ToneKnee,0.5
+Competition,raw,NightSurfaces,0.800000012
+Competition,raw,ToneCurve,1
+Competition,raw,Rain,0
+Competition,raw,Snow,0
+Competition,raw,Wetness,0
+Competition,raw,Puddles,0
+Competition,raw,SnowCover,0
+Competition,raw,Lightning,0
+Competition,raw,Wind,0.5
+Competition,raw,LensDrops,0
+Competition,raw,WeatherShelter,1
+Competition,raw,Spray,0
+Competition,raw,WeatherSound,0.449999988
+Competition,raw,Reflections,0
+Competition,raw,ReflectionBlur,0.349999994
+Competition,raw,WaterSurfaces,1
+Competition,raw,WaterClarity,0.5
+Competition,raw,WaterLook,3
+Competition,raw,WaterCalm,0.699999988
+Competition,raw,WaterSplash,0.600000024
+Competition,raw,GrassDetail,0
+Competition,raw,MowingStripes,0.5
+Competition,raw,NeonTrail,0
+Competition,raw,TrailColor,0.100000001;0.649999976;1
+Competition,raw,TrailWidth,0.200000003
+Competition,raw,TrailTyres,1
+Competition,raw,TrailDuration,0
+Competition,raw,TrailKeepRuns,0
+Competition,raw,MotionBlur,0
+Competition,raw,DepthOfField,0
+Competition,raw,FocusDistance,0
+Competition,raw,DofAutofocus,0
+Competition,raw,BokehSize,12
+Competition,raw,CinematicOnlyInReplays,1
+Competition,raw,VideoCodec,1
+Competition,raw,VideoQuality,80
+Competition,raw,Video10Bit,0
+Competition,raw,VideoBitrate,0
+Competition,raw,VideoEncoder,0
+Competition,raw,VideoFfmpegPreset,1
+Competition,raw,VideoExportBest,1
+Competition,raw,VideoOwnFrames,1
+Competition,raw,VideoShutter,360
+Competition,raw,VideoLensDof,1
+Competition,raw,VideoGrain,0.5
+Competition,raw,VideoAspect,0
+Competition,raw,VideoHdr,0
+Competition,raw,VideoHdrPeak,1000
+Competition,raw,VideoHdrWhite,203
+Competition,raw,VideoSoundRender,1
+Competition,raw,AntiAliasing,1
+Competition,raw,MSAASamples,4
+Competition,raw,TextureFiltering,0
+Competition,raw,RoadSheenFix,1
+Competition,raw,TAA,0
+Competition,raw,TAAJitter,1
+Competition,raw,TAAOverlayFix,1
+Competition,raw,TAANoFXAA,1
+Competition,raw,TAASharpen,0.5
+Competition,raw,TAARawSamples,0
+Competition,raw,TAACrisp,0
+Competition,raw,FXAA,1
+Competition,raw,SMAA,1
+Competition,raw,Sharpen,0.800000012
+Competition,raw,Quality,2
+Competition,raw,AutoQuality,1
+Competition,raw,TargetFPS,60
+Competition,raw,RenderScale,1
+Competition,raw,FsrSharpness,0.800000012
+Competition,raw,GameNight,1
+Competition,raw,EngineMoon,1
+Competition,raw,GameSkyClouds,0
+Competition,raw,GameHdr,1
+Competition,raw,EngineLights,1
+Competition,raw,CleanHighlights,1
+Competition,raw,CasterShadows,1
+Competition,raw,CasterAlphaTest,1
+Competition,raw,CleanWater,1
+Competition,raw,WaterFarReflections,1
+Competition,raw,SharpWaterMirror,1
+Competition,raw,OverlapFix,1
+Competition,raw,GhostTint,0
+Competition,raw,GhostColor,1;0.25;0.200000003
+Competition,raw,GhostVisibility,0.5
+Competition,raw,ReadableGameDepth,1
+Competition,raw,ShadeMenuBars,1
+Competition,raw,VrEffects,0
+Competition,raw,VrComfort,1
+Competition,raw,VrQuality,1
+Competition,raw,VrTaa,0
+Competition,raw,VrLensDrops,1
+Competition,raw,VrLensDistance,0.75
+Competition,raw,DisableGameFX,1
+Competition,raw,ViewDistance,0
+Competition,raw,BlockDetail,0
+Competition,raw,GrassReach,0
+Competition,raw,DisableGameMSAA,1
+Competition,raw,GameMaterials,1
+Competition,raw,LegacyMaterials,1
+Competition,raw,LegacyGameShadows,0
+Competition,raw,LegacyHdrClamp,1
+Competition,raw,LegacyWetDirtRoads,1
+Competition,raw,LegacyGloss,0.25
+Competition,raw,GameGBuffer,0
+Competition,raw,GameLight,0
+Competition,raw,SkyColorDrop,0
+Performance,raw,ShadowStrength,0.949999988
+Performance,raw,LongShadows,0
+Performance,raw,AOStrength,1
+Performance,raw,NeonLight,0.449999988
+Performance,raw,CarHeadlights,0
+Performance,raw,CarHeadlightRange,90
+Performance,raw,CarHeadlightBeam,0.5
+Performance,raw,GlobalIllumination,0
+Performance,raw,SunLight,0.600000024
+Performance,raw,AmbientTint,0.550000012
+Performance,raw,ShadowLength,9
+Performance,raw,LongShadowRange,120
+Performance,raw,LongShadowQuality,1
+Performance,raw,ShadowFilter,1
+Performance,raw,AORadius,1.60000002
+Performance,raw,SunColor,1;0.860000014;0.660000026
+Performance,raw,GameSunColor,0.699999988
+Performance,raw,SkyColor,0.550000012;0.720000029;1
+Performance,raw,SunElevation,-1
+Performance,raw,SunAzimuth,0
+Performance,raw,SkyMode,0
+Performance,raw,SkyEnhance,0.600000024
+Performance,raw,SkyBrightness,1
+Performance,raw,SkyNight,-1
+Performance,raw,NightDepth,0.25
+Performance,raw,SkyRotation,0
+Performance,raw,SunGlow,0.899999976
+Performance,raw,CloudAmount,0.5
+Performance,raw,StarAmount,1
+Performance,raw,AuroraSpeed,1
+Performance,raw,SkyEffectSize,1
+Performance,raw,BlackHoleAzimuth,0
+Performance,raw,BlackHoleElevation,15.6000004
+Performance,raw,PlanetType,0
+Performance,raw,PlanetSize,0
+Performance,raw,PlanetView,1
+Performance,raw,PlanetAzimuth,35
+Performance,raw,PlanetElevation,14
+Performance,raw,VolumetricClouds,0
+Performance,raw,CloudCoverage,0.449999988
+Performance,raw,CloudHeight,1600
+Performance,raw,FogDensity,0.349999994
+Performance,raw,HazeDistance,1
+Performance,raw,FogHeightFalloff,0.600000024
+Performance,raw,FogSunScatter,0.699999988
+Performance,raw,GodRays,0.75
+Performance,raw,GodRayDecay,0.99000001
+Performance,raw,VolumetricLight,0
+Performance,raw,Bloom,0.0900000036
+Performance,raw,BloomRadius,0.850000024
+Performance,raw,HighlightBoost,3.5
+Performance,raw,BorderGlow,1
+Performance,raw,Floodlights,1
+Performance,raw,LampGlare,0.699999988
+Performance,raw,LampHaze,1
+Performance,raw,LampSkyHalos,0
+Performance,raw,LensFlare,0
+Performance,raw,ChromaticAberration,0
+Performance,raw,Vignette,0.25
+Performance,raw,FilmGrain,0
+Performance,raw,Exposure,0
+Performance,raw,Contrast,1.05999994
+Performance,raw,Saturation,1.08000004
+Performance,raw,Vibrance,0.25
+Performance,raw,Temperature,0.0799999982
+Performance,raw,Tint,0
+Performance,raw,AutoExposure,0.5
+Performance,raw,Lift,0
+Performance,raw,Gamma,1
+Performance,raw,Gain,1
+Performance,raw,SplitToning,0.25
+Performance,raw,ToneKnee,0.5
+Performance,raw,NightSurfaces,0.800000012
+Performance,raw,ToneCurve,1
+Performance,raw,Rain,0
+Performance,raw,Snow,0
+Performance,raw,Wetness,0
+Performance,raw,Puddles,0
+Performance,raw,SnowCover,0
+Performance,raw,Lightning,0
+Performance,raw,Wind,0.5
+Performance,raw,LensDrops,0
+Performance,raw,WeatherShelter,1
+Performance,raw,Spray,0
+Performance,raw,WeatherSound,0.449999988
+Performance,raw,Reflections,0
+Performance,raw,ReflectionBlur,0.349999994
+Performance,raw,WaterSurfaces,1
+Performance,raw,WaterClarity,0.5
+Performance,raw,WaterLook,3
+Performance,raw,WaterCalm,0.699999988
+Performance,raw,WaterSplash,0.600000024
+Performance,raw,GrassDetail,0
+Performance,raw,MowingStripes,0.5
+Performance,raw,NeonTrail,0
+Performance,raw,TrailColor,0.100000001;0.649999976;1
+Performance,raw,TrailWidth,0.200000003
+Performance,raw,TrailTyres,1
+Performance,raw,TrailDuration,0
+Performance,raw,TrailKeepRuns,0
+Performance,raw,MotionBlur,0
+Performance,raw,DepthOfField,0
+Performance,raw,FocusDistance,0
+Performance,raw,DofAutofocus,0
+Performance,raw,BokehSize,12
+Performance,raw,CinematicOnlyInReplays,1
+Performance,raw,VideoCodec,1
+Performance,raw,VideoQuality,80
+Performance,raw,Video10Bit,0
+Performance,raw,VideoBitrate,0
+Performance,raw,VideoEncoder,0
+Performance,raw,VideoFfmpegPreset,1
+Performance,raw,VideoExportBest,1
+Performance,raw,VideoOwnFrames,1
+Performance,raw,VideoShutter,360
+Performance,raw,VideoLensDof,1
+Performance,raw,VideoGrain,0.5
+Performance,raw,VideoAspect,0
+Performance,raw,VideoHdr,0
+Performance,raw,VideoHdrPeak,1000
+Performance,raw,VideoHdrWhite,203
+Performance,raw,VideoSoundRender,1
+Performance,raw,AntiAliasing,1
+Performance,raw,MSAASamples,4
+Performance,raw,TextureFiltering,0
+Performance,raw,RoadSheenFix,1
+Performance,raw,TAA,0
+Performance,raw,TAAJitter,1
+Performance,raw,TAAOverlayFix,1
+Performance,raw,TAANoFXAA,1
+Performance,raw,TAASharpen,0.5
+Performance,raw,TAARawSamples,0
+Performance,raw,TAACrisp,0
+Performance,raw,FXAA,1
+Performance,raw,SMAA,0
+Performance,raw,Sharpen,0
+Performance,raw,Quality,0
+Performance,raw,AutoQuality,1
+Performance,raw,TargetFPS,60
+Performance,raw,RenderScale,1
+Performance,raw,FsrSharpness,0.800000012
+Performance,raw,GameNight,1
+Performance,raw,EngineMoon,1
+Performance,raw,GameSkyClouds,0
+Performance,raw,GameHdr,1
+Performance,raw,EngineLights,1
+Performance,raw,CleanHighlights,1
+Performance,raw,CasterShadows,1
+Performance,raw,CasterAlphaTest,1
+Performance,raw,CleanWater,1
+Performance,raw,WaterFarReflections,1
+Performance,raw,SharpWaterMirror,1
+Performance,raw,OverlapFix,1
+Performance,raw,GhostTint,0
+Performance,raw,GhostColor,1;0.25;0.200000003
+Performance,raw,GhostVisibility,0.5
+Performance,raw,ReadableGameDepth,1
+Performance,raw,ShadeMenuBars,1
+Performance,raw,VrEffects,0
+Performance,raw,VrComfort,1
+Performance,raw,VrQuality,1
+Performance,raw,VrTaa,0
+Performance,raw,VrLensDrops,1
+Performance,raw,VrLensDistance,0.75
+Performance,raw,DisableGameFX,1
+Performance,raw,ViewDistance,0
+Performance,raw,BlockDetail,0
+Performance,raw,GrassReach,0
+Performance,raw,DisableGameMSAA,1
+Performance,raw,GameMaterials,1
+Performance,raw,LegacyMaterials,1
+Performance,raw,LegacyGameShadows,0
+Performance,raw,LegacyHdrClamp,1
+Performance,raw,LegacyWetDirtRoads,1
+Performance,raw,LegacyGloss,0.25
+Performance,raw,GameGBuffer,0
+Performance,raw,GameLight,0
+Performance,raw,SkyColorDrop,0
+Rainy,raw,ShadowStrength,0.300000012
+Rainy,raw,LongShadows,0
+Rainy,raw,AOStrength,1
+Rainy,raw,NeonLight,1
+Rainy,raw,CarHeadlights,0
+Rainy,raw,CarHeadlightRange,90
+Rainy,raw,CarHeadlightBeam,0.5
+Rainy,raw,GlobalIllumination,0.5
+Rainy,raw,SunLight,0.150000006
+Rainy,raw,AmbientTint,0.800000012
+Rainy,raw,ShadowLength,9
+Rainy,raw,LongShadowRange,120
+Rainy,raw,LongShadowQuality,1
+Rainy,raw,ShadowFilter,1
+Rainy,raw,AORadius,1.60000002
+Rainy,raw,SunColor,1;0.860000014;0.660000026
+Rainy,raw,GameSunColor,0.699999988
+Rainy,raw,SkyColor,0.550000012;0.620000005;0.75
+Rainy,raw,SunElevation,-1
+Rainy,raw,SunAzimuth,0
+Rainy,raw,SkyMode,0
+Rainy,raw,SkyEnhance,0.600000024
+Rainy,raw,SkyBrightness,1
+Rainy,raw,SkyNight,-1
+Rainy,raw,NightDepth,0.25
+Rainy,raw,SkyRotation,0
+Rainy,raw,SunGlow,0.200000003
+Rainy,raw,CloudAmount,0.5
+Rainy,raw,StarAmount,1
+Rainy,raw,AuroraSpeed,1
+Rainy,raw,SkyEffectSize,1
+Rainy,raw,BlackHoleAzimuth,0
+Rainy,raw,BlackHoleElevation,15.6000004
+Rainy,raw,PlanetType,0
+Rainy,raw,PlanetSize,0
+Rainy,raw,PlanetView,1
+Rainy,raw,PlanetAzimuth,35
+Rainy,raw,PlanetElevation,14
+Rainy,raw,VolumetricClouds,1
+Rainy,raw,CloudCoverage,0.949999988
+Rainy,raw,CloudHeight,900
+Rainy,raw,FogDensity,1.60000002
+Rainy,raw,HazeDistance,1
+Rainy,raw,FogHeightFalloff,0.600000024
+Rainy,raw,FogSunScatter,0.200000003
+Rainy,raw,GodRays,1.5
+Rainy,raw,GodRayDecay,0.899999976
+Rainy,raw,VolumetricLight,0
+Rainy,raw,Bloom,0.100000001
+Rainy,raw,BloomRadius,0.850000024
+Rainy,raw,HighlightBoost,4
+Rainy,raw,BorderGlow,1
+Rainy,raw,Floodlights,1
+Rainy,raw,LampGlare,0.699999988
+Rainy,raw,LampHaze,1
+Rainy,raw,LampSkyHalos,0
+Rainy,raw,LensFlare,0
+Rainy,raw,ChromaticAberration,0.0500000007
+Rainy,raw,Vignette,0.349999994
+Rainy,raw,FilmGrain,0.0120000001
+Rainy,raw,Exposure,-0.150000006
+Rainy,raw,Contrast,1.03999996
+Rainy,raw,Saturation,0.850000024
+Rainy,raw,Vibrance,0.100000001
+Rainy,raw,Temperature,-0.150000006
+Rainy,raw,Tint,0
+Rainy,raw,AutoExposure,0.5
+Rainy,raw,Lift,0
+Rainy,raw,Gamma,1
+Rainy,raw,Gain,1
+Rainy,raw,SplitToning,0.300000012
+Rainy,raw,ToneKnee,0.5
+Rainy,raw,NightSurfaces,0.800000012
+Rainy,raw,ToneCurve,1
+Rainy,raw,Rain,0.699999988
+Rainy,raw,Snow,0
+Rainy,raw,Wetness,0.850000024
+Rainy,raw,Puddles,0.400000006
+Rainy,raw,SnowCover,0
+Rainy,raw,Lightning,0
+Rainy,raw,Wind,0.600000024
+Rainy,raw,LensDrops,0
+Rainy,raw,WeatherShelter,1
+Rainy,raw,Spray,0.150000006
+Rainy,raw,WeatherSound,0.449999988
+Rainy,raw,Reflections,0.899999976
+Rainy,raw,ReflectionBlur,0.349999994
+Rainy,raw,WaterSurfaces,1
+Rainy,raw,WaterClarity,0.5
+Rainy,raw,WaterLook,3
+Rainy,raw,WaterCalm,0.699999988
+Rainy,raw,WaterSplash,0.600000024
+Rainy,raw,GrassDetail,0
+Rainy,raw,MowingStripes,0.5
+Rainy,raw,NeonTrail,0
+Rainy,raw,TrailColor,0.100000001;0.649999976;1
+Rainy,raw,TrailWidth,0.200000003
+Rainy,raw,TrailTyres,1
+Rainy,raw,TrailDuration,0
+Rainy,raw,TrailKeepRuns,0
+Rainy,raw,MotionBlur,0
+Rainy,raw,DepthOfField,0
+Rainy,raw,FocusDistance,0
+Rainy,raw,DofAutofocus,0
+Rainy,raw,BokehSize,12
+Rainy,raw,CinematicOnlyInReplays,1
+Rainy,raw,VideoCodec,1
+Rainy,raw,VideoQuality,80
+Rainy,raw,Video10Bit,0
+Rainy,raw,VideoBitrate,0
+Rainy,raw,VideoEncoder,0
+Rainy,raw,VideoFfmpegPreset,1
+Rainy,raw,VideoExportBest,1
+Rainy,raw,VideoOwnFrames,1
+Rainy,raw,VideoShutter,360
+Rainy,raw,VideoLensDof,1
+Rainy,raw,VideoGrain,0.5
+Rainy,raw,VideoAspect,0
+Rainy,raw,VideoHdr,0
+Rainy,raw,VideoHdrPeak,1000
+Rainy,raw,VideoHdrWhite,203
+Rainy,raw,VideoSoundRender,1
+Rainy,raw,AntiAliasing,1
+Rainy,raw,MSAASamples,4
+Rainy,raw,TextureFiltering,0
+Rainy,raw,RoadSheenFix,1
+Rainy,raw,TAA,0
+Rainy,raw,TAAJitter,1
+Rainy,raw,TAAOverlayFix,1
+Rainy,raw,TAANoFXAA,1
+Rainy,raw,TAASharpen,0.5
+Rainy,raw,TAARawSamples,0
+Rainy,raw,TAACrisp,0
+Rainy,raw,FXAA,1
+Rainy,raw,SMAA,1
+Rainy,raw,Sharpen,0.800000012
+Rainy,raw,Quality,2
+Rainy,raw,AutoQuality,1
+Rainy,raw,TargetFPS,60
+Rainy,raw,RenderScale,1
+Rainy,raw,FsrSharpness,0.800000012
+Rainy,raw,GameNight,1
+Rainy,raw,EngineMoon,1
+Rainy,raw,GameSkyClouds,0
+Rainy,raw,GameHdr,1
+Rainy,raw,EngineLights,1
+Rainy,raw,CleanHighlights,1
+Rainy,raw,CasterShadows,1
+Rainy,raw,CasterAlphaTest,1
+Rainy,raw,CleanWater,1
+Rainy,raw,WaterFarReflections,1
+Rainy,raw,SharpWaterMirror,1
+Rainy,raw,OverlapFix,1
+Rainy,raw,GhostTint,0
+Rainy,raw,GhostColor,1;0.25;0.200000003
+Rainy,raw,GhostVisibility,0.5
+Rainy,raw,ReadableGameDepth,1
+Rainy,raw,ShadeMenuBars,1
+Rainy,raw,VrEffects,0
+Rainy,raw,VrComfort,1
+Rainy,raw,VrQuality,1
+Rainy,raw,VrTaa,0
+Rainy,raw,VrLensDrops,1
+Rainy,raw,VrLensDistance,0.75
+Rainy,raw,DisableGameFX,1
+Rainy,raw,ViewDistance,0
+Rainy,raw,BlockDetail,0
+Rainy,raw,GrassReach,0
+Rainy,raw,DisableGameMSAA,1
+Rainy,raw,GameMaterials,1
+Rainy,raw,LegacyMaterials,1
+Rainy,raw,LegacyGameShadows,0
+Rainy,raw,LegacyHdrClamp,1
+Rainy,raw,LegacyWetDirtRoads,1
+Rainy,raw,LegacyGloss,0.25
+Rainy,raw,GameGBuffer,0
+Rainy,raw,GameLight,0
+Rainy,raw,SkyColorDrop,0
+Replay Cinema,raw,ShadowStrength,0.949999988
+Replay Cinema,raw,LongShadows,0.800000012
+Replay Cinema,raw,AOStrength,1.20000005
+Replay Cinema,raw,NeonLight,0.600000024
+Replay Cinema,raw,CarHeadlights,0
+Replay Cinema,raw,CarHeadlightRange,90
+Replay Cinema,raw,CarHeadlightBeam,0.5
+Replay Cinema,raw,GlobalIllumination,0.5
+Replay Cinema,raw,SunLight,0.699999988
+Replay Cinema,raw,AmbientTint,0.699999988
+Replay Cinema,raw,ShadowLength,9
+Replay Cinema,raw,LongShadowRange,120
+Replay Cinema,raw,LongShadowQuality,1
+Replay Cinema,raw,ShadowFilter,1
+Replay Cinema,raw,AORadius,1.60000002
+Replay Cinema,raw,SunColor,1;0.860000014;0.680000007
+Replay Cinema,raw,GameSunColor,0.699999988
+Replay Cinema,raw,SkyColor,0.550000012;0.720000029;1
+Replay Cinema,raw,SunElevation,-1
+Replay Cinema,raw,SunAzimuth,0
+Replay Cinema,raw,SkyMode,0
+Replay Cinema,raw,SkyEnhance,0.600000024
+Replay Cinema,raw,SkyBrightness,1
+Replay Cinema,raw,SkyNight,-1
+Replay Cinema,raw,NightDepth,0.25
+Replay Cinema,raw,SkyRotation,0
+Replay Cinema,raw,SunGlow,0.899999976
+Replay Cinema,raw,CloudAmount,0.5
+Replay Cinema,raw,StarAmount,1
+Replay Cinema,raw,AuroraSpeed,1
+Replay Cinema,raw,SkyEffectSize,1
+Replay Cinema,raw,BlackHoleAzimuth,0
+Replay Cinema,raw,BlackHoleElevation,15.6000004
+Replay Cinema,raw,PlanetType,0
+Replay Cinema,raw,PlanetSize,0
+Replay Cinema,raw,PlanetView,1
+Replay Cinema,raw,PlanetAzimuth,35
+Replay Cinema,raw,PlanetElevation,14
+Replay Cinema,raw,VolumetricClouds,0
+Replay Cinema,raw,CloudCoverage,0.449999988
+Replay Cinema,raw,CloudHeight,1600
+Replay Cinema,raw,FogDensity,0.400000006
+Replay Cinema,raw,HazeDistance,1
+Replay Cinema,raw,FogHeightFalloff,0.600000024
+Replay Cinema,raw,FogSunScatter,1.20000005
+Replay Cinema,raw,GodRays,0.899999976
+Replay Cinema,raw,GodRayDecay,0.985000014
+Replay Cinema,raw,VolumetricLight,0.600000024
+Replay Cinema,raw,Bloom,0.0799999982
+Replay Cinema,raw,BloomRadius,0.850000024
+Replay Cinema,raw,HighlightBoost,3.5
+Replay Cinema,raw,BorderGlow,1
+Replay Cinema,raw,Floodlights,1
+Replay Cinema,raw,LampGlare,0.699999988
+Replay Cinema,raw,LampHaze,1
+Replay Cinema,raw,LampSkyHalos,0
+Replay Cinema,raw,LensFlare,0.150000006
+Replay Cinema,raw,ChromaticAberration,0
+Replay Cinema,raw,Vignette,0.180000007
+Replay Cinema,raw,FilmGrain,0.0149999997
+Replay Cinema,raw,Exposure,0
+Replay Cinema,raw,Contrast,1.01999998
+Replay Cinema,raw,Saturation,0.899999976
+Replay Cinema,raw,Vibrance,0
+Replay Cinema,raw,Temperature,0.0500000007
+Replay Cinema,raw,Tint,0
+Replay Cinema,raw,AutoExposure,0.5
+Replay Cinema,raw,Lift,0
+Replay Cinema,raw,Gamma,1
+Replay Cinema,raw,Gain,1
+Replay Cinema,raw,SplitToning,0.349999994
+Replay Cinema,raw,ToneKnee,0.400000006
+Replay Cinema,raw,NightSurfaces,0.800000012
+Replay Cinema,raw,ToneCurve,1
+Replay Cinema,raw,Rain,0
+Replay Cinema,raw,Snow,0
+Replay Cinema,raw,Wetness,0
+Replay Cinema,raw,Puddles,0
+Replay Cinema,raw,SnowCover,0
+Replay Cinema,raw,Lightning,0
+Replay Cinema,raw,Wind,0.5
+Replay Cinema,raw,LensDrops,0
+Replay Cinema,raw,WeatherShelter,1
+Replay Cinema,raw,Spray,0
+Replay Cinema,raw,WeatherSound,0.449999988
+Replay Cinema,raw,Reflections,0.349999994
+Replay Cinema,raw,ReflectionBlur,0.349999994
+Replay Cinema,raw,WaterSurfaces,1
+Replay Cinema,raw,WaterClarity,0.5
+Replay Cinema,raw,WaterLook,3
+Replay Cinema,raw,WaterCalm,0.699999988
+Replay Cinema,raw,WaterSplash,0.600000024
+Replay Cinema,raw,GrassDetail,0
+Replay Cinema,raw,MowingStripes,0.5
+Replay Cinema,raw,NeonTrail,0
+Replay Cinema,raw,TrailColor,0.100000001;0.649999976;1
+Replay Cinema,raw,TrailWidth,0.200000003
+Replay Cinema,raw,TrailTyres,1
+Replay Cinema,raw,TrailDuration,0
+Replay Cinema,raw,TrailKeepRuns,0
+Replay Cinema,raw,MotionBlur,0.5
+Replay Cinema,raw,DepthOfField,0.0500000007
+Replay Cinema,raw,FocusDistance,0
+Replay Cinema,raw,DofAutofocus,0
+Replay Cinema,raw,BokehSize,10
+Replay Cinema,raw,CinematicOnlyInReplays,1
+Replay Cinema,raw,VideoCodec,1
+Replay Cinema,raw,VideoQuality,80
+Replay Cinema,raw,Video10Bit,0
+Replay Cinema,raw,VideoBitrate,0
+Replay Cinema,raw,VideoEncoder,0
+Replay Cinema,raw,VideoFfmpegPreset,1
+Replay Cinema,raw,VideoExportBest,1
+Replay Cinema,raw,VideoOwnFrames,1
+Replay Cinema,raw,VideoShutter,360
+Replay Cinema,raw,VideoLensDof,1
+Replay Cinema,raw,VideoGrain,0.5
+Replay Cinema,raw,VideoAspect,0
+Replay Cinema,raw,VideoHdr,0
+Replay Cinema,raw,VideoHdrPeak,1000
+Replay Cinema,raw,VideoHdrWhite,203
+Replay Cinema,raw,VideoSoundRender,1
+Replay Cinema,raw,AntiAliasing,1
+Replay Cinema,raw,MSAASamples,4
+Replay Cinema,raw,TextureFiltering,0
+Replay Cinema,raw,RoadSheenFix,1
+Replay Cinema,raw,TAA,0
+Replay Cinema,raw,TAAJitter,1
+Replay Cinema,raw,TAAOverlayFix,1
+Replay Cinema,raw,TAANoFXAA,1
+Replay Cinema,raw,TAASharpen,0.5
+Replay Cinema,raw,TAARawSamples,0
+Replay Cinema,raw,TAACrisp,0
+Replay Cinema,raw,FXAA,1
+Replay Cinema,raw,SMAA,1
+Replay Cinema,raw,Sharpen,0.800000012
+Replay Cinema,raw,Quality,2
+Replay Cinema,raw,AutoQuality,1
+Replay Cinema,raw,TargetFPS,60
+Replay Cinema,raw,RenderScale,1
+Replay Cinema,raw,FsrSharpness,0.800000012
+Replay Cinema,raw,GameNight,1
+Replay Cinema,raw,EngineMoon,1
+Replay Cinema,raw,GameSkyClouds,0
+Replay Cinema,raw,GameHdr,1
+Replay Cinema,raw,EngineLights,1
+Replay Cinema,raw,CleanHighlights,1
+Replay Cinema,raw,CasterShadows,1
+Replay Cinema,raw,CasterAlphaTest,1
+Replay Cinema,raw,CleanWater,1
+Replay Cinema,raw,WaterFarReflections,1
+Replay Cinema,raw,SharpWaterMirror,1
+Replay Cinema,raw,OverlapFix,1
+Replay Cinema,raw,GhostTint,0
+Replay Cinema,raw,GhostColor,1;0.25;0.200000003
+Replay Cinema,raw,GhostVisibility,0.5
+Replay Cinema,raw,ReadableGameDepth,1
+Replay Cinema,raw,ShadeMenuBars,1
+Replay Cinema,raw,VrEffects,0
+Replay Cinema,raw,VrComfort,1
+Replay Cinema,raw,VrQuality,1
+Replay Cinema,raw,VrTaa,0
+Replay Cinema,raw,VrLensDrops,1
+Replay Cinema,raw,VrLensDistance,0.75
+Replay Cinema,raw,DisableGameFX,1
+Replay Cinema,raw,ViewDistance,0
+Replay Cinema,raw,BlockDetail,0
+Replay Cinema,raw,GrassReach,0
+Replay Cinema,raw,DisableGameMSAA,1
+Replay Cinema,raw,GameMaterials,1
+Replay Cinema,raw,LegacyMaterials,1
+Replay Cinema,raw,LegacyGameShadows,0
+Replay Cinema,raw,LegacyHdrClamp,1
+Replay Cinema,raw,LegacyWetDirtRoads,1
+Replay Cinema,raw,LegacyGloss,0.25
+Replay Cinema,raw,GameGBuffer,0
+Replay Cinema,raw,GameLight,0
+Replay Cinema,raw,SkyColorDrop,0
+Storm,raw,ShadowStrength,0.100000001
+Storm,raw,LongShadows,0
+Storm,raw,AOStrength,1
+Storm,raw,NeonLight,1.29999995
+Storm,raw,CarHeadlights,0
+Storm,raw,CarHeadlightRange,90
+Storm,raw,CarHeadlightBeam,0.5
+Storm,raw,GlobalIllumination,0.5
+Storm,raw,SunLight,0
+Storm,raw,AmbientTint,0.899999976
+Storm,raw,ShadowLength,9
+Storm,raw,LongShadowRange,120
+Storm,raw,LongShadowQuality,1
+Storm,raw,ShadowFilter,1
+Storm,raw,AORadius,1.60000002
+Storm,raw,SunColor,1;0.860000014;0.660000026
+Storm,raw,GameSunColor,0.699999988
+Storm,raw,SkyColor,0.5;0.560000002;0.680000007
+Storm,raw,SunElevation,-1
+Storm,raw,SunAzimuth,0
+Storm,raw,SkyMode,0
+Storm,raw,SkyEnhance,0.600000024
+Storm,raw,SkyBrightness,1
+Storm,raw,SkyNight,0.449999988
+Storm,raw,NightDepth,0.25
+Storm,raw,SkyRotation,0
+Storm,raw,SunGlow,0
+Storm,raw,CloudAmount,0.5
+Storm,raw,StarAmount,1
+Storm,raw,AuroraSpeed,1
+Storm,raw,SkyEffectSize,1
+Storm,raw,BlackHoleAzimuth,0
+Storm,raw,BlackHoleElevation,15.6000004
+Storm,raw,PlanetType,0
+Storm,raw,PlanetSize,0
+Storm,raw,PlanetView,1
+Storm,raw,PlanetAzimuth,35
+Storm,raw,PlanetElevation,14
+Storm,raw,VolumetricClouds,1
+Storm,raw,CloudCoverage,1
+Storm,raw,CloudHeight,650
+Storm,raw,FogDensity,2.20000005
+Storm,raw,HazeDistance,1
+Storm,raw,FogHeightFalloff,0.600000024
+Storm,raw,FogSunScatter,0
+Storm,raw,GodRays,0
+Storm,raw,GodRayDecay,0.99000001
+Storm,raw,VolumetricLight,0
+Storm,raw,Bloom,0.119999997
+Storm,raw,BloomRadius,0.850000024
+Storm,raw,HighlightBoost,4.5
+Storm,raw,BorderGlow,1
+Storm,raw,Floodlights,1
+Storm,raw,LampGlare,0.699999988
+Storm,raw,LampHaze,1
+Storm,raw,LampSkyHalos,0
+Storm,raw,LensFlare,0
+Storm,raw,ChromaticAberration,0
+Storm,raw,Vignette,0.449999988
+Storm,raw,FilmGrain,0.0199999996
+Storm,raw,Exposure,-0.300000012
+Storm,raw,Contrast,1.10000002
+Storm,raw,Saturation,0.779999971
+Storm,raw,Vibrance,0.0500000007
+Storm,raw,Temperature,-0.25
+Storm,raw,Tint,0
+Storm,raw,AutoExposure,0.5
+Storm,raw,Lift,0
+Storm,raw,Gamma,1
+Storm,raw,Gain,1
+Storm,raw,SplitToning,0.400000006
+Storm,raw,ToneKnee,0.5
+Storm,raw,NightSurfaces,0.800000012
+Storm,raw,ToneCurve,1
+Storm,raw,Rain,1.89999998
+Storm,raw,Snow,0
+Storm,raw,Wetness,1
+Storm,raw,Puddles,0.550000012
+Storm,raw,SnowCover,0
+Storm,raw,Lightning,1
+Storm,raw,Wind,0.899999976
+Storm,raw,LensDrops,1
+Storm,raw,WeatherShelter,1
+Storm,raw,Spray,0.449999988
+Storm,raw,WeatherSound,0.449999988
+Storm,raw,Reflections,1.5
+Storm,raw,ReflectionBlur,0.349999994
+Storm,raw,WaterSurfaces,1
+Storm,raw,WaterClarity,0.5
+Storm,raw,WaterLook,3
+Storm,raw,WaterCalm,0.699999988
+Storm,raw,WaterSplash,0.600000024
+Storm,raw,GrassDetail,0
+Storm,raw,MowingStripes,0.5
+Storm,raw,NeonTrail,0
+Storm,raw,TrailColor,0.100000001;0.649999976;1
+Storm,raw,TrailWidth,0.200000003
+Storm,raw,TrailTyres,1
+Storm,raw,TrailDuration,0
+Storm,raw,TrailKeepRuns,0
+Storm,raw,MotionBlur,0
+Storm,raw,DepthOfField,0
+Storm,raw,FocusDistance,0
+Storm,raw,DofAutofocus,0
+Storm,raw,BokehSize,12
+Storm,raw,CinematicOnlyInReplays,1
+Storm,raw,VideoCodec,1
+Storm,raw,VideoQuality,80
+Storm,raw,Video10Bit,0
+Storm,raw,VideoBitrate,0
+Storm,raw,VideoEncoder,0
+Storm,raw,VideoFfmpegPreset,1
+Storm,raw,VideoExportBest,1
+Storm,raw,VideoOwnFrames,1
+Storm,raw,VideoShutter,360
+Storm,raw,VideoLensDof,1
+Storm,raw,VideoGrain,0.5
+Storm,raw,VideoAspect,0
+Storm,raw,VideoHdr,0
+Storm,raw,VideoHdrPeak,1000
+Storm,raw,VideoHdrWhite,203
+Storm,raw,VideoSoundRender,1
+Storm,raw,AntiAliasing,1
+Storm,raw,MSAASamples,4
+Storm,raw,TextureFiltering,0
+Storm,raw,RoadSheenFix,1
+Storm,raw,TAA,0
+Storm,raw,TAAJitter,1
+Storm,raw,TAAOverlayFix,1
+Storm,raw,TAANoFXAA,1
+Storm,raw,TAASharpen,0.5
+Storm,raw,TAARawSamples,0
+Storm,raw,TAACrisp,0
+Storm,raw,FXAA,1
+Storm,raw,SMAA,1
+Storm,raw,Sharpen,0.800000012
+Storm,raw,Quality,2
+Storm,raw,AutoQuality,1
+Storm,raw,TargetFPS,60
+Storm,raw,RenderScale,1
+Storm,raw,FsrSharpness,0.800000012
+Storm,raw,GameNight,1
+Storm,raw,EngineMoon,1
+Storm,raw,GameSkyClouds,0
+Storm,raw,GameHdr,1
+Storm,raw,EngineLights,1
+Storm,raw,CleanHighlights,1
+Storm,raw,CasterShadows,1
+Storm,raw,CasterAlphaTest,1
+Storm,raw,CleanWater,1
+Storm,raw,WaterFarReflections,1
+Storm,raw,SharpWaterMirror,1
+Storm,raw,OverlapFix,1
+Storm,raw,GhostTint,0
+Storm,raw,GhostColor,1;0.25;0.200000003
+Storm,raw,GhostVisibility,0.5
+Storm,raw,ReadableGameDepth,1
+Storm,raw,ShadeMenuBars,1
+Storm,raw,VrEffects,0
+Storm,raw,VrComfort,1
+Storm,raw,VrQuality,1
+Storm,raw,VrTaa,0
+Storm,raw,VrLensDrops,1
+Storm,raw,VrLensDistance,0.75
+Storm,raw,DisableGameFX,1
+Storm,raw,ViewDistance,0
+Storm,raw,BlockDetail,0
+Storm,raw,GrassReach,0
+Storm,raw,DisableGameMSAA,1
+Storm,raw,GameMaterials,1
+Storm,raw,LegacyMaterials,1
+Storm,raw,LegacyGameShadows,0
+Storm,raw,LegacyHdrClamp,1
+Storm,raw,LegacyWetDirtRoads,1
+Storm,raw,LegacyGloss,0.25
+Storm,raw,GameGBuffer,0
+Storm,raw,GameLight,0
+Storm,raw,SkyColorDrop,0
+Snowstorm,raw,ShadowStrength,0.150000006
+Snowstorm,raw,LongShadows,0
+Snowstorm,raw,AOStrength,1.10000002
+Snowstorm,raw,NeonLight,0.800000012
+Snowstorm,raw,CarHeadlights,0
+Snowstorm,raw,CarHeadlightRange,90
+Snowstorm,raw,CarHeadlightBeam,0.5
+Snowstorm,raw,GlobalIllumination,0.5
+Snowstorm,raw,SunLight,0
+Snowstorm,raw,AmbientTint,0.699999988
+Snowstorm,raw,ShadowLength,9
+Snowstorm,raw,LongShadowRange,120
+Snowstorm,raw,LongShadowQuality,1
+Snowstorm,raw,ShadowFilter,1
+Snowstorm,raw,AORadius,1.60000002
+Snowstorm,raw,SunColor,1;0.860000014;0.660000026
+Snowstorm,raw,GameSunColor,0.699999988
+Snowstorm,raw,SkyColor,0.74000001;0.819999993;0.949999988
+Snowstorm,raw,SunElevation,-1
+Snowstorm,raw,SunAzimuth,0
+Snowstorm,raw,SkyMode,0
+Snowstorm,raw,SkyEnhance,0.600000024
+Snowstorm,raw,SkyBrightness,1
+Snowstorm,raw,SkyNight,0.200000003
+Snowstorm,raw,NightDepth,0.25
+Snowstorm,raw,SkyRotation,0
+Snowstorm,raw,SunGlow,0
+Snowstorm,raw,CloudAmount,0.5
+Snowstorm,raw,StarAmount,1
+Snowstorm,raw,AuroraSpeed,1
+Snowstorm,raw,SkyEffectSize,1
+Snowstorm,raw,BlackHoleAzimuth,0
+Snowstorm,raw,BlackHoleElevation,15.6000004
+Snowstorm,raw,PlanetType,0
+Snowstorm,raw,PlanetSize,0
+Snowstorm,raw,PlanetView,1
+Snowstorm,raw,PlanetAzimuth,35
+Snowstorm,raw,PlanetElevation,14
+Snowstorm,raw,VolumetricClouds,1
+Snowstorm,raw,CloudCoverage,1
+Snowstorm,raw,CloudHeight,600
+Snowstorm,raw,FogDensity,6
+Snowstorm,raw,HazeDistance,0.5
+Snowstorm,raw,FogHeightFalloff,0.600000024
+Snowstorm,raw,FogSunScatter,0
+Snowstorm,raw,GodRays,0
+Snowstorm,raw,GodRayDecay,0.99000001
+Snowstorm,raw,VolumetricLight,0
+Snowstorm,raw,Bloom,0.100000001
+Snowstorm,raw,BloomRadius,0.850000024
+Snowstorm,raw,HighlightBoost,3
+Snowstorm,raw,BorderGlow,1
+Snowstorm,raw,Floodlights,1
+Snowstorm,raw,LampGlare,0.699999988
+Snowstorm,raw,LampHaze,1
+Snowstorm,raw,LampSkyHalos,0
+Snowstorm,raw,LensFlare,0
+Snowstorm,raw,ChromaticAberration,0
+Snowstorm,raw,Vignette,0.300000012
+Snowstorm,raw,FilmGrain,0.0149999997
+Snowstorm,raw,Exposure,-0.300000012
+Snowstorm,raw,Contrast,1.03999996
+Snowstorm,raw,Saturation,0.720000029
+Snowstorm,raw,Vibrance,0
+Snowstorm,raw,Temperature,-0.300000012
+Snowstorm,raw,Tint,0
+Snowstorm,raw,AutoExposure,0.200000003
+Snowstorm,raw,Lift,0
+Snowstorm,raw,Gamma,1
+Snowstorm,raw,Gain,1
+Snowstorm,raw,SplitToning,0.5
+Snowstorm,raw,ToneKnee,0.5
+Snowstorm,raw,NightSurfaces,0.800000012
+Snowstorm,raw,ToneCurve,1
+Snowstorm,raw,Rain,0
+Snowstorm,raw,Snow,2
+Snowstorm,raw,Wetness,0
+Snowstorm,raw,Puddles,0
+Snowstorm,raw,SnowCover,0
+Snowstorm,raw,Lightning,0
+Snowstorm,raw,Wind,1
+Snowstorm,raw,LensDrops,1
+Snowstorm,raw,WeatherShelter,1
+Snowstorm,raw,Spray,0.800000012
+Snowstorm,raw,WeatherSound,0.449999988
+Snowstorm,raw,Reflections,0
+Snowstorm,raw,ReflectionBlur,0.349999994
+Snowstorm,raw,WaterSurfaces,1
+Snowstorm,raw,WaterClarity,0.5
+Snowstorm,raw,WaterLook,3
+Snowstorm,raw,WaterCalm,0.699999988
+Snowstorm,raw,WaterSplash,0.600000024
+Snowstorm,raw,GrassDetail,0
+Snowstorm,raw,MowingStripes,0.5
+Snowstorm,raw,NeonTrail,0
+Snowstorm,raw,TrailColor,0.100000001;0.649999976;1
+Snowstorm,raw,TrailWidth,0.200000003
+Snowstorm,raw,TrailTyres,1
+Snowstorm,raw,TrailDuration,0
+Snowstorm,raw,TrailKeepRuns,0
+Snowstorm,raw,MotionBlur,0
+Snowstorm,raw,DepthOfField,0
+Snowstorm,raw,FocusDistance,0
+Snowstorm,raw,DofAutofocus,0
+Snowstorm,raw,BokehSize,12
+Snowstorm,raw,CinematicOnlyInReplays,1
+Snowstorm,raw,VideoCodec,1
+Snowstorm,raw,VideoQuality,80
+Snowstorm,raw,Video10Bit,0
+Snowstorm,raw,VideoBitrate,0
+Snowstorm,raw,VideoEncoder,0
+Snowstorm,raw,VideoFfmpegPreset,1
+Snowstorm,raw,VideoExportBest,1
+Snowstorm,raw,VideoOwnFrames,1
+Snowstorm,raw,VideoShutter,360
+Snowstorm,raw,VideoLensDof,1
+Snowstorm,raw,VideoGrain,0.5
+Snowstorm,raw,VideoAspect,0
+Snowstorm,raw,VideoHdr,0
+Snowstorm,raw,VideoHdrPeak,1000
+Snowstorm,raw,VideoHdrWhite,203
+Snowstorm,raw,VideoSoundRender,1
+Snowstorm,raw,AntiAliasing,1
+Snowstorm,raw,MSAASamples,4
+Snowstorm,raw,TextureFiltering,0
+Snowstorm,raw,RoadSheenFix,1
+Snowstorm,raw,TAA,0
+Snowstorm,raw,TAAJitter,1
+Snowstorm,raw,TAAOverlayFix,1
+Snowstorm,raw,TAANoFXAA,1
+Snowstorm,raw,TAASharpen,0.5
+Snowstorm,raw,TAARawSamples,0
+Snowstorm,raw,TAACrisp,0
+Snowstorm,raw,FXAA,1
+Snowstorm,raw,SMAA,1
+Snowstorm,raw,Sharpen,0.800000012
+Snowstorm,raw,Quality,2
+Snowstorm,raw,AutoQuality,1
+Snowstorm,raw,TargetFPS,60
+Snowstorm,raw,RenderScale,1
+Snowstorm,raw,FsrSharpness,0.800000012
+Snowstorm,raw,GameNight,1
+Snowstorm,raw,EngineMoon,1
+Snowstorm,raw,GameSkyClouds,0
+Snowstorm,raw,GameHdr,1
+Snowstorm,raw,EngineLights,1
+Snowstorm,raw,CleanHighlights,1
+Snowstorm,raw,CasterShadows,1
+Snowstorm,raw,CasterAlphaTest,1
+Snowstorm,raw,CleanWater,1
+Snowstorm,raw,WaterFarReflections,1
+Snowstorm,raw,SharpWaterMirror,1
+Snowstorm,raw,OverlapFix,1
+Snowstorm,raw,GhostTint,0
+Snowstorm,raw,GhostColor,1;0.25;0.200000003
+Snowstorm,raw,GhostVisibility,0.5
+Snowstorm,raw,ReadableGameDepth,1
+Snowstorm,raw,ShadeMenuBars,1
+Snowstorm,raw,VrEffects,0
+Snowstorm,raw,VrComfort,1
+Snowstorm,raw,VrQuality,1
+Snowstorm,raw,VrTaa,0
+Snowstorm,raw,VrLensDrops,1
+Snowstorm,raw,VrLensDistance,0.75
+Snowstorm,raw,DisableGameFX,1
+Snowstorm,raw,ViewDistance,0
+Snowstorm,raw,BlockDetail,0
+Snowstorm,raw,GrassReach,0
+Snowstorm,raw,DisableGameMSAA,1
+Snowstorm,raw,GameMaterials,1
+Snowstorm,raw,LegacyMaterials,1
+Snowstorm,raw,LegacyGameShadows,0
+Snowstorm,raw,LegacyHdrClamp,1
+Snowstorm,raw,LegacyWetDirtRoads,1
+Snowstorm,raw,LegacyGloss,0.25
+Snowstorm,raw,GameGBuffer,0
+Snowstorm,raw,GameLight,0
+Snowstorm,raw,SkyColorDrop,0
+Horror,raw,ShadowStrength,0
+Horror,raw,LongShadows,0
+Horror,raw,AOStrength,1.39999998
+Horror,raw,NeonLight,0
+Horror,raw,CarHeadlights,1
+Horror,raw,CarHeadlightRange,90
+Horror,raw,CarHeadlightBeam,0.5
+Horror,raw,GlobalIllumination,0
+Horror,raw,SunLight,0.600000024
+Horror,raw,AmbientTint,0.899999976
+Horror,raw,ShadowLength,9
+Horror,raw,LongShadowRange,120
+Horror,raw,LongShadowQuality,1
+Horror,raw,ShadowFilter,1
+Horror,raw,AORadius,1.60000002
+Horror,raw,SunColor,1;0.860000014;0.660000026
+Horror,raw,GameSunColor,0.699999988
+Horror,raw,SkyColor,0.119999997;0.170000002;0.300000012
+Horror,raw,SunElevation,-1
+Horror,raw,SunAzimuth,0
+Horror,raw,SkyMode,2
+Horror,raw,SkyEnhance,0.600000024
+Horror,raw,SkyBrightness,0.25
+Horror,raw,SkyNight,1
+Horror,raw,NightDepth,0.25
+Horror,raw,SkyRotation,0
+Horror,raw,SunGlow,0
+Horror,raw,CloudAmount,0.5
+Horror,raw,StarAmount,0.5
+Horror,raw,AuroraSpeed,1
+Horror,raw,SkyEffectSize,1
+Horror,raw,BlackHoleAzimuth,0
+Horror,raw,BlackHoleElevation,15.6000004
+Horror,raw,PlanetType,0
+Horror,raw,PlanetSize,0
+Horror,raw,PlanetView,1
+Horror,raw,PlanetAzimuth,35
+Horror,raw,PlanetElevation,14
+Horror,raw,VolumetricClouds,0
+Horror,raw,CloudCoverage,0.449999988
+Horror,raw,CloudHeight,1600
+Horror,raw,FogDensity,5
+Horror,raw,HazeDistance,0.600000024
+Horror,raw,FogHeightFalloff,0.400000006
+Horror,raw,FogSunScatter,0.699999988
+Horror,raw,GodRays,0
+Horror,raw,GodRayDecay,0.99000001
+Horror,raw,VolumetricLight,0
+Horror,raw,Bloom,0.100000001
+Horror,raw,BloomRadius,0.800000012
+Horror,raw,HighlightBoost,0
+Horror,raw,BorderGlow,0
+Horror,raw,Floodlights,0
+Horror,raw,LampGlare,0
+Horror,raw,LampHaze,0
+Horror,raw,LampSkyHalos,0
+Horror,raw,LensFlare,0
+Horror,raw,ChromaticAberration,0
+Horror,raw,Vignette,0.550000012
+Horror,raw,FilmGrain,0.0299999993
+Horror,raw,Exposure,-0.400000006
+Horror,raw,Contrast,1.12
+Horror,raw,Saturation,0.600000024
+Horror,raw,Vibrance,0
+Horror,raw,Temperature,-0.100000001
+Horror,raw,Tint,0
+Horror,raw,AutoExposure,0
+Horror,raw,Lift,0
+Horror,raw,Gamma,1
+Horror,raw,Gain,1
+Horror,raw,SplitToning,0.5
+Horror,raw,ToneKnee,0.5
+Horror,raw,NightSurfaces,0.800000012
+Horror,raw,ToneCurve,1
+Horror,raw,Rain,0
+Horror,raw,Snow,0
+Horror,raw,Wetness,0
+Horror,raw,Puddles,0
+Horror,raw,SnowCover,0
+Horror,raw,Lightning,0
+Horror,raw,Wind,0.5
+Horror,raw,LensDrops,0
+Horror,raw,WeatherShelter,1
+Horror,raw,Spray,0
+Horror,raw,WeatherSound,0.449999988
+Horror,raw,Reflections,0.400000006
+Horror,raw,ReflectionBlur,0.349999994
+Horror,raw,WaterSurfaces,1
+Horror,raw,WaterClarity,0.5
+Horror,raw,WaterLook,3
+Horror,raw,WaterCalm,0.699999988
+Horror,raw,WaterSplash,0.600000024
+Horror,raw,GrassDetail,0
+Horror,raw,MowingStripes,0.5
+Horror,raw,NeonTrail,0
+Horror,raw,TrailColor,0.100000001;0.649999976;1
+Horror,raw,TrailWidth,0.200000003
+Horror,raw,TrailTyres,1
+Horror,raw,TrailDuration,0
+Horror,raw,TrailKeepRuns,0
+Horror,raw,MotionBlur,0
+Horror,raw,DepthOfField,0
+Horror,raw,FocusDistance,0
+Horror,raw,DofAutofocus,0
+Horror,raw,BokehSize,12
+Horror,raw,CinematicOnlyInReplays,1
+Horror,raw,VideoCodec,1
+Horror,raw,VideoQuality,80
+Horror,raw,Video10Bit,0
+Horror,raw,VideoBitrate,0
+Horror,raw,VideoEncoder,0
+Horror,raw,VideoFfmpegPreset,1
+Horror,raw,VideoExportBest,1
+Horror,raw,VideoOwnFrames,1
+Horror,raw,VideoShutter,360
+Horror,raw,VideoLensDof,1
+Horror,raw,VideoGrain,0.5
+Horror,raw,VideoAspect,0
+Horror,raw,VideoHdr,0
+Horror,raw,VideoHdrPeak,1000
+Horror,raw,VideoHdrWhite,203
+Horror,raw,VideoSoundRender,1
+Horror,raw,AntiAliasing,1
+Horror,raw,MSAASamples,4
+Horror,raw,TextureFiltering,0
+Horror,raw,RoadSheenFix,1
+Horror,raw,TAA,0
+Horror,raw,TAAJitter,1
+Horror,raw,TAAOverlayFix,1
+Horror,raw,TAANoFXAA,1
+Horror,raw,TAASharpen,0.5
+Horror,raw,TAARawSamples,0
+Horror,raw,TAACrisp,0
+Horror,raw,FXAA,1
+Horror,raw,SMAA,1
+Horror,raw,Sharpen,0.800000012
+Horror,raw,Quality,2
+Horror,raw,AutoQuality,1
+Horror,raw,TargetFPS,60
+Horror,raw,RenderScale,1
+Horror,raw,FsrSharpness,0.800000012
+Horror,raw,GameNight,1
+Horror,raw,EngineMoon,1
+Horror,raw,GameSkyClouds,0
+Horror,raw,GameHdr,1
+Horror,raw,EngineLights,1
+Horror,raw,CleanHighlights,1
+Horror,raw,CasterShadows,1
+Horror,raw,CasterAlphaTest,1
+Horror,raw,CleanWater,1
+Horror,raw,WaterFarReflections,1
+Horror,raw,SharpWaterMirror,1
+Horror,raw,OverlapFix,1
+Horror,raw,GhostTint,0
+Horror,raw,GhostColor,1;0.25;0.200000003
+Horror,raw,GhostVisibility,0.5
+Horror,raw,ReadableGameDepth,1
+Horror,raw,ShadeMenuBars,1
+Horror,raw,VrEffects,0
+Horror,raw,VrComfort,1
+Horror,raw,VrQuality,1
+Horror,raw,VrTaa,0
+Horror,raw,VrLensDrops,1
+Horror,raw,VrLensDistance,0.75
+Horror,raw,DisableGameFX,1
+Horror,raw,ViewDistance,0
+Horror,raw,BlockDetail,0
+Horror,raw,GrassReach,0
+Horror,raw,DisableGameMSAA,1
+Horror,raw,GameMaterials,1
+Horror,raw,LegacyMaterials,1
+Horror,raw,LegacyGameShadows,0
+Horror,raw,LegacyHdrClamp,1
+Horror,raw,LegacyWetDirtRoads,1
+Horror,raw,LegacyGloss,0.25
+Horror,raw,GameGBuffer,0
+Horror,raw,GameLight,0
+Horror,raw,SkyColorDrop,0
+Night,raw,ShadowStrength,0.949999988
+Night,raw,LongShadows,0.800000012
+Night,raw,AOStrength,1.10000002
+Night,raw,NeonLight,0.349999994
+Night,raw,CarHeadlights,0
+Night,raw,CarHeadlightRange,90
+Night,raw,CarHeadlightBeam,0.5
+Night,raw,GlobalIllumination,0.5
+Night,raw,SunLight,0.600000024
+Night,raw,AmbientTint,0.699999988
+Night,raw,ShadowLength,9
+Night,raw,LongShadowRange,120
+Night,raw,LongShadowQuality,1
+Night,raw,ShadowFilter,1
+Night,raw,AORadius,1.60000002
+Night,raw,SunColor,1;0.860000014;0.660000026
+Night,raw,GameSunColor,0.699999988
+Night,raw,SkyColor,0.319999993;0.449999988;0.850000024
+Night,raw,SunElevation,-1
+Night,raw,SunAzimuth,0
+Night,raw,SkyMode,2
+Night,raw,SkyEnhance,0.600000024
+Night,raw,SkyBrightness,1
+Night,raw,SkyNight,-1
+Night,raw,NightDepth,0.25
+Night,raw,SkyRotation,0
+Night,raw,SunGlow,0.5
+Night,raw,CloudAmount,0.5
+Night,raw,StarAmount,1.5
+Night,raw,AuroraSpeed,1
+Night,raw,SkyEffectSize,1
+Night,raw,BlackHoleAzimuth,0
+Night,raw,BlackHoleElevation,15.6000004
+Night,raw,PlanetType,0
+Night,raw,PlanetSize,0
+Night,raw,PlanetView,1
+Night,raw,PlanetAzimuth,35
+Night,raw,PlanetElevation,14
+Night,raw,VolumetricClouds,0
+Night,raw,CloudCoverage,0.449999988
+Night,raw,CloudHeight,1600
+Night,raw,FogDensity,0.349999994
+Night,raw,HazeDistance,1
+Night,raw,FogHeightFalloff,0.600000024
+Night,raw,FogSunScatter,0.400000006
+Night,raw,GodRays,0.5
+Night,raw,GodRayDecay,0.99000001
+Night,raw,VolumetricLight,0.300000012
+Night,raw,Bloom,0.0799999982
+Night,raw,BloomRadius,0.800000012
+Night,raw,HighlightBoost,2.5
+Night,raw,BorderGlow,1.5
+Night,raw,Floodlights,1
+Night,raw,LampGlare,0.699999988
+Night,raw,LampHaze,1
+Night,raw,LampSkyHalos,0
+Night,raw,LensFlare,0
+Night,raw,ChromaticAberration,0
+Night,raw,Vignette,0.200000003
+Night,raw,FilmGrain,0.00800000038
+Night,raw,Exposure,0.899999976
+Night,raw,Contrast,1.04999995
+Night,raw,Saturation,1
+Night,raw,Vibrance,0.150000006
+Night,raw,Temperature,-0.100000001
+Night,raw,Tint,0
+Night,raw,AutoExposure,0.300000012
+Night,raw,Lift,0
+Night,raw,Gamma,1
+Night,raw,Gain,1
+Night,raw,SplitToning,0.349999994
+Night,raw,ToneKnee,0.5
+Night,raw,NightSurfaces,0.800000012
+Night,raw,ToneCurve,1
+Night,raw,Rain,0
+Night,raw,Snow,0
+Night,raw,Wetness,0
+Night,raw,Puddles,0
+Night,raw,SnowCover,0
+Night,raw,Lightning,0
+Night,raw,Wind,0.5
+Night,raw,LensDrops,0
+Night,raw,WeatherShelter,1
+Night,raw,Spray,0
+Night,raw,WeatherSound,0.449999988
+Night,raw,Reflections,0.5
+Night,raw,ReflectionBlur,0.349999994
+Night,raw,WaterSurfaces,1
+Night,raw,WaterClarity,0.5
+Night,raw,WaterLook,3
+Night,raw,WaterCalm,0.699999988
+Night,raw,WaterSplash,0.600000024
+Night,raw,GrassDetail,0
+Night,raw,MowingStripes,0.5
+Night,raw,NeonTrail,0
+Night,raw,TrailColor,0.100000001;0.649999976;1
+Night,raw,TrailWidth,0.200000003
+Night,raw,TrailTyres,1
+Night,raw,TrailDuration,0
+Night,raw,TrailKeepRuns,0
+Night,raw,MotionBlur,0
+Night,raw,DepthOfField,0
+Night,raw,FocusDistance,0
+Night,raw,DofAutofocus,0
+Night,raw,BokehSize,12
+Night,raw,CinematicOnlyInReplays,1
+Night,raw,VideoCodec,1
+Night,raw,VideoQuality,80
+Night,raw,Video10Bit,0
+Night,raw,VideoBitrate,0
+Night,raw,VideoEncoder,0
+Night,raw,VideoFfmpegPreset,1
+Night,raw,VideoExportBest,1
+Night,raw,VideoOwnFrames,1
+Night,raw,VideoShutter,360
+Night,raw,VideoLensDof,1
+Night,raw,VideoGrain,0.5
+Night,raw,VideoAspect,0
+Night,raw,VideoHdr,0
+Night,raw,VideoHdrPeak,1000
+Night,raw,VideoHdrWhite,203
+Night,raw,VideoSoundRender,1
+Night,raw,AntiAliasing,1
+Night,raw,MSAASamples,4
+Night,raw,TextureFiltering,0
+Night,raw,RoadSheenFix,1
+Night,raw,TAA,0
+Night,raw,TAAJitter,1
+Night,raw,TAAOverlayFix,1
+Night,raw,TAANoFXAA,1
+Night,raw,TAASharpen,0.5
+Night,raw,TAARawSamples,0
+Night,raw,TAACrisp,0
+Night,raw,FXAA,1
+Night,raw,SMAA,1
+Night,raw,Sharpen,0.800000012
+Night,raw,Quality,2
+Night,raw,AutoQuality,1
+Night,raw,TargetFPS,60
+Night,raw,RenderScale,1
+Night,raw,FsrSharpness,0.800000012
+Night,raw,GameNight,1
+Night,raw,EngineMoon,1
+Night,raw,GameSkyClouds,0
+Night,raw,GameHdr,1
+Night,raw,EngineLights,1
+Night,raw,CleanHighlights,1
+Night,raw,CasterShadows,1
+Night,raw,CasterAlphaTest,1
+Night,raw,CleanWater,1
+Night,raw,WaterFarReflections,1
+Night,raw,SharpWaterMirror,1
+Night,raw,OverlapFix,1
+Night,raw,GhostTint,0
+Night,raw,GhostColor,1;0.25;0.200000003
+Night,raw,GhostVisibility,0.5
+Night,raw,ReadableGameDepth,1
+Night,raw,ShadeMenuBars,1
+Night,raw,VrEffects,0
+Night,raw,VrComfort,1
+Night,raw,VrQuality,1
+Night,raw,VrTaa,0
+Night,raw,VrLensDrops,1
+Night,raw,VrLensDistance,0.75
+Night,raw,DisableGameFX,1
+Night,raw,ViewDistance,0
+Night,raw,BlockDetail,0
+Night,raw,GrassReach,0
+Night,raw,DisableGameMSAA,1
+Night,raw,GameMaterials,1
+Night,raw,LegacyMaterials,1
+Night,raw,LegacyGameShadows,0
+Night,raw,LegacyHdrClamp,1
+Night,raw,LegacyWetDirtRoads,1
+Night,raw,LegacyGloss,0.25
+Night,raw,GameGBuffer,0
+Night,raw,GameLight,0
+Night,raw,SkyColorDrop,0
