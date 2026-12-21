@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The OpenTMF authors. The plugin SDK headers are MIT (docs/plugin-api/LICENSE); the rest of
+// OpenTMF is GPLv3.
 // opentmf_imgui.h - attach a plugin's Dear ImGui copy to OpenTMF's context (C++ only). DRAFT rev. 2, 20.12.2026.
 //
 // Same idea as horizon_imgui.h: every plugin library links its own static Dear ImGui 1.91.5 and therefore has its

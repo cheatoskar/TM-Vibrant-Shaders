@@ -318,33 +318,33 @@ void readMap() {
     g_config.onMoodDetected(moodFromHost(OTMF_HAS(OtmfMapInfo, map, mood) ? map->mood : nullptr));
 }
 
-// --- pages, hotkeys ---------------------------------------------------------------------------------------------------------
-template <void (*Page)(MenuContext&)>
-void HORIZON_CALL drawPage(void*) {
-    if (!g_ui || !g_running) return;
-    Page(g_menu);
+// --- the window, the entry under Mods, hotkeys --------------------------------------------------------------------------
+// OpenTMF ABI 1.1 addition (announced 21.12.2026, not in the c230475 header yet): the plugin holds the keyboard while its
+// window is open; every key then goes to ImGui, Esc never to the game. Read past the end of OtmfHostApi only when the
+// host's table says it is that long (the size rule), as OTMF_HAS does.
+struct OtmfHostApiNext {
+    OtmfHostApi base;
+    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
+};
+static_assert(offsetof(OtmfHostApiNext, capture_keyboard) == sizeof(OtmfHostApi), "capture_keyboard follows OtmfHostApi");
+
+OtmfResult (*captureKeyboardFn())(OtmfPluginHandle, int32_t) {
+    if (!g_o || g_o->size < offsetof(OtmfHostApiNext, capture_keyboard) + sizeof(void*)) return nullptr;
+    return reinterpret_cast<const OtmfHostApiNext*>(g_o)->capture_keyboard;
 }
 
-struct PageDef {
-    const char* key;
-    const char* title;
-    uint32_t icon;
-    HorizonPanelDrawFn draw;
-};
-// TMVS' pages in its order (menu.cpp:3165 kPages). VR (only with the VR mod) is left out.
-const PageDef kPageDefs[] = {
-    {"shaders", "Shaders", HZ_ICON_LAYOUT_GRID, &drawPage<drawShadersPage>},
-    {"customize", "Customize", HZ_ICON_SLIDERS_HORIZONTAL, &drawPage<drawCustomizePage>},
-    {"studio", "Studio", HZ_ICON_LAYERS, &drawPage<drawStudioPage>},
-    {"maps", "Maps", HZ_ICON_MAP, &drawPage<drawMapsPage>},
-    {"performance", "Performance", HZ_ICON_TIMER, &drawPage<drawPerformancePage>},
-    {"video", "Video", HZ_ICON_FILM, &drawPage<drawVideoPage>},
-    {"packs", "Resource Packs", HZ_ICON_FOLDER_OPEN, &drawPage<drawPacksPage>},
-    {"misc", "Misc", HZ_ICON_FLAG, &drawPage<drawMiscPage>},
-    {"clips", "Clips", HZ_ICON_PLAY, &drawPage<drawClipsPage>},
-    {"settings", "Settings", HZ_ICON_SETTINGS, &drawPage<drawSettingsPage>},
-    {"about", "About", HZ_ICON_INFO, &drawPage<drawAboutPage>},
-};
+bool g_captured = false;
+void holdKeyboard(bool on) {
+    auto fn = captureKeyboardFn();
+    if (!fn || on == g_captured) return;
+    if (fn(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
+    g_menu.keyboardCaptured = g_captured;
+}
+
+void HORIZON_CALL drawModsEntry(void*) {
+    if (!g_ui || !g_running) return;
+    drawModsPage(g_menu);
+}
 
 int32_t g_effectsKey = -1, g_menuKey = -1;
 
@@ -354,8 +354,9 @@ void onEffectsKey(void*) {
     g_config.markDirty();
 }
 
+// F8: the menu window on / off (overlay.cpp:431).
 void onMenuKey(void*) {
-    if (g_running && g_o && g_o->open_page) g_o->open_page(g_p, "shaders");
+    if (g_running) g_menu.showOverlay = !g_menu.showOverlay;
 }
 
 void keyTexts() {
@@ -398,9 +399,6 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_sync = Sync();
     g_pictures.clear();
     g_packFolder = packageFolder();
-#ifdef TMVS_TEST_PACKAGE
-    g_packFolder = TMVS_TEST_PACKAGE; // the repo: thumbnails/ as in the package
-#endif
     g_config = Config();
     g_config.load(g_store);
     g_menu = MenuContext();
@@ -412,17 +410,17 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_running = true;
     scanLuts();
     h->subscribe(h->plugin, HORIZON_EVENT_BIT(HORIZON_EVENT_MAP_LOADED) | HORIZON_EVENT_BIT(HORIZON_EVENT_MENU_ENTERED));
+    // The pages are in the window (F8); under Mods one short entry opens it (OpenTMF's Mods tab strip has no room for
+    // eleven page names).
     if (ck::abiAtLeast(h, 2) && h->register_panel) {
-        for (const PageDef& page : kPageDefs) {
-            HorizonPanelDef d = {};
-            d.size = sizeof(d);
-            d.key = page.key;
-            d.title = page.title;
-            d.icon = page.icon;
-            d.flags = HORIZON_PANEL_MENU_PAGE;
-            d.draw = page.draw;
-            h->register_panel(h->plugin, &d);
-        }
+        HorizonPanelDef d = {};
+        d.size = sizeof(d);
+        d.key = "look";
+        d.title = "TMVS";
+        d.icon = HZ_ICON_SLIDERS_HORIZONTAL;
+        d.flags = HORIZON_PANEL_MENU_PAGE;
+        d.draw = &drawModsEntry;
+        h->register_panel(h->plugin, &d);
     }
     // F7 and F8 as in TMVS (src/keys.cpp:26 and the menu key). OpenTMF: plugin hotkeys come last in its input chain, in
     // the menu and in the race. The other TMVS keys (photo mode, capture) wait for host functions.
@@ -436,6 +434,7 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
+    holdKeyboard(false);
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
     if (g_o && g_o->release_texture) {
@@ -447,6 +446,10 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
+    if (!enabled) {
+        g_menu.showOverlay = false;
+        holdKeyboard(false);
+    }
     if (!enabled && g_running && g_config.dirty()) g_config.save(g_store);
 }
 
@@ -464,7 +467,12 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
-    if (g_ui) endMenuFrame(g_menu);
+    if (g_ui) {
+        holdKeyboard(g_menu.showOverlay);
+        drawMenuWindow(g_menu);
+        holdKeyboard(g_menu.showOverlay);
+        endMenuFrame(g_menu);
+    }
     syncHost();
     keyTexts();
     g_config.tick(g_store, g_clock);
@@ -495,6 +503,15 @@ HORIZON_EXPORT void tmvs_test_auto(int32_t on) {
     g_config.markDirty();
 }
 HORIZON_EXPORT void tmvs_test_effects_key(void) { onEffectsKey(nullptr); }
+HORIZON_EXPORT int32_t tmvs_test_window_open(void) { return g_menu.showOverlay ? 1 : 0; }
+HORIZON_EXPORT void tmvs_test_page(int32_t page) { g_config.setValue("General.MenuPage", static_cast<float>(page)); }
+HORIZON_EXPORT void tmvs_test_full(int32_t on) { g_config.setValue("General.MenuFull", on ? 1.0f : 0.0f); }
+// The picture of every built-in preset from the package folder: the number that loaded.
+HORIZON_EXPORT int32_t tmvs_test_pictures(void) {
+    int32_t n = 0;
+    for (int i = 0; i < kPresetCount; i++) n += picture(kBuiltIn[i].name) ? 1 : 0;
+    return n;
+}
 HORIZON_EXPORT void tmvs_test_frame(double seconds) {
     g_clock = seconds;
     syncHost();

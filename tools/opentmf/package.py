@@ -1,19 +1,20 @@
 """Builds the OpenTMF package ZIPs of tmvs-look and their index entry (nothing is uploaded).
 
-    python tools/opentmf/package.py <out dir> [--windows-x64 <tmvs-look.dll>] [--android-arm64 <libtmvs-look.so>]
+    python tools/opentmf/package.py <out dir> [--windows-x64 <dll>] [--linux-x64 <so>] [--android-arm64 <so>]
 
-Default libraries: G:/Coding/_build/tmvs-menu/x64/out/tmvs-look.dll and .../android/out/libtmvs-look.so
-(opentmf/native/build.cmd); a platform whose library is missing gets no ZIP.
+Default libraries (opentmf/native/build.cmd, build_linux.sh): G:/Coding/_build/tmvs-menu/x64/out/tmvs-look.dll,
+.../linux/libtmvs-look.so and .../android/out/libtmvs-look.so. A platform without its library gets no ZIP.
 
-- <out>/tmvs-look-<version>-<platform>.zip for windows-x64 and android-arm64: the hybrid package (PLUGIN-API 8.4):
-  kind "native" with the shader section, the menu's library in "binaries", the permissions ui, read-game, shader, and
-  the preset pictures (thumbnails/). OpenTMF's rule: one platform per ZIP, no wrapper folder (PLUGIN-API 11.1).
-- <out>/tmvs-look-<version>-any.zip: the shader pack alone (kind "shader", opentmf/tmvs-look as it is), as before
-  (it was tmvs-look-<version>-opentmf.zip). For every other platform (linux-x64, macos-arm64): the looks without the
-  menu. Same id, so the saved look and level (shader.look, shader.level) carry over between the two.
-- <out>/index-entry.json: the product entry (TMLoader api 1, game "OpenTMF") with one key per ZIP,
-  "<version>+<platform>". The reader takes its own platform before "any" at the same version (PLUGIN-API 11.2), so
-  Windows and Android get the hybrid and the rest keeps the pack.
+- <out>/tmvs-look-<version>-<platform>.zip for windows-x64, linux-x64 and android-arm64: the hybrid package
+  (PLUGIN-API 8.4): kind "native" with the shader section, the menu's library in "binaries", the permissions ui,
+  read-game and shader, and the preset pictures (thumbnails/). One platform per ZIP, no wrapper folder (11.1).
+- <out>/tmvs-look-<version>-shaders-only.zip: the shader pack alone (kind "shader"), for installing by hand on a
+  platform without the menu. Not in the index: OpenTMF's installer checks the index's kind against the ZIP's
+  plugin.json (install.rs:114), and the product is "native". The name is outside the Hub's release pattern
+  <id>-<version>[-opentmf][-<platform>].zip (tm-hub-mono apps/server/src/sources/opentmf.ts:27), so the Hub skips it.
+- <out>/index-entry.json: the product entry (TMLoader api 1, game "OpenTMF"), kind "native", one key per hybrid ZIP
+  ("<version>+<platform>").
+- <out>/SHA256SUMS.txt: the hybrid ZIPs' SHA-256 (sha256sum format).
 """
 import hashlib
 import json
@@ -28,14 +29,13 @@ THUMBS = os.path.join(ROOT, "thumbnails")
 BUILD = "G:/Coding/_build/tmvs-menu"
 LIBS = {
     "windows-x64": (os.path.join(BUILD, "x64", "out", "tmvs-look.dll"), "tmvs-look.dll"),
+    "linux-x64": (os.path.join(BUILD, "linux", "libtmvs-look.so"), "libtmvs-look.so"),
     "android-arm64": (os.path.join(BUILD, "android", "out", "libtmvs-look.so"), "libtmvs-look.so"),
 }
 RELEASES = "https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/download/v%s/%s"
-CHANGELOG_PACK = ("TMVS looks as an OpenTMF shader pack: all 15 presets at four Intensity levels (look + level), eased auto "
-                  "exposure and focus, depth of field in replays and the video export, neon and lamp glow bound to the host.")
 CHANGELOG_HYBRID = ("The TMVS menu in OpenTMF's plugin menu: presets with pictures, Intensity, presets per map type, "
                     "Customize and Studio with every setting, your presets, share codes, Author's Shader, F7 Effects, "
-                    "F8 menu. With the looks of the shader pack.")
+                    "F8 menu window. With the looks of the shader pack.")
 
 
 def pack_files():
@@ -87,9 +87,9 @@ def main():
     version = base["version"]
     versions = {}
 
-    name = "tmvs-look-%s-any.zip" % version
-    digest = write_zip(os.path.join(out, name), base, [])
-    versions["%s+any" % version] = (name, "any", digest, CHANGELOG_PACK)
+    # by hand only (see above): kept out of the index
+    shaders_only = "tmvs-look-%s-shaders-only.zip" % version
+    write_zip(os.path.join(out, shaders_only), base, [])
 
     thumbs = [(os.path.join(THUMBS, f), "thumbnails/" + f) for f in sorted(os.listdir(THUMBS)) if f.endswith(".jpg")]
     for platform, (src, lib) in LIBS.items():
@@ -105,7 +105,7 @@ def main():
             "name": base["name"],
             "author": base["author"],
             "type": "modification",
-            "kind": "native" if len(versions) > 1 else "shader",
+            "kind": "native",
             "description": base["description"],
             "icon_link": "https://cheatoskar.github.io/TM-Vibrant-Shaders/opentmf/icon.png",
             "homepage": base["homepage"],
@@ -126,9 +126,13 @@ def main():
     with open(os.path.join(out, "index-entry.json"), "w", newline="\n") as f:
         json.dump(entry, f, indent=2)
         f.write("\n")
+    with open(os.path.join(out, "SHA256SUMS.txt"), "w", newline="\n") as f:
+        for name, _, digest, _ in versions.values():
+            f.write("%s  %s\n" % (digest, name))
     for key, (name, _, digest, _) in versions.items():
         path = os.path.join(out, name)
         print("%s: %s (%d bytes, sha256 %s)" % (key, path, os.path.getsize(path), digest))
+    print("by hand, not in the index: %s" % os.path.join(out, shaders_only))
     return 0
 
 

@@ -22,6 +22,8 @@ struct MenuContext {
     ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
     std::string dataFolder;            // <data>/plugins/data/tmvs-look
     std::string version;
+    bool showOverlay = false;          // the menu window (TMVS: config.showOverlay, F8; not saved)
+    bool keyboardCaptured = false;     // capture_keyboard holds the keys for the window: Esc closes it
     int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
 };
 
@@ -47,6 +49,11 @@ void drawMiscPage(MenuContext& m);
 void drawClipsPage(MenuContext& m);
 void drawSettingsPage(MenuContext& m);
 void drawAboutPage(MenuContext& m);
+
+// The menu window over the game (menu.cpp:3395 drawMenu), from draw_overlay. Returns whether it is still open.
+bool drawMenuWindow(MenuContext& m);
+// The short entry under Mods: open the window, preset, Intensity, presets per map type, Effects.
+void drawModsPage(MenuContext& m);
 
 // Clears the hover preview when no card was under the pointer this frame (called after the pages).
 void endMenuFrame(MenuContext& m);

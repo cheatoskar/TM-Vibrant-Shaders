@@ -4,6 +4,7 @@
 #   Windows x64 (x64 Native Tools prompt, or build.cmd):
 #     cmake -S opentmf/native -B G:/Coding/_build/tmvs-menu/x64 -G Ninja -DCMAKE_BUILD_TYPE=Release
 #     cmake --build G:/Coding/_build/tmvs-menu/x64 && ctest --test-dir G:/Coding/_build/tmvs-menu/x64
+#   Linux x64 (WSL, build_linux.sh): the same with g++, tests run there too.
 #   Android arm64 (NDK; compile and link only):
 #     cmake ... -DCMAKE_TOOLCHAIN_FILE=%ANDROID_NDK%/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a
 #               -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
@@ -71,8 +72,13 @@ if(MSVC)
     target_link_options(tmvs_look PRIVATE /DEBUG:NONE /NOIMPLIB /PDBALTPATH:none)
 else()
     set_target_properties(tmvs_look PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-    target_link_options(tmvs_look PRIVATE -s -Wl,--exclude-libs,ALL -Wl,-Bsymbolic
+    target_link_options(tmvs_look PRIVATE -s -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--no-undefined
         -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/otmf_exports.map)
+    if(NOT ANDROID)
+        # Linux x64: libstdc++ and libgcc inside, so the .so needs only glibc
+        target_link_options(tmvs_look PRIVATE -static-libstdc++ -static-libgcc)
+        target_link_libraries(tmvs_look PRIVATE dl pthread)
+    endif()
 endif()
 
 # The menu's model (config.cpp's port) alone.
@@ -83,7 +89,7 @@ tmvs_flags(tmvs_model_test)
 add_executable(tmvs_host_test tests/fake_host_test.cpp ${PLUGIN})
 tmvs_flags(tmvs_host_test)
 target_link_libraries(tmvs_host_test PRIVATE imgui tmvs_thumbs)
-target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${PACK}" TMVS_TEST_PACKAGE="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${PACK}" TMVS_TEST_THUMBS="${CMAKE_CURRENT_SOURCE_DIR}/../../thumbnails")
 
 if(TMVS_RUN_TESTS)
     add_test(NAME tmvs_model_test COMMAND tmvs_model_test ${CMAKE_BINARY_DIR}/model_test_data)

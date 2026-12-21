@@ -6,9 +6,11 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cfloat>
 #include <cstring>
 #include <map>
 
+#include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
 
 namespace tmvs {
@@ -1165,6 +1167,303 @@ void drawAboutPage(MenuContext& m) {
     ck::note(m.h, "Built with Dear ImGui and stb. Sharpening: AMD FidelityFX CAS. Anti-aliasing: FXAA 3.11, SMAA (Jimenez, Echevarria, Masia, "
                   "Navarro, Gutierrez).");
     ck::note(m.h, "Licences: see THIRD_PARTY_NOTICES.txt in the download.");
+}
+
+// --- The menu window (menu.cpp:3395 drawMenu): F8 opens it over the game, as in TMVS ------------------------------------
+namespace {
+
+struct WindowPage {
+    const char* key;
+    const char* title;
+    const char* hint;
+    const char* icon; // Lucide in the host's fonts (TMVS draws its own symbols, menu.cpp pageIcon)
+    void (*draw)(MenuContext&);
+};
+// menu.cpp:3224 kPageTable: order, titles and hints. Video, Resource packs, Misc and Clips are shown although TMVS
+// hides them without their host part (videoPageShown, resourcePacks, miscPage, clipsPanel): their rows say what waits.
+const WindowPage kWindowPages[] = {
+    {"shaders", "Shaders", "Browse and apply presets", HZ_ICON_LAYOUT_GRID_U8, &drawShadersPage},
+    {"customize", "Customize", "Main settings", HZ_ICON_SLIDERS_HORIZONTAL_U8, &drawCustomizePage},
+    {"studio", "Studio", "All settings", HZ_ICON_LAYERS_U8, &drawStudioPage},
+    {"maps", "Maps", "Presets for day, sunset and night maps", HZ_ICON_MAP_U8, &drawMapsPage},
+    {"performance", "Performance", "Frame rate and effect costs", HZ_ICON_TIMER_U8, &drawPerformancePage},
+    {"video", "Video", "Shoot video: presets, quality, the camera's look", HZ_ICON_FILM_U8, &drawVideoPage},
+    {"packs", "Resource packs", "Texture mods on every map", HZ_ICON_FOLDER_OPEN_U8, &drawPacksPage},
+    {"misc", "Misc", "Minimap, split times, finish effects", HZ_ICON_FLAG_U8, &drawMiscPage},
+    {"clips", "Clips", "Instant replays of your runs", HZ_ICON_PLAY_U8, &drawClipsPage},
+    {"settings", "Settings", "General options", HZ_ICON_SETTINGS_U8, &drawSettingsPage},
+    {"about", "About", "Version, updates, help", HZ_ICON_INFO_U8, &drawAboutPage},
+};
+constexpr int kWindowPageCount = static_cast<int>(sizeof(kWindowPages) / sizeof(kWindowPages[0]));
+
+ImU32 rgbaU(float r, float g, float b, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, a)); }
+ImU32 hcolU(const HorizonColor& c, float a = -1.0f) { return rgbaU(c.r, c.g, c.b, a < 0.0f ? c.a : a); }
+
+// menu.cpp:3086 placeWindow: 24 px from the top left; beside the game 30 % of the width (660..1500), or the whole screen.
+void placeWindow(bool full, ImGuiCond cond, float sc) {
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float margin = 24.0f * sc;
+    ImVec2 size(display.x - margin * 2.0f, display.y - margin * 2.0f);
+    if (!full) size.x = std::clamp(display.x * 0.3f, std::min(660.0f * sc, size.x), std::min(1500.0f * sc, size.x));
+    ImGui::SetNextWindowPos(ImVec2(margin, margin), cond);
+    ImGui::SetNextWindowSize(size, cond);
+}
+
+// menu.cpp:3096 layoutButton.
+bool layoutButton(bool full, float sc) {
+    const float h = ImGui::GetFrameHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("layout", ImVec2(h, h));
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, ImVec2(p.x + h, p.y + h), hovered ? IM_COL32(70, 130, 230, 255) : IM_COL32(45, 95, 185, 230), 5.0f * sc);
+    const ImU32 c = IM_COL32_WHITE;
+    const float i = h * 0.24f;
+    draw->AddRect(ImVec2(p.x + i, p.y + i), ImVec2(p.x + h - i, p.y + h - i), c, 2.0f, 0, 1.5f);
+    if (full) {
+        draw->AddRectFilled(ImVec2(p.x + i, p.y + i), ImVec2(p.x + h * 0.55f, p.y + h - i), c, 2.0f);
+    } else {
+        draw->AddRectFilled(ImVec2(p.x + i + 2.0f, p.y + i + 2.0f), ImVec2(p.x + h - i - 2.0f, p.y + h - i - 2.0f), c, 1.0f);
+    }
+    if (hovered) ImGui::SetTooltip(full ? "Smaller menu (game visible on the right)" : "Full-screen menu");
+    return clicked;
+}
+
+// menu.cpp:3115 drawHeader: name and version, then frame rate, Effects, layout and close on the right.
+void drawWindowHeader(MenuContext& m, const ck::Look& L, float sc) {
+    Config& config = *m.config;
+    ImGui::PushFont(ck::font(L, ck::kFontTitle));
+    ImGui::TextColored(ImVec4(L.accent.r, L.accent.g, L.accent.b, 1.0f), "TM VIBRANT SHADERS");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", m.version.c_str());
+
+    char fps[96];
+    std::snprintf(fps, sizeof(fps), "%.0f FPS", ImGui::GetIO().Framerate);
+    const float h = ImGui::GetFrameHeight();
+    const float right = ImGui::GetContentRegionMax().x;
+    const float switchW = h * 1.8f, buttonW = h;
+    char effectsLabel[48];
+    std::snprintf(effectsLabel, sizeof(effectsLabel), "Effects (%s)", m.effectsKey.c_str());
+    const float effectsW = ImGui::CalcTextSize(effectsLabel).x;
+    ImGui::SameLine(right - buttonW * 2.0f - switchW - effectsW - ImGui::CalcTextSize(fps).x - 48.0f * sc);
+    ImGui::TextDisabled("%s", fps);
+    ImGui::SameLine(0.0f, 20.0f * sc);
+    ImGui::TextUnformatted(effectsLabel);
+    ImGui::SameLine();
+    if (ck::toggle(L, "enabled", ImVec2(switchW, h), config.enabled)) {
+        config.enabled = !config.enabled;
+        config.markDirty();
+    }
+    ImGui::SameLine(right - buttonW * 2.0f - 4.0f * sc);
+    const bool full = config.value("General.MenuFull", 0.0f) != 0.0f;
+    if (layoutButton(full, sc)) config.setValue("General.MenuFull", full ? 0.0f : 1.0f);
+    ImGui::SameLine(right - buttonW);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.20f, 0.20f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.28f, 0.26f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.65f, 0.15f, 0.15f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+    if (ImGui::Button("\xC3\x97", ImVec2(buttonW, h))) m.showOverlay = false; // U+00D7
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close (%s)", m.menuKey.c_str());
+    ImGui::PopStyleColor(4);
+    if (!m.shaderAttached) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "The shader pack is not running: turn tmvs-look on in Mods.");
+    ImGui::Spacing();
+}
+
+// menu.cpp:3316 drawNavigation (Exchange and Classic): the pages down the left, the keys at the bottom.
+int drawNavigation(MenuContext& m, const ck::Look& L, int active, float sc) {
+    int picked = -1;
+    const float h = 38.0f * sc;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImFont* title = ck::font(L, ck::kFontTitle);
+    for (int i = 0; i < kWindowPageCount; i++) {
+        const WindowPage& page = kWindowPages[i];
+        const bool on = i == active;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        if (ImGui::InvisibleButton(page.title, ImVec2(w, h)) && !on) picked = i;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered) ImGui::SetTooltip("%s", page.hint);
+        if (on || hovered) draw->AddRectFilled(p, ImVec2(p.x + w, p.y + h), on ? hcolU(L.accent, 0.16f) : IM_COL32(255, 255, 255, 14), 6.0f * sc);
+        if (on) draw->AddRectFilled(ImVec2(p.x, p.y + h * 0.22f), ImVec2(p.x + 3.0f * sc, p.y + h * 0.78f), hcolU(L.accent, 1.0f), 2.0f);
+        const float size = title->FontSize * 0.82f;
+        draw->AddText(title, size, ImVec2(p.x + 14.0f * sc, p.y + (h - size) * 0.5f), on ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text, 0.7f),
+                      page.title);
+    }
+    const float lines = ImGui::GetTextLineHeightWithSpacing() * 3.0f;
+    const float space = ImGui::GetContentRegionAvail().y - lines;
+    if (space > 0.0f) ImGui::Dummy(ImVec2(0.0f, space));
+    ImGui::TextDisabled("%s  menu", m.menuKey.c_str());
+    ImGui::TextDisabled("%s  effects on/off", m.effectsKey.c_str());
+    ImGui::TextDisabled("Changes save automatically");
+    return picked;
+}
+
+// menu.cpp:3972 roundTabs (Stadium): a ring per page with its symbol, the name in capitals below when it fits.
+int roundTabs(const ck::Look& L, int active, float sc) {
+    int picked = -1;
+    const float room = ImGui::GetContentRegionAvail().x;
+    const int n = kWindowPageCount;
+    const float tabW = std::floor(std::min(108.0f * sc, room / n));
+    const float ring = std::floor(std::min(54.0f * sc, tabW * 0.6f));
+    ImFont* lf = ck::font(L, ck::kFontLabel);
+    const float ls = std::floor(lf->FontSize * 13.0f / 17.0f + 0.5f);
+    const bool labels = tabW >= 64.0f * sc;
+    const float labelH = labels ? lf->CalcTextSizeA(ls, FLT_MAX, 0.0f, "Ag").y : 0.0f;
+    const float tabH = std::floor(12.0f * sc + ring + (labels ? 8.0f * sc + labelH : 0.0f) + 10.0f * sc);
+    const float stroke = std::max(1.0f, std::floor(2.0f * sc));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* iconFont = ck::font(L, ck::kFontBody);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float x0 = std::floor(p.x + (room - tabW * n) * 0.5f);
+    for (int i = 0; i < n; i++) {
+        const WindowPage& page = kWindowPages[i];
+        const ImVec2 a(x0 + tabW * i, p.y), b(a.x + tabW, p.y + tabH);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        const bool clicked = ImGui::InvisibleButton("tab", ImVec2(tabW, tabH));
+        const bool hovered = ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (clicked) picked = i;
+        if (hovered) {
+            if (labels) ImGui::SetTooltip("%s", page.hint);
+            else ImGui::SetTooltip("%s: %s", page.title, page.hint);
+        }
+        const bool on = i == active;
+        if (on || hovered) dl->AddRectFilled(a, b, rgbaU(1, 1, 1, on ? 0.14f : 0.07f));
+        const ImVec2 c(std::floor(a.x + tabW * 0.5f), std::floor(a.y + 12.0f * sc + ring * 0.5f));
+        if (on) dl->AddCircleFilled(c, ring * 0.5f, rgbaU(1, 1, 1, 1), 40);
+        else dl->AddCircle(c, ring * 0.5f - stroke * 0.5f, rgbaU(1, 1, 1, hovered ? 1.0f : 0.85f), 40, stroke);
+        const float is = std::floor(ring * 0.444f * 1.2f);
+        const ImVec2 isz = iconFont->CalcTextSizeA(is, FLT_MAX, 0.0f, page.icon);
+        dl->AddText(iconFont, is, ImVec2(std::floor(c.x - isz.x * 0.5f), std::floor(c.y - isz.y * 0.5f)),
+                    on ? rgbaU(8.0f / 255, 16.0f / 255, 19.0f / 255, 1) : IM_COL32_WHITE, page.icon);
+        if (labels) {
+            std::string text = page.title;
+            for (char& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            const float spacing = ls * 0.06f;
+            const float w = ck::spacedWidth(lf, ls, text.c_str(), spacing);
+            dl->PushClipRect(a, b, true);
+            ck::spacedText(dl, lf, ls, ImVec2(std::floor(c.x - w * 0.5f), std::floor(c.y + ring * 0.5f + 8.0f * sc)),
+                           hcolU(on || hovered ? L.text : L.text2, 1.0f), text.c_str(), spacing);
+            dl->PopClipRect();
+        }
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(room, tabH));
+    dl->AddRectFilled(ImVec2(p.x, p.y + tabH), ImVec2(p.x + room, p.y + tabH + stroke), rgbaU(1, 1, 1, 0.5f));
+    ImGui::Dummy(ImVec2(0.0f, 4.0f * sc));
+    return picked;
+}
+
+// menu.cpp:4112 glass: the blurred game under the theme's tint, or the tint alone.
+void glass(const HorizonHostApi* h, const ck::Look& L) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const ImVec2 a = window->Pos, b(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y);
+    ImDrawList* dl = window->DrawList;
+    dl->PushClipRect(a, b, false);
+    const HorizonStyle* st = h && h->style ? h->style() : nullptr;
+    if (HORIZON_STYLE_HAS(st, menu_blur) && st->menu_blur) {
+        const ImVec2 d = ImGui::GetIO().DisplaySize;
+        dl->AddImage(reinterpret_cast<ImTextureID>(st->menu_blur), a, b, ImVec2(a.x / d.x, a.y / d.y), ImVec2(b.x / d.x, b.y / d.y));
+    }
+    dl->AddRectFilled(a, b, L.menuTint.a > 0.0f ? hcolU(L.menuTint) : rgbaU(6.0f / 255, 12.0f / 255, 16.0f / 255, 0.62f));
+    dl->PopClipRect();
+}
+
+} // namespace
+
+bool drawMenuWindow(MenuContext& m) {
+    if (!m.showOverlay) return false;
+    Config& config = *m.config;
+    const float sc = ck::uiScale(m.h);
+    s_scale = sc;
+    const ck::Look L = ck::look(m.h);
+    const bool stadium = L.theme == HORIZON_THEME_STADIUM;
+    // Placed again when the screen size or the layout changes; otherwise where you left it (menu.cpp:3397-3403).
+    const bool full = config.value("General.MenuFull", 0.0f) != 0.0f;
+    static ImVec2 s_display(0.0f, 0.0f);
+    static bool s_full = false;
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const bool replace = display.x != s_display.x || display.y != s_display.y || full != s_full;
+    s_display = display;
+    s_full = full;
+    placeWindow(full, replace ? ImGuiCond_Always : ImGuiCond_FirstUseEver, sc);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(620.0f * sc, display.x), std::min(480.0f * sc, display.y)), ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * sc, 14.0f * sc));
+    if (stadium) ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    const bool open = ImGui::Begin("TM Vibrant Shaders", &m.showOverlay, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
+    if (stadium) ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (!open) {
+        ImGui::End();
+        return m.showOverlay;
+    }
+    if (stadium) glass(m.h, L);
+    drawWindowHeader(m, L, sc);
+
+    int page = std::clamp(static_cast<int>(config.value("General.MenuPage", 0.0f)), 0, kWindowPageCount - 1);
+    int picked;
+    if (stadium) {
+        picked = roundTabs(L, page, sc);
+    } else {
+        ImGui::BeginChild("navigation", ImVec2(170.0f * sc, 0.0f));
+        picked = drawNavigation(m, L, page, sc);
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, 14.0f * sc);
+    }
+    if (picked >= 0 && picked != page) {
+        page = picked;
+        config.setValue("General.MenuPage", static_cast<float>(page));
+    }
+    ImGui::BeginChild("page", ImVec2(0.0f, 0.0f));
+    ImGui::PushID(kWindowPages[page].key);
+    kWindowPages[page].draw(m);
+    ImGui::PopID();
+    ImGui::EndChild();
+    // overlay.cpp:503: Esc closes the menu (a popup first, menu.cpp:1397, which closes itself). Only reaches ImGui when
+    // the host gives it the keyboard (capture_keyboard).
+    if (m.keyboardCaptured && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        m.showOverlay = false;
+    ImGui::End();
+    return m.showOverlay;
+}
+
+// The entry under Mods in OpenTMF's plugin menu: the look and a way to the window (the pages are in the window).
+void drawModsPage(MenuContext& m) {
+    Config& config = *m.config;
+    s_scale = ck::uiScale(m.h);
+    char label[64];
+    std::snprintf(label, sizeof(label), "Open (%s)", m.menuKey.c_str());
+    if (ck::buttonRow(m.h, "TMVS menu", label, "All pages of TM Vibrant Shaders in their own window.")) m.showOverlay = true;
+    const std::vector<std::string> names = config.presetNames();
+    int current = 0;
+    for (size_t i = 0; i < names.size(); i++) {
+        if (names[i] == config.preset) current = static_cast<int>(i);
+    }
+    if (ck::comboRowBegin(m.h, "Preset", config.preset.c_str(), "The look. Presets per map type pick it on each map.")) {
+        for (size_t i = 0; i < names.size(); i++) {
+            if (ImGui::Selectable(names[i].c_str(), static_cast<int>(i) == current)) config.selectPreset(names[i]);
+        }
+        ck::comboRowEnd(m.h);
+    }
+    static const char* const kLevels[] = {"Low", "Medium", "High", "Extreme"};
+    int level = static_cast<int>(config.intensity);
+    if (ck::comboRow(m.h, "Intensity", &level, kLevels, 4, "How strong the preset's effects are.")) config.setIntensity(static_cast<Intensity>(level));
+    bool autoMood = config.autoMood;
+    if (ck::switchRow(m.h, "Presets per map type", &autoMood, "A preset for day, sunset and night maps.")) {
+        config.autoMood = autoMood;
+        if (autoMood) config.resumeMoodPresets();
+        config.markDirty();
+    }
+    bool enabled = config.enabled;
+    char effects[48];
+    std::snprintf(effects, sizeof(effects), "Effects (%s)", m.effectsKey.c_str());
+    if (ck::switchRow(m.h, effects, &enabled, nullptr)) {
+        config.enabled = enabled;
+        config.markDirty();
+    }
 }
 
 } // namespace tmvs

@@ -3,6 +3,7 @@
 // describes them (OpenTMF c15ad2d, crates/tmf-plugins/src/shader.rs). Settings live in a map that a "restart" keeps.
 // Draws every menu page each frame with a real Dear ImGui context. Exit code 0 = passed.
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <cmath>
 #include <cstdio>
@@ -27,6 +28,10 @@ extern "C" void tmvs_test_level(int32_t level);
 extern "C" void tmvs_test_edit(const char* key, float value);
 extern "C" void tmvs_test_reset(void);
 extern "C" void tmvs_test_auto(int32_t on);
+extern "C" int32_t tmvs_test_window_open(void);
+extern "C" void tmvs_test_page(int32_t page);
+extern "C" void tmvs_test_full(int32_t on);
+extern "C" int32_t tmvs_test_pictures(void);
 
 namespace fs = std::filesystem;
 using namespace tmvs;
@@ -409,12 +414,40 @@ OtmfHostApi makeHost(bool abi11) {
     return a;
 }
 
+int g_escape = 0; // 2: press Esc in the next frame, 1: release it
+
+// capture_keyboard (OpenTMF, announced for ABI 1.1 after c230475): the entry right after OtmfHostApi.
+int g_keyboardHeld = 0;
+int g_keyboardCalls = 0;
+OtmfResult captureKeyboard(OtmfPluginHandle, int32_t on) {
+    g_keyboardHeld = on ? 1 : 0;
+    g_keyboardCalls++;
+    return OTMF_OK;
+}
+struct HostNext {
+    OtmfHostApi base;
+    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
+};
+HostNext makeHostNext(bool capture) {
+    HostNext n = {};
+    n.base = makeHost(true);
+    if (capture) {
+        n.base.size = sizeof(HostNext);
+        n.capture_keyboard = &captureKeyboard;
+    }
+    return n;
+}
+
 // One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
 void frame(const OtmfPluginCallbacks& cb, int count = 1) {
     for (int n = 0; n < count; n++) {
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1920, 1080);
         io.DeltaTime = 1.0f / 60.0f;
+        if (g_escape > 0) {
+            io.AddKeyEvent(ImGuiKey_Escape, g_escape == 2);
+            g_escape = g_escape == 2 ? 1 : 0;
+        }
         ImGui::NewFrame();
         for (const OtmfPanelDef& p : g_panels) {
             ImGui::SetNextWindowSize(ImVec2(1000, 700));
@@ -502,10 +535,17 @@ int main(int argc, char** argv) {
     check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS), "caps: shader and game events");
 
     // ---- a new installation on a day map; the host attaches the pack a few frames after init
-    OtmfHostApi host = makeHost(true);
+    // the preset pictures where the package has them: thumbnails/ next to the library (here the test program)
+    const fs::path exeDir = fs::absolute(fs::u8path(argc > 0 ? argv[0] : "x")).parent_path();
+    fs::create_directories(exeDir / "thumbnails", ec);
+    for (const auto& e : fs::directory_iterator(fs::u8path(TMVS_TEST_THUMBS), ec)) {
+        if (e.path().extension() == ".jpg") fs::copy_file(e.path(), exeDir / "thumbnails" / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+    }
+    HostNext hostNext = makeHostNext(true);
+    OtmfHostApi& host = hostNext.base;
     setMap("DayMap", "Day");
     OtmfPluginCallbacks cb = start(host);
-    check(g_panels.size() == 11 && std::string(g_panels[0].key) == "shaders" && std::string(g_panels[10].key) == "about", "11 menu pages, Shaders first");
+    check(g_panels.size() == 1 && std::string(g_panels[0].key) == "look" && (g_panels[0].flags & OTMF_PANEL_MENU_PAGE), "one entry under Mods (the pages are in the window)");
     check(g_hotkeys.size() == 2 && g_hotkeys[0].key == "F7" && g_hotkeys[1].key == "F8", "hotkeys F7 (effects) and F8 (menu)");
     check(g_subscribed & (1u << OTMF_EVENT_MAP_LOADED), "subscribed to map loads");
     frame(cb, 3);
@@ -516,7 +556,8 @@ int main(int argc, char** argv) {
     check(g_auto && g_look == "vibrant" && g_level == "medium", "host: auto look (vibrant), level medium");
     check(g_settings["shader.look"].empty() && g_settings["shader.level"] == "medium", "host saved auto + medium");
     check(near(g_params["Contrast"].v[0], expected("Vibrant", 1, F_Contrast)), "Contrast = Vibrant Medium");
-    check(g_textures > 0, "preset pictures made into textures");
+    check(tmvs_test_pictures() == kPresetCount, "every built-in preset's picture loads from the package's thumbnails/ (" +
+                                                    std::to_string(tmvs_test_pictures()) + " of " + std::to_string(kPresetCount) + ")");
 
     // ---- set the look
     tmvs_test_select("Neon");
@@ -562,7 +603,45 @@ int main(int argc, char** argv) {
     for (auto& p : g_passes) allOn = allOn && p.second;
     check(allOn && g_params["Enabled"].v[0] == 1.0f, "F7 again: every pass on, Enabled = 1");
     g_hotkeys[1].cb(g_hotkeys[1].user);
-    check(!g_opened.empty() && g_opened.back() == "shaders", "F8 opens the Shaders page");
+    frame(cb);
+    check(tmvs_test_window_open() == 1, "F8 opens the menu window");
+    {
+        ImGuiWindow* win = ImGui::FindWindowByName("TM Vibrant Shaders");
+        check(win && win->Active, "the window is drawn");
+        // menu.cpp:3086: 24 px in, 30 % of 1920 clamped to 660..1500 wide, the height less two margins
+        check(win && near(win->Pos.x, 24.0f) && near(win->Pos.y, 24.0f) && near(win->Size.x, 660.0f) && near(win->Size.y, 1032.0f),
+              "window at (24, 24), 660 x 1032 (" + (win ? std::to_string(win->Size.x) + " x " + std::to_string(win->Size.y) : std::string("-")) + ")");
+        check(g_keyboardHeld == 1, "capture_keyboard(1) while the window is open");
+        tmvs_test_full(1);
+        frame(cb, 2);
+        check(win && near(win->Size.x, 1872.0f), "full-screen layout: 1872 wide");
+        tmvs_test_full(0);
+        frame(cb, 2);
+        check(win && near(win->Size.x, 660.0f), "back beside the game: 660 wide");
+        // the position stays where it was moved (menu.cpp:3401: placed again only on a new screen size or layout)
+        ImGui::SetWindowPos(win, ImVec2(300, 100));
+        frame(cb, 2);
+        check(win && near(win->Pos.x, 300.0f) && near(win->Pos.y, 100.0f), "a moved window stays where it was put");
+        // every page in both bars: round tabs (Stadium) and the side bar (Exchange, Classic)
+        for (uint32_t theme : {OTMF_THEME_STADIUM, OTMF_THEME_EXCHANGE, OTMF_THEME_CLASSIC}) {
+            g_style.theme = theme;
+            for (int page = 0; page < 11; page++) {
+                tmvs_test_page(page);
+                frame(cb, 2);
+            }
+        }
+        g_style.theme = OTMF_THEME_STADIUM;
+        tmvs_test_page(0);
+        frame(cb);
+        g_escape = 2;
+        frame(cb, 2);
+        check(tmvs_test_window_open() == 0 && g_keyboardHeld == 0, "Esc closes the window and gives the keyboard back");
+    }
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    frame(cb);
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    frame(cb);
+    check(tmvs_test_window_open() == 0 && g_keyboardHeld == 0, "F8 again closes it");
 
     // ---- restart: the choice stays (presets per map type off, so the pick is not a per-map pick)
     tmvs_test_auto(0);
@@ -601,6 +680,19 @@ int main(int argc, char** argv) {
     for (auto& kv : g_wrongType) wrong += kv.first + " ";
     check(g_wrongType.empty(), "every param set with its plugin.json type" + (wrong.empty() ? std::string() : ": " + wrong));
     cb.shutdown();
+
+    // ---- an OpenTMF without capture_keyboard: the window opens, Esc stays the game's (the window ignores it)
+    {
+        HostNext plain = makeHostNext(false);
+        g_keyboardCalls = 0;
+        cb = start(plain.base);
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        frame(cb, 2);
+        g_escape = 2;
+        frame(cb, 2);
+        check(tmvs_test_window_open() == 1 && g_keyboardCalls == 0, "without capture_keyboard: no call, Esc does not close");
+        cb.shutdown();
+    }
 
     // ---- an OpenTMF before ABI 1.1: shader_load_look with <look>-<level>
     g_attached = true;

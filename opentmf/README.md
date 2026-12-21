@@ -148,46 +148,72 @@ python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.
 
 `opentmf/native` is the TMVS menu as the native part of the package (PLUGIN-API 8.4, hybrid: `kind` `native` with the
 shader section). It is a port of `src/menu.cpp` and `src/config.cpp`. The pages, groups and order are the same, and
-so are the texts, tooltips, ranges, defaults and reset logic. It is built against OpenTMF's ABI 1.1 header (c15ad2d,
-`native/third_party/opentmf`) through the Horizon SDK's adapter `horizon_on_opentmf.h`, with ui-core (`ck::`) for
-the look of the Horizon plugin pages.
+so are the texts, tooltips, ranges, defaults and reset logic. It is built against OpenTMF's ABI 1.1 header
+(`native/third_party/opentmf`, from OpenTMF c230475, MIT, see the LICENSE there) through the Horizon SDK's adapter
+`horizon_on_opentmf.h`, with ui-core (`ck::`) for the look of the Horizon plugin pages.
 
 - `src/tmvs_model.*`: config.cpp's port: presets, Intensity, presets per map type, manual pick per map, Custom,
   revert to base, your presets (`<data>/plugins/data/tmvs-look/looks/<name>.ini`, the folder the host reads too),
   share codes `TMVS1`, the Author's Shader `[TMVS:…]` in map comments, saving 1.5 s after the first change.
 - `src/tmvs_tables.*`: written by `tools/opentmf/make_menu_tables.py` from `fields.csv`, `presets_raw.csv`,
   `kept.csv` (`tmvs_presetdump --raw/--kept`) and plugin.json: 178 fields, 15 presets, 187 tooltips.
-- `src/menu_pages.cpp`: the eleven pages as `HORIZON_PANEL_MENU_PAGE` tabs, in TMVS order: Shaders, Customize,
-  Studio, Maps, Performance, Video, Resource Packs, Misc, Clips, Settings, About.
+- `src/menu_pages.cpp`: the eleven pages in TMVS order (Shaders, Customize, Studio, Maps, Performance, Video, Resource
+  packs, Misc, Clips, Settings, About) in TMVS' own window (menu.cpp:3395 `drawMenu`). F8 opens it over the game,
+  in the menus and in the race. It has the same header (name, version, frame rate, Effects switch, layout, close)
+  and the same page bar: round tabs in OpenTMF's Stadium theme (menu.cpp:3972), the side bar in Exchange and
+  Classic (menu.cpp:3316).
+  - Place and size as menu.cpp:3086: 24 px in, beside the game 30 % of the width (660..1500 px), or the whole
+    screen with the layout button. The minimum is 620 x 480 (menu.cpp:3404).
+  - Placed again only on a new screen size or layout; otherwise it stays where you put it, as in TMVS.
+  - The page and the layout are saved (`General.MenuPage`, `General.MenuFull`).
+- Under Mods in OpenTMF's plugin menu there is one short entry: "TMVS menu: Open (F8)", preset, Intensity, presets
+  per map type and Effects. The Mods tab strip had no room for eleven page names.
 - `src/opentmf_main.cpp`: the state is saved in the plugin's settings and pushed to the host every frame.
   - The look and level go through `shader_set_look`. "" means auto per mood, while the pick equals the pack's
     `per_mood`. On ABI 1.0 it uses `shader_load_look("<look>-<level>")`.
   - Then every pack param goes through `shader_set_*` with its plugin.json type, plus `Lut` and `LutAmount`.
   - The params are pushed again when `shader_get_look` changes, and every 120 frames.
   - F7 sets `Enabled` (`tmvs.Enabled`, OpenTMF e6251b1) and switches every pass of the pack with `shader_set_enabled`.
-  - F8 opens the Shaders page. Both keys go through `register_hotkey`, so they work in the menu and in the race.
+  - F8 opens and closes the window. Both keys go through `register_hotkey`, so they work in the menu and in the race.
+  - While the window is open the plugin holds the keyboard with `capture_keyboard`. OpenTMF announced it for ABI 1.1
+    after c230475. It is read past the end of `OtmfHostApi` only when the host's table is that long (the size rule).
+    Then Esc closes the window as in TMVS (overlay.cpp:503; an open popup takes it first, menu.cpp:1397). Without it
+    the mouse works on the window (OpenTMF passes it to ImGui when ImGui wants it), the keys go to the game, and Esc
+    opens the game's pause menu.
 - Tests (`native/build.cmd`):
   - `tmvs_model_test` covers the model.
   - `tmvs_host_test` runs a fake host with the shader API (set_look/get_look as in 8.4, the look files, param
-    types from plugin.json, the host's switch per mood). It draws all eleven pages for every frame and checks:
+    types from plugin.json, the host's switch per mood, `capture_keyboard`). It draws the window and the Mods entry
+    in every frame and checks:
     - pick a look; pick a level;
     - an edit makes Custom; reset;
     - F7/F8;
     - a restart keeps the choice;
     - auto per mood (Day, Night, Sunset);
     - ABI 1.0;
-    - no param with a wrong type.
+    - no param with a wrong type;
+    - the window opens with F8, at TMVS' place and size, also full screen, and stays where it was moved;
+    - every page in the round tabs and in the side bar;
+    - Esc closes it with `capture_keyboard` and not without it;
+    - every built-in preset's picture loads from `thumbnails/` beside the library.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
+  - `libtmvs-look.so` (Linux x64, `build_linux.sh` in WSL with g++ 13: static libstdc++ and libgcc, stripped;
+    needs glibc 2.38; both tests run there too)
   - `libtmvs-look.so` (Android arm64, NDK 28, `c++_static`, stripped, `--exclude-libs,ALL`, `-Bsymbolic`)
-  - Both export only `otmf_plugin_info` and `otmf_plugin_init`.
+  - All three export only `otmf_plugin_info` and `otmf_plugin_init`.
 - `tools/opentmf/package.py` writes one ZIP per platform:
-  - `tmvs-look-<version>-windows-x64.zip` and `-android-arm64.zip`: the hybrid, with permissions `ui`,
-    `read-game` and `shader`, and the preset pictures in `thumbnails/`.
-  - `tmvs-look-<version>-any.zip`: the shader pack alone, as before.
-  - At the same version the reader takes its own platform before `any` (PLUGIN-API 11.2). Windows and Android get
-    the menu, the other platforms keep the pack.
+  - `tmvs-look-<version>-windows-x64.zip`, `-linux-x64.zip` and `-android-arm64.zip`: the hybrid, with
+    permissions `ui`, `read-game` and `shader`, and the preset pictures in `thumbnails/`.
+  - The index entry has only these three, kind `native`, plus `SHA256SUMS.txt`.
+  - `tmvs-look-<version>-shaders-only.zip`: the shader pack alone, for installing by hand.
+    - It is not in the index: OpenTMF's installer compares the index's kind with the ZIP's plugin.json
+      (install.rs:114), so a native product cannot fall back to a shader ZIP.
+    - The name is outside the Hub's release pattern `<id>-<version>[-opentmf][-<platform>].zip`, so the Hub skips it.
   - Same id: the look and level saved by the pack (`shader.look`, `shader.level`) carry over.
+- In OpenTMF's main menu the pack runs with `frame.mode.x == 4` (shader_packs.rs:20-22). No pass skips there; only
+  depth of field stays off (dof.wgsl:51-56). TMVS does the same: it shades the menus' 3D backgrounds
+  (plugin.cpp:7842), and its depth of field only runs in replays and the video export (plugin.cpp:6253).
 
 ### Left out
 
@@ -195,7 +221,8 @@ the look of the Horizon plugin pages.
 - Fields of the older games: `Legacy*` and `ToneCurve` (overlay.cpp:898), and the ESWC/Sunrise menu colours
   (menu.cpp:3712-3727).
 - The VR section (menu.cpp:3207): only with the VR mod.
-- The 100 Hz replay copy (menu.cpp:2766-2777): Forever with the tool beside the mod.
+- The 100 Hz replay copy (menu.cpp:2766-2777, src/smoothcopy.h): the tool behind it is not in TMVS' release
+  either.
 - Reload Ctrl+F9 and Trace F11 (keys.cpp:30-31), frame capture F12 (keys.cpp:29): developer tools.
 - Check for updates (menu.cpp:2920, 3048): OpenTMF's plugin list does that.
 
@@ -216,6 +243,11 @@ the look of the Horizon plugin pages.
   "Update picture" and the picture of a new preset (config.cpp:1492/1498) wait for a host screenshot.
 - Theme (menu.cpp:2915): the pages follow OpenTMF's style.
 - Sections are ck sections, not the foldable panels of the D3D9 menu.
+- The window has no pop-out pages: TMVS can detach a page into a window of its own (menu.cpp:3437, 3463). The page
+  bar's symbols are Lucide icons from OpenTMF's fonts, not TMVS' own drawings (menu.cpp pageIcon).
+- No help panel on the right in Stadium (menu.cpp:4128 `withHelp`, from 820 px). The tooltips on every row stay.
+- Video, Resource packs, Misc and Clips are always in the bar. TMVS hides them in a game without their part
+  (menu.cpp:3230-3237); here their rows say what waits for OpenTMF.
 - Built-in slugs (`vibrant`, `golden-hour`, …) are rejected as names for your presets. The host would otherwise
   load your file in place of the built-in look.
 

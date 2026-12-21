@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 The OpenTMF authors. The plugin SDK headers are MIT (docs/plugin-api/LICENSE); the rest of
+ * OpenTMF is GPLv3. */
 /*
  * opentmf_plugin.h - OpenTMF native plugin ABI, version 1.
  *
