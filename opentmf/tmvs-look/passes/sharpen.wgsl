@@ -1,5 +1,6 @@
 // TMVS contrast-adaptive sharpening (shaders/tmvs.hlsl PS_Sharpen without the lens drops), slot after-scene.
-// inputs: aa_out (sRGB values: display.wgsl, then FXAA or SMAA when on, as TMVS' chain Final -> [FXAA | SMAA] ->
+// inputs: taa_out (sRGB values: display.wgsl, then FXAA or SMAA when on, then the host's TAA step when tmvs.TAA is on;
+// with TAA off the host lets this pass read aa_out under that name. TMVS' chain Final -> [FXAA | SMAA] -> [TAA] ->
 // Sharpen, src/pipeline.cpp:4356), depth -> scene (linear light: the host's sRGB view encodes it
 // back to the same values). Full up to 60 m, none from 250 m and on the sky.
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
@@ -23,7 +24,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let t = frame.size.zw;
     let e = tap(uv);
-    if (params.Sharpen <= 0.001) {
+    // TAASharpen (u_Pass1.x, shaders/tmvs.hlsl:5162): with TAA the pass also runs at Sharpen 0 (src/pipeline.cpp:4352-4355,
+    // 4450: taaSharpen = TAA ran && TAASharpen > 0.001). The host runs its TAA step exactly while tmvs.TAA is on.
+    let taa_sharpen = select(0.0, params.TAASharpen, params.TAA != 0 && params.TAASharpen > 0.001);
+    if (params.Sharpen <= 0.001 && taa_sharpen <= 0.001) {
         return vec4<f32>(srgb_decode(e), 1.0);
     }
     let dims = vec2<i32>(textureDimensions(depth_tex));
@@ -46,5 +50,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // No ringing: at most a tenth of the cross's contrast past its darkest and brightest.
     let overshoot = (mx - mn) * 0.1;
     c = clamp(c, mn - overshoot, mx + overshoot);
+    if (params.Sharpen <= 0.001) {
+        c = e;
+    }
+    if (taa_sharpen > 0.001) {
+        // TAA's history is a little blurred over a wider reach than the cross above sees: the 3x3 around the pixel
+        // (1 2 1 weights), the difference added back, kept between the 3x3's darkest and brightest (tmvs.hlsl:5188-5202).
+        let a = tap(uv + vec2<f32>(-t.x, -t.y));
+        let g = tap(uv + vec2<f32>(t.x, -t.y));
+        let i = tap(uv + vec2<f32>(-t.x, t.y));
+        let k = tap(uv + vec2<f32>(t.x, t.y));
+        let blur = (e * 4.0 + (b + dd + f + h) * 2.0 + a + g + i + k) / 16.0;
+        let lo = min(mn, min(min(a, g), min(i, k)));
+        let hi = max(mx, max(max(a, g), max(i, k)));
+        c += clamp(e + (e - blur) * (taa_sharpen * 2.0), lo, hi) - e;
+    }
     return vec4<f32>(srgb_decode(saturate(c)), 1.0);
 }

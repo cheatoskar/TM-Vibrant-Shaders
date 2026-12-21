@@ -9,13 +9,22 @@ fn tap(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(src_tex, samp, uv, 0.0);
 }
 
+// TMVS' edge smoothing switch: applyAntiAliasing (src/plugin.cpp:6206, settings.h:262-276: FXAA = AntiAliasing >= 1);
+// off where MSAA drew the camera's edges (plugin.cpp:6213, frame.mode.y = samples of the host's main pass) and in the
+// video export with several samples per frame (plugin.cpp:6292, frame.mode.z); off before TAA with its jitter
+// (src/pipeline.cpp:4349, TAANoFXAA: on in TMVS, settings.h:96 and :270; not a pack param).
+fn edge_aa() -> bool {
+    return params.AntiAliasing >= 1 && params.FXAA != 0 && frame.mode.y < 1.5 && frame.mode.z < 1.5
+        && !(params.TAA != 0 && params.TAAJitter != 0);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var uv = in.uv;
     let t = frame.size.zw;
     let rgbyM = tap(uv);
-    // src/plugin.cpp:6206 applyAntiAliasing (settings.h:274): FXAA = AntiAliasing >= 1; SMAA takes its place.
-    if (params.AntiAliasing < 1 || params.FXAA == 0 || params.SMAA != 0) {
+    // FXAA when the edge smoothing runs and SMAA does not take its place (src/pipeline.cpp:4350-4351).
+    if (!edge_aa() || params.SMAA != 0) {
         return rgbyM;
     }
     let lumaM = rgbyM.w;

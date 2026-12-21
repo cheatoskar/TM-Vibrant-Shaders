@@ -62,7 +62,8 @@ stay and the host loads `<name>.ini` when the level is not set.
 
 Everything of TMVS that needs more than the image and its depth: haze and fog (height fog needs the world's up
 direction and the camera's height), shadows, light, the sun glare tame on the road, neon and lamp light, sky
-modes, weather, water and reflections, the neon trail, motion blur, TAA. Some of it OpenTMF
+modes, weather, water and reflections, the neon trail, motion blur. TAA is the host's (a host step in the pack's
+plan since 5ea3caf, below). Some of it OpenTMF
 already draws itself (its improved look), the rest needs host functions. Differences inside the ported passes:
 
 - **Auto exposure and auto focus** are eased over time as in TMVS (`1 - exp(-dt * 1.6)` and `1 - exp(-dt * 4)`,
@@ -94,11 +95,10 @@ already draws itself (its improved look), the rest needs host functions. Differe
   compare; with the defaults it does what the game does. SMAA's area and search textures are TMVS' own
   (`src/smaa/AreaTex.h`, `SearchTex.h`, MIT, THIRD_PARTY_NOTICES.md "SMAA"), written byte for byte as PNG by
   `tools/opentmf/make_smaa_textures.py` and declared `srgb: false`. Each of the four passes copies (or writes 0)
-  when its smoothing is off, since a pack pass always runs. **Missing from the host:** TMVS turns the edge smoothing
-  off where MSAA drew the camera's edges (`g_msaa.resolved`, src/plugin.cpp:6213) and in the video export with its
-  own supersampling (plugin.cpp:6292). The prelude has no MSAA sample count (`frame.mode.yzw` are 0), so the pack runs
-  SMAA over the host's MSAA; a value such as `frame.mode.y` = samples of the main pass (1 = none) would let it do what
-  TMVS does.
+  when its smoothing is off, since a pack pass always runs. TMVS turns the edge smoothing off where MSAA drew the
+  camera's edges (`g_msaa.resolved`, src/plugin.cpp:6213), in the video export with its own supersampling
+  (plugin.cpp:6292) and before TAA with its jitter (pipeline.cpp:4349, `TAANoFXAA`); since host 5ea3caf the pack does the
+  same with `frame.mode.y` (samples of the main pass) and `frame.mode.z` (samples per video frame), see below.
 - **Night lamp floor** (`NightSurfaces`, shaders/tmvs.hlsl:4868) needs the game's own image next to the lit one
   (`s8`); TMVS runs it only with *Game light sources* off. The pack does not have it, the older games' white
   keeping (`u_Pass1.z`: ESWC, Sunrise, Original) and the HDR10 branch neither.
@@ -494,3 +494,36 @@ correlation 0.97. The remaining difference at the edges (0.2 - 0.3 % of the pixe
 slightly and the edge detection decides the other way. Pictures and numbers: `G:\Coding\_build\tmvs-opentmf-wgsl\compare7\`
 (`before\`, `after\`, `attrib\`, `before.txt`, `after.txt`, `aaeffect.py`). Not measured: GPU time of the four new passes
 (they run, copying, also with the edge smoothing off).
+
+### Host 5ea3caf: TAA host step, MSAA in the prelude (2026-12-21)
+
+OpenTMF 5ea3caf (PLUGIN-API 8.3 and 8.6) runs TMVS' TAA (`PS_TAA`) itself, at the place a pack's plan names with
+`{"host": "taa", "input": ..., "output": ...}`, and gives the prelude `frame.mode.y` (MSAA samples of the main pass, 1 = off)
+and `frame.mode.z` (samples per video frame in the export, else 1). Pack changes:
+
+- **Plan:** `{"host": "taa", "input": "aa_out", "output": "taa_out"}` between `smaa-blend` and `sharpen`, as TMVS' chain
+  Final -> [FXAA | SMAA] -> [TAA] -> Sharpen (src/pipeline.cpp:4356, TAA 4412-4438). `aa_out` is `rgba8unorm` (TMVS' TAA
+  reads `m_ldr`/`m_ldr2`, A8R8G8B8, pipeline.cpp:299-300), `taa_out` `rgba16float` (TMVS writes `m_taa`, A16B16G16R16F,
+  pipeline.cpp:4345-4346). `sharpen` reads `taa_out`; with TAA off the host lets it read `aa_out` under that name (no copy).
+- **Sharpening with TAA:** `sharpen.wgsl` takes `TAASharpen` as TMVS' `u_Pass1.x` (`taaSharpen = TAA && TAASharpen > 0.001`,
+  pipeline.cpp:4352-4355, 4450): the pass also runs at `Sharpen` 0, keeps the pixel where `Sharpen` is 0 and adds the
+  wider 3x3 term (shaders/tmvs.hlsl:5162, 5187-5202). "TAA ran" is `TAA` on, since the host runs its step exactly then.
+- **Edge smoothing off** where TMVS turns it off: `frame.mode.y` > 1 (plugin.cpp:6213), `frame.mode.z` > 1
+  (plugin.cpp:6292), and `TAA` with `TAAJitter` (pipeline.cpp:4349; `TAANoFXAA` is on in TMVS, settings.h:96 and 270, and
+  not a pack param). With the host's MSAA on, the pack therefore draws no FXAA/SMAA, as TMVS with the game's MSAA.
+- **Params:** `TAA`, `TAAJitter`, `TAASharpen`, `TAACrisp`, `TAARawSamples` were already bound to `tmvs.*`; their defaults
+  are TMVS' (settings.h:65, 97-99, 254: off, on, 0.5, 0, off). They are no longer in the looks (102 keys per look):
+  `TAAJitter`, `TAASharpen`, `TAACrisp`, `TAARawSamples` are installation settings (config.cpp:600 `isSystemField`, kept by
+  `applyPreset`, config.cpp:1643-1646), `TAA` is set from `AntiAliasing` in the game like `FXAA`/`SMAA`.
+- **Deviation:** TMVS 2.2 keeps TAA off in the game (`applyAntiAliasing`, settings.h:267-268, also `TAAJitter` off; the
+  menu has no TAA any more, settings.h:262-265). The pack offers it as an opt-in param with the field defaults, so with
+  `TAA` on it behaves like TMVS before 2.2 (and VR), not like the 2.2 menu. TAA itself, its jitter, `TAACrisp`,
+  `TAARawSamples` and the missing neon-trail and overlay terms are the host's (PLUGIN-API 8.6 at 5ea3caf).
+- **Tools:** `wgsl-check` skips host steps and reads a step's output as its input (its runner has no TAA), loads `texture:`
+  inputs (PNG, `srgb` as the host) and sets `frame.mode.yz` to 1.
+
+Checks (CPU only; no picture comparison and no GPU run, while OpenTMF measures its frame rate): `validate` 25 passes;
+OpenTMF's `tmf-shaderpack` of 5ea3caf, built outside its repo (`G:\Coding\_build\tmvs-opentmf-wgsl\hostpack6`), loads the
+pack with 0 warnings, the TAA step before pass 5 of after-scene (`sharpen`) with `aa_out` -> `taa_out`, 82 params bound, all
+75 looks at every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults. Not run: the new
+`wgsl-check` runner (texture and host-step code), the pack with TAA in the host, and the pictures against TMVS.

@@ -114,6 +114,8 @@ def main():
             p["description"] = "Bound to the host's TMVS passes (tmvs.GameHdr): the host draws the game's float image with it. The tone shoulder is 3.0 wide with it, else 1.7 (shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292)."
         if key in ("FXAA", "SMAA"):
             p["description"] = "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
+        if key in ("TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples"):
+            p["description"] = "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
         if key == "AntiAliasing":
             p["description"] = "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
         params.append(p)
@@ -141,6 +143,8 @@ def main():
     # The display-referred image and the edge smoothing's targets: A8R8G8B8 in TMVS (src/pipeline.cpp:299-300, 1281).
     for name in ("display", "aa", "smaa_edges", "smaa_weights", "aa_out"):
         targets.append({"name": name, "format": "rgba8unorm", "scale": 1.0})
+    # The host's TAA step writes here: TMVS' m_taa is A16B16G16R16F (src/pipeline.cpp:4345-4346), its input m_ldr2 8 bit.
+    targets.append({"name": "taa_out", "format": "rgba16float", "scale": 1.0})
 
     passes = [
         {"name": "dof-focus", "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
@@ -168,7 +172,10 @@ def main():
         {"name": "smaa-weights", "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
          "output": "smaa_weights", "slot": "after-scene"},
         {"name": "smaa-blend", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
-        {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["aa_out", "depth"], "output": "scene", "slot": "after-scene"},
+        # The host's TMVS TAA (OpenTMF PLUGIN-API 8.6 at 5ea3caf), where TMVS runs it: after the edge smoothing, before the
+        # sharpening (src/pipeline.cpp:4356, 4412-4438). With tmvs.TAA off the host lets sharpen read aa_out as taa_out.
+        {"host": "taa", "input": "aa_out", "output": "taa_out", "slot": "after-scene"},
+        {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["taa_out", "depth"], "output": "scene", "slot": "after-scene"},
     ]
 
     manifest = {

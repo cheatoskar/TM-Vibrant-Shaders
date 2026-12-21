@@ -115,8 +115,23 @@ fn module_source(pack: &Pack, shader_file: &str) -> Result<String, String> {
     Ok(format!("{}\n{}\n{}\n{}", PRELUDE.replace("//PARAMS//", &params), VERTEX, body, ""))
 }
 
+/// The pack's shader passes (host steps such as `{ "host": "taa" }` are the host's, OpenTMF PLUGIN-API 8.6 at 5ea3caf).
 fn passes(pack: &Pack) -> Vec<Value> {
-    pack.manifest["shader"]["passes"].as_array().cloned().unwrap_or_default()
+    pack.manifest["shader"]["passes"].as_array().cloned().unwrap_or_default().into_iter().filter(|p| p.get("host").is_none()).collect()
+}
+
+/// Host steps with their own targets: with the step off (this runner has no TAA) the host lets every pass read the
+/// output target as the input target. Output name -> input name.
+fn host_step_aliases(pack: &Pack) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    for p in pack.manifest["shader"]["passes"].as_array().cloned().unwrap_or_default() {
+        if p.get("host").is_some() {
+            if let (Some(i), Some(o)) = (p["input"].as_str(), p["output"].as_str()) {
+                m.insert(o.to_string(), i.to_string());
+            }
+        }
+    }
+    m
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -578,7 +593,7 @@ fn run(args: &[String]) -> Result<(), String> {
             0.6, 0.65, 0.7, 0.0, // fog
             mood, night, sunset, 0.0, // mood
             1.0, 0.8, slot, 1.0, // exposure (w: a pack owns the tone curve)
-            frame_mode, 0.0, 0.0, 0.0, // mode
+            frame_mode, 1.0, 1.0, 0.0, // mode: x as --frame-mode, y MSAA samples of the main pass (1 = off), z samples per video frame
         ];
         v.iter().flat_map(|x| x.to_le_bytes()).collect()
     };
@@ -743,6 +758,25 @@ fn run(args: &[String]) -> Result<(), String> {
         luts.insert(name, load_cube(&g, &file)?);
     }
 
+    // Pack textures (`texture:<name>`, PNG): Rgba8UnormSrgb unless "srgb": false, as the host makes them.
+    let mut pack_textures: HashMap<String, Tex> = HashMap::new();
+    for t in pack.manifest["shader"]["textures"].as_array().cloned().unwrap_or_default() {
+        let name = t["name"].as_str().ok_or("texture without name")?.to_string();
+        let file = pack.dir.join(t["file"].as_str().unwrap_or(""));
+        let img = image::open(&file).map_err(|e| format!("texture {name}: {e}"))?.to_rgba8();
+        let (tw, th) = img.dimensions();
+        let format = if t["srgb"].as_bool().unwrap_or(true) { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm };
+        let tex = make_tex(&g, &name, tw, th, format);
+        g.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &tex.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &img,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tw * 4), rows_per_image: Some(th) },
+            wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+        );
+        pack_textures.insert(name, tex);
+    }
+    let aliases = host_step_aliases(&pack);
+
     let default_slot = pack.manifest["shader"]["slot"].as_str().unwrap_or("after-scene").to_string();
     let all = passes(&pack);
     let slot_of = |p: &Value| p["slot"].as_str().map(str::to_string).unwrap_or_else(|| default_slot.clone());
@@ -774,7 +808,11 @@ fn run(args: &[String]) -> Result<(), String> {
                     };
                     let lut = luts.get(&wanted).ok_or(format!("{name}: no lut {wanted}"))?;
                     views.push((&lut.1, wgpu::TextureViewDimension::D3, true));
+                } else if let Some(tn) = inp.strip_prefix("texture:") {
+                    let t = pack_textures.get(tn).ok_or(format!("{name}: no texture {tn}"))?;
+                    views.push((&t.view, d2, true));
                 } else {
+                    let inp = aliases.get(inp).map(String::as_str).unwrap_or(inp);
                     let t = targets.get(inp).ok_or(format!("{name}: no input {inp}"))?;
                     views.push((&t.view, d2, filterable(t.format)));
                 }

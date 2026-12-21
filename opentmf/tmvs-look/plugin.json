@@ -141,6 +141,11 @@
         "name": "aa_out",
         "format": "rgba8unorm",
         "scale": 1.0
+      },
+      {
+        "name": "taa_out",
+        "format": "rgba16float",
+        "scale": 1.0
       }
     ],
     "luts": [
@@ -427,10 +432,16 @@
         "slot": "after-scene"
       },
       {
+        "host": "taa",
+        "input": "aa_out",
+        "output": "taa_out",
+        "slot": "after-scene"
+      },
+      {
         "name": "sharpen",
         "shader": "passes/sharpen.wgsl",
         "inputs": [
-          "aa_out",
+          "taa_out",
           "depth"
         ],
         "output": "scene",
@@ -1437,7 +1448,8 @@
         "label": "Temporal AA",
         "group": "Image quality",
         "default": false,
-        "host": "tmvs.TAA"
+        "host": "tmvs.TAA",
+        "description": "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
       },
       {
         "name": "TAAJitter",
@@ -1445,7 +1457,8 @@
         "label": "TAA jitter",
         "group": "Image quality",
         "default": true,
-        "host": "tmvs.TAAJitter"
+        "host": "tmvs.TAAJitter",
+        "description": "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
       },
       {
         "name": "TAASharpen",
@@ -1455,7 +1468,8 @@
         "default": 0.5,
         "min": 0.0,
         "max": 1.0,
-        "host": "tmvs.TAASharpen"
+        "host": "tmvs.TAASharpen",
+        "description": "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
       },
       {
         "name": "TAACrisp",
@@ -1465,7 +1479,8 @@
         "default": 0.0,
         "min": 0.0,
         "max": 1.0,
-        "host": "tmvs.TAACrisp"
+        "host": "tmvs.TAACrisp",
+        "description": "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
       },
       {
         "name": "TAARawSamples",
@@ -1473,7 +1488,8 @@
         "label": "TAA raw samples",
         "group": "Image quality",
         "default": false,
-        "host": "tmvs.TAARawSamples"
+        "host": "tmvs.TAARawSamples",
+        "description": "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
       },
       {
         "name": "Quality",
