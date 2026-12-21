@@ -698,6 +698,12 @@ add_executable(tmvs_intensitytest tools/intensitytest.cpp)
 target_link_libraries(tmvs_intensitytest PRIVATE tmvs_core)
 target_compile_options(tmvs_intensitytest PRIVATE ${TMVS_OPTIONS})
 
+# Preset dump: every built-in preset at every Intensity level as CSV, for the OpenTMF shader pack's looks
+# (tools/opentmf/make_looks.py; development tool).
+add_executable(tmvs_presetdump tools/presetdump.cpp)
+target_link_libraries(tmvs_presetdump PRIVATE tmvs_core)
+target_compile_options(tmvs_presetdump PRIVATE ${TMVS_OPTIONS})
+
 # Resource pack test: DDS decoder, zip reader, choice per mood; reads your packs' pictures (development tool).
 add_executable(tmvs_packtest tools/packtest.cpp)
 target_link_libraries(tmvs_packtest PRIVATE tmvs_core)

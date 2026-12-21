@@ -1,0 +1,545 @@
+# TMVS for OpenTMF: the shader pack `tmvs-look`
+
+OpenTMF (the Rust rebuild of TrackMania Nations/United Forever, wgpu) takes shader packs in WGSL instead of a
+Direct3D 9 proxy (OpenTMF `docs/PLUGIN-API.md`, section 8, draft rev. 2). This folder is my port of the TMVS screen
+passes to that format: the same look, the same setting names, the same presets at the same Intensity levels.
+Nothing here is published, and the D3D9 mod is not touched by it.
+
+## What is in the pack
+
+| TMVS (settings) | Pass(es) | Slot |
+|---|---|---|
+| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `dof-focus` + `dof-focus-store` (PS_Focus, eased), `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
+| Bloom: `Bloom`, `BloomRadius` | `bloom-down-1..6`, `bloom-up-5..1` (PS_BloomDown, PS_BloomUp) | hdr |
+| Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
+| Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
+| Colour look (LUT): `Lut`, `LutAmount`; film grain and dither: `FilmGrain` | `display` | after-scene |
+| Edge smoothing: `AntiAliasing`, `FXAA`, `SMAA` | `fxaa` (PS_FXAA), `smaa-edges`, `smaa-weights`, `smaa-blend` (PS_SmaaEdges, PS_SmaaWeights, PS_SmaaBlend: SMAA 1x, Ultra) | after-scene |
+| Sharpen (CAS): `Sharpen` | `sharpen` (PS_Sharpen) | after-scene |
+
+`GodRays`, `GodRayDecay` and `AOStrength` are params bound to the host (`host: improved.shafts`, `improved.shaft_decay`,
+`improved.ao`): OpenTMF has TMVS' light shafts and ambient occlusion there (its TMVS chain reads these three, OpenTMF
+ccf94a9 `tmvs/mod.rs:636`), the pack does not draw them a second time. `BorderGlow` was bound to `improved.glow` (one
+factor on the improved look's neon and lamp glow) until the host's TMVS chain got the neon strips and lamps itself
+(ccf94a9: `tmvs.BorderGlow`, `tmvs.Floodlights`, `tmvs.LampSkyHalos`); while the chain runs, which it does whenever a
+pack binds a `tmvs.*` key, `improved.glow` does nothing (docs/PLUGIN-API.md 8.6: the improved look's lamps, haze and sun
+disc switch off), so `BorderGlow` now binds `tmvs.BorderGlow` (TMVS' own knob, 0..5, default 1). No pass of the pack
+draws neon or lamps.
+
+**TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF ccf94a9, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
+renders TMVS' lighting, sky, haze and weather itself, ported literally from `shaders/tmvs.hlsl`, and runs them only when
+an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 82 keys the host
+knows at dafcecd (`host: tmvs.<Key>`; 112 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
+`tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
+values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. Every look file
+carries every param but `Lut`, `LutAmount` and the edge smoothing's `AntiAliasing`, `FXAA`, `SMAA` (107 keys; TMVS keeps
+`AntiAliasing` out of presets, config.cpp `isSystemField`, and sets `FXAA`/`SMAA` from it, settings.h:262-276), because the host's `apply_look` sets only the keys a file has
+and a TMVS preset replaces the whole state; applying look A and then B gives the state of B on the defaults (checked for
+all 60 looks x 60, 3600 pairs, with the host's `tmf-shaderpack` of 1963ffb). Today the host draws geometry, own sky
+(`SkyMode` 1-5), volumetric clouds, haze and the sun and sky light pass; shadows, AO, GI, reflections, water, weather
+particles, lens drops, TAA and motion blur are translated but not in the picture yet, so those keys have no effect there.
+`SkyColorDrop` (Golden Hour 7) has no ini key in TMVS (no row in config.cpp's field table); `tools/presetdump.cpp` prints
+it next to the table's fields, so it comes from `applyPreset` like the rest.
+
+TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
+`tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
+`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
+`VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TextureFiltering`,
+`RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
+(154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
+`AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
+
+Looks: `looks/<preset>.ini` is the preset at Intensity Medium (the default of a new TMVS installation),
+`looks/<preset>-low|-medium|-high|-extreme.ini` the four levels, all 15 built-in presets, in TMVS' preset format
+(`[Preset]`, `[Info] Description=`). They hold only the keys the pack has. `per_mood` picks Vibrant by day,
+Golden Hour at sunrise and sunset, Night at night. The manifest says `looks.levels: ["low","medium","high","extreme"]`:
+the host takes `<look>-<level>.ini` for the chosen look and level (`shader.look`, `shader.level`; default Medium), so
+look `vibrant` + level `high` works. The old way (look `vibrant-high`, no level) still works, since those files
+stay and the host loads `<name>.ini` when the level is not set.
+
+## What is not in it
+
+Everything of TMVS that needs more than the image and its depth: haze and fog (height fog needs the world's up
+direction and the camera's height), shadows, light, the sun glare tame on the road, neon and lamp light, sky
+modes, weather, water and reflections, the neon trail, motion blur. TAA is the host's (a host step in the pack's
+plan since 5ea3caf, below). Some of it OpenTMF
+already draws itself (its improved look), the rest needs host functions. Differences inside the ported passes:
+
+- **Auto exposure and auto focus** are eased over time as in TMVS (`1 - exp(-dt * 1.6)` and `1 - exp(-dt * 4)`,
+  src/pipeline.cpp:4275 and :4105), in the one 1x1 `r32float` target a pack may keep between frames (`persistent`;
+  `exposure-store`, `dof-focus-store` copy the new value into it). It starts as 0, so the stored exposure is the
+  value plus 200 (0 = nothing stored yet, TMVS' reset flag). TMVS also resets on a map change and a device reset;
+  the pack cannot see those, so after a cut the value eases like in a long frame.
+- **Depth of field** runs in a replay, the replay editor and the video export, and in a race or menu only with
+  `CinematicOnlyInReplays` off (`frame.mode.x`; src/plugin.cpp:6253). The video export takes TMVS' "best" settings
+  (64 and 32 samples without per-pixel turn, src/pipeline.cpp:4114). The blur reads the depth like TMVS: the
+  closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). Not in the pack: focus on
+  the car (`DofAutofocus`: needs the car's position) and click focus (photo mode); the blur is always half
+  resolution (TMVS' video export and photo mode use full resolution, a target's size is fixed in the manifest);
+  camera motion blur (needs the world matrices).
+- **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
+  sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
+  stay away.
+- **Tone curve with `GameHdr`:** TMVS takes the wide shoulder (3.0 instead of 1.7) when the lighting pass has the
+  game's float image (`u_Clean.y` = `in.hdr`, shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292, src/plugin.cpp:5941-5942).
+  OpenTMF draws that float image exactly while its TMVS chain runs with `tmvs.GameHdr` > 0.5 (renderer.rs:2431 at
+  dafcecd), and the chain runs whenever this pack is active (it binds `tmvs.*` keys), so `GameHdr` is the switch:
+  `select(1.7, 3.0, GameHdr != 0)`. (Until 520e164 the host had no float image, so the pack used 1.7 always.)
+- **Edge smoothing:** TMVS' chain is Final -> [FXAA | SMAA] -> [TAA] -> Sharpen (src/pipeline.cpp:4341-4409), so the
+  pack's `display` target is `rgba8unorm` like TMVS' `m_ldr` (A8R8G8B8, pipeline.cpp:299) with the luma in alpha
+  (PS_Final, tmvs.hlsl:4910), FXAA and SMAA read it, `sharpen` reads their output. In the game TMVS sets the switches
+  from `AntiAliasing` (`applyAntiAliasing`, settings.h:262-276: FXAA = AntiAliasing >= 1, SMAA on, TAA off), so on is
+  SMAA; FXAA only when SMAA's textures fail or for the video export's float frame (pipeline.cpp:4350). The pack keeps
+  `FXAA` and `SMAA` as params (default on, not in the looks) so that FXAA can be chosen and `tmvs_preview --set` runs
+  compare; with the defaults it does what the game does. SMAA's area and search textures are TMVS' own
+  (`src/smaa/AreaTex.h`, `SearchTex.h`, MIT, THIRD_PARTY_NOTICES.md "SMAA"), written byte for byte as PNG by
+  `tools/opentmf/make_smaa_textures.py` and declared `srgb: false`. Each of the four passes copies (or writes 0)
+  when its smoothing is off, since a pack pass always runs. TMVS turns the edge smoothing off where MSAA drew the
+  camera's edges (`g_msaa.resolved`, src/plugin.cpp:6213), in the video export with its own supersampling
+  (plugin.cpp:6292) and before TAA with its jitter (pipeline.cpp:4349, `TAANoFXAA`); since host 5ea3caf the pack does the
+  same with `frame.mode.y` (samples of the main pass) and `frame.mode.z` (samples per video frame), see below.
+- **Night lamp floor** (`NightSurfaces`, shaders/tmvs.hlsl:4868) needs the game's own image next to the lit one
+  (`s8`); TMVS runs it only with *Game light sources* off. The pack does not have it, the older games' white
+  keeping (`u_Pass1.z`: ESWC, Sunrise, Original) and the HDR10 branch neither.
+- **LUT:** `Lut` picks a LUT by index (`lut:@Lut`): the pack's own (index 0 is the identity) and then the player's
+  `.cube` files from `<data>/plugins/data/tmvs-look/luts` (TMVS' `luts` folder), -1 = none.
+- **Auto exposure at night** takes `frame.mood.x` = Night for TMVS' `nightSky || mapNight` (src/pipeline.cpp:698).
+- **Grain** is the same hash as TMVS and the same clock (`frame.time.x`), the noise is the same function.
+
+The host requirements are in my hand-off list for the OpenTMF side (not in this repo).
+
+## Files and tools
+
+- `tmvs-look/plugin.json`: written by `tools/opentmf/make_manifest.py` (params with TMVS' ranges and labels from
+  `tools/opentmf/fields.csv`, defaults = Vibrant at Medium).
+- `tmvs-look/looks/*.ini`: written by `tools/opentmf/make_looks.py` from the mod's own preset code
+  (`tools/presetdump.cpp`, `tmvs_presetdump`: applyPreset + applyIntensity for every preset and level).
+- `tools/opentmf/wgsl-check`: Rust, wgpu 31 and naga 31 (the versions OpenTMF uses). `validate` checks every pass
+  with the host's prelude (a copy of OpenTMF's `prelude.rs` of f891dc9, with `frame.mode` and `exposure.w`) and
+  that no `depth` or `r32float` input is sampled (the host binds those unfiltered); `run` runs the pack headless
+  on a frame (persistent targets as 1x1 starting at 0, `lut:@Param`, `--frame-mode 0..4`), `compare` measures two
+  images.
+- Host check: OpenTMF's own `tmf-shaderpack` crate (1963ffb, read with `git show` and built outside its repo with a
+  ten-line `Pack::load` + every look at every level) accepts the pack. Not part of this repo (GPL-3.0 code).
+- `tmvs-look/textures/smaa_area.png`, `smaa_search.png`: written by `tools/opentmf/make_smaa_textures.py` from
+  `src/smaa/AreaTex.h`, `SearchTex.h` (SMAA, MIT).
+- `tools/opentmf/tmcap.py`: a TMVS capture (F12, `.tmcap`) as the runner's input (image, OpenTMF depth, frame values).
+- `tools/opentmf/parity.py`: the pack against the mod's HLSL (`tmvs_preview`), effect by effect.
+- `tools/opentmf/package.py`: the ZIP and its index entry (`2.3.0+any`) for OpenTMF's plugin index, locally.
+
+```
+cmake --build <build> --config Release --target tmvs_presetdump tmvs_preview
+python tools/opentmf/make_looks.py <build>/Release/tmvs_presetdump.exe      (also writes plugin.json)
+cargo build --release --offline --manifest-path tools/opentmf/wgsl-check/Cargo.toml
+tmvs-wgsl-check validate opentmf/tmvs-look
+python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.exe <work dir> capture_462.tmcap ...
+```
+
+## How close it is
+
+`tools/opentmf/parity.py` on my captures 462 (sunset) and 463 (night), 2560x1440 (re-run 2026-12-20 with the pack of
+this folder; the first run also had 449, day with the sun in view, and 444, day without it, whose files are no longer
+on disk; the worst values below were from 463 in both runs, only the sunset and day cases are one capture fewer). Both sides start from the same HDR image: the game's picture, linearised, with TMVS'
+lighting pass cut out in a copy of `tmvs.hlsl` that only the script uses (that pass also tames the sun glare the
+game bakes into the road, which no screen pass can do). "Effect" is how much the case changes TMVS' own image
+(mean difference to its neutral image, 8-bit steps), the rest is TMVS against the pack, worst of the four captures.
+
+| Case | Effect | Mean diff. | 99th pct. | Pixels off > 4 | > 16 |
+|---|---|---|---|---|---|
+| neutral (tone curve only) | - | 0.51 | 2 | 0.88 % | 0.58 % |
+| Exposure 0.6 | 11.5 - 17.0 | 0.41 | 1 | 0.48 % | 0.34 % |
+| AutoExposure 1 | 0.8 - 4.2 | 0.53 | 2 | 0.84 % | 0.55 % |
+| Contrast 1.3 | 10.3 - 11.1 | 0.49 | 7 | 1.50 % | 0.13 % |
+| Saturation 1.5 | 3.1 - 12.3 | 1.51 | 32 | 5.45 % | 2.80 % |
+| Vibrance 0.8 | 1.4 - 4.2 | 0.58 | 4 | 0.98 % | 0.73 % |
+| Temperature 0.5, Tint -0.4 | 1.9 - 3.2 | 0.55 | 2 | 0.80 % | 0.53 % |
+| Lift/Gamma/Gain | 36 - 47 | 0.48 | 1 | 0.60 % | 0.44 % |
+| SplitToning 1 | 1.3 - 1.5 | 0.52 | 2 | 0.86 % | 0.59 % |
+| ToneKnee 0.85 | 0.6 - 1.4 | 0.36 | 1 | 0.44 % | 0.00 % |
+| Bloom 0.3, BloomRadius 0.9 | 5.0 - 9.1 | 0.61 | 3 | 0.95 % | 0.72 % |
+| Bloom on light above white (x16) | 10.9 - 28.9 | 0.45 | 1 | 0.60 % | 0.44 % |
+| LensFlare 1 on light above white (x16) | 0 - 1.5 | 0.51 | 2 | 0.88 % | 0.58 % |
+| ChromaticAberration 1 | 2.2 - 7.4 | 0.56 | 2 | 0.86 % | 0.59 % |
+| Vignette 0.8 | 6.2 - 12.3 | 0.68 | 5 | 1.04 % | 0.68 % |
+| FilmGrain 0.15 | 3.5 - 5.1 | 7.14 | 24 | 58 % | 8.6 % |
+| Sharpen 1 | 0.03 - 0.43 | 0.52 | 3 | 0.93 % | 0.58 % |
+| DepthOfField 1, focus 12 m | 9.2 - 14.8 | 0.65 | 4 | 0.68 % | 0.01 % |
+| LUT (a warm test look) | 5.3 - 6.8 | 0.58 | 5 | 1.01 % | 0.45 % |
+| Vibrant, Medium | 3.0 - 5.1 | 0.94 | 17 | 2.57 % | 1.06 % |
+| Vibrant, Extreme | 4.8 - 7.3 | 1.18 | 22 | 2.77 % | 1.41 % |
+| Realistic, Medium | 3.7 - 4.9 | 0.57 | 3 | 0.92 % | 0.63 % |
+| Golden Hour, High | 4.1 - 4.9 | 0.84 | 6 | 1.07 % | 0.61 % |
+| Dreamy, Medium | 6.9 - 9.3 | 0.86 | 6 | 1.15 % | 0.73 % |
+| Night, Medium | 1.5 - 3.0 | 0.65 | 3 | 0.85 % | 0.54 % |
+| Replay Cinema, Extreme | 5.9 - 8.2 | 1.15 | 4 | 0.83 % | 0.17 % |
+
+On the sunset capture every case except grain stays below 0.05 % of pixels off by more than 4
+(depth of field and Replay Cinema: 0.7 and 0.8 %, the bokeh's sample noise; the depth of field is closer than in the
+first run since the blur reads the closest depth of each 2x2 block like TMVS). The worst values above are
+all from the night capture 463, and there only on floodlights and neon: TMVS lifts what the game drew nearly
+white on night maps when *Game light sources* is off (`NightSurfaces`), which the reference had to be (its
+lamp light needs the lighting pass). With TMVS' default (on) that step does not run. Saturation 1.5 pushes these
+lamps furthest. Film grain is the same noise function on a different frame clock: equally strong (the
+same mean change), not the same pixels. The lens flare shows only where far light above 2.5 meets a visible sun
+(462); OpenTMF's scene rarely gets that bright (see above).
+
+Not compared: `GameHdr` on (the wide shoulder needs the game's float image, which neither the previewer here nor
+OpenTMF has), auto exposure and auto focus over time (one frame per run here; the host check above shows that a still
+scene gives the same picture after one and after sixty frames), and everything the reference had cut out.
+
+## In the real OpenTMF host
+
+The pack loads and runs in OpenTMF (`render-bench --shader-pack opentmf/tmvs-look --shader-look <look> --shader-level
+<level>`, the build of 2026-12-20 17:27, which is before the host's final commit f891dc9; the host's own
+`tmf-shaderpack` crate of f891dc9, built outside the OpenTMF repo, loads the manifest and all 75 looks at every level
+without a warning or an unknown key). Checked there: the look and level pick, `frame.mode.x` (no depth of field in
+mode 0, depth of field in 1 and 3, mode 3 a little smoother with its 64 samples), the persistent focus and exposure
+(one frame after a reset and sixty frames later give the same picture of a still scene, difference 0), the bound
+glow, and that `depth` and the `r32float` targets are only ever read with `textureLoad` (the host binds them
+unfiltered next to its one linear clamp sampler). The bloom pyramid, the 3D LUT (edge texel centres as in
+shaders/tmvs.hlsl:4895) and the 13-tap samples read filterable `rgba16float` and behave as in D3D9.
+
+Looks at Medium in the host's scenes (1920x1080, C15 at sunset, Sweet by day, "an easy night of tech" at night, the
+host's improved look on) against the host's own picture without a pack, and TMVS' full pipeline (`tmvs_preview`,
+Intensity Medium) against the game's own picture of my captures 462 (sunset) and 463 (night). Brightness is the mean
+of luma (x = against the base picture), contrast the standard deviation of luma, saturation the mean HSV
+saturation. The numbers are one scene each, the pictures are in `G:\Coding\_build\tmvs-opentmf-wgsl\host\`.
+
+| Scene, look | Luma | Contrast | Saturation | Clipped (> 0.98) |
+|---|---|---|---|---|
+| OpenTMF sunset, base | 0.495 | 0.186 | 0.112 | 2.8 % |
+| OpenTMF sunset, Vibrant / Realistic / Golden Hour / Night | x0.93 / 0.91 / 0.93 / 0.98 | x0.86 / 0.87 / 0.87 / 0.86 | x1.12 / 0.95 / 1.10 / 1.13 | 0 % |
+| OpenTMF day, base | 0.499 | 0.226 | 0.307 | 2.1 % |
+| OpenTMF day, Vibrant / Realistic / Golden Hour / Night | x0.91 / 0.89 / 0.91 / 0.94 | x0.91 / 0.92 / 0.94 / 0.94 | x1.16 / 0.96 / 1.03 / 1.06 | 0 % |
+| OpenTMF night, base | 0.162 | 0.172 | 0.287 | 0.9 % |
+| OpenTMF night, Vibrant / Realistic / Golden Hour / Night | x0.96 / 0.93 / 0.96 / 1.06 | x0.93 / 0.91 / 0.93 / 0.99 | x1.09 / 0.92 / 1.00 / 0.98 | 0 - 0.02 % |
+| TMVS 462 (sunset), game image | 0.419 | 0.239 | 0.276 | 1.5 % |
+| TMVS 462, Vibrant / Realistic / Golden Hour | x0.95 / 0.92 / 0.98 | x1.01 / 0.96 / 0.94 | x1.19 / 0.93 / 1.06 | 0.2 - 0.3 % |
+| TMVS 463 (night), game image | 0.213 | 0.135 | 0.213 | 0.8 % |
+| TMVS 463, Vibrant / Realistic / Night | x1.01 / 0.93 / 0.89 | x0.97 / 0.98 / 0.99 | x1.25 / 1.09 / 1.32 | 0.1 - 0.2 % |
+
+The colour mood, brightness and saturation go the way TMVS goes: Realistic a little darker and less saturated than
+Vibrant, Vibrant more saturated, highlights tamed. Where it differs, and why (measured, nothing was tuned to a
+picture):
+
+- **Contrast and highlights.** By day and at sunset the pack lowers the contrast to x0.86 - 0.94, TMVS keeps it
+  (x0.94 - 1.01), and the brightest 1 % of the picture ends at 0.77 - 0.85 where TMVS ends at 0.83 - 0.91. That is the
+  host's scene, not the pack: OpenTMF's materials are LDR (white = 1.0, its spec 8.2), the pack's tone curve puts 1.0
+  at 0.72 linear, and nothing is above it. In TMVS the lighting pass and the game's float image (`GameHdr`) put light
+  above 1 into the same curve (sun light, bounce, lamps). On identical images the pack and the HLSL differ by 0.5
+  steps on average (table below), so the curve is the same; the missing input is what is different.
+- **Saturation** of Vibrant is x1.09 - 1.16 against x1.19 - 1.25 in TMVS, same cause (less light in the lit parts, so less
+  chroma after the curve) plus the host's sky.
+- **Warming (Golden Hour) and darkening (Night by day):** TMVS' Golden Hour warms the sunset capture (red/blue 0.91 to 1.03)
+  and its Night look darkens a day capture to x0.27; in the pack Golden Hour moves red/blue by 0.02 and Night by day only
+  x0.94 - 0.98. Both come from the parts of the presets that are not screen passes (sun light and ambient tint, `SkyNight` and
+  `NightDepth` day-for-night, long shadows), which the pack does not have and OpenTMF does not offer as pack functions
+  yet (spec 8.5). On a real night map the Night look matches (x1.06 against TMVS' x0.89 on its night capture).
+- **Bloom** is the same pass; the share of clipped pixels falls from 2 - 3 % to 0 % in the host (0.2 - 0.3 % in TMVS).
+  The halos' strength is compared below (re-run 2026-12-21 on the build 1963ffb).
+
+### Re-run on OpenTMF 1963ffb (2026-12-21)
+
+Same scenes, same command lines (`render-bench --fv ... --postfx --improved 1023 --anim-time 5`, 1920x1080, MSAA 4),
+the build of the Desktop folder (1963ffb: sky, clouds, haze, light pass A/B). Pictures and numbers:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare3\` (`host\`, `halo\`, `world\`, `tmvs\`, `stats-old-new.txt`, `halo.txt`).
+
+- **The new build alone changes nothing for the pack of 3ff7239.** All 15 pictures (3 scenes x base + 4 looks) are pixel-identical to the
+  run of the 17:27 build (mean difference 0.00, every ratio above unchanged). That is by design of the host: its TMVS
+  world chain (`crates/tmf-render/src/tmvs/`) only runs when an active pack binds at least one `tmvs.<Key>` param
+  (docs/PLUGIN-API.md 8.6 at 1963ffb); the pack of that run (3ff7239) bound none (its host params were `improved.*`), so nothing ran.
+  The contrast, highlight and saturation gap of the table above is therefore unchanged.
+- **Does the world chain close it? Partly.** First experiment (a hand-picked subset, superseded by the next section): a copy with `tmvs.SunColor`, `SkyColor`,
+  `GameSunColor`, `GameHdr` bound and `SunLight` 0.45, `AmbientTint` 0.40, `FogDensity` 0.0375, `FogSunScatter` 0.45,
+  `HazeDistance` 1, `FogHeightFalloff` 0.6, `HighlightBoost` 2.6 added (the Vibrant Medium values of `tmvs_presetdump`).
+  Vibrant, host picture against the base picture, pack alone / with the chain:
+
+  | Scene | Contrast | Brightest 1 % (absolute) | Saturation | Luma |
+  |---|---|---|---|---|
+  | sunset | x0.86 / x0.86 | 0.781 / 0.782 | x1.12 / **x1.24** (TMVS x1.19) | x0.93 / x0.94 |
+  | day | x0.91 / x0.88 | 0.836 / **0.916** (TMVS 0.83 - 0.91) | x1.16 / x1.17 | x0.91 / x0.91 |
+  | night | x0.93 / **x0.95** | 0.845 / 0.856 | x1.09 / x1.10 | x0.96 / x0.97 |
+
+  So light above 1 does what the cause analysis said for the highlights (day) and the sunset saturation; the contrast
+  does not move as a whole (sunset unchanged, day lower), so "LDR input" is one cause, not the only one. Shadows, AO
+  and GI are translated but not wired in the host yet, which also keeps the dark side of the contrast where it is.
+- **Bloom halo.** Change of the picture when `Bloom` goes from 0 to the look's value (Vibrant Medium 0.06), 99.9th
+  percentile of the luma change and share of pixels that change by more than 4/255:
+
+  | Picture | 99.9th pct. | Pixels > 4/255 |
+  |---|---|---|
+  | TMVS 462 sunset, Vibrant / Night | 0.066 / 0.022 | 2.6 % / 0.6 % |
+  | TMVS 463 night, Vibrant / Night | 0.056 / 0.080 | 1.6 % / 2.7 % |
+  | OpenTMF sunset, pack alone | 0.013 | 0.1 % |
+  | OpenTMF night, pack alone | 0.012 | 0.1 % |
+  | OpenTMF sunset, pack + `tmvs.*` chain | 0.050 | 1.1 % |
+  | OpenTMF night, pack + `tmvs.*` chain | 0.025 | 0.5 % |
+
+  The pass is the same (on identical HDR images the pack's bloom differs from TMVS' by 0.34 - 0.61 steps on average,
+  also at x16 light, table above), but in the host with LDR input it is about 5 times weaker than in TMVS (Vibrant), because there is
+  hardly any light above white to bloom. With the chain's light above 1 it comes to 45 - 76 % of TMVS' value (night - sunset).
+  The mean luma moves by -1.0 to -1.7 % with bloom on in both (the bloom also pulls the highlights down), same sign.
+- **Neon glow** is not the pack's. The host's `improved.glow` (the pack binds `BorderGlow` to it) is the host's own
+  implementation of neon and lamp glow, TMVS' `BorderGlow` only covers the neon strips (lamps have `LampGlare`,
+  `LampHaze`, `Floodlights`, which stay as they are in both runs). `BorderGlow` 0 against the look's value, Vibrant:
+  host night 99.9th pct. 0.26, 19 % of pixels over 4/255, mean luma +8 %; TMVS 463 night 0.13, 1.6 %, +0.6 %;
+  host sunset 0.16, 12 %; TMVS 462 sunset 0.005, 0.04 %. Night look (factor 1.5): host 0.35 / 24 % / +11 %, TMVS 463
+  0.18 / 1.6 % / +0.7 %. So the host's glow is about twice as bright at its peaks and covers ten times more of the picture
+  than TMVS' neon glow. Caveat: different maps (my captures 462/463 against C15 and "an easy night of tech"), and the host
+  glow includes lamps. The host's glow is its own pass, so this stays a host-side difference; the pack has no way to
+  change the shape (one factor only).
+
+### With all 75 `tmvs.*` keys bound (2026-12-21)
+
+Same scenes and command lines, the pack with every look's own TMVS values (not a subset). Pictures:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare4\` (`host\`, `halo\`, `stats-before-after.txt`, `halo.txt`). The pack loads in
+the host's own `tmf-shaderpack` of 1963ffb with 0 warnings and all 75 looks apply at every level without an unknown key;
+75 params are bound to `tmvs.*`. Against the base picture (no pack), before (pack of 3ff7239) / after:
+
+| Scene, look | Luma | Contrast | Brightest 1 % | Saturation |
+|---|---|---|---|---|
+| sunset, Vibrant | x0.93 / x0.94 | x0.86 / x0.86 | 0.781 / 0.783 | x1.12 / **x1.25** |
+| sunset, Realistic | x0.91 / x0.92 | x0.87 / x0.86 | 0.772 / 0.773 | x0.95 / x0.96 |
+| sunset, Golden Hour | x0.93 / x0.95 | x0.87 / x0.82 | 0.779 / 0.760 | x1.10 / x1.26 |
+| day, Vibrant | x0.91 / x0.93 | x0.91 / x0.92 | 0.836 / **0.916** | x1.16 / x1.13 |
+| day, Realistic | x0.89 / x0.90 | x0.92 / x0.89 | 0.826 / 0.901 | x0.96 / x0.95 |
+| day, Night | x0.94 / **x0.27** | x0.94 / x0.49 | 0.848 / 0.792 | x1.06 / x1.24 |
+| night, Vibrant | x0.96 / x1.00 | x0.93 / x0.94 | 0.845 / 0.856 | x1.09 / x1.06 |
+| night, Golden Hour | x0.96 / **x1.70** | x0.93 / x1.52 | 0.844 / 0.855 | x1.00 / x0.92 |
+| night, Night | x1.06 / x0.80 | x0.99 / x0.88 | 0.880 / 0.880 | x0.98 / x1.20 |
+| TMVS 462 sunset, Vibrant / Realistic / Golden Hour | x0.95 / 0.92 / 0.98 | x1.01 / 0.96 / 0.94 | 0.910 / 0.856 / 0.828 | x1.19 / 0.93 / 1.06 |
+| TMVS 462, Night (on a sunset) | x0.27 | x0.28 | 0.322 | x1.39 |
+| TMVS 463 night, Vibrant / Realistic / Golden Hour / Night | x1.01 / 0.93 / 1.81 / 0.89 | x0.97 / 0.98 / 1.87 / 0.99 | 0.716 / 0.696 / 0.759 / 0.716 | x1.25 / 1.09 / 1.16 / 1.32 |
+
+(The full table of all 12 cases is `stats-before-after.txt`; TMVS' own images are other maps, so only the direction and size
+of the change count.) What the keys changed: the day-for-night of Night by day (x0.27, TMVS x0.27 on its sunset capture)
+and the lift of Golden Hour on a night map (x1.70, TMVS x1.81) now work, which were the two gaps named above; sunset
+saturation of Vibrant (x1.25, TMVS x1.19) and the brightest 1 % by day (0.916, TMVS 0.83 - 0.91 on its captures) too; the
+clipped share is 0.1 - 0.6 % (TMVS 0.1 - 0.3 %). Still open: the contrast at sunset stays x0.82 - 0.86 (TMVS x0.94 -
+1.01), shadows, AO and GI of the lighting pass are not in the host's picture yet, and the host's sunset is not the
+capture's, so I would not read more into single numbers. The Night look at the host's sunset is x0.63 where TMVS' sunset
+capture goes to x0.27; I did not look into why (the day-for-night factor `SkyNight` depends on the scene's sun and mood).
+
+Bloom halo again (99.9th percentile of the change by `Bloom` 0 to the look's value / pixels over 4/255), host with the
+bound keys against TMVS from the table above:
+
+| Picture | 99.9th pct. | Pixels > 4/255 |
+|---|---|---|
+| TMVS 462 sunset, Vibrant / Night | 0.066 / 0.022 | 2.6 % / 0.6 % |
+| host sunset, Vibrant / Night (before: 0.013 / 0.013) | 0.051 / 0.066 | 1.2 % / 3.0 % |
+| TMVS 463 night, Vibrant / Night | 0.056 / 0.080 | 1.6 % / 2.7 % |
+| host night, Vibrant / Night (before: 0.012 / 0.013) | 0.026 / 0.067 | 0.5 % / 2.3 % |
+
+The bloom halo is now within a factor 0.5 - 3 of TMVS' (Vibrant: 77 % at sunset, 46 % at night) where it was a fifth.
+The neon glow is unchanged (the host's own `improved.glow`, see above): 99.9th percentile 0.17 / 0.25 (Vibrant sunset /
+night), 12 % / 18 % of the pixels.
+
+### Host ccf94a9: engine lights, neon spill, AO, sun shadows, GI (2026-12-21)
+
+New in the host: lamps and particles above white (`PS_GameImageAdded`), `NeonLight` spill, point sampling as TMVS binds
+it, AO, screen-space sun shadows and GI. With the chain running, the improved look's glow, haze, sun disc and AO are off;
+the neon comes from `tmvs.BorderGlow`. Pack change: `BorderGlow` binds `tmvs.BorderGlow` instead of `improved.glow`,
+`Floodlights` and `LampSkyHalos` are new params bound to `tmvs.Floodlights` / `tmvs.LampSkyHalos` (78 `tmvs.*` keys, 105
+params), values from `tmvs_presetdump` in every look and level. The lamp input `lamps` and `tmvs.LampGlare`/`LampHaze` are
+not in 8.6 at ccf94a9 (nor in `tmf-shaderpack`), so `PS_Final`'s lamp scale is not built. Pictures and numbers:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare5\` (`host\`, `halo\`, `timing\`, `stats-4-5.txt`, `halo.txt`), the same scenes
+and command lines as before, render-bench of `G:\Coding\_build\tmnf-rust\rb-ccf94a9\`. The base pictures without a pack are
+unchanged (mean difference 0.00). Host check: `tmf-shaderpack` of ccf94a9 loads the pack with 0 warnings, 78 params bound,
+all 75 looks at every level without an unknown key, and applying look A then B equals B on the defaults for all 3600 pairs.
+
+Host picture against the base picture, previous build (1963ffb) / ccf94a9, Vibrant and the extremes; TMVS for comparison:
+
+| Scene, look | Luma | Contrast | Brightest 1 % | Saturation |
+|---|---|---|---|---|
+| sunset, Vibrant | x0.94 / x0.94 | x0.86 / x0.86 | 0.783 / 0.780 | x1.25 / x1.21 |
+| sunset, Realistic | x0.92 / x0.91 | x0.86 / x0.87 | 0.773 / 0.771 | x0.96 / x0.89 |
+| day, Vibrant | x0.93 / x0.95 | x0.92 / x0.89 | 0.916 / 0.838 | x1.13 / x1.15 |
+| day, Night | x0.27 / x0.26 | x0.49 / **x0.29** | 0.792 / **0.248** | x1.24 / x1.27 |
+| night, Vibrant | x1.00 / x1.10 | x0.94 / x1.04 | 0.856 / 0.912 | x1.06 / x1.08 |
+| night, Golden Hour | x1.70 / x1.78 | x1.52 / x1.57 | 0.855 / 0.918 | x0.92 / x0.94 |
+| night, Night | x0.80 / x0.97 | x0.88 / x1.01 | 0.880 / 0.904 | x1.20 / x1.10 |
+| TMVS 462 sunset, Vibrant | x0.95 | x1.01 | 0.910 | x1.19 |
+| TMVS 462, Night | x0.27 | x0.28 | 0.322 | x1.39 |
+| TMVS 463 night, Vibrant / Golden Hour / Night | x1.01 / 1.81 / 0.89 | x0.97 / 1.87 / 0.99 | 0.716 / 0.759 / 0.716 | x1.25 / 1.16 / 1.32 |
+
+All 12 cases: `compare5\stats-4-5.txt`. The day-for-night of Night by day now matches TMVS in the whole distribution (luma
+x0.26 / contrast x0.29 / brightest 1 % 0.248, TMVS on its sunset capture x0.27 / x0.28 / 0.322); on a night map Vibrant
+and Night come to TMVS' brightness (x1.10 against x1.01, x0.97 against x0.89), Golden Hour to its lift (x1.78 against
+x1.81). The brightest 1 % by day went back to 0.838 (0.83 - 0.91 in TMVS), the contrast at sunset is still x0.82 - 0.87
+(TMVS x0.94 - 1.01), saturation of Vibrant at sunset x1.21 (x1.19). The clipped share is 0.05 - 0.46 %.
+
+Halo (change by `Bloom` / `BorderGlow` from 0 to the look's value, 99.9th percentile of the luma change, Vibrant / Night
+look), previous build / ccf94a9 against TMVS:
+
+| | Bloom, sunset | Bloom, night | Neon, sunset | Neon, night |
+|---|---|---|---|---|
+| TMVS (462 / 463) | 0.066 / 0.022 | 0.056 / 0.080 | 0.005 / 0.003 | 0.133 / 0.177 |
+| host 1963ffb | 0.051 / 0.066 | 0.026 / 0.067 | 0.172 / 0.242 | 0.254 / 0.345 |
+| host ccf94a9 | 0.022 / 0.028 | 0.036 / 0.043 | 0.115 / 0.162 | 0.000 / 0.000 |
+
+Bloom is between 0.3 and 1.3 times TMVS' (sunset Vibrant 0.33, night Vibrant 0.64, Night look at night 0.54, Night look at
+sunset 1.3). Neon: on the night track no neon strip is in the picture, `tmvs.BorderGlow` 0 against the look's value changes
+nothing (0 pixels), where the improved look's glow (lamps included) changed 18 % of it; the sunset track changes 0.9 % (Vibrant)
+and 0.4 % (Night) of the pixels, TMVS 462 0.04 %. So the neon glow is no longer a lamp glow; no comparison with TMVS'
+night capture on a map with neon strips was made here.
+
+GPU time per pass of the host's TMVS chain (`render-bench --tmvs-timing`, C15 sunset, 1920x1080, MSAA 4, Vibrant, 300
+frames, RTX 2080 Ti): Medium and Extreme give the same chain, 1.91 ms and 1.89 ms (the levels only change the pack's own values,
+the host's passes are the same): `PS_LightSurfaceEngine` 0.52, `PS_LightingEngine` 0.20, `PS_OcclusionShadow` 0.18,
+`PS_Reflect` 0.15, `PS_GI` 0.11, `PS_Clouds` 0.09, `PS_SkyAverage` 0.07, `PS_GameImageAdded` 0.06, `PS_SpillDownSource`
+0.06, `PS_LinearDepth` 0.05, `PS_Prepare` 0.05, `PS_SpillSourceEngine` 0.05, the rest below 0.03. The host's own passes take
+0.45 ms (PostFx 0.19). The pack's passes are not in this list.
+
+### Host 520e164: material mask, lamp pyramid (2026-12-21)
+
+New in the host (fae0f35, 520e164): the material mask (`tmvs.GameMaterials`), the neon glow chain by material, the lamp
+pyramid with `tmvs.LampGlare` / `tmvs.LampHaze`, a float main target while the chain runs with `GameHdr`. Pack changes:
+
+- **`lamps` input in `final`** (binding 5, 1/8 size, `Rgba16Float`, linear: TMVS s10, `m_lampUp[0]`). `final.wgsl` adds, right
+  after the bloom mix as in `shaders/tmvs.hlsl:4794-4801`, `lamp.rgb * glare + tint * lamp.a * haze`, `tint = min((lamp.rgb + 1e-5) /
+  (luma + 1e-5), 3)`, with the scale of `src/pipeline.cpp:4263-4264` / `3330-3331`: glare = `Floodlights` x clamp(`LampGlare`, 0, 1) x
+  0.4 / 7.4416 (7.4416 = sum of 1.2^i, i = 0..4: `glareNorm`, pipeline.cpp:4240-4247), haze = `Floodlights` x max(`LampHaze`, 0) / 5
+  (`hazeNorm` 5). OpenTMF's 8.3 formula is the same as TMVS', no deviation. The pack reads `Floodlights` itself (its own
+  param, bound to `tmvs.Floodlights`); the host's pyramid holds the light at `Floodlights` 1 (as the TMVS source does), so
+  the pack must apply it. The pack's `wgsl-check` runner binds a black `lamps` image (the chain's value when it is off).
+- **`materials` is not an input.** In TMVS' `PS_Final` s13 is read in one place only: the night-map lamp floor
+  (`NightSurfaces`, `u_Lut.w`, hlsl 4868-4874, `bright *= 1 - s13.b` under a night sky), plus debug view 8. That branch runs
+  only with the game's own image s8 and without EngineLights (pipeline.cpp:4326-4331), the host's chain runs with
+  `GameHdr` (engine lights on) and a pack gets no s8. Binding the mask for it would be dead code, so the pack has no
+  `materials` input; the mask works inside the host's chain (AO, reflections, neon glow) and is steered by `tmvs.GameMaterials`.
+- **New keys:** `GameMaterials` (bool, 1), `LampGlare` (0..1), `LampHaze` (0..4) with the preset values; the other keys of
+  8.6 are the same as at ccf94a9 (TMVS_COUNT 81 = 78 + these three). 108 params, all 81 keys bound; `tmf-shaderpack` of 520e164
+  loads the pack with 0 warnings, 3600 look pairs A-then-B equal B on the defaults, `validate` 21 passes.
+
+Same scenes, command lines and measures as for ccf94a9 (`G:\Coding\_build\tmvs-opentmf-wgsl\compare6\`, render-bench
+of `G:\Coding\_build\tmnf-rust\rb-520e164\`; the base pictures without a pack are unchanged, difference 0.00). The aurora
+is not deterministic in the host (up to 4/255), so differences below that are noise. ccf94a9 / 520e164, against the base picture:
+
+| Scene, look | Luma | Contrast | Brightest 1 % | Saturation |
+|---|---|---|---|---|
+| sunset, Vibrant | x0.94 / x0.90 | x0.86 / x0.88 | 0.780 / 0.781 | x1.21 / x1.32 |
+| sunset, Golden Hour | x0.95 / x0.84 | x0.82 / x0.89 | 0.755 / 0.755 | x1.22 / x1.34 |
+| day, Vibrant | x0.95 / x0.96 | x0.89 / x0.88 | 0.838 / 0.842 | x1.15 / x1.13 |
+| day, Night | x0.26 / x0.26 | x0.29 / x0.33 | 0.248 / 0.268 | x1.27 / x1.25 |
+| night, Vibrant | x1.10 / x1.17 | x1.04 / x1.06 | 0.912 / 0.886 | x1.08 / x0.99 |
+| night, Golden Hour | x1.78 / x1.75 | x1.57 / x1.62 | 0.918 / 0.895 | x0.94 / x0.98 |
+| night, Night | x0.97 / x1.05 | x1.01 / x1.03 | 0.904 / 0.875 | x1.10 / x1.00 |
+| TMVS 462 sunset, Vibrant / Golden Hour | x0.95 / 0.98 | x1.01 / 0.94 | 0.910 / 0.828 | x1.19 / 1.06 |
+| TMVS 463 night, Vibrant / Golden Hour / Night | x1.01 / 1.81 / 0.89 | x0.97 / 1.87 / 0.99 | 0.716 / 0.759 / 0.716 | x1.25 / 1.16 / 1.32 |
+
+All 12 cases: `compare6\stats-5-6.txt`. Vibrant at sunset is now x0.90 (TMVS x0.95) and a little more saturated than
+TMVS (x1.32 against x1.19); Golden Hour at sunset got darker (x0.84, TMVS x0.98) and more contrasty (x0.89, TMVS x0.94); the
+contrast at sunset moved from x0.82 - 0.86 to x0.88 - 0.89. On the night map the brightness rose further (Vibrant x1.17, TMVS
+x1.01) and its saturation fell to x0.99 (TMVS x1.25). The Night look at night matches the brightness (x1.05, TMVS x0.89) less
+well than before (x0.97).
+
+Halos, 99.9th percentile of the luma change / pixels over 4/255, look's value against 0 (Vibrant | Night look):
+
+| | Host sunset | Host night | TMVS 462 | TMVS 463 |
+|---|---|---|---|---|
+| Bloom | 0.023 / 0.35 % \| 0.031 / 2.0 % | 0.056 / 0.7 % \| 0.053 / 1.3 % | 0.066 / 2.6 % \| 0.022 / 0.6 % | 0.056 / 1.6 % \| 0.080 / 2.7 % |
+| Neon (`BorderGlow`) | 0.151 / 1.7 % \| 0.210 / 0.7 % | 0 / 0 % \| 0 / 0 % | 0.005 / 0.04 % \| 0.003 / 0 % | 0.133 / 1.6 % \| 0.177 / 1.6 % |
+| Lamps (`LampGlare` and `LampHaze` 0) | 0.020 / 0.25 % \| 0.043 / 0.7 % | **0.059 / 22 %** \| **0.064 / 25 %** | - | 0.055 / 3.8 % \| 0.121 / 7.5 % |
+
+(ccf94a9 values for comparison: Bloom host night 0.036 / 0.043, sunset 0.022 / 0.028.) Bloom is now level with TMVS at
+night (Vibrant 0.056 = 0.056) and below it at sunset (0.023 against 0.066). The lamps' glow has a peak like TMVS' (0.06 against
+0.055 - 0.12) but covers 22 - 25 % of the picture where TMVS' covers 4 - 7 % (different map: C15 / "an easy night of tech" against
+463, so the area is only a hint, the peak is the more reliable number). The neon glow with the material mask: the night track has no
+neon strip in the picture (0 pixels), the sunset track 0.15 / 0.21 (TMVS 462: 0.005 / 0.003), so on that map the host paints a neon
+glow where TMVS paints almost none; I did not find out what it takes for neon (colour or material class) there.
+
+Golden Hour by day with the long shadows (host: Sweet; TMVS: my captures 471 and 475, IslandA1; **another map**, only a rough
+comparison): `LongShadows` 0 against the look's value changes the host picture by 3.0 % of the pixels over 4/255, mean luma -0.0015,
+99.9th percentile 0.006; in TMVS 27 % (471) and 35 % (475) of the pixels, mean luma -0.010 and -0.016. The long shadows are about
+5 - 10 times weaker in the host picture (shadows off altogether: -0.004 mean luma in the host, -0.012 / -0.018 in TMVS), which can be the
+map (Sweet is open) as much as the host.
+
+GPU time (`--tmvs-timing`, C15 sunset, 1920x1080, MSAA 4, Vibrant, 300 frames, RTX 2080 Ti): chain Medium 2.63 ms, Extreme 2.45 ms
+(ccf94a9: 1.91 / 1.89), the pack's own passes 0.43 ms in both (`final` 0.085, `exposure-meter` 0.055, `sharpen` 0.052,
+`display` 0.035, `dof-composite` 0.033, `bloom-down-1` 0.029, `depth copy` and `hdr out` 0.025 each, all others below 0.02),
+the host's own passes 0.53 ms. Largest chain passes: `PS_LightSurfaceEngine` 0.52, `PS_LightingEngine` 0.21 - 0.22,
+`PS_OcclusionShadow` 0.20, `PS_Reflect` 0.15, `PS_GI` 0.11, `PS_Volumetric` 0.085, `PS_Clouds` 0.085. The frame rate of the
+run was 118 / 151 FPS (median 7.2 / 5.9 ms, p99 33 / 21 ms) against 284 / 264 at ccf94a9 with the GPU passes adding up to only about 3.6
+ms: the frame is not GPU-bound in this run (the host's CPU side or another process on the machine), I did not look into it.
+
+### Host dafcecd: GameHdr shoulder, SkyColorDrop, FXAA and SMAA (2026-12-21)
+
+Pack changes: the tone shoulder takes 3.0 with `GameHdr` (above, "Tone curve with `GameHdr`"); `SkyColorDrop` is bound to
+`tmvs.SkyColorDrop` (the only new key in 8.6 at dafcecd; 82 keys, 112 params; Golden Hour 7 at every level, every other
+look 0); FXAA and SMAA as four after-scene passes (above, "Edge smoothing"); `display` is `rgba8unorm` with the luma in
+alpha. Host check: `tmf-shaderpack` of dafcecd loads the pack with 0 warnings, 82 params bound to `tmvs.*`, all 75 looks at
+every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults; `validate` 25 passes.
+
+Against TMVS on my own captures: OpenTMF's `render-bench --tmcap-input` (dafcecd, `G:\Coding\_build\tmnf-rust\rb-dafcecd\`)
+feeds the capture's float image, added light, depth and materials into the host chain and the pack, `tmvs_preview` renders
+the same capture with the same preset at Medium (OpenTMF's `capab.sh`, my copy `compare7\capab7.sh`). Golden Hour with
+`SunElevation=-1` on both sides, since `tmvs_preview` does not apply the preset's sun height (preview.cpp:1076-1081). Mean
+absolute difference in 8-bit steps (and pixels off by more than 8), pack of c5d59e1 / this pack, 2560x1440, MSAA 8:
+
+| Capture | Vibrant | Golden Hour |
+|---|---|---|
+| 462 | 2.68 (14.0 %) / 0.80 (0.32 %) | 6.04 (26.1 %) / 0.85 (0.31 %) |
+| 463 | 1.45 (7.9 %) / 0.88 (0.16 %) | 8.59 (42.2 %) / 1.27 (0.60 %) |
+| 464 | 2.87 (15.7 %) / 0.80 (0.30 %) | 6.69 (26.6 %) / 0.85 (0.29 %) |
+| 465 | 2.88 (15.8 %) / 0.80 (0.32 %) | 6.21 (26.5 %) / 0.84 (0.29 %) |
+
+Both sides with their defaults, so TMVS' reference has SMAA and the old pack had none. With the edge smoothing off on both
+sides (`FXAA=0`) the old pack gives 2.28 - 2.50 (Vibrant, 462/464/465) and 5.68 - 8.35 (Golden Hour), this one 0.75 - 0.85.
+What did it: Golden Hour on 462 with `SkyColorDrop` 0 is 4.08 (with it 0.85); the rest is the shoulder (and the 8-bit display
+target). SMAA and FXAA themselves, as the change they make to each side's own image (with against without): SMAA changes
+5.12 % / 5.07 % of the pixels (pack / TMVS, 462 Vibrant; 4.79 / 4.74 % on 464, 2.60 / 2.56 % on 463), on the same pixels
+(4.63 % both), with a correlation of 0.95 and a mean absolute change of 0.469 / 0.464; FXAA (`SMAA=0`) on 464: 8.67 / 8.65 %,
+correlation 0.97. The remaining difference at the edges (0.2 - 0.3 % of the pixels over 8) is where the input differs
+slightly and the edge detection decides the other way. Pictures and numbers: `G:\Coding\_build\tmvs-opentmf-wgsl\compare7\`
+(`before\`, `after\`, `attrib\`, `before.txt`, `after.txt`, `aaeffect.py`). Not measured: GPU time of the four new passes
+(they run, copying, also with the edge smoothing off).
+
+### Host 5ea3caf: TAA host step, MSAA in the prelude (2026-12-21)
+
+OpenTMF 5ea3caf (PLUGIN-API 8.3 and 8.6) runs TMVS' TAA (`PS_TAA`) itself, at the place a pack's plan names with
+`{"host": "taa", "input": ..., "output": ...}`, and gives the prelude `frame.mode.y` (MSAA samples of the main pass, 1 = off)
+and `frame.mode.z` (samples per video frame in the export, else 1). Pack changes:
+
+- **Plan:** `{"host": "taa", "input": "aa_out", "output": "taa_out"}` between `smaa-blend` and `sharpen`, as TMVS' chain
+  Final -> [FXAA | SMAA] -> [TAA] -> Sharpen (src/pipeline.cpp:4356, TAA 4412-4438). `aa_out` is `rgba8unorm` (TMVS' TAA
+  reads `m_ldr`/`m_ldr2`, A8R8G8B8, pipeline.cpp:299-300), `taa_out` `rgba16float` (TMVS writes `m_taa`, A16B16G16R16F,
+  pipeline.cpp:4345-4346). `sharpen` reads `taa_out`; with TAA off the host lets it read `aa_out` under that name (no copy).
+- **Sharpening with TAA:** `sharpen.wgsl` takes `TAASharpen` as TMVS' `u_Pass1.x` (`taaSharpen = TAA && TAASharpen > 0.001`,
+  pipeline.cpp:4352-4355, 4450): the pass also runs at `Sharpen` 0, keeps the pixel where `Sharpen` is 0 and adds the
+  wider 3x3 term (shaders/tmvs.hlsl:5162, 5187-5202). "TAA ran" is `TAA` on, since the host runs its step exactly then.
+- **Edge smoothing off** where TMVS turns it off: `frame.mode.y` > 1 (plugin.cpp:6213), `frame.mode.z` > 1
+  (plugin.cpp:6292), and `TAA` with `TAAJitter` (pipeline.cpp:4349; `TAANoFXAA` is on in TMVS, settings.h:96 and 270, and
+  not a pack param). With the host's MSAA on, the pack therefore draws no FXAA/SMAA, as TMVS with the game's MSAA.
+- **Params:** `TAA`, `TAAJitter`, `TAASharpen`, `TAACrisp`, `TAARawSamples` were already bound to `tmvs.*`; their defaults
+  are TMVS' (settings.h:65, 97-99, 254: off, on, 0.5, 0, off). They are no longer in the looks (102 keys per look):
+  `TAAJitter`, `TAASharpen`, `TAACrisp`, `TAARawSamples` are installation settings (config.cpp:600 `isSystemField`, kept by
+  `applyPreset`, config.cpp:1643-1646), `TAA` is set from `AntiAliasing` in the game like `FXAA`/`SMAA`.
+- **Deviation:** TMVS 2.2 keeps TAA off in the game (`applyAntiAliasing`, settings.h:267-268, also `TAAJitter` off; the
+  menu has no TAA any more, settings.h:262-265). The pack offers it as an opt-in param with the field defaults, so with
+  `TAA` on it behaves like TMVS before 2.2 (and VR), not like the 2.2 menu. TAA itself, its jitter, `TAACrisp`,
+  `TAARawSamples` and the missing neon-trail and overlay terms are the host's (PLUGIN-API 8.6 at 5ea3caf).
+- **Tools:** `wgsl-check` skips host steps and reads a step's output as its input (its runner has no TAA), loads `texture:`
+  inputs (PNG, `srgb` as the host) and sets `frame.mode.yz` to 1.
+
+Checks (CPU only; no picture comparison and no GPU run, while OpenTMF measures its frame rate): `validate` 25 passes;
+OpenTMF's `tmf-shaderpack` of 5ea3caf, built outside its repo (`G:\Coding\_build\tmvs-opentmf-wgsl\hostpack6`), loads the
+pack with 0 warnings, the TAA step before pass 5 of after-scene (`sharpen`) with `aa_out` -> `taa_out`, 82 params bound, all
+75 looks at every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults.
+
+Pictures (short runs, no timing), OpenTMF's `render-bench` of 5ea3caf built outside its repo
+(`G:\Coding\_build\tmvs-opentmf-wgsl\rb-5ea3caf\`), `compare8\capab8.sh` (capab7 with the MSAA count as a parameter):
+
+- **No MSAA:** this pack and the one of 8320eb6 give the same image to the pixel on 462 - 465, Vibrant and Golden Hour
+  (`SunElevation=-1`); against TMVS the numbers of the table above (Vibrant 0.80 / 0.88 / 0.80 / 0.80, Golden Hour
+  0.85 / 1.27 / 0.85 / 0.84).
+- **MSAA 8:** the pack with its defaults gives the same image to the pixel as with `FXAA=0`, so it draws no edge smoothing;
+  against TMVS with `FXAA=0` Vibrant 0.75 / 0.85 / 0.75 / 0.75, Golden Hour 0.80 / 1.24 / 0.80 / 0.79.
+- **TAA on** (no MSAA, 462 and 464): runs, no black or broken pixels, edges softer, against our image without smoothing
+  1.5 - 1.7 (4 - 5 % of the pixels over 8) and 0.5 - 1.0 steps brighter (also with `TAASharpen` 0; 1.46 without jitter).
+  `render-bench --tmcap-input` feeds the same still capture every frame, so the jitter only shifts a fixed image; not
+  comparable with TMVS, whose `tmvs_preview` has no frame sequence. Not checked: where the brightening comes from (host).
+- **`wgsl-check run`** with the SMAA textures and the host step: SMAA against none 0.59, FXAA against none 0.94; `--dump`
+  of a host step's output now shows its input (before: the empty declared target).
+
+Numbers and pictures: `G:\Coding\_build\tmvs-opentmf-wgsl\compare8\` (`checks.txt`, `run1.txt` - `run3.txt`, `taa\`).
