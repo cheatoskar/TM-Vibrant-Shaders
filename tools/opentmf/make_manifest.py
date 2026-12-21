@@ -50,7 +50,7 @@ PARAMS = [
 ]
 
 # The TMVS settings the host renders itself: `tmvs.<Key>` (OpenTMF docs/PLUGIN-API.md 8.6 and crates/tmf-shaderpack/src/tmvs.rs
-# at ccf94a9, 78 keys). A pack param with "host": "tmvs.<Key>" drives the host's TMVS world passes; they run only when at
+# at 520e164, 81 keys). A pack param with "host": "tmvs.<Key>" drives the host's TMVS world passes; they run only when at
 # least one such param exists. Every key is bound (BorderGlow too: while the chain runs the host's improved.glow does nothing); the ones that the screen passes already use (SunColor, SkyColor,
 # GameSunColor, GameHdr, CinematicOnlyInReplays) keep their place in PARAMS, the others are appended in the host's order.
 HOST_KEYS = [
@@ -60,7 +60,7 @@ HOST_KEYS = [
     "SkyRotation", "SunGlow", "CloudAmount", "StarAmount", "AuroraSpeed", "SkyEffectSize", "BlackHoleAzimuth",
     "BlackHoleElevation", "PlanetType", "PlanetSize", "PlanetView", "PlanetAzimuth", "PlanetElevation",
     "VolumetricClouds", "CloudCoverage", "CloudHeight", "FogDensity", "HazeDistance", "FogHeightFalloff",
-    "FogSunScatter", "VolumetricLight", "HighlightBoost", "BorderGlow", "Floodlights", "LampSkyHalos", "GameHdr", "Rain", "Snow", "Wetness", "Puddles", "SnowCover",
+    "FogSunScatter", "VolumetricLight", "HighlightBoost", "BorderGlow", "Floodlights", "LampGlare", "LampHaze", "LampSkyHalos", "GameHdr", "GameMaterials", "Rain", "Snow", "Wetness", "Puddles", "SnowCover",
     "Lightning", "Wind", "LensDrops", "WeatherShelter", "Spray", "WeatherSound", "Reflections", "ReflectionBlur",
     "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
@@ -150,7 +150,7 @@ def main():
     passes += [
         {"name": "exposure-meter", "shader": "passes/meter.wgsl", "inputs": ["bd4", "adapted"], "output": "adapt_next", "slot": "hdr"},
         {"name": "exposure-store", "shader": "passes/store.wgsl", "inputs": ["adapt_next"], "output": "adapted", "slot": "hdr"},
-        {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted"], "output": "scene", "slot": "hdr"},
+        {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted", "lamps"], "output": "scene", "slot": "hdr"},
         {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:@Lut"], "output": "display", "slot": "after-scene"},
         {"name": "sharpen", "shader": "passes/sharpen.wgsl", "inputs": ["display", "depth"], "output": "scene", "slot": "after-scene"},
     ]

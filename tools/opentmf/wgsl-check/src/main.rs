@@ -641,6 +641,7 @@ fn run(args: &[String]) -> Result<(), String> {
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
     let depth = make_tex(&g, "depth", w, h, wgpu::TextureFormat::R32Float);
+    let lamps = make_tex(&g, "lamps", (w / 8).max(1), (h / 8).max(1), wgpu::TextureFormat::Rgba16Float);
     g.queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture: &depth.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         &depth_raw,
@@ -758,6 +759,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     views.push((&scene.view, d2, true));
                 } else if inp == "depth" {
                     views.push((&depth.view, d2, false));
+                } else if inp == "lamps" {
+                    // The host's lamp pyramid (1/8 size, rgba16float, linear): black here, as when the chain does not run.
+                    views.push((&lamps.view, d2, true));
                 } else if let Some(l) = inp.strip_prefix("lut:") {
                     // lut:@Param is the LUT the param picks (an index into the pack's LUTs, -1 = the neutral one).
                     let wanted: String = if let Some(param) = l.strip_prefix('@') {

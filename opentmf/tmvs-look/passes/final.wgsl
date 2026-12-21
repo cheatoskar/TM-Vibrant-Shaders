@@ -3,16 +3,19 @@
 // The host's own tone curve and colour grade after the hdr slot must then do nothing (tmvs-needs.md).
 //
 // inputs: cine (the scene after the depth of field, linear light), bu1 (bloom, 1/2), bd3 (pyramid level 1/8,
-//         lens flare), depth, adapted (auto exposure, the log luminance + 200 meter.wgsl stored)
+//         lens flare), depth, adapted (auto exposure, the log luminance + 200 meter.wgsl stored), lamps (the host's
+//         lamp pyramid, TMVS s10: 1/8 size, rgb the lamps' glare light, a what the haze took from them)
 //
 // Not here, because they are not screen passes: the light shafts (GodRays, the host's improved.shafts adds them
-// before this slot), the lamp glare and haze glow (LampGlare, LampHaze: the game's lamp light), the night-map
-// lamp floor (only without EngineLights) and the older games' white keeping (ESWC, Sunrise, Original only).
+// before this slot), the night-map lamp floor (only without EngineLights; it is the only use of the materials mask s13
+// in PS_Final, with the game's own image s8, which a pack does not get) and the older games' white keeping (ESWC,
+// Sunrise, Original only).
 @group(1) @binding(0) var scene_tex: texture_2d<f32>;
 @group(1) @binding(1) var bloom_tex: texture_2d<f32>;
 @group(1) @binding(2) var flare_tex: texture_2d<f32>;
 @group(1) @binding(3) var depth_tex: texture_2d<f32>;
 @group(1) @binding(4) var adapted_tex: texture_2d<f32>;
+@group(1) @binding(5) var lamps_tex: texture_2d<f32>;
 
 const STORED_OFFSET: f32 = 200.0;
 
@@ -128,6 +131,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Bloom.
     let bloom = textureSampleLevel(bloom_tex, samp, uv, 0.0).rgb;
     c = mix(c, bloom, params.Bloom);
+    // Lamp glare (shaders/tmvs.hlsl:4794, scale as src/pipeline.cpp:4263-4264): some of the light the lighting pass took
+    // from the lamps' core (LampGlare, the pyramid's weights 1.2^i, i = 0..4: 7.4416), and the light the haze took from
+    // them, scattered around them in the air (LampHaze, 5 levels of weight 1), in their colour. The host's pyramid holds
+    // the lamps' light at Floodlights 1 and is black without the chain, without GameHdr or with both knobs at 0.
+    let lamp_glare = params.Floodlights * clamp(params.LampGlare, 0.0, 1.0) * 0.4 / 7.4416;
+    let lamp_haze = params.Floodlights * max(params.LampHaze, 0.0) / 5.0;
+    if (lamp_glare + lamp_haze > 0.0) {
+        let lamp = textureSampleLevel(lamps_tex, samp, uv, 0.0);
+        let tint = min((lamp.rgb + vec3<f32>(1e-5)) / (luma(lamp.rgb) + 1e-5), vec3<f32>(3.0));
+        c += lamp.rgb * lamp_glare + tint * lamp.a * lamp_haze;
+    }
     // Lens flare: ghosts of the visible sun only.
     let fade = sun_fade();
     if (params.LensFlare * fade > 0.0) {

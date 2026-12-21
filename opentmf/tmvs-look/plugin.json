@@ -338,7 +338,8 @@
           "bu1",
           "bd3",
           "depth",
-          "adapted"
+          "adapted",
+          "lamps"
         ],
         "output": "scene",
         "slot": "hdr"
@@ -1075,12 +1076,40 @@
         "host": "tmvs.Floodlights"
       },
       {
+        "name": "LampGlare",
+        "type": "float",
+        "label": "Lamp glare",
+        "group": "Bloom and lens",
+        "default": 0.7,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.LampGlare"
+      },
+      {
+        "name": "LampHaze",
+        "type": "float",
+        "label": "Lamp haze glow",
+        "group": "Bloom and lens",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 4.0,
+        "host": "tmvs.LampHaze"
+      },
+      {
         "name": "LampSkyHalos",
         "type": "bool",
         "label": "Lamp halos over the sky",
         "group": "Bloom and lens",
         "default": false,
         "host": "tmvs.LampSkyHalos"
+      },
+      {
+        "name": "GameMaterials",
+        "type": "bool",
+        "label": "Game materials",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.GameMaterials"
       },
       {
         "name": "Rain",
