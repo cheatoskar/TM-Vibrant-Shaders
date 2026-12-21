@@ -33,9 +33,10 @@ renders TMVS' lighting, sky, haze and weather itself, ported literally from `sha
 an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 75 keys the host
 knows (`host: tmvs.<Key>`; 103 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
 `tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
-values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. A look file
-carries a world key only where some preset or level changes it; a constant (TMVS' default, the param's default) is not
-written, so switching a look does not reset a value the player changed. Today the host draws geometry, own sky
+values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. Every look file
+carries every param but `Lut` and `LutAmount` (101 keys), because the host's `apply_look` sets only the keys a file has
+and a TMVS preset replaces the whole state; applying look A and then B gives the state of B on the defaults (checked for
+all 60 looks x 60, 3600 pairs, with the host's `tmf-shaderpack` of 1963ffb). Today the host draws geometry, own sky
 (`SkyMode` 1-5), volumetric clouds, haze and the sun and sky light pass; shadows, AO, GI, reflections, water, weather
 particles, lens drops, TAA and motion blur are translated but not in the picture yet, so those keys have no effect there
 (`GameHdr` is also still not used by the pack's own tone curve, see above).
