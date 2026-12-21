@@ -525,5 +525,21 @@ and `frame.mode.z` (samples per video frame in the export, else 1). Pack changes
 Checks (CPU only; no picture comparison and no GPU run, while OpenTMF measures its frame rate): `validate` 25 passes;
 OpenTMF's `tmf-shaderpack` of 5ea3caf, built outside its repo (`G:\Coding\_build\tmvs-opentmf-wgsl\hostpack6`), loads the
 pack with 0 warnings, the TAA step before pass 5 of after-scene (`sharpen`) with `aa_out` -> `taa_out`, 82 params bound, all
-75 looks at every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults. Not run: the new
-`wgsl-check` runner (texture and host-step code), the pack with TAA in the host, and the pictures against TMVS.
+75 looks at every level without an unknown key, 3600 look pairs A-then-B equal B on the defaults.
+
+Pictures (short runs, no timing), OpenTMF's `render-bench` of 5ea3caf built outside its repo
+(`G:\Coding\_build\tmvs-opentmf-wgsl\rb-5ea3caf\`), `compare8\capab8.sh` (capab7 with the MSAA count as a parameter):
+
+- **No MSAA:** this pack and the one of 8320eb6 give the same image to the pixel on 462 - 465, Vibrant and Golden Hour
+  (`SunElevation=-1`); against TMVS the numbers of the table above (Vibrant 0.80 / 0.88 / 0.80 / 0.80, Golden Hour
+  0.85 / 1.27 / 0.85 / 0.84).
+- **MSAA 8:** the pack with its defaults gives the same image to the pixel as with `FXAA=0`, so it draws no edge smoothing;
+  against TMVS with `FXAA=0` Vibrant 0.75 / 0.85 / 0.75 / 0.75, Golden Hour 0.80 / 1.24 / 0.80 / 0.79.
+- **TAA on** (no MSAA, 462 and 464): runs, no black or broken pixels, edges softer, against our image without smoothing
+  1.5 - 1.7 (4 - 5 % of the pixels over 8) and 0.5 - 1.0 steps brighter (also with `TAASharpen` 0; 1.46 without jitter).
+  `render-bench --tmcap-input` feeds the same still capture every frame, so the jitter only shifts a fixed image; not
+  comparable with TMVS, whose `tmvs_preview` has no frame sequence. Not checked: where the brightening comes from (host).
+- **`wgsl-check run`** with the SMAA textures and the host step: SMAA against none 0.59, FXAA against none 0.94; `--dump`
+  of a host step's output now shows its input (before: the empty declared target).
+
+Numbers and pictures: `G:\Coding\_build\tmvs-opentmf-wgsl\compare8\` (`checks.txt`, `run1.txt` - `run3.txt`, `taa\`).

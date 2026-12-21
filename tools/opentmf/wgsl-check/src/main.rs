@@ -832,6 +832,8 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 
     for (name, file) in &dumps {
+        // A host step's output (taa_out) is its input here, as for the passes that read it.
+        let name = aliases.get(name.as_str()).unwrap_or(name);
         let t = if name == "scene" { &scene } else { targets.get(name).ok_or(format!("--dump: no target {name}"))? };
         let o = make_tex(&g, "dump", t.w, t.h, wgpu::TextureFormat::Rgba8Unorm);
         draw(&tool_src, "tool_dump", &[(&t.view, d2, filterable(t.format))], &o, &g0_ldr)?;
