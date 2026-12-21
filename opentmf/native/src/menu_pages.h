@@ -20,8 +20,13 @@ struct MenuContext {
     std::vector<std::string> luts;     // the LUT choices in the host's order: the pack's, then <data>/luts/*.cube
     std::string menuKey = "F8", effectsKey = "F7";
     ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
+    bool canPicture = false;           // the host takes pictures of the game (capture_view)
     ImTextureID (*icon)(int size) = nullptr;                     // the mod's icon for the header, size pixels
     bool (*open)(const std::string& target) = nullptr;           // a folder or web page; null or false: copied instead
+    // The comments of the map open in the editor (false: none open), and putting new ones there. Null: not in this OpenTMF.
+    bool (*mapComments)(std::string& comments) = nullptr;
+    bool (*setMapComments)(const std::string& comments) = nullptr;
+    std::string userFolder;            // the player's TrackMania folder (Skins, Tracks)
     std::string dataFolder;            // <data>/plugins/data/tmvs-look
     std::string version;
     bool showOverlay = false;          // the menu window (TMVS: config.showOverlay, F8; not saved)
@@ -55,6 +60,7 @@ void drawAboutPage(MenuContext& m);
 
 // The menu window over the game (menu.cpp:3395 drawMenu), from draw_overlay. Returns whether it is still open.
 bool drawMenuWindow(MenuContext& m);
+bool setAuthorsShader(MenuContext& m); // the current look into the comments of the map open in the editor
 void detachMenuPage(MenuContext& m, int id); // the page (ui::Page) in a window of its own
 // The short entry under Mods: open the window, preset, Intensity, presets per map type, Effects.
 void drawModsPage(MenuContext& m);

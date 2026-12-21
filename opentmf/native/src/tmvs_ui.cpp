@@ -12,6 +12,8 @@ namespace ui {
 Theme g_theme;
 float g_scale = 1.0f;
 ImFont* g_fontTitle = nullptr;
+const cost::Times* (*g_gpuTimes)() = nullptr;
+float titleSize() { return g_fontTitle->FontSize * g_fontTitle->Scale; }
 const ImVec4 kOrange(1.00f, 0.62f, 0.22f, 1.0f); // Classic's accent (menu.cpp)
 ImVec4 g_accent = kOrange;
 float g_controlW = 0.0f;
@@ -188,10 +190,16 @@ Frame::Frame(const HorizonHostApi* h, bool ownStyle) : m_style(ownStyle), m_save
     g_theme = themeOf(s);
     g_accent = themed() ? g_theme.accent : kOrange;
     g_fontTitle = s && s->font_title ? static_cast<ImFont*>(s->font_title) : ImGui::GetFont();
+    m_title = g_fontTitle;
+    m_titleScale = g_fontTitle->Scale;
+    // Classic: TMVS' body and title are 17 and 22 pixels (menu.cpp:3802); OpenTMF's Classic title is a lot bigger, and the
+    // side bar's names ran out of it.
+    if (ownStyle && !themed() && g_fontTitle != ImGui::GetFont()) g_fontTitle->Scale = ImGui::GetFontSize() * (22.0f / 17.0f) / g_fontTitle->FontSize;
     if (ownStyle) ImGui::GetStyle() = themed() ? themeStyle(g_theme) : classicStyle(g_scale);
 }
 
 Frame::~Frame() {
+    m_title->Scale = m_titleScale;
     if (m_style) ImGui::GetStyle() = m_saved;
 }
 
@@ -221,30 +229,6 @@ void explain(const char* key, const char* title, const char* text, const char* n
         return;
     }
     if (!all.empty()) showTip(all.c_str());
-}
-
-
-// The group of the Performance page a setting's cost is measured in (menu.cpp kCostGroups), -1: none of its own. "Key*": every key starting
-// with Key; the first match counts.
-int costGroupOf(const char* key) {
-    static const struct {
-        const char* key;
-        int group;
-    } kMap[] = {
-        {"AOStrength", 1}, {"AORadius", 1}, {"ShadowStrength", 1}, {"ShadowLength", 1}, {"LongShadow*", 2}, {"VolumetricLight", 3},
-        {"GlobalIllumination", 4}, {"NeonTrail", 5}, {"Trail*", 5}, {"SkyMode", 6}, {"CloudAmount", 6}, {"Star*", 6}, {"Planet*", 6},
-        {"BlackHole*", 6}, {"SkyEffectSize", 6}, {"AuroraSpeed", 6}, {"VolumetricClouds", 7}, {"Cloud*", 7}, {"Reflection*", 8},
-        {"NeonLight", 9}, {"Floodlights", 10}, {"Lamp*", 10}, {"CarHeadlight*", 11}, {"Fog*", 11}, {"Haze*", 11}, {"Wetness", 11},
-        {"Puddles", 11}, {"SnowCover", 11}, {"GrassDetail", 11}, {"Rain", 12}, {"Snow", 12}, {"WaterSplash", 12}, {"Water*", 13},
-        {"MotionBlur", 14}, {"DepthOfField", 14}, {"FocusDistance", 14}, {"BokehSize", 14}, {"DofAutofocus", 14}, {"GodRay*", 15},
-        {"Bloom*", 16}, {"Exposure", 17}, {"Contrast", 17}, {"Saturation", 17}, {"Vibrance", 17}, {"AntiAliasing", 18}, {"MSAASamples", 18}, {"TextureFiltering", 18}, {"RoadShimmerFix", 18}, {"RoadSheenFix", 18}, {"Sharpen", 19},
-    };
-    if (!key || !*key) return -1;
-    for (const auto& m : kMap) {
-        const size_t n = std::strlen(m.key);
-        if (m.key[n - 1] == '*' ? !std::strncmp(key, m.key, n - 1) : !std::strcmp(key, m.key)) return m.group;
-    }
-    return -1;
 }
 
 // Each part of the menu has its own muted colour (header, slider grab, check mark), so you
@@ -892,7 +876,7 @@ bool panel(const PanelDef& def) {
                       ImGuiWindowFlags_NoScrollWithMouse); // the wheel scrolls the page, not the (never scrolling) panel
     // Title with a short bar in the group's colour; a foldable panel opens and closes on it.
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float h = g_fontTitle->FontSize * 0.8f;
+    const float h = titleSize() * 0.8f;
     const bool open = panelOpen(def);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (def.foldable) {
@@ -1127,11 +1111,24 @@ void helpPanel(float w, const char* title, const char* hint) {
     const ImVec2 headSize = tf->CalcTextSizeA(ts, FLT_MAX, inner, head.c_str());
     const ImVec2 textSize = text.empty() ? ImVec2(0.0f, 0.0f) : bf->CalcTextSizeA(bf->FontSize, FLT_MAX, inner, text.c_str());
     // What it costs: its effect's GPU time this frame (the Performance page's groups).
-    const int group = any ? costGroupOf(g_help.key.c_str()) : -1;
-    char cost[96] = "";
-    const int level = 0;
+    const int group = any ? cost::groupOfSetting(g_help.key.c_str()) : -1;
+    char costLine[96] = "";
+    int level = 0;
     if (group >= 0) {
-        std::snprintf(cost, sizeof(cost), "Not measured in this game."); // OpenTMF gives a plugin no pass times yet
+        const cost::Times* times = g_gpuTimes ? g_gpuTimes() : nullptr;
+        if (!times) {
+            std::snprintf(costLine, sizeof(costLine), "Not measured in this game.");
+        } else if (times->total <= 0.0f) {
+            std::snprintf(costLine, sizeof(costLine), "Measuring...");
+        } else {
+            const float ms = times->group[group];
+            if (ms < 0.005f) {
+                std::snprintf(costLine, sizeof(costLine), "Off right now.");
+            } else {
+                level = ms < 0.25f ? 1 : ms < 0.6f ? 2 : ms < 1.2f ? 3 : 4;
+                std::snprintf(costLine, sizeof(costLine), "%.2f ms now at %.0fp", static_cast<double>(ms), static_cast<double>(ImGui::GetIO().DisplaySize.y));
+            }
+        }
     }
     const float labelH = lf->CalcTextSizeA(ls, FLT_MAX, 0.0f, "Ag").y, smallH = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0.0f, "Ag").y;
     const float bar = std::max(3.0f, std::floor(6.0f * s));
@@ -1158,7 +1155,7 @@ void helpPanel(float w, const char* title, const char* hint) {
             dl->AddRectFilled(ImVec2(sx, y), ImVec2(std::floor(sx + segment), y + bar), i < level ? themeColour(g_theme.accent) : rgba(255, 255, 255, 0.2f));
         }
         y += bar + 6.0f * s;
-        dl->AddText(sf, sf->FontSize, ImVec2(x, y), themeColour(g_theme.muted), cost);
+        dl->AddText(sf, sf->FontSize, ImVec2(x, y), themeColour(g_theme.muted), costLine);
     }
     ImGui::Dummy(ImVec2(w, h));
 }

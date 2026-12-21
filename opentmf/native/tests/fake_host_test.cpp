@@ -17,7 +17,11 @@
 #include <vector>
 
 #include "opentmf_imgui.h"
+#include "cost.h"
 #include "opentmf_plugin.h"
+#include "packs.h"
+#include "shots.h"
+#include "thumbs.h"
 #include "tmvs_model.h"
 #include "tmvs_ui.h"
 
@@ -35,6 +39,12 @@ extern "C" int32_t tmvs_test_menu_page(void);
 extern "C" void tmvs_test_detach(int32_t page);
 extern "C" void tmvs_test_full(int32_t on);
 extern "C" int32_t tmvs_test_pictures(void);
+extern "C" int32_t tmvs_test_save(const char* name);
+extern "C" void tmvs_test_request_picture(const char* name);
+extern "C" int32_t tmvs_test_picture(const char* name);
+extern "C" int32_t tmvs_test_authors_shader(void);
+extern "C" void tmvs_test_value(const char* key, float v);
+extern "C" void tmvs_test_text(const char* key, const char* v);
 extern "C" const char* tmvs_test_share(void);
 
 namespace fs = std::filesystem;
@@ -62,6 +72,7 @@ std::vector<Hotkey> g_hotkeys;
 std::vector<std::string> g_opened;
 uint32_t g_subscribed = 0;
 int g_textures = 0;
+bool g_keepPixels = false; // --shots: the pictures are drawn
 OtmfStyle g_style = {};
 OtmfUiMetrics g_metrics = {};
 OtmfGameInfo g_game = {};
@@ -331,7 +342,8 @@ uint32_t imguiLayout(uint32_t* out, uint32_t count) {
 const OtmfStyle* style() { return &g_style; }
 const OtmfUiMetrics* uiMetrics() { return &g_metrics; }
 const OtmfGameInfo* gameInfo() { return &g_game; }
-int32_t gameState() { return g_inMap ? 2 : 0; }
+int32_t g_gameState = OTMF_STATE_SOLO_RACE;
+int32_t gameState() { return g_gameState; }
 int32_t isOnline() { return 0; }
 int32_t actionsAllowed(OtmfPluginHandle) { return 1; }
 const OtmfMapInfo* currentMap(OtmfPluginHandle) { return g_inMap ? &g_map : nullptr; }
@@ -346,6 +358,10 @@ const char* hotkeyText(OtmfPluginHandle, int32_t handle) {
 int32_t menuOpen() { return 1; }
 uint64_t createTexture(OtmfPluginHandle, uint32_t w, uint32_t h, const void* rgba) {
     if (!w || !h || !rgba) return 0;
+    if (g_keepPixels) {
+        const unsigned char* p = static_cast<const unsigned char*>(rgba);
+        shots::textures()[static_cast<uint64_t>(g_textures + 1)] = {static_cast<int>(w), static_cast<int>(h), std::vector<unsigned char>(p, p + static_cast<size_t>(w) * h * 4)};
+    }
     return static_cast<uint64_t>(++g_textures);
 }
 void releaseTexture(OtmfPluginHandle, uint64_t) {}
@@ -428,11 +444,54 @@ OtmfResult captureKeyboard(OtmfPluginHandle, int32_t on) {
     g_keyboardCalls++;
     return OTMF_OK;
 }
+// capture_view, gpu_times, set_map_comments (OpenTMF ca9ba34, ABI 1.1).
+OtmfResult g_viewResult = OTMF_OK;
+int g_viewCalls = 0;
+uint32_t g_viewW = 0, g_viewH = 0;
+OtmfViewImageCallback g_viewCb = nullptr;
+OtmfResult captureView(OtmfPluginHandle, uint32_t w, uint32_t h, OtmfViewImageCallback cb, void*) {
+    g_viewCalls++;
+    if (g_viewResult == OTMF_OK) g_viewW = w, g_viewH = h, g_viewCb = cb;
+    return g_viewResult;
+}
+// The answer frames later: green, with padded rows.
+void answerView(OtmfResult result) {
+    if (!g_viewCb) return;
+    const uint32_t row = g_viewW * 4 + 64;
+    std::vector<unsigned char> px(static_cast<size_t>(row) * g_viewH, 0);
+    for (uint32_t y = 0; y < g_viewH; y++) {
+        for (uint32_t x = 0; x < g_viewW; x++) px[static_cast<size_t>(y) * row + x * 4 + 1] = px[static_cast<size_t>(y) * row + x * 4 + 3] = 255;
+    }
+    OtmfViewImage image = {sizeof(image), result, g_viewW, g_viewH, row, result == OTMF_OK ? px.data() : nullptr};
+    const OtmfViewImageCallback cb = g_viewCb;
+    g_viewCb = nullptr;
+    cb(nullptr, &image);
+}
+int g_timesCalls = 0;
+OtmfResult gpuTimes(OtmfPluginHandle, OtmfGpuTimes* out) {
+    static const OtmfGpuPassTime passes[] = {{"scene/opaque", 3.0f}, {"tmvs/LinearDepth", 0.29f}, {"tmvs/OcclusionShadow", 0.42f}, {"tmvs/BilateralBlur", 0.2f},
+                                             {"tmvs/HeightSplat", 0.81f}, {"tmvs/sky-env", 0.1f}, {"pack/tmvs-look/bloom-down-1", 0.2f},
+                                             {"pack/tmvs-look/bloom-up-1", 0.13f}, {"pack/tmvs-look/final", 0.18f}, {"host/depth copy", 0.05f}};
+    g_timesCalls++;
+    out->count = 10;
+    out->passes = passes;
+    out->total_ms = 5.38f;
+    return OTMF_OK;
+}
+OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
+    if (g_gameState != OTMF_STATE_EDITOR || !g_inMap) return OTMF_ERR_WRONG_STATE;
+    g_mapComments = comments;
+    g_map.comments = g_mapComments.c_str();
+    return OTMF_OK;
+}
 // capture false: an OpenTMF whose table ends before it.
 OtmfHostApi makeHostKeys(bool capture) {
     OtmfHostApi a = makeHost(true);
     a.size = capture ? sizeof(a) : static_cast<uint32_t>(offsetof(OtmfHostApi, capture_keyboard));
     a.capture_keyboard = &captureKeyboard;
+    a.capture_view = &captureView;
+    a.gpu_times = &gpuTimes;
+    a.set_map_comments = &setMapComments;
     return a;
 }
 
@@ -591,6 +650,125 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
     return cb;
 }
 
+// ---- --shots <out> <repo>: every page in every theme as a picture (shots.h), with the fonts and colours TMVS has
+// (menu.cpp ownTheme, loadFonts). OpenTMF's own are close to them.
+struct ShotTheme {
+    const char* name;
+    uint32_t theme;
+    ImFont *body, *label, *small, *title, *display;
+};
+std::vector<ShotTheme> g_shotThemes;
+
+void loadShotFonts(const std::string& repo) {
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    auto font = [&](const std::string& path, float px) { return fs::exists(fs::u8path(path)) ? atlas->AddFontFromFileTTF(path.c_str(), px) : atlas->AddFontDefault(); };
+    const std::string own = repo + "/third_party/fonts/", system = "C:/Windows/Fonts/";
+    g_shotThemes.push_back({"stadium", OTMF_THEME_STADIUM, font(own + "Barlow-Regular.ttf", 16.0f), font(own + "BarlowCondensed-Bold.ttf", 17.0f),
+                            font(own + "Barlow-Medium.ttf", 13.5f), font(own + "BarlowCondensed-ExtraBoldItalic.ttf", 30.0f),
+                            font(own + "BarlowCondensed-ExtraBoldItalic.ttf", 44.0f)});
+    g_shotThemes.push_back({"exchange", OTMF_THEME_EXCHANGE, font(system + "segoeui.ttf", 16.0f), font(system + "seguisb.ttf", 15.0f),
+                            font(system + "segoeui.ttf", 13.0f), font(system + "segoeuib.ttf", 26.0f), font(system + "segoeuib.ttf", 30.0f)});
+    ImFont* body = font(system + "segoeui.ttf", 17.0f);
+    ImFont* title = font(system + "seguisb.ttf", 22.0f);
+    g_shotThemes.push_back({"classic", OTMF_THEME_CLASSIC, body, body, body, title, title});
+}
+
+OtmfColor hex(unsigned v, float a = 1.0f) {
+    return {static_cast<float>((v >> 16) & 255u) / 255.0f, static_cast<float>((v >> 8) & 255u) / 255.0f, static_cast<float>(v & 255u) / 255.0f, a};
+}
+
+void useShotTheme(const ShotTheme& t) {
+    ImGui::GetIO().FontDefault = t.body;
+    OtmfStyle& s = g_style;
+    s.theme = t.theme;
+    s.font_body = t.body;
+    s.font_label = s.font_bold = t.label;
+    s.font_small = t.small;
+    s.font_title = t.title;
+    s.font_display = t.display;
+    const bool ex = t.theme == OTMF_THEME_EXCHANGE;
+    s.accent = hex(ex ? 0xd92828u : 0x40e894u);
+    s.accent2 = ex ? hex(0xe04f4fu) : hex(0x74f0b2u);
+    s.accent_deep = hex(ex ? 0xaa1c1cu : 0x40e894u);
+    s.accent_ink = hex(ex ? 0xffffffu : 0x06120du);
+    s.text = hex(ex ? 0xeeeeeeu : 0xeef6f2u);
+    s.text2 = hex(ex ? 0xddddddu : 0xcfdcd6u);
+    s.muted = hex(ex ? 0xa8aaaeu : 0xa9bdb5u);
+    s.line = {1.0f, 1.0f, 1.0f, 0.08f};
+    s.surface = hex(ex ? 0x3e3e3eu : 0x151d20u);
+    s.surface3 = hex(ex ? 0x525252u : 0x222c2fu);
+    s.field = ex ? hex(0x2a2a2au) : OtmfColor{1.0f, 1.0f, 1.0f, 0.07f};
+    s.field_border = ex ? hex(0x585858u) : OtmfColor{1.0f, 1.0f, 1.0f, 0.0f};
+    s.button = ex ? hex(0x4a4a4au) : OtmfColor{1.0f, 1.0f, 1.0f, 0.10f};
+    s.button_hover = ex ? hex(0x555555u) : OtmfColor{1.0f, 1.0f, 1.0f, 0.16f};
+    s.radius_sm = ex ? 6.0f : 0.0f;
+    s.radius = ex ? 10.0f : 0.0f;
+    s.radius_pill = ex ? 15.0f : 0.0f;
+    s.menu_tint = ex ? OtmfColor{20 / 255.0f, 20 / 255.0f, 20 / 255.0f, 0.60f} : OtmfColor{6 / 255.0f, 12 / 255.0f, 16 / 255.0f, 0.62f};
+}
+
+int takeShots(const OtmfPluginCallbacks& cb, const std::string& out, const std::string& repo) {
+    fs::create_directories(fs::u8path(out));
+    ImGuiIO& io = ImGui::GetIO();
+    shots::Image back, blur;
+    thumbs::decodeFile(repo + "/docs/images/realistic-start.jpg", 1920, back.rgba, back.w, back.h);
+    thumbs::decodeFile(repo + "/docs/images/realistic-start.jpg", 120, blur.rgba, blur.w, blur.h);
+    constexpr uint64_t kBack = 900001, kBlur = 900002;
+    shots::textures()[kBack] = back;
+    shots::textures()[kBlur] = blur;
+    struct Page {
+        int id;
+        const char* name;
+    };
+    const Page pages[] = {{0, "shaders"}, {1, "customize"}, {2, "studio"}, {3, "maps"}, {4, "performance"}, {7, "video"},
+                          {8, "packs"}, {10, "clips"}, {5, "settings"}, {6, "about"}, {9, "misc"}};
+    int written = 0;
+    for (const ShotTheme& theme : g_shotThemes) {
+        for (int full = 0; full < 2; full++) {
+            useShotTheme(theme);
+            tmvs_test_full(full);
+            int n = 0;
+            for (const Page& page : pages) {
+                tmvs_test_page(page.id);
+                g_style.menu_blur = back.w ? kBlur : 0;
+                auto next = [&] {
+                    io.DisplaySize = ImVec2(1920, 1080);
+                    io.DeltaTime = 0.1f;
+                    ImGui::NewFrame();
+                    if (back.w) ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(kBack), ImVec2(0, 0), io.DisplaySize);
+                    cb.draw_overlay();
+                    ImGui::Render();
+                };
+                for (int i = 0; i < 8; i++) next();
+                ImGuiWindow* child = nullptr;
+                for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+                    if (!w->Active || !std::strstr(w->Name, "TM Vibrant Shaders/page_")) continue;
+                    if (!child || std::strstr(w->Name, "tmvsRows")) child = w;
+                }
+                const float max = child ? child->ScrollMax.y : 0.0f, step = child ? std::max(100.0f, child->InnerRect.GetHeight() - 60.0f) : 1.0f;
+                int part = 0;
+                for (float y = 0.0f;; y += step, part++) {
+                    if (child) ImGui::SetScrollY(child, std::min(y, max));
+                    next();
+                    next();
+                    shots::Image picture;
+                    picture.w = 1920;
+                    picture.h = 1080;
+                    picture.rgba.assign(1920u * 1080u * 4u, 40);
+                    shots::draw(picture, ImGui::GetDrawData());
+                    char name[96];
+                    std::snprintf(name, sizeof(name), "/%s%s_%02d_%s%s%s.png", theme.name, full ? "-full" : "", n, page.name, part ? "_" : "", part ? std::to_string(part).c_str() : "");
+                    written += shots::writePng(out + name, picture) ? 1 : 0;
+                    if (!child || y >= max || part >= 5) break;
+                }
+                n++;
+            }
+        }
+    }
+    std::printf("%d pictures in %s\n", written, out.c_str());
+    return written ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -604,9 +782,16 @@ int main(int argc, char** argv) {
 
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
+    const bool shotRun = argc > 4 && !std::strcmp(argv[2], "--shots");
+    if (shotRun) loadShotFonts(argv[4]);
     unsigned char* px;
     int w, h;
     ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    if (shotRun) {
+        g_keepPixels = true;
+        shots::textures()[900000] = {w, h, std::vector<unsigned char>(px, px + static_cast<size_t>(w) * static_cast<size_t>(h) * 4)};
+        ImGui::GetIO().Fonts->SetTexID(static_cast<ImTextureID>(900000));
+    }
     g_style.size = sizeof(g_style);
     g_style.theme = OTMF_THEME_STADIUM;
     g_style.scale = 1.0f;
@@ -619,7 +804,15 @@ int main(int argc, char** argv) {
     g_game.platform = "test";
     g_game.language = "en";
     g_game.game_folder = "";
-    g_game.user_folder = "";
+    static std::string userFolder;
+    userFolder = g_data + "/user";
+    fs::create_directories(fs::u8path(userFolder + "/Skins/Stadium/Mod"), ec);
+    fs::create_directories(fs::u8path(userFolder + "/Skins/Island/Mod"), ec);
+    fs::create_directories(fs::u8path(userFolder + "/Skins/Vehicles/CarCommon"), ec);
+    for (const char* file : {"/Skins/Stadium/Mod/Stadium Clean.ZIP", "/Skins/Stadium/Mod/Stadium Clean.ZIP.loc", "/Skins/Stadium/Mod/Night Lights HD.zip",
+                             "/Skins/Stadium/Mod/readme.txt", "/Skins/Island/Mod/Beach.zip"})
+        std::fclose(std::fopen((userFolder + file).c_str(), "wb"));
+    g_game.user_folder = userFolder.c_str();
     g_game.install_folder = "";
 
     const OtmfPluginInfo* info = otmf_plugin_info();
@@ -636,6 +829,12 @@ int main(int argc, char** argv) {
     OtmfHostApi host = makeHostKeys(true);
     setMap("DayMap", "Day");
     OtmfPluginCallbacks cb = start(host);
+    if (shotRun) {
+        g_attached = true;
+        frame(cb, 3);
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        return takeShots(cb, argv[3], argv[4]);
+    }
     check(g_panels.size() == 1 && std::string(g_panels[0].key) == "look" && (g_panels[0].flags & OTMF_PANEL_MENU_PAGE), "one entry under Mods (the pages are in the window)");
     check(g_hotkeys.size() == 2 && g_hotkeys[0].key == "F7" && g_hotkeys[1].key == "F8", "hotkeys F7 (effects) and F8 (menu)");
     check(g_subscribed & (1u << OTMF_EVENT_MAP_LOADED), "subscribed to map loads");
@@ -802,6 +1001,167 @@ int main(int argc, char** argv) {
         frame(cb);
         check(g_params["MSAASamples"].v[0] == 4.0f, "... and 4 again with it on");
     }
+    // ---- the cost per effect: asked for only while it is on screen
+    {
+        if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
+        tmvs_test_page(0);
+        frame(cb, 2);
+        check(tmvs_test_window_open() == 1, "the window is open");
+        g_timesCalls = 0;
+        frame(cb, 3);
+        check(g_timesCalls == 0, "Shaders: gpu_times is not asked");
+        tmvs_test_page(4);
+        frame(cb, 3);
+        check(g_timesCalls >= 2 && g_timesCalls <= 3, "Performance: gpu_times once a frame (" + std::to_string(g_timesCalls) + " in 3)");
+        tmvs_test_page(0);
+        frame(cb, 2);
+        const int calls = g_timesCalls;
+        frame(cb, 3);
+        check(g_timesCalls == calls, "... and not any more on another page");
+        cost::Times t;
+        cost::add(t, "scene/opaque", 3.0f);
+        cost::add(t, "tmvs/BilateralBlur", 0.5f);
+        cost::add(t, "pack/tmvs-look/bloom-up-1", 0.25f);
+        cost::add(t, "host/depth copy", 0.125f);
+        check(near(t.total, 0.875f) && near(t.group[1], 0.5f) && near(t.group[16], 0.25f), "costs: the game's own scene is no effect, ours are in their groups");
+        // every pass of the pack is in a group
+        std::string none;
+        for (const auto& p : g_passes) {
+            if (cost::groupOfPass(("pack/tmvs-look/" + p.first).c_str()) < 0) none += p.first + " ";
+        }
+        check(none.empty(), "every pass of the pack counts to an effect" + (none.empty() ? std::string() : ": " + none));
+    }
+
+    // ---- photo mode's settings reach the host's keys
+    check(g_params["PhotoHideHud"].v[0] == 1.0f && g_params["PhotoAuto"].v[0] == 0.0f && near(g_params["PhotoDof"].v[0], 0.5f) && g_params["PhotoTiles"].v[0] == 2.0f,
+          "photo mode: TMVS' defaults on the host");
+    tmvs_test_value("General.PhotoHideHud", 0.0f);
+    tmvs_test_value("General.PhotoDof", 0.25f);
+    frame(cb);
+    check(g_params["PhotoHideHud"].v[0] == 0.0f && near(g_params["PhotoDof"].v[0], 0.25f), "photo mode: changes follow");
+
+    // ---- a preset's picture (capture_view)
+    {
+        tmvs_test_select("Vibrant");
+        tmvs_test_edit("Contrast", 1.2f);
+        frame(cb);
+        check(tmvs_test_save("My look") == 1, "a preset of my own");
+        const fs::path jpg = fs::u8path(g_data) / "looks" / "My look.jpg";
+        check(tmvs_test_picture("My look") == 0, "no picture yet");
+        frame(cb, 30);
+        check(g_viewCalls == 0, "the look glides in first: no picture before 0.9 s");
+        g_viewResult = OTMF_ERR_WRONG_STATE; // no 3D view yet
+        frame(cb, 60);
+        check(g_viewCalls > 0 && g_viewCalls < 5 && !fs::exists(jpg), "without a 3D view it waits, and does not ask every frame (" + std::to_string(g_viewCalls) + ")");
+        g_viewResult = OTMF_OK;
+        frame(cb, 60);
+        check(g_viewCb && g_viewW == 768 && g_viewH == 432, "then one picture of 768 x 432 is asked for");
+        const int asked = g_viewCalls;
+        frame(cb, 3);
+        check(g_viewCalls == asked, "one request at a time");
+        answerView(OTMF_OK);
+        std::vector<unsigned char> rgba;
+        int pw = 0, ph = 0;
+        check(thumbs::decodeFile(jpg.u8string(), 0, rgba, pw, ph) && pw == 384 && ph == 216 && rgba[1] > 240 && rgba[0] < 12, "saved next to the preset as 384 x 216");
+        check(tmvs_test_picture("My look") == 1, "the card shows it");
+        frame(cb, 120);
+        check(g_viewCalls == asked, "asked once");
+        tmvs_test_save("My look");
+        frame(cb, 90);
+        check(g_viewCalls == asked, "saving changes keeps the picture");
+        tmvs_test_request_picture("My look");
+        tmvs_test_select("Neon");
+        frame(cb, 90);
+        check(g_viewCalls == asked, "never with another preset on");
+        tmvs_test_select("My look");
+        frame(cb, 30);
+        check(g_viewCb != nullptr, "Update picture: with the preset on again");
+        answerView(OTMF_ERR_WRONG_STATE);
+        frame(cb, 60);
+        check(g_viewCb != nullptr, "a view that went away: asked again");
+        answerView(OTMF_ERR_FAILED);
+        const int failed = g_viewCalls;
+        frame(cb, 120);
+        check(g_viewCalls == failed && fs::exists(jpg), "failed: given up, the old picture stays");
+    }
+
+    // ---- Author's Shader: from a map's comments in a race and in the editor, and into the comments
+    {
+        tmvs_test_auto(0);
+        tmvs_test_select("Neon");
+        frame(cb);
+        check(tmvs_test_authors_shader() == 0, "in a race: no map open in the editor");
+        event(cb, OTMF_EVENT_MENU_ENTERED);
+        g_inMap = false;
+        g_gameState = OTMF_STATE_EDITOR;
+        frame(cb);
+        check(tmvs_test_authors_shader() == 0, "the editor without a map");
+        setMap("EditorMap", "Day", "hello");
+        g_inMap = true;
+        frame(cb);
+        check(tmvs_test_authors_shader() == 1 && g_mapComments.rfind("hello [TMVS", 0) == 0, "Set as Author's Shader: " + g_mapComments.substr(0, 40));
+        frame(cb, 2);
+        check(stateField("preset") == "Neon", "setting it does not switch the look");
+        const std::string tag = g_mapComments;
+        const float neon = g_params["Contrast"].v[0];
+        g_inMap = false;
+        g_gameState = OTMF_STATE_MAIN_MENU;
+        frame(cb);
+        tmvs_test_select("Aurora");
+        setMap("RaceMap", "Day", tag.c_str());
+        g_inMap = true;
+        g_gameState = OTMF_STATE_SOLO_RACE;
+        event(cb, OTMF_EVENT_MAP_LOADED);
+        frame(cb);
+        // the code in the comments holds each value in a byte (compactTag, as in the mod)
+        check(stateField("preset") == "Author's Shader" && std::fabs(g_params["Contrast"].v[0] - neon) < 0.005f, "a race on that map: its look (" + stateField("preset") + ", Contrast " + std::to_string(g_params["Contrast"].v[0]) + ", set with " + std::to_string(neon) + ")");
+        g_inMap = false;
+        g_gameState = OTMF_STATE_MAIN_MENU;
+        event(cb, OTMF_EVENT_MENU_ENTERED);
+        frame(cb);
+        check(stateField("preset") == "Aurora", "back in the menu: your own look");
+        setMap("EditorMap", "Day", tag.c_str());
+        g_inMap = true;
+        g_gameState = OTMF_STATE_EDITOR;
+        frame(cb);
+        check(stateField("preset") == "Author's Shader", "opened in the editor: its look too");
+        g_inMap = false;
+        g_gameState = OTMF_STATE_MAIN_MENU;
+        frame(cb);
+        check(stateField("preset") == "Aurora", "the editor closed: your own look");
+        setMap("DayMap", "Day");
+        g_inMap = true;
+        g_gameState = OTMF_STATE_SOLO_RACE;
+        event(cb, OTMF_EVENT_MAP_LOADED);
+        tmvs_test_auto(1);
+        frame(cb);
+    }
+
+    // ---- resource packs: the ZIPs of the player's folder, the choices as OpenTMF reads them (whole numbers)
+    {
+        const std::vector<packs::Pack> found = packs::scan(g_game.user_folder);
+        check(found.size() == 3 && found[0].environment == "Island" && found[1].file == "Night Lights HD.zip" && found[1].name == "Night Lights HD" &&
+                  found[2].file == "Stadium Clean.ZIP" && found[2].detail == "0.0 MB, downloaded for a map",
+              "three packs, no other file (" + std::to_string(found.size()) + ")");
+        check(packs::environments(found) == std::vector<std::string>({"Stadium", "Island"}), "Stadium first, then Island");
+        check(packs::scan("").empty() && packs::scan(g_data + "/nothing").empty(), "no folder: no packs");
+        tmvs_test_page(8);
+        frame(cb, 2);
+        tmvs_test_value("ResourcePacks.ReplaceMapMod", 0.0f);
+        tmvs_test_value("ResourcePacks.Stadium.PerMood", 1.0f);
+        tmvs_test_text("ResourcePacks.Stadium.Night", "Night Lights HD.zip");
+        frame(cb, 120);
+        check(g_settings["ResourcePacks.ReplaceMapMod"] == "0" && g_settings["ResourcePacks.Stadium.PerMood"] == "1" &&
+                  g_settings["ResourcePacks.Stadium.Night"] == "Night Lights HD.zip",
+              "saved as 0, 1 and the ZIP's name");
+        tmvs_test_text("ResourcePacks.Stadium.Night", "");
+        frame(cb, 120);
+        check(g_settings["ResourcePacks.Stadium.Night"].empty(), "Map's own again: saved as nothing");
+        tmvs_test_page(0);
+    }
+
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    frame(cb);
     checkKeys();
     g_hotkeys[1].cb(g_hotkeys[1].user);
     frame(cb);

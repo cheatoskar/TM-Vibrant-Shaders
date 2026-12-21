@@ -208,7 +208,13 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - drawing every page changes no setting;
     - a page in its own window, kept open without the menu, and who has the keyboard then;
     - Ctrl+click on a slider and the arrow keys on a choice;
-    - every built-in preset's picture loads from `thumbnails/` beside the library.
+    - every built-in preset's picture loads from `thumbnails/` beside the library;
+    - a preset's own picture: when it is asked for, saved, and given up;
+    - the Author's Shader in a race and in the editor, and "Set as Author's Shader";
+    - GPU times are asked for only while they are on screen;
+    - the resource packs in a folder and how the choices are saved.
+  - `tmvs_host_test <data> --shots <out> <repo>` draws every page in every theme without a graphics card, one PNG per
+    page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
   - `libtmvs-look.so` (Linux x64, `build_linux.sh` in WSL with g++ 13: static libstdc++ and libgcc, stripped;
@@ -217,7 +223,7 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   - All three export only `otmf_plugin_info` and `otmf_plugin_init`.
 - `tools/opentmf/package.py` writes one ZIP per platform:
   - `tmvs-look-<version>-windows-x64.zip`, `-linux-x64.zip` and `-android-arm64.zip`: the hybrid, with
-    permissions `ui`, `read-game` and `shader`, and the preset pictures in `thumbnails/`.
+    permissions `ui`, `read-game`, `game-control` (only for "Set as Author's Shader") and `shader`, and the preset pictures in `thumbnails/`.
   - The index entry has only these three, kind `native`, plus `SHA256SUMS.txt`.
   - `tmvs-look-<version>-shaders-only.zip`: the shader pack alone, for installing by hand.
     - It is not in the index: OpenTMF's installer compares the index's kind with the ZIP's plugin.json
@@ -253,10 +259,18 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - Folder and link buttons (menu.cpp:1784, 2040, 2944, 3062) open Explorer or the browser on Windows. On Linux and
   Android they copy the path or address.
 - Preset pictures: the built-in ones ship as files in `thumbnails/` (TMVS: resources, thumbnails.cpp:81).
-  "Update picture" and the picture of a new preset (config.cpp:1492/1498) wait for a host screenshot.
+  A new preset's picture and "Update picture" (config.cpp:1492/1498) come from OpenTMF's `capture_view`. Only the
+  preset's own look is taken: TMVS would also take a card's hover preview.
+- GPU cost per effect (menu.cpp:85): OpenTMF's `gpu_times`, its passes and the pack's in TMVS' groups. The game's own
+  scene is left out of the total.
+- Resource packs: the choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
+  inside the ZIP.
+- Photo mode is OpenTMF's own (F6); its settings are the keys `tmvs.Photo*`. Hi-res photos, the compare split and the
+  photo keys wait for OpenTMF.
+- The side bar does not name F12 (frame capture).
 - Theme (menu.cpp:2915): the pages follow OpenTMF's style.
-- Stadium's window has the blurred game behind it in TMVS (menu.cpp:4112 `glass`). OpenTMF does not fill
-  `OtmfStyle.menu_blur` yet. Until it does, the ground is as dense as in the other themes (97 %), so the text stays
+- Stadium's window has the blurred game behind it in TMVS (menu.cpp:4112 `glass`): `OtmfStyle.menu_blur`.
+  Where it is 0 (an older OpenTMF, or Blur off), the ground is as dense as in the other themes (97 %), so the text stays
   readable. With a blur it is TMVS' tint (62 %) again, without a new build.
 - Video, Resource packs, Misc and Clips are always in the bar. TMVS hides them in a game without their part
   (menu.cpp:3230-3237); here their rows say what waits for OpenTMF.
@@ -270,12 +284,9 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 Every row without a host key shows "Needs OpenTMF" and is greyed out. The rows bound to a key OpenTMF is building
 show "Waits for OpenTMF":
 
-- GhostTint, GhostColor, GhostVisibility
-- CarHeadlights, CarHeadlightRange, CarHeadlightBeam
 - NeonTrail, TrailColor, TrailWidth, TrailTyres, TrailDuration, TrailKeepRuns
-- DofAutofocus, CasterAlphaTest, GameSkyClouds, OverlapFix, WeatherSound
+- CasterAlphaTest, GameSkyClouds, OverlapFix
 - MSAASamples (0 while Anti-aliasing is off), RenderScale, FsrSharpness
-- Debug view (`tmvs.DebugView`)
 
 A key OpenTMF has comes off the list `kWaiting` in menu_pages.cpp; nothing else changes.
 
@@ -283,10 +294,8 @@ The list of what OpenTMF has to provide (host function or key per entry) went to
 
 - auto quality
 - real night, moon
-- resource packs
-- video export, photo mode, clips
+- video export, clips, photo mode's hi-res photos and compare split
 - minimap and finish effects
-- GPU cost per effect, preset screenshots, writing the map comment for "Set as Author's Shader"
 
 ## How close it is
 

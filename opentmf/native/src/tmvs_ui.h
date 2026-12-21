@@ -4,6 +4,8 @@
 // what is new is the note of a row OpenTMF cannot do yet.
 #pragma once
 
+#include "cost.h"
+
 #include <functional>
 #include <map>
 #include <string>
@@ -36,6 +38,8 @@ struct Theme {
 extern Theme g_theme;
 extern float g_scale;        // OpenTMF's UI scale (1 at 1080p)
 extern ImFont* g_fontTitle;  // headings, preset names
+float titleSize();           // its size as drawn (Classic: TMVS' own size, see Frame)
+extern const cost::Times* (*g_gpuTimes)(); // this frame's GPU costs; null or returns null: not measured
 extern ImVec4 g_accent;      // the theme's accent, TMVS' orange in Classic
 extern float g_controlW;     // the open Stadium row's control width
 extern bool g_pickHovered;   // the control was under the pointer (its label is the last item)
@@ -56,6 +60,8 @@ public:
 
 private:
     bool m_style;
+    ImFont* m_title = nullptr;
+    float m_titleScale = 1.0f;
     ImGuiStyle m_saved;
 };
 Theme themeOf(const HorizonStyle* s);

@@ -121,6 +121,12 @@ public:
     void setUseMapLooks(bool use);
     bool saveUserPreset(const std::string& name, const std::string& description = std::string());
     void deleteUserPreset(const std::string& name);
+    // Its picture is taken from the game (config.cpp:1492): asked for here, taken by opentmf_main.cpp once the look has
+    // been on for a moment.
+    void requestPicture(const std::string& name);
+    const std::string& pictureRequest() const { return m_pictureRequest; }
+    bool pictureDue() const;
+    void pictureTaken() { m_pictureRequest.clear(); }
     std::string presetDescription(const std::string& name) const;
     void setPresetDescription(const std::string& name, const std::string& description);
     void lookEdited(); // menu.cpp:3539: a setting of the look changed by hand
@@ -159,6 +165,8 @@ private:
     Look m_baseline;
     std::string m_basePreset = "Vibrant";
     std::string m_pickMap, m_openMap;
+    std::string m_pictureRequest;
+    double m_pictureAt = 0.0;
     bool m_moodRecheck = false;
     bool m_mapLook = false;
     std::string m_mapBase;

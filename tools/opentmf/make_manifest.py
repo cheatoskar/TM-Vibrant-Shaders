@@ -74,9 +74,9 @@ HOST_KEYS = [
     # and TMVS uses NightSurfaces only without it (src/pipeline.cpp:4327).
     "ViewDistance", "WaterFarReflections",
 ] + [
-    # Bound before the host has them (OpenTMF builds them in the night to 22.12.2026; until then the loader logs "host
-    # effect unknown, only the uniform is set" for each). The menu shows them as "Waits for OpenTMF": kWaiting in
-    # opentmf/native/src/menu_pages.cpp.
+    # Ghost*, DofAutofocus and CarHeadlight*: OpenTMF 97c8c9f has them. The rest is bound before the host has it (the
+    # loader logs "host effect unknown, only the uniform is set" for each); the menu shows those as "Waits for OpenTMF":
+    # kWaiting in opentmf/native/src/menu_pages.cpp.
     "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
     "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
     "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness",
@@ -93,6 +93,14 @@ EXTRA_HOST_PARAMS = [
     {"name": "DebugView", "type": "int", "default": 0, "min": 0, "max": 8, "group": "Game integration", "label": "Debug view",
      "host": "tmvs.DebugView",
      "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."},
+] + [
+    # Photo mode (OpenTMF 97c8c9f runs it, F6): settings.ini [General] in TMVS (config.h:139-145), so not part of the looks.
+    {"name": n, "type": t, "default": d, **({"min": lo, "max": hi} if t != "bool" else {}), "group": "Photo mode", "label": l,
+     "host": "tmvs." + n, "description": "Photo mode (src/config.h:139). Not part of the looks."}
+    for n, t, d, lo, hi, l in (
+        ("PhotoAuto", "bool", False, 0, 1, "Auto photo mode"), ("PhotoHideHud", "bool", True, 0, 1, "Hide HUD"),
+        ("PhotoHideCar", "bool", False, 0, 1, "Hide car"), ("PhotoTiles", "int", 2, 2, 4, "Hi-res photo"),
+        ("PhotoDof", "float", 0.5, 0.0, 1.0, "Aperture"))
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]

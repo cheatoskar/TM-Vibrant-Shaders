@@ -32,7 +32,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${IMGUI})
 
 # stb_image (vendored, not ours) without our warning flags
 add_library(tmvs_thumbs STATIC src/thumbs.cpp)
-target_include_directories(tmvs_thumbs PRIVATE ${HORIZON_HOST}/third_party/stb)
+target_include_directories(tmvs_thumbs PRIVATE ${HORIZON_HOST}/third_party/stb ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
 
 if(ANDROID OR NOT CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
     set(TMVS_RUN_TESTS OFF)
@@ -42,7 +42,7 @@ endif()
 enable_testing()
 
 function(tmvs_flags target)
-    # OpenTMF's header first (ABI 1.1, c15ad2d); the SDK's copy under sdk/opentmf/tests is older.
+    # OpenTMF's header first (ABI 1.1, ca9ba34); the SDK's copy under sdk/opentmf/tests is older.
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opentmf ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${HORIZON_HOST}/sdk/opentmf ${HORIZON_HOST}/include ${HORIZON_HOST}/ui-core/include)
     target_compile_definitions(${target} PRIVATE HORIZON_EXPORT= OTMF_PLUGIN_BUILD HZ_OPENTMF TMVS_VERSION="${TMVS_VERSION}")
@@ -57,7 +57,7 @@ function(tmvs_flags target)
 endfunction()
 
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp ${MODEL})
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.

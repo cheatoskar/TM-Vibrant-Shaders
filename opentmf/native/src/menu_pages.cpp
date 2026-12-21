@@ -12,6 +12,7 @@
 
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
+#include "packs.h"
 #include "tmvs_ui.h"
 
 namespace tmvs {
@@ -153,7 +154,7 @@ bool drawFieldRow(MenuContext& m, const FieldDef& f, const char* label, bool ena
         return isInt ? ImGui::SliderInt(label, static_cast<int*>(value), static_cast<int>(f.min), static_cast<int>(f.max), format)
                      : ImGui::SliderFloat(label, static_cast<float*>(value), f.min, f.max, format);
     };
-    if (f.kind == kBool) {
+    if (f.kind == kBool && !same(f.key, "VideoHdr")) { // Dynamic range is a list of three (menu.cpp:981)
         if (row) {
             v = shown.on(id) ? 1 : 0;
             if (ui::cycler("##on", &v, kOffOn, 2, ImVec2(r.controlW, fh))) {
@@ -357,9 +358,9 @@ void hostValues(MenuContext& m, const char* key, const char* label, int fallback
 }
 
 // The same as a setting's row (the photo mode panel).
-bool photoSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
+bool photoSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip, const char* note = kNeedsHost) {
     bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f;
-    if (ui::switchRow(label, &v, tip, kNeedsHost)) m.config->setValue(key, v ? 1.0f : 0.0f);
+    if (ui::switchRow(label, &v, tip, note)) m.config->setValue(key, v ? 1.0f : 0.0f);
     return v;
 }
 
@@ -546,8 +547,11 @@ bool presetCard(MenuContext& m, const std::string& name, bool active, float widt
         if (config.isUserPreset(name)) {
             ImGui::Separator();
             if (ImGui::MenuItem("Edit description")) editDescription = true;
-            ImGui::MenuItem("Update picture", nullptr, false, false);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s: a picture of the game view.", kNeedsHost);
+            if (ImGui::MenuItem("Update picture", nullptr, false, active && m.canPicture)) config.requestPicture(name);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                if (!m.canPicture) ImGui::SetTooltip("%s: a picture of the game view.", kNeedsHost);
+                else if (!active) ImGui::SetTooltip("Apply the preset first to update its picture.");
+            }
             if (ImGui::MenuItem("Delete")) askDelete = true;
         }
         ImGui::EndPopup();
@@ -769,10 +773,8 @@ const LockedField* lockedField(const FieldDef& f) {
 }
 // Bound in plugin.json to keys OpenTMF builds on 21./22.12.2026 (the list of what it has to provide). A key OpenTMF has
 // comes off this list, nothing else.
-const char* const kWaiting[] = {"GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "CarHeadlights", "CarHeadlightRange",
-                                "CarHeadlightBeam", "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration",
-                                "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "WeatherSound", "MSAASamples",
-                                "RenderScale", "FsrSharpness"};
+const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
+                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
 } // namespace
 
 Support support(const FieldDef& f) {
@@ -1001,11 +1003,10 @@ void drawStudioPage(MenuContext& m) {
     static const char* const kDebugViews[] = {"Final image", "Depth", "Normals", "Ambient occlusion", "Sun shadows", "Light shafts", "Bloom",
                                               "Long shadows", "Materials (game draws)"};
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Debug view");
+    ImGui::TextUnformatted("Debug view");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(170.0f * s_scale);
     ImGui::Combo("##debug", &m.debugView, kDebugViews, 9);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Debug view\n%s", kWaitsHost);
     // The search box: on the same line when there is room, else on its own.
     static char query[48] = "";
     ImGui::SameLine();
@@ -1085,6 +1086,11 @@ void drawStudioPage(MenuContext& m) {
 }
 
 // --- Maps (menu.cpp:2282) ------------------------------------------------------------------------------------------------
+bool setAuthorsShader(MenuContext& m) {
+    std::string comments;
+    return m.mapComments && m.setMapComments && m.mapComments(comments) && m.setMapComments(Config::withMapTag(comments, m.config->mapTag()));
+}
+
 void drawMapsPage(MenuContext& m) {
     Config& config = *m.config;
     ui::pageTitle("Maps", "A preset for day, sunset and night maps. The type is detected from the map's lighting.");
@@ -1131,7 +1137,7 @@ void drawMapsPage(MenuContext& m) {
             }
             draw->AddRectFilledMultiColor(ImVec2(p.x, p.y + h * 0.6f), q, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 190),
                                           IM_COL32(0, 0, 0, 190));
-            const float ts = ui::g_fontTitle->FontSize;
+            const float ts = ui::titleSize();
             draw->AddText(ui::g_fontTitle, ts, ImVec2(p.x + 10.0f * s_scale, q.y - ts - 8.0f * s_scale), IM_COL32_WHITE, kLabels[i]);
             const bool thisMap = static_cast<int>(config.mood) == i;
             if (thisMap) {
@@ -1181,12 +1187,15 @@ void drawMapsPage(MenuContext& m) {
                               ImGui::TextColored(ui::sectionColour("Author's Shader"), "active on this map");
                           }
                           static std::string s_result;
-                          // Writing the map's comments: OpenTMF's editor has no function for plugins yet.
-                          ImGui::BeginDisabled();
-                          ImGui::Button("Set as Author's Shader");
+                          const bool can = m.mapComments && m.setMapComments;
+                          ImGui::BeginDisabled(!can);
+                          if (ImGui::Button("Set as Author's Shader")) {
+                              s_result = setAuthorsShader(m) ? "Set. Save the map to keep it." : "No map open in the editor.";
+                          }
                           ImGui::EndDisabled();
                           if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                              ImGui::SetTooltip("Stores the current preset in the map open in the editor.\n%s: copy the code into the map's comments.", kNeedsHost);
+                              if (can) ImGui::SetTooltip("Stores the current preset in the map open in the editor.");
+                              else ImGui::SetTooltip("Stores the current preset in the map open in the editor.\n%s: copy the code into the map's comments.", kNeedsHost);
                           ImGui::SameLine();
                           if (ImGui::Button("Copy code")) {
                               ImGui::SetClipboardText(c.mapTag().c_str());
@@ -1199,6 +1208,53 @@ void drawMapsPage(MenuContext& m) {
 }
 
 // --- Performance (menu.cpp:2392) -----------------------------------------------------------------------------------------
+namespace {
+// What each effect costs right now, measured on the GPU (menu.cpp:147 drawPerformance).
+void drawCosts() {
+    const cost::Times* times = ui::g_gpuTimes ? ui::g_gpuTimes() : nullptr;
+    if (!times) {
+        ImGui::TextDisabled("Not measured in this game yet.");
+        return;
+    }
+    const float fps = ImGui::GetIO().Framerate;
+    if (times->total <= 0.0f) {
+        ImGui::TextDisabled("Measuring...");
+        return;
+    }
+    const float frameMs = fps > 1.0f ? 1000.0f / fps : 0.0f;
+    ImGui::Text("Effects: %.2f ms per frame", static_cast<double>(times->total));
+    if (frameMs > times->total)
+        ImGui::TextDisabled("Without effects: about %.0f FPS (now %.0f)", static_cast<double>(1000.0f / (frameMs - times->total)), static_cast<double>(fps));
+    float most = 0.01f;
+    for (float ms : times->group) most = std::max(most, ms);
+    if (ImGui::BeginTable("costs", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Effect", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("off", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("+000 FPS").x);
+        for (int i = 0; i < cost::kGroups; i++) {
+            const float ms = times->group[i];
+            if (ms < 0.005f) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(cost::kLabels[i]);
+            ImGui::TableNextColumn();
+            // A bar as long as its share of the most expensive effect, the time on it.
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetTextLineHeight();
+            const ImVec4& a = ui::g_accent;
+            ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w * ms / most, p.y + h), ImGui::GetColorU32(ImVec4(a.x, a.y, a.z, 0.35f + 0.5f * ms / most)), 3.0f);
+            ImGui::Text(" %.2f ms", static_cast<double>(ms));
+            ImGui::TableNextColumn();
+            // FPS gained by switching this off, from the current frame time.
+            const float gain = frameMs > ms ? 1000.0f / (frameMs - ms) - fps : 0.0f;
+            ImGui::TextDisabled("+%.0f FPS", static_cast<double>(gain));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("Measured on your GPU. Switching an effect off gains about its time.");
+}
+} // namespace
+
 void drawPerformancePage(MenuContext& m) {
     ui::pageTitle("Performance", "Frame rate target and the cost of each effect on your GPU.");
     Panels panels;
@@ -1212,7 +1268,7 @@ void drawPerformancePage(MenuContext& m) {
     return false;
     }});
     panels.push_back({"Cost per effect", 14.0f, [] {
-                          ImGui::TextDisabled("Not measured in this game yet."); // menu.cpp:150: no pass times from the host
+                          drawCosts();
                           return false;
                       }});
     ui::panelColumns(panels, 420.0f);
@@ -1245,10 +1301,133 @@ void drawVideoPage(MenuContext& m) {
 }
 
 // --- Resource packs (menu.cpp:2494) --------------------------------------------------------------------------------------
+namespace {
+// One pack as a card, like a preset's (menu.cpp:2424 packCard): its name on it, a line about it underneath. The picture
+// inside a ZIP (its load screen) is not read here, so a pack says "No picture".
+bool packCard(const std::string& title, const std::string& line, ImTextureID texture, const char* stand, bool active, float width) {
+    const float imageH = width * 9.0f / 16.0f;
+    const float pad = 8.0f * s_scale;
+    const float textH = ImGui::GetFontSize() * 2.0f + pad * 2.0f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 q(p.x + width, p.y + imageH + textH);
+    const bool clicked = ImGui::InvisibleButton("card", ImVec2(width, imageH + textH));
+    const bool hovered = ImGui::IsItemHovered();
+    const float rounding = ui::cardRounding();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, q, ui::cardGround(hovered), rounding);
+    const ImVec2 imageEnd(q.x, p.y + imageH);
+    if (texture) {
+        draw->AddImageRounded(texture, p, imageEnd, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding, ImDrawFlags_RoundCornersTop);
+    } else {
+        draw->AddRectFilledMultiColor(ImVec2(p.x, p.y + rounding), imageEnd, IM_COL32(44, 48, 62, 255), IM_COL32(44, 48, 62, 255),
+                                      IM_COL32(22, 24, 31, 255), IM_COL32(22, 24, 31, 255));
+        draw->AddRectFilled(p, ImVec2(q.x, p.y + rounding + 1.0f), IM_COL32(44, 48, 62, 255), rounding, ImDrawFlags_RoundCornersTop);
+        const ImVec2 size = ImGui::CalcTextSize(stand);
+        draw->AddText(ImVec2(p.x + (width - size.x) * 0.5f, p.y + (imageH - size.y) * 0.45f), IM_COL32(255, 255, 255, 110), stand);
+    }
+    const float fade = imageH * 0.45f;
+    draw->AddRectFilledMultiColor(ImVec2(p.x, imageEnd.y - fade), imageEnd, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 190),
+                                  IM_COL32(0, 0, 0, 190));
+    const ImVec4 titleClip(p.x + pad, p.y, q.x - pad, imageEnd.y);
+    draw->AddText(ui::g_fontTitle, ui::titleSize(), ImVec2(p.x + pad, imageEnd.y - ui::titleSize() - pad * 0.7f), IM_COL32_WHITE, title.c_str(), nullptr,
+                  0.0f, &titleClip);
+    if (active) {
+        const char* tag = "IN USE";
+        const ImVec2 size = ImGui::CalcTextSize(tag);
+        const ImVec2 a(p.x + pad, p.y + pad), b(a.x + size.x + 12.0f * s_scale, a.y + size.y + 4.0f * s_scale);
+        ui::cardTag(draw, a, b, colour(ui::themed() ? ui::g_theme.accentDeep : ui::g_accent, 1.0f), tag);
+    }
+    const ImVec4 clip(p.x + pad, imageEnd.y + pad, q.x - pad, q.y - pad * 0.5f);
+    draw->AddText(nullptr, 0.0f, ImVec2(clip.x, clip.y), ImGui::GetColorU32(ImGuiCol_TextDisabled), line.c_str(), nullptr, width - pad * 2.0f, &clip);
+    if (active) draw->AddRect(p, q, colour(ui::g_accent, 1.0f), rounding, 0, 2.0f * s_scale);
+    else if (hovered) draw->AddRect(p, q, IM_COL32(255, 255, 255, 90), rounding, 0, 1.5f * s_scale);
+    return clicked;
+}
+} // namespace
+
+// The environment mods on every map, one choice per environment (and per map mood). OpenTMF reads our settings
+// ResourcePacks.<Environment>[.PerMood, .Day, .Sunset, .Night] when a map loads (PLUGIN-API 8.6).
 void drawPacksPage(MenuContext& m) {
+    Config& config = *m.config;
     ui::pageTitle("Resource packs", "Texture mods from Skins\\<Environment>\\Mod, on every map.");
-    ImGui::TextDisabled("%s: texture packs for every map, per map type.", kNeedsHost);
-    photoSwitch(m, "ResourcePacks.ReplaceMapMod", "Also replace a map's own mod", true, "Off: maps with their own mod keep it.");
+    static std::vector<packs::Pack> s_packs;
+    static bool s_scanned = false;
+    if (ImGui::Button("Refresh") || !s_scanned) {
+        s_packs = packs::scan(m.userFolder);
+        s_scanned = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Finds new packs.");
+    ImGui::SameLine(0.0f, 20.0f * s_scale);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Also replace a map's own mod");
+    ImGui::SameLine();
+    bool replace = config.value("ResourcePacks.ReplaceMapMod", 1.0f) != 0.0f;
+    if (ui::toggle("replace", &replace)) config.setValue("ResourcePacks.ReplaceMapMod", replace ? 1.0f : 0.0f);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: maps with their own mod keep it.");
+    ImGui::TextDisabled("A choice is used from the next map on.");
+    ImGui::Spacing();
+
+    static const char* const kSlots[] = {"All moods", "Day", "Sunset", "Night"};
+    static const char* const kSlotKeys[] = {"", ".Day", ".Sunset", ".Night"};
+    static std::map<std::string, int> s_slot; // per environment: the choice the cards set (-1 all moods)
+    for (const std::string& env : packs::environments(s_packs)) {
+        ImGui::PushID(env.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::g_accent);
+        ImGui::SeparatorText(env.c_str());
+        ImGui::PopStyleColor();
+        const std::string key = "ResourcePacks." + env;
+        bool perMood = config.value((key + ".PerMood").c_str(), 0.0f) != 0.0f;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("One per map mood");
+        ImGui::SameLine();
+        if (ui::toggle("permood", &perMood)) config.setValue((key + ".PerMood").c_str(), perMood ? 1.0f : 0.0f);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Separate packs for day, sunset and night maps.");
+        int& slot = s_slot.emplace(env, -1).first->second;
+        if (!perMood) slot = -1;
+        if (perMood) {
+            for (int i = -1; i < static_cast<int>(Mood::Count); i++) {
+                ImGui::SameLine();
+                if (ui::chip(kSlots[i + 1], slot == i)) slot = i;
+            }
+        }
+        const std::string slotKey = key + kSlotKeys[slot + 1];
+        const std::string selected = config.text(slotKey.c_str());
+        std::vector<size_t> mine;
+        for (size_t i = 0; i < s_packs.size(); i++) {
+            if (s_packs[i].environment == env) mine.push_back(i);
+        }
+        cardGrid(static_cast<int>(mine.size()) + 2, [&](int i, float width) {
+            std::string value, title, line;
+            ImTextureID texture{};
+            if (i == 0) {
+                title = "Map's own";
+                line = "The map's own mod.";
+            } else if (i == 1) {
+                value = "None";
+                title = "None";
+                line = "The game's textures.";
+                if (m.picture) texture = m.picture("Realistic"); // the preset closest to the game's own look
+            } else {
+                const packs::Pack& pack = s_packs[mine[static_cast<size_t>(i) - 2]];
+                value = pack.file;
+                title = pack.name;
+                line = pack.detail;
+            }
+            // With one per mood: which moods use it.
+            if (perMood) {
+                std::string uses;
+                for (int k = 1; k <= static_cast<int>(Mood::Count); k++) {
+                    if (config.text((key + kSlotKeys[k]).c_str()) == value) uses += std::string(uses.empty() ? "" : ", ") + kSlots[k];
+                }
+                if (!uses.empty()) line = uses + ". " + line;
+            }
+            ImGui::PushID(i);
+            if (packCard(title, line, texture, i < 2 ? "" : "No picture", value == selected, width)) config.setText(slotKey.c_str(), value);
+            ImGui::PopID();
+        });
+        ImGui::PopID();
+        ImGui::Spacing();
+    }
 }
 
 // --- Misc (src/misc/misc.cpp:432) ----------------------------------------------------------------------------------------
@@ -1374,12 +1553,12 @@ float photoFNumber(float dof) { return 1.4f * std::pow(16.0f / 1.4f, 1.0f - dof)
 ui::PanelDef photoModePanel(MenuContext& m) {
     return {"Photo mode", 15.0f, [&m] {
                 Config& config = *m.config;
-                photoSwitch(m, "General.PhotoAuto", "Auto photo mode", false, "Starts with the free camera (cam 7), offline only.\nF6 toggles it anywhere.");
-                photoSwitch(m, "General.PhotoHideHud", "Hide HUD", true, "Off: the HUD stays visible in photo mode. Photos never include it.");
+                photoSwitch(m, "General.PhotoAuto", "Auto photo mode", false, "Starts with the free camera (cam 7), offline only.\nF6 toggles it anywhere.", nullptr);
+                photoSwitch(m, "General.PhotoHideHud", "Hide HUD", true, "Off: the HUD stays visible in photo mode. Photos never include it.", nullptr);
                 photoSwitch(m, "General.PhotoHideEditor", "Hide editor", false,
                             "In the replay editor (MediaTracker): photo mode hides the editor's panels, as its Tab key does, and the 3D view fills the "
                             "screen. They are back when photo mode ends.");
-                photoSwitch(m, "General.PhotoHideCar", "Hide car", false, "Hides cars and their shadows in photo mode and photos. Smoke and tyre marks stay.");
+                photoSwitch(m, "General.PhotoHideCar", "Hide car", false, "Hides cars and their shadows in photo mode and photos. Smoke and tyre marks stay.", nullptr);
                 int tiles = std::clamp(static_cast<int>(config.value("General.PhotoTiles", 2.0f)), 2, 4);
                 char factor[48];
                 std::snprintf(factor, sizeof(factor), "%d x %d tiles = %.1fx", tiles, tiles, static_cast<double>(tiles) * 0.84);
@@ -1390,7 +1569,7 @@ ui::PanelDef photoModePanel(MenuContext& m) {
                 char aperture[32];
                 std::snprintf(aperture, sizeof(aperture), "f/%.1f", static_cast<double>(photoFNumber(dof)));
                 if (ui::sliderRow("Aperture", &dof, 0.0f, 1.0f, aperture,
-                                  "f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game.", kNeedsHost))
+                                  "f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game."))
                     config.setValue("General.PhotoDof", dof);
                 photoSwitch(m, "General.MapFileNames", "Map names", true, tipFor("MapFileNames"));
                 // Not saved, as in TMVS (photo mode's own state).
@@ -1436,7 +1615,7 @@ void drawHotkeys(MenuContext& m) {
         bool works;
     } keys[] = {
         {"Menu", m.menuKey.c_str(), true},       {"Effects on / off", m.effectsKey.c_str(), true},
-        {"Photo mode", "F6", false},             {"Photo mode: compare split", "Shift+F6", false},
+        {"Photo mode", "F6", true},              {"Photo mode: compare split", "Shift+F6", false},
         {"Frame capture / photo", "F12", false}, {"Photo mode: panel on / off", "Ctrl+F6", false},
     };
     if (ImGui::BeginTable("hotkeys", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -1674,7 +1853,7 @@ bool layoutButton(bool full, float sc) {
 void drawWindowHeader(MenuContext& m, float sc) {
     Config& config = *m.config;
     // The mod's icon left of the name, as tall as the title font, on whole pixels.
-    const float iconSize = std::floor(ui::g_fontTitle->FontSize + 0.5f);
+    const float iconSize = std::floor(ui::titleSize() + 0.5f);
     const ImTextureID icon = m.icon ? m.icon(static_cast<int>(iconSize)) : ImTextureID{};
     if (icon) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1752,13 +1931,13 @@ void drawNavigation(MenuContext& m, float sc) {
             draw->AddRectFilled(p, ImVec2(p.x + w, p.y + h), active ? ui::colour(ui::g_accent, 0.16f) : IM_COL32(255, 255, 255, 14), 6.0f * sc);
         if (active)
             draw->AddRectFilled(ImVec2(p.x, p.y + h * 0.22f), ImVec2(p.x + 3.0f * sc, p.y + h * 0.78f), ui::colour(ui::g_accent, 1.0f), 2.0f);
-        const float size = title->FontSize * 0.82f;
+        const float size = ui::titleSize() * 0.82f;
         draw->AddText(title, size, ImVec2(p.x + 14.0f * sc, p.y + (h - size) * 0.5f),
                       active ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text, detached ? 0.4f : 0.7f), page.title);
         if (detached) {
             // Right-aligned; left out where the title would run into it (the dimmed title and the tooltip say it then).
             const char* mark = "(detached)";
-            const float ms = title->FontSize * 0.6f;
+            const float ms = ui::titleSize() * 0.6f;
             const float markX = p.x + w - title->CalcTextSizeA(ms, FLT_MAX, 0.0f, mark).x - 10.0f * sc;
             const float titleEnd = p.x + 14.0f * sc + title->CalcTextSizeA(size, FLT_MAX, 0.0f, page.title).x;
             if (markX > titleEnd + 8.0f * sc) draw->AddText(title, ms, ImVec2(markX, p.y + (h - ms) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text, 0.4f), mark);
@@ -1766,12 +1945,11 @@ void drawNavigation(MenuContext& m, float sc) {
             ui::drawPopOutIcon(draw, iconMin, iconMax, onIcon ? ui::colour(ui::g_accent, 1.0f) : ImGui::GetColorU32(ImGuiCol_Text, 0.45f));
         }
     }
-    const float lines = ImGui::GetTextLineHeightWithSpacing() * 4.0f;
+    const float lines = ImGui::GetTextLineHeightWithSpacing() * 3.0f; // TMVS: four, with its frame capture key
     const float space = ImGui::GetContentRegionAvail().y - lines;
     if (space > 0.0f) ImGui::Dummy(ImVec2(0.0f, space));
     ImGui::TextDisabled("%s  menu", m.menuKey.c_str());
     ImGui::TextDisabled("%s  effects on/off", m.effectsKey.c_str());
-    ImGui::TextDisabled("F12  frame capture"); // needs OpenTMF (Settings, Hotkeys)
     ImGui::TextDisabled("Changes save automatically");
 }
 

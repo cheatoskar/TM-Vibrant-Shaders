@@ -1820,6 +1820,55 @@
         "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."
       },
       {
+        "name": "PhotoAuto",
+        "type": "bool",
+        "default": false,
+        "group": "Photo mode",
+        "label": "Auto photo mode",
+        "host": "tmvs.PhotoAuto",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoHideHud",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Hide HUD",
+        "host": "tmvs.PhotoHideHud",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoHideCar",
+        "type": "bool",
+        "default": false,
+        "group": "Photo mode",
+        "label": "Hide car",
+        "host": "tmvs.PhotoHideCar",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoTiles",
+        "type": "int",
+        "default": 2,
+        "min": 2,
+        "max": 4,
+        "group": "Photo mode",
+        "label": "Hi-res photo",
+        "host": "tmvs.PhotoTiles",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoDof",
+        "type": "float",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "group": "Photo mode",
+        "label": "Aperture",
+        "host": "tmvs.PhotoDof",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
         "name": "Lut",
         "type": "lut",
         "default": -1,

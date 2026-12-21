@@ -1152,6 +1152,9 @@ bool Config::saveUserPreset(const std::string& requested, const std::string& des
     if (!keep.empty()) ini.set("Info", "Description", keep);
     if (!ini.write(presetFile(name))) return false;
     scanUserPresets();
+    // A new preset gets its picture; saving changes keeps the one it has.
+    std::error_code ec;
+    if (!fs::exists(pathOf(presetPicture(name)), ec)) requestPicture(name);
     m_mapLook = false;
     preset = name;
     m_baseline = settings;
@@ -1162,8 +1165,21 @@ bool Config::saveUserPreset(const std::string& requested, const std::string& des
     return true;
 }
 
+void Config::requestPicture(const std::string& name) {
+    if (!isUserPreset(name)) return;
+    m_pictureRequest = name;
+    m_pictureAt = m_now;
+}
+
+// config.cpp:1498: the look glides to new values for a moment. Only that preset's own look, with the effects on: not
+// another card's preview, not a preset picked meanwhile.
+bool Config::pictureDue() const {
+    return !m_pictureRequest.empty() && m_now - m_pictureAt >= 0.9 && enabled && preset == m_pictureRequest && previewPreset.empty();
+}
+
 void Config::deleteUserPreset(const std::string& name) {
     if (!isUserPreset(name)) return;
+    if (m_pictureRequest == name) m_pictureRequest.clear();
     std::error_code ec;
     fs::remove(pathOf(presetFile(name)), ec);
     fs::remove(pathOf(presetPicture(name)), ec);
@@ -1462,11 +1478,14 @@ void Config::save(Store& store) {
     for (int i = 0; i < kFieldCount; i++) put(std::string("Settings.") + kFields[i].key, formatValue(kFields[i], own.v[i]));
     for (const auto& kv : m_values) {
         char v[48];
-        snprintf(v, sizeof(v), "%.4f", kv.second);
+        // Whole numbers as TMVS writes them (OpenTMF reads ResourcePacks.* as whole numbers).
+        if (kv.second == std::floor(kv.second) && std::fabs(kv.second) < 1e6f) snprintf(v, sizeof(v), "%d", static_cast<int>(kv.second));
+        else snprintf(v, sizeof(v), "%.4f", kv.second);
         put(kv.first, v);
     }
     for (const auto& kv : m_texts) {
-        if (!kv.second.empty()) put(kv.first, kv.second);
+        std::string stored;
+        if (!kv.second.empty() || (store.get(kv.first.c_str(), stored) && !stored.empty())) put(kv.first, kv.second); // "" clears it
     }
     for (const auto& kv : all) {
         bool unchanged = false;
