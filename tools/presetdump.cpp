@@ -6,13 +6,107 @@
 //   preset,level,key,value         (colours as r;g;b, bools 0/1; level 0 Low .. 3 Extreme)
 //   tmvs_presetdump --fields > fields.csv
 //   key,label,category,kind,min,max (the field table: the menu's names, groups and slider ranges)
+//   tmvs_presetdump --codes <empty folder> > opentmf/native/tests/tmvs_codes.txt
+//   share codes, map codes and preset files as the mod writes them; opentmf/native/tests/model_test.cpp holds the
+//   OpenTMF menu to them. The folder takes the mod's data (never your own one).
 #include "config.h"
+#include "log.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <string>
 
 using namespace tmshaders;
 
+namespace {
+
+// A menu with the default look (Config has no public constructor; get() reads the empty folder).
+Config fresh() {
+    Config c = Config::get();
+    c.settings = Settings();
+    return c;
+}
+
+void printCodes(const Config& c, const char* name) {
+    printf("case|%s\ncode|%s\ntag|%s\n", name, c.shareCode().c_str(), c.mapTag().c_str());
+}
+
+// The code read by a fresh menu and written again; and the look as a preset file.
+void printRound(const Config& c, const std::wstring& folder, int number) {
+    Config other = fresh();
+    std::string message;
+    const bool ok = other.applyShareCode(c.shareCode(), message);
+    printf("again|%s\nmessage|%s\n", ok ? other.shareCode().c_str() : "", message.c_str());
+    Config& mine = Config::get(); // the one with a folder
+    mine.settings = c.settings;
+    const std::string name = "Case " + std::to_string(number);
+    if (!mine.saveUserPreset(name, "Line " + std::to_string(number))) return;
+    std::ifstream file(folder + L"\\presets\\" + std::wstring(name.begin(), name.end()) + L".ini", std::ios::binary);
+    std::string line;
+    while (std::getline(file, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\0')) line.pop_back();
+        printf("ini|%s\n", line.c_str());
+    }
+}
+
+int dumpCodes(const wchar_t* folder) {
+    log::setDataDir(folder);
+    Config::get().load(); // finds its folder
+    for (int p = 0; p < static_cast<int>(Preset::Custom); p++) {
+        for (int level = 0; level < static_cast<int>(Intensity::Count); level++) {
+            Config c = fresh();
+            applyPreset(c.settings, static_cast<Preset>(p));
+            applyIntensity(c.settings, static_cast<Preset>(p), static_cast<Intensity>(level));
+            printCodes(c, (std::string(presetName(static_cast<Preset>(p))) + "|" + std::to_string(level)).c_str());
+        }
+    }
+    // Looks with every setting moved inside its range (a fixed sequence), on top of a preset.
+    unsigned seed = 20261221;
+    auto next = [&seed] {
+        seed = seed * 1103515245u + 12345u;
+        return static_cast<float>((seed >> 16) & 0x7fff) / 32767.0f;
+    };
+    for (int i = 0; i < 12; i++) {
+        Config c = fresh();
+        const Preset base = static_cast<Preset>(i % static_cast<int>(Preset::Custom));
+        applyPreset(c.settings, base);
+        char* at = reinterpret_cast<char*>(&c.settings);
+        std::string moved;
+        for (const Field& f : fields()) {
+            if (next() < 0.35f) continue; // some stay the preset's
+            char v[96];
+            if (f.kind == Field::Bool) {
+                const bool on = next() < 0.5f;
+                *reinterpret_cast<bool*>(at + f.offset) = on;
+                snprintf(v, sizeof(v), "%d", on ? 1 : 0);
+            } else if (f.kind == Field::Int) {
+                const int n = static_cast<int>(std::lround(f.min + next() * (f.max - f.min)));
+                *reinterpret_cast<int*>(at + f.offset) = n;
+                snprintf(v, sizeof(v), "%d", n);
+            } else if (f.kind == Field::Color) {
+                float* rgb = reinterpret_cast<float*>(at + f.offset);
+                for (int k = 0; k < 3; k++) rgb[k] = next();
+                snprintf(v, sizeof(v), "%.9g;%.9g;%.9g", rgb[0], rgb[1], rgb[2]);
+            } else {
+                const float n = f.min + next() * (f.max - f.min);
+                *reinterpret_cast<float*>(at + f.offset) = n;
+                snprintf(v, sizeof(v), "%.9g", n);
+            }
+            moved += std::string("set|") + f.key + "|" + v + "\n";
+        }
+        printCodes(c, (std::string(presetName(base)) + "|edited").c_str());
+        printf("%s", moved.c_str());
+        printRound(c, folder, i);
+    }
+    return 0;
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
+    if (argc > 2 && !strcmp(argv[1], "--codes")) return dumpCodes(std::wstring(argv[2], argv[2] + strlen(argv[2])).c_str());
     if (argc > 1 && !strcmp(argv[1], "--fields")) {
         static const char* const kKinds[] = {"float", "bool", "color", "int"};
         printf("key,label,category,kind,min,max\n");
