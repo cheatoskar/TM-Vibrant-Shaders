@@ -59,10 +59,14 @@ def main():
     manifest = json.load(open(os.path.join(PACK, "plugin.json")))
     kinds = {p["name"]: p["type"] for p in manifest["shader"]["params"]}
     # Not part of a preset in TMVS: the machine settings and the colour look.
-    keys = [k for k in kinds if k not in ("GameHdr", "CinematicOnlyInReplays", "Lut", "LutAmount")]
-    values = {}
+    values, seen = {}, {}
     for row in csv.DictReader(io.StringIO(presets_csv)):
         values.setdefault((row["preset"], int(row["level"])), {})[row["key"]] = row["value"]
+        seen.setdefault(row["key"], set()).add(row["value"])
+    # The screen keys are written as before. The host's world keys (tmvs.*) only where a preset or level changes them:
+    # the rest are constants no preset touches (TMVS' default, the param's default), a look must not reset them.
+    keys = [k for k in kinds if k not in ("GameHdr", "CinematicOnlyInReplays", "Lut", "LutAmount")
+            and (k not in make_manifest.WORLD_KEYS or len(seen[k]) > 1)]
     os.makedirs(os.path.join(PACK, "looks"), exist_ok=True)
     for old in os.listdir(os.path.join(PACK, "looks")):
         if old.endswith(".ini"):

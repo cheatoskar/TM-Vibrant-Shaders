@@ -28,6 +28,28 @@ with it as well), which is the one limit that comes from the host. Checked in th
 on the night track moves the mean brightness 0.152 to 0.182 and nothing is drawn twice (no pass of the pack draws
 neon or lamps).
 
+**TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF 1963ffb, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
+renders TMVS' lighting, sky, haze and weather itself, ported literally from `shaders/tmvs.hlsl`, and runs them only when
+an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 75 keys the host
+knows (`host: tmvs.<Key>`; 103 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
+`tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
+values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. A look file
+carries a world key only where some preset or level changes it; a constant (TMVS' default, the param's default) is not
+written, so switching a look does not reset a value the player changed. Today the host draws geometry, own sky
+(`SkyMode` 1-5), volumetric clouds, haze and the sun and sky light pass; shadows, AO, GI, reflections, water, weather
+particles, lens drops, TAA and motion blur are translated but not in the picture yet, so those keys have no effect there
+(`GameHdr` is also still not used by the pack's own tone curve, see above).
+
+TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
+`tmvs.` key for them and no pack pass draws them: the lamps' `Floodlights` (78), `LampGlare` (79), `LampHaze` (80),
+`LampSkyHalos` (81); `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
+`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
+`VideoCodec` ... `VideoSoundRender` (136-151, host function); `AntiAliasing`, `MSAASamples`, `TextureFiltering`,
+`RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `FXAA`, `SMAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
+(153-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay`,
+`AOStrength` and `BorderGlow` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
+
 Looks: `looks/<preset>.ini` is the preset at Intensity Medium (the default of a new TMVS installation),
 `looks/<preset>-low|-medium|-high|-extreme.ini` the four levels, all 15 built-in presets, in TMVS' preset format
 (`[Preset]`, `[Info] Description=`). They hold only the keys the pack has. `per_mood` picks Vibrant by day,
@@ -84,7 +106,7 @@ The host requirements are in my hand-off list for the OpenTMF side (not in this 
   that no `depth` or `r32float` input is sampled (the host binds those unfiltered); `run` runs the pack headless
   on a frame (persistent targets as 1x1 starting at 0, `lut:@Param`, `--frame-mode 0..4`), `compare` measures two
   images.
-- Host check: OpenTMF's own `tmf-shaderpack` crate (f891dc9, read with `git show` and built outside its repo with a
+- Host check: OpenTMF's own `tmf-shaderpack` crate (1963ffb, read with `git show` and built outside its repo with a
   ten-line `Pack::load` + every look at every level) accepts the pack. Not part of this repo (GPL-3.0 code).
 - `tools/opentmf/tmcap.py`: a TMVS capture (F12, `.tmcap`) as the runner's input (image, OpenTMF depth, frame values).
 - `tools/opentmf/parity.py`: the pack against the mod's HLSL (`tmvs_preview`), effect by effect.
@@ -207,12 +229,12 @@ Same scenes, same command lines (`render-bench --fv ... --postfx --improved 1023
 the build of the Desktop folder (1963ffb: sky, clouds, haze, light pass A/B). Pictures and numbers:
 `G:\Coding\_build\tmvs-opentmf-wgsl\compare3\` (`host\`, `halo\`, `world\`, `tmvs\`, `stats-old-new.txt`, `halo.txt`).
 
-- **The new build changes nothing for this pack.** All 15 pictures (3 scenes x base + 4 looks) are pixel-identical to the
+- **The new build alone changes nothing for the pack of 3ff7239.** All 15 pictures (3 scenes x base + 4 looks) are pixel-identical to the
   run of the 17:27 build (mean difference 0.00, every ratio above unchanged). That is by design of the host: its TMVS
   world chain (`crates/tmf-render/src/tmvs/`) only runs when an active pack binds at least one `tmvs.<Key>` param
-  (docs/PLUGIN-API.md 8.6 at 1963ffb); `tmvs-look` binds none (its host params are `improved.*`), so nothing runs.
+  (docs/PLUGIN-API.md 8.6 at 1963ffb); the pack of that run (3ff7239) bound none (its host params were `improved.*`), so nothing ran.
   The contrast, highlight and saturation gap of the table above is therefore unchanged.
-- **Does the world chain close it? Partly.** Experiment, not part of the pack: a copy with `tmvs.SunColor`, `SkyColor`,
+- **Does the world chain close it? Partly.** First experiment (a hand-picked subset, superseded by the next section): a copy with `tmvs.SunColor`, `SkyColor`,
   `GameSunColor`, `GameHdr` bound and `SunLight` 0.45, `AmbientTint` 0.40, `FogDensity` 0.0375, `FogSunScatter` 0.45,
   `HazeDistance` 1, `FogHeightFalloff` 0.6, `HighlightBoost` 2.6 added (the Vibrant Medium values of `tmvs_presetdump`).
   Vibrant, host picture against the base picture, pack alone / with the chain:
@@ -251,3 +273,48 @@ the build of the Desktop folder (1963ffb: sky, clouds, haze, light pass A/B). Pi
   than TMVS' neon glow. Caveat: different maps (my captures 462/463 against C15 and "an easy night of tech"), and the host
   glow includes lamps. The host's glow is its own pass, so this stays a host-side difference; the pack has no way to
   change the shape (one factor only).
+
+### With all 75 `tmvs.*` keys bound (2026-12-21)
+
+Same scenes and command lines, the pack with every look's own TMVS values (not a subset). Pictures:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare4\` (`host\`, `halo\`, `stats-before-after.txt`, `halo.txt`). The pack loads in
+the host's own `tmf-shaderpack` of 1963ffb with 0 warnings and all 75 looks apply at every level without an unknown key;
+75 params are bound to `tmvs.*`. Against the base picture (no pack), before (pack of 3ff7239) / after:
+
+| Scene, look | Luma | Contrast | Brightest 1 % | Saturation |
+|---|---|---|---|---|
+| sunset, Vibrant | x0.93 / x0.94 | x0.86 / x0.86 | 0.781 / 0.783 | x1.12 / **x1.25** |
+| sunset, Realistic | x0.91 / x0.92 | x0.87 / x0.86 | 0.772 / 0.773 | x0.95 / x0.96 |
+| sunset, Golden Hour | x0.93 / x0.95 | x0.87 / x0.82 | 0.779 / 0.760 | x1.10 / x1.26 |
+| day, Vibrant | x0.91 / x0.93 | x0.91 / x0.92 | 0.836 / **0.916** | x1.16 / x1.13 |
+| day, Realistic | x0.89 / x0.90 | x0.92 / x0.89 | 0.826 / 0.901 | x0.96 / x0.95 |
+| day, Night | x0.94 / **x0.27** | x0.94 / x0.49 | 0.848 / 0.792 | x1.06 / x1.24 |
+| night, Vibrant | x0.96 / x1.00 | x0.93 / x0.94 | 0.845 / 0.856 | x1.09 / x1.06 |
+| night, Golden Hour | x0.96 / **x1.70** | x0.93 / x1.52 | 0.844 / 0.855 | x1.00 / x0.92 |
+| night, Night | x1.06 / x0.80 | x0.99 / x0.88 | 0.880 / 0.880 | x0.98 / x1.20 |
+| TMVS 462 sunset, Vibrant / Realistic / Golden Hour | x0.95 / 0.92 / 0.98 | x1.01 / 0.96 / 0.94 | 0.910 / 0.856 / 0.828 | x1.19 / 0.93 / 1.06 |
+| TMVS 462, Night (on a sunset) | x0.27 | x0.28 | 0.322 | x1.39 |
+| TMVS 463 night, Vibrant / Realistic / Golden Hour / Night | x1.01 / 0.93 / 1.81 / 0.89 | x0.97 / 0.98 / 1.87 / 0.99 | 0.716 / 0.696 / 0.759 / 0.716 | x1.25 / 1.09 / 1.16 / 1.32 |
+
+(The full table of all 12 cases is `stats-before-after.txt`; TMVS' own images are other maps, so only the direction and size
+of the change count.) What the keys changed: the day-for-night of Night by day (x0.27, TMVS x0.27 on its sunset capture)
+and the lift of Golden Hour on a night map (x1.70, TMVS x1.81) now work, which were the two gaps named above; sunset
+saturation of Vibrant (x1.25, TMVS x1.19) and the brightest 1 % by day (0.916, TMVS 0.83 - 0.91 on its captures) too; the
+clipped share is 0.1 - 0.6 % (TMVS 0.1 - 0.3 %). Still open: the contrast at sunset stays x0.82 - 0.86 (TMVS x0.94 -
+1.01), shadows, AO and GI of the lighting pass are not in the host's picture yet, and the host's sunset is not the
+capture's, so I would not read more into single numbers. The Night look at the host's sunset is x0.63 where TMVS' sunset
+capture goes to x0.27; I did not look into why (the day-for-night factor `SkyNight` depends on the scene's sun and mood).
+
+Bloom halo again (99.9th percentile of the change by `Bloom` 0 to the look's value / pixels over 4/255), host with the
+bound keys against TMVS from the table above:
+
+| Picture | 99.9th pct. | Pixels > 4/255 |
+|---|---|---|
+| TMVS 462 sunset, Vibrant / Night | 0.066 / 0.022 | 2.6 % / 0.6 % |
+| host sunset, Vibrant / Night (before: 0.013 / 0.013) | 0.051 / 0.066 | 1.2 % / 3.0 % |
+| TMVS 463 night, Vibrant / Night | 0.056 / 0.080 | 1.6 % / 2.7 % |
+| host night, Vibrant / Night (before: 0.012 / 0.013) | 0.026 / 0.067 | 0.5 % / 2.3 % |
+
+The bloom halo is now within a factor 0.5 - 3 of TMVS' (Vibrant: 77 % at sunset, 46 % at night) where it was a fifth.
+The neon glow is unchanged (the host's own `improved.glow`, see above): 99.9th percentile 0.17 / 0.25 (Vibrant sunset /
+night), 12 % / 18 % of the pixels.

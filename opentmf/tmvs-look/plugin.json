@@ -375,7 +375,8 @@
           0.86,
           0.66,
           1.0
-        ]
+        ],
+        "host": "tmvs.SunColor"
       },
       {
         "name": "SkyColor",
@@ -387,7 +388,8 @@
           0.72,
           1.0,
           1.0
-        ]
+        ],
+        "host": "tmvs.SkyColor"
       },
       {
         "name": "Exposure",
@@ -504,7 +506,8 @@
         "group": "Lighting",
         "default": 0.82,
         "min": 0.0,
-        "max": 1.0
+        "max": 1.0,
+        "host": "tmvs.GameSunColor"
       },
       {
         "name": "Bloom",
@@ -602,7 +605,8 @@
         "type": "bool",
         "label": "Cinematic in replays only",
         "group": "Cinematic",
-        "default": true
+        "default": true,
+        "host": "tmvs.CinematicOnlyInReplays"
       },
       {
         "name": "Sharpen",
@@ -649,7 +653,692 @@
         "label": "Game HDR",
         "group": "Game integration",
         "default": true,
-        "description": "No effect in OpenTMF: the wide tone shoulder needs the game's float image, which the host does not have."
+        "host": "tmvs.GameHdr",
+        "description": "Bound to the host's TMVS passes (tmvs.GameHdr). The pack's own tone shoulder does not use it: TMVS takes the wide shoulder only from the game's float image (shaders/tmvs.hlsl:4701)."
+      },
+      {
+        "name": "ShadowStrength",
+        "type": "float",
+        "label": "Sun shadows",
+        "group": "Lighting",
+        "default": 0.88,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.ShadowStrength"
+      },
+      {
+        "name": "LongShadows",
+        "type": "float",
+        "label": "Long shadows",
+        "group": "Lighting",
+        "default": 0.7,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.LongShadows"
+      },
+      {
+        "name": "NeonLight",
+        "type": "float",
+        "label": "Neon light spill",
+        "group": "Lighting",
+        "default": 0.38,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.NeonLight"
+      },
+      {
+        "name": "GlobalIllumination",
+        "type": "float",
+        "label": "Bounce light",
+        "group": "Lighting",
+        "default": 0.38,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.GlobalIllumination"
+      },
+      {
+        "name": "SunLight",
+        "type": "float",
+        "label": "Sun tint",
+        "group": "Lighting",
+        "default": 0.45,
+        "min": 0.0,
+        "max": 1.5,
+        "host": "tmvs.SunLight"
+      },
+      {
+        "name": "AmbientTint",
+        "type": "float",
+        "label": "Ambient tint",
+        "group": "Lighting",
+        "default": 0.4,
+        "min": 0.0,
+        "max": 1.5,
+        "host": "tmvs.AmbientTint"
+      },
+      {
+        "name": "ShadowLength",
+        "type": "float",
+        "label": "Shadow length (m)",
+        "group": "Lighting",
+        "default": 9.0,
+        "min": 1.0,
+        "max": 30.0,
+        "host": "tmvs.ShadowLength"
+      },
+      {
+        "name": "LongShadowRange",
+        "type": "float",
+        "label": "Long shadow range (m)",
+        "group": "Lighting",
+        "default": 120.0,
+        "min": 30.0,
+        "max": 250.0,
+        "host": "tmvs.LongShadowRange"
+      },
+      {
+        "name": "LongShadowQuality",
+        "type": "int",
+        "label": "Gap-free long shadows",
+        "group": "Lighting",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.LongShadowQuality"
+      },
+      {
+        "name": "ShadowFilter",
+        "type": "int",
+        "label": "Shadow filter",
+        "group": "Lighting",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.ShadowFilter"
+      },
+      {
+        "name": "AORadius",
+        "type": "float",
+        "label": "AO radius (m)",
+        "group": "Lighting",
+        "default": 1.6,
+        "min": 0.300000012,
+        "max": 5.0,
+        "host": "tmvs.AORadius"
+      },
+      {
+        "name": "SunElevation",
+        "type": "float",
+        "label": "Sun height",
+        "group": "Lighting",
+        "default": -1.0,
+        "min": -1.0,
+        "max": 90.0,
+        "host": "tmvs.SunElevation"
+      },
+      {
+        "name": "SunAzimuth",
+        "type": "float",
+        "label": "Sun direction",
+        "group": "Lighting",
+        "default": 0.0,
+        "min": -1.0,
+        "max": 360.0,
+        "host": "tmvs.SunAzimuth"
+      },
+      {
+        "name": "CasterShadows",
+        "type": "bool",
+        "label": "Long mesh shadows",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.CasterShadows"
+      },
+      {
+        "name": "SkyMode",
+        "type": "int",
+        "label": "Sky",
+        "group": "Sky",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "host": "tmvs.SkyMode"
+      },
+      {
+        "name": "SkyEnhance",
+        "type": "float",
+        "label": "Sky enhancement",
+        "group": "Sky",
+        "default": 0.42,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.SkyEnhance"
+      },
+      {
+        "name": "SkyBrightness",
+        "type": "float",
+        "label": "Sky brightness",
+        "group": "Sky",
+        "default": 1.0,
+        "min": 0.200000003,
+        "max": 3.0,
+        "host": "tmvs.SkyBrightness"
+      },
+      {
+        "name": "SkyNight",
+        "type": "float",
+        "label": "Night darkening",
+        "group": "Sky",
+        "default": -1.0,
+        "min": -1.0,
+        "max": 1.0,
+        "host": "tmvs.SkyNight"
+      },
+      {
+        "name": "NightDepth",
+        "type": "float",
+        "label": "Night depth",
+        "group": "Sky",
+        "default": 0.25,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.NightDepth"
+      },
+      {
+        "name": "SkyRotation",
+        "type": "float",
+        "label": "Sky rotation",
+        "group": "Sky",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 360.0,
+        "host": "tmvs.SkyRotation"
+      },
+      {
+        "name": "SunGlow",
+        "type": "float",
+        "label": "Sun glow",
+        "group": "Sky",
+        "default": 0.55,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.SunGlow"
+      },
+      {
+        "name": "CloudAmount",
+        "type": "float",
+        "label": "Sky clouds",
+        "group": "Sky",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.CloudAmount"
+      },
+      {
+        "name": "StarAmount",
+        "type": "float",
+        "label": "Stars",
+        "group": "Sky",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 3.0,
+        "host": "tmvs.StarAmount"
+      },
+      {
+        "name": "AuroraSpeed",
+        "type": "float",
+        "label": "Aurora movement",
+        "group": "Sky",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 4.0,
+        "host": "tmvs.AuroraSpeed"
+      },
+      {
+        "name": "SkyEffectSize",
+        "type": "float",
+        "label": "Black hole size",
+        "group": "Sky",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 6.0,
+        "host": "tmvs.SkyEffectSize"
+      },
+      {
+        "name": "BlackHoleAzimuth",
+        "type": "float",
+        "label": "Black hole direction",
+        "group": "Sky",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 360.0,
+        "host": "tmvs.BlackHoleAzimuth"
+      },
+      {
+        "name": "BlackHoleElevation",
+        "type": "float",
+        "label": "Black hole height",
+        "group": "Sky",
+        "default": 15.6,
+        "min": -10.0,
+        "max": 60.0,
+        "host": "tmvs.BlackHoleElevation"
+      },
+      {
+        "name": "PlanetType",
+        "type": "int",
+        "label": "Planet",
+        "group": "Sky",
+        "default": 0,
+        "min": 0,
+        "max": 3,
+        "host": "tmvs.PlanetType"
+      },
+      {
+        "name": "PlanetSize",
+        "type": "float",
+        "label": "Planet size",
+        "group": "Sky",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 2.5,
+        "host": "tmvs.PlanetSize"
+      },
+      {
+        "name": "PlanetView",
+        "type": "int",
+        "label": "Ring world view",
+        "group": "Sky",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.PlanetView"
+      },
+      {
+        "name": "PlanetAzimuth",
+        "type": "float",
+        "label": "Planet direction",
+        "group": "Sky",
+        "default": 35.0,
+        "min": 0.0,
+        "max": 360.0,
+        "host": "tmvs.PlanetAzimuth"
+      },
+      {
+        "name": "PlanetElevation",
+        "type": "float",
+        "label": "Planet height",
+        "group": "Sky",
+        "default": 14.0,
+        "min": -10.0,
+        "max": 60.0,
+        "host": "tmvs.PlanetElevation"
+      },
+      {
+        "name": "VolumetricClouds",
+        "type": "float",
+        "label": "Volumetric clouds",
+        "group": "Sky",
+        "default": 0.2,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.VolumetricClouds"
+      },
+      {
+        "name": "CloudCoverage",
+        "type": "float",
+        "label": "Cloud coverage",
+        "group": "Sky",
+        "default": 0.45,
+        "min": 0.0500000007,
+        "max": 1.0,
+        "host": "tmvs.CloudCoverage"
+      },
+      {
+        "name": "CloudHeight",
+        "type": "float",
+        "label": "Cloud height (m)",
+        "group": "Sky",
+        "default": 1600.0,
+        "min": 300.0,
+        "max": 4000.0,
+        "host": "tmvs.CloudHeight"
+      },
+      {
+        "name": "FogDensity",
+        "type": "float",
+        "label": "Haze density",
+        "group": "Haze and light shafts",
+        "default": 0.0375,
+        "min": 0.0,
+        "max": 6.0,
+        "host": "tmvs.FogDensity"
+      },
+      {
+        "name": "HazeDistance",
+        "type": "float",
+        "label": "Haze distance",
+        "group": "Haze and light shafts",
+        "default": 1.0,
+        "min": 0.100000001,
+        "max": 1.0,
+        "host": "tmvs.HazeDistance"
+      },
+      {
+        "name": "FogHeightFalloff",
+        "type": "float",
+        "label": "Haze height falloff",
+        "group": "Haze and light shafts",
+        "default": 0.6,
+        "min": 0.0,
+        "max": 3.0,
+        "host": "tmvs.FogHeightFalloff"
+      },
+      {
+        "name": "FogSunScatter",
+        "type": "float",
+        "label": "Haze sun scattering",
+        "group": "Haze and light shafts",
+        "default": 0.45,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.FogSunScatter"
+      },
+      {
+        "name": "VolumetricLight",
+        "type": "float",
+        "label": "Volumetric light",
+        "group": "Haze and light shafts",
+        "default": 0.3,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.VolumetricLight"
+      },
+      {
+        "name": "HighlightBoost",
+        "type": "float",
+        "label": "Light intensity",
+        "group": "Bloom and lens",
+        "default": 2.6,
+        "min": 0.0,
+        "max": 8.0,
+        "host": "tmvs.HighlightBoost"
+      },
+      {
+        "name": "Rain",
+        "type": "float",
+        "label": "Rain",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.Rain"
+      },
+      {
+        "name": "Snow",
+        "type": "float",
+        "label": "Snow",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.Snow"
+      },
+      {
+        "name": "Wetness",
+        "type": "float",
+        "label": "Wet roads",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.Wetness"
+      },
+      {
+        "name": "Puddles",
+        "type": "float",
+        "label": "Puddles",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.Puddles"
+      },
+      {
+        "name": "SnowCover",
+        "type": "float",
+        "label": "Snow on the ground",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.SnowCover"
+      },
+      {
+        "name": "Lightning",
+        "type": "float",
+        "label": "Lightning",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.Lightning"
+      },
+      {
+        "name": "Wind",
+        "type": "float",
+        "label": "Wind",
+        "group": "Weather and surfaces",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.Wind"
+      },
+      {
+        "name": "LensDrops",
+        "type": "bool",
+        "label": "Lens drops",
+        "group": "Weather and surfaces",
+        "default": false,
+        "host": "tmvs.LensDrops"
+      },
+      {
+        "name": "WeatherShelter",
+        "type": "bool",
+        "label": "Dry under roofs",
+        "group": "Weather and surfaces",
+        "default": true,
+        "host": "tmvs.WeatherShelter"
+      },
+      {
+        "name": "Spray",
+        "type": "float",
+        "label": "Car spray",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.Spray"
+      },
+      {
+        "name": "WeatherSound",
+        "type": "float",
+        "label": "Weather volume",
+        "group": "Weather and surfaces",
+        "default": 0.45,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.WeatherSound"
+      },
+      {
+        "name": "Reflections",
+        "type": "float",
+        "label": "Track reflections",
+        "group": "Weather and surfaces",
+        "default": 0.28,
+        "min": 0.0,
+        "max": 2.0,
+        "host": "tmvs.Reflections"
+      },
+      {
+        "name": "ReflectionBlur",
+        "type": "float",
+        "label": "Reflection blur",
+        "group": "Weather and surfaces",
+        "default": 0.35,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.ReflectionBlur"
+      },
+      {
+        "name": "WaterSurfaces",
+        "type": "float",
+        "label": "Water",
+        "group": "Weather and surfaces",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.WaterSurfaces"
+      },
+      {
+        "name": "WaterClarity",
+        "type": "float",
+        "label": "Water clarity",
+        "group": "Weather and surfaces",
+        "default": 0.25,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.WaterClarity"
+      },
+      {
+        "name": "WaterLook",
+        "type": "int",
+        "label": "Water look",
+        "group": "Weather and surfaces",
+        "default": 3,
+        "min": 0,
+        "max": 3,
+        "host": "tmvs.WaterLook"
+      },
+      {
+        "name": "WaterCalm",
+        "type": "float",
+        "label": "Water calm",
+        "group": "Weather and surfaces",
+        "default": 0.7,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.WaterCalm"
+      },
+      {
+        "name": "WaterSplash",
+        "type": "float",
+        "label": "Water splash",
+        "group": "Weather and surfaces",
+        "default": 0.6,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.WaterSplash"
+      },
+      {
+        "name": "CleanWater",
+        "type": "bool",
+        "label": "Clean water",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.CleanWater"
+      },
+      {
+        "name": "SharpWaterMirror",
+        "type": "bool",
+        "label": "Sharp mirror",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.SharpWaterMirror"
+      },
+      {
+        "name": "GrassDetail",
+        "type": "float",
+        "label": "Grass detail",
+        "group": "Weather and surfaces",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.GrassDetail"
+      },
+      {
+        "name": "MowingStripes",
+        "type": "float",
+        "label": "Mowing stripes",
+        "group": "Weather and surfaces",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.MowingStripes"
+      },
+      {
+        "name": "MotionBlur",
+        "type": "float",
+        "label": "Motion blur",
+        "group": "Cinematic",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.5,
+        "host": "tmvs.MotionBlur"
+      },
+      {
+        "name": "TAA",
+        "type": "bool",
+        "label": "Temporal AA",
+        "group": "Image quality",
+        "default": false,
+        "host": "tmvs.TAA"
+      },
+      {
+        "name": "TAAJitter",
+        "type": "bool",
+        "label": "TAA jitter",
+        "group": "Image quality",
+        "default": true,
+        "host": "tmvs.TAAJitter"
+      },
+      {
+        "name": "TAASharpen",
+        "type": "float",
+        "label": "TAA sharpening",
+        "group": "Image quality",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.TAASharpen"
+      },
+      {
+        "name": "TAACrisp",
+        "type": "float",
+        "label": "TAA crispness",
+        "group": "Image quality",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.TAACrisp"
+      },
+      {
+        "name": "TAARawSamples",
+        "type": "bool",
+        "label": "TAA raw samples",
+        "group": "Image quality",
+        "default": false,
+        "host": "tmvs.TAARawSamples"
+      },
+      {
+        "name": "Quality",
+        "type": "int",
+        "label": "Effect quality",
+        "group": "Image quality",
+        "default": 2,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.Quality"
       },
       {
         "name": "Lut",

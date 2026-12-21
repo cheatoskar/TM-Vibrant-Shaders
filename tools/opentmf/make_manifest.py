@@ -49,6 +49,26 @@ PARAMS = [
     ("GameHdr", "bool", None),
 ]
 
+# The TMVS settings the host renders itself: `tmvs.<Key>` (OpenTMF docs/PLUGIN-API.md 8.6 and crates/tmf-shaderpack/src/tmvs.rs
+# at 1963ffb, 75 keys). A pack param with "host": "tmvs.<Key>" drives the host's TMVS world passes; they run only when at
+# least one such param exists. Every key is bound; the six that the screen passes already use (SunColor, SkyColor,
+# GameSunColor, GameHdr, CinematicOnlyInReplays) keep their place in PARAMS, the others are appended in the host's order.
+HOST_KEYS = [
+    "ShadowStrength", "LongShadows", "NeonLight", "GlobalIllumination", "SunLight", "AmbientTint", "ShadowLength",
+    "LongShadowRange", "LongShadowQuality", "ShadowFilter", "AORadius", "SunColor", "GameSunColor", "SkyColor",
+    "SunElevation", "SunAzimuth", "CasterShadows", "SkyMode", "SkyEnhance", "SkyBrightness", "SkyNight", "NightDepth",
+    "SkyRotation", "SunGlow", "CloudAmount", "StarAmount", "AuroraSpeed", "SkyEffectSize", "BlackHoleAzimuth",
+    "BlackHoleElevation", "PlanetType", "PlanetSize", "PlanetView", "PlanetAzimuth", "PlanetElevation",
+    "VolumetricClouds", "CloudCoverage", "CloudHeight", "FogDensity", "HazeDistance", "FogHeightFalloff",
+    "FogSunScatter", "VolumetricLight", "HighlightBoost", "GameHdr", "Rain", "Snow", "Wetness", "Puddles", "SnowCover",
+    "Lightning", "Wind", "LensDrops", "WeatherShelter", "Spray", "WeatherSound", "Reflections", "ReflectionBlur",
+    "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
+    "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
+    "TAARawSamples", "Quality",
+]
+SCREEN_KEYS = {k for k, _, _ in PARAMS}
+WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
+
 # Studio's group names (docs/settings.md).
 GROUPS = {"Colour": "Colour", "Bloom and lens": "Bloom and lens", "Cinematic": "Cinematic", "Image quality": "Image quality",
           "Haze and light shafts": "Haze and light shafts", "Lighting": "Lighting", "Game integration": "Game integration"}
@@ -65,7 +85,10 @@ def main():
             if row["preset"] == "Vibrant" and row["level"] == "1":
                 defaults[row["key"]] = row["value"]
     params = []
-    for key, kind, host in PARAMS:
+    world = [(k, {"float": "float", "int": "int", "bool": "bool", "color": "color"}[fields[k]["kind"]], None) for k in WORLD_KEYS]
+    for key, kind, host in PARAMS + world:
+        if key in HOST_KEYS:
+            host = "tmvs." + key
         fd = fields[key]
         p = {"name": key, "type": kind, "label": fd["label"], "group": GROUPS.get(fd["category"], fd["category"])}
         v = defaults[key]
@@ -73,6 +96,10 @@ def main():
             p["default"] = [round(float(x), 4) for x in v.split(";")] + [1.0]
         elif kind == "bool":
             p["default"] = v == "1"
+        elif kind == "int":
+            p["default"] = int(float(v))
+            p["min"] = int(float(fd["min"]))
+            p["max"] = int(float(fd["max"]))
         else:
             p["default"] = round(float(v), 4)
             p["min"] = float(fd["min"])
@@ -80,7 +107,7 @@ def main():
         if host:
             p["host"] = host
         if key == "GameHdr":
-            p["description"] = "No effect in OpenTMF: the wide tone shoulder needs the game's float image, which the host does not have."
+            p["description"] = "Bound to the host's TMVS passes (tmvs.GameHdr). The pack's own tone shoulder does not use it: TMVS takes the wide shoulder only from the game's float image (shaders/tmvs.hlsl:4701)."
         params.append(p)
     params.append({"name": "Lut", "type": "lut", "default": -1, "group": "Colour", "label": "Colour look (LUT)",
                    "description": "-1 = none. Not part of presets (settings.ini [General] Lut in TMVS)."})
