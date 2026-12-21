@@ -535,7 +535,7 @@
         "default": 1.0,
         "min": 0.0,
         "max": 5.0,
-        "host": "improved.glow"
+        "host": "tmvs.BorderGlow"
       },
       {
         "name": "LensFlare",
@@ -1063,6 +1063,24 @@
         "min": 0.0,
         "max": 8.0,
         "host": "tmvs.HighlightBoost"
+      },
+      {
+        "name": "Floodlights",
+        "type": "float",
+        "label": "Floodlights",
+        "group": "Bloom and lens",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 3.0,
+        "host": "tmvs.Floodlights"
+      },
+      {
+        "name": "LampSkyHalos",
+        "type": "bool",
+        "label": "Lamp halos over the sky",
+        "group": "Bloom and lens",
+        "default": false,
+        "host": "tmvs.LampSkyHalos"
       },
       {
         "name": "Rain",

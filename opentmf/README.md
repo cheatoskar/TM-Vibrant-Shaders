@@ -16,22 +16,19 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 | Colour look (LUT): `Lut`, `LutAmount`; film grain and dither: `FilmGrain` | `display` | after-scene |
 | Sharpen (CAS): `Sharpen` | `sharpen` (PS_Sharpen) | after-scene |
 
-`GodRays`, `GodRayDecay`, `AOStrength` and `BorderGlow` are params bound to the host's improved look
-(`host: improved.shafts`, `improved.shaft_decay`, `improved.ao`, `improved.glow`): OpenTMF already has TMVS' light
-shafts, ambient occlusion and the glow of neon strips and lamps there, the pack does not draw them a second time.
-`improved.glow` is one factor on the host's neon and lamp glow (default 1); TMVS has separate knobs (`BorderGlow` for
-the neon strips, `LampGlare`, `LampHaze`, `Floodlights` for the lamps). The pack binds `BorderGlow` (default 1 = the
-host's own strength; 1.5 Night; 2 Aurora, Horizon and Neon at Medium, 3 at Extreme; 0.3 to 0 Horror): in the
-built-in presets `LampGlare` and `LampHaze` never change, `Floodlights` only in Horror and at Extreme in Night,
-Neon and Aurora (0.5), so this one factor follows the presets. The lamps share the factor (the host scales them
-with it as well), which is the one limit that comes from the host. Checked in the host: `BorderGlow=0` against `3`
-on the night track moves the mean brightness 0.152 to 0.182 and nothing is drawn twice (no pass of the pack draws
-neon or lamps).
+`GodRays`, `GodRayDecay` and `AOStrength` are params bound to the host (`host: improved.shafts`, `improved.shaft_decay`,
+`improved.ao`): OpenTMF has TMVS' light shafts and ambient occlusion there (its TMVS chain reads these three, OpenTMF
+ccf94a9 `tmvs/mod.rs:636`), the pack does not draw them a second time. `BorderGlow` was bound to `improved.glow` (one
+factor on the improved look's neon and lamp glow) until the host's TMVS chain got the neon strips and lamps itself
+(ccf94a9: `tmvs.BorderGlow`, `tmvs.Floodlights`, `tmvs.LampSkyHalos`); while the chain runs, which it does whenever a
+pack binds a `tmvs.*` key, `improved.glow` does nothing (docs/PLUGIN-API.md 8.6: the improved look's lamps, haze and sun
+disc switch off), so `BorderGlow` now binds `tmvs.BorderGlow` (TMVS' own knob, 0..5, default 1). No pass of the pack
+draws neon or lamps.
 
-**TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF 1963ffb, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
+**TMVS world passes (`tmvs.<Key>`).** The host (OpenTMF ccf94a9, docs/PLUGIN-API.md 8.6, `crates/tmf-shaderpack/src/tmvs.rs`)
 renders TMVS' lighting, sky, haze and weather itself, ported literally from `shaders/tmvs.hlsl`, and runs them only when
-an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 75 keys the host
-knows (`host: tmvs.<Key>`; 103 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
+an active pack binds a `tmvs.<Key>` param. In TMVS these passes are part of the look, so the pack binds all 78 keys the host
+knows (`host: tmvs.<Key>`; 105 params in total): `ShadowStrength` ... `Quality`, in the host's order, see `HOST_KEYS` in
 `tools/opentmf/make_manifest.py`. Names, ranges and kinds are TMVS' (`src/config.cpp` field table, `fields.csv`), the
 values per look and level come from `tmvs_presetdump` (applyPreset + applyIntensity), nothing is set by eye. Every look file
 carries every param but `Lut` and `LutAmount` (101 keys), because the host's `apply_look` sets only the keys a file has
@@ -42,14 +39,14 @@ particles, lens drops, TAA and motion blur are translated but not in the picture
 (`GameHdr` is also still not used by the pack's own tone curve, see above).
 
 TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
-`tmvs.` key for them and no pack pass draws them: the lamps' `Floodlights` (78), `LampGlare` (79), `LampHaze` (80),
-`LampSkyHalos` (81); `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
+`tmvs.` key for them and no pack pass draws them: the lamps' `LampGlare` (79) and `LampHaze` (80) (the lamp pyramid input `lamps` and `tmvs.LampGlare`/`LampHaze` are not in
+docs/PLUGIN-API.md 8.6 at ccf94a9 yet; `PS_Final`'s lamp scale waits for them); `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
 `VideoCodec` ... `VideoSoundRender` (136-151, host function); `AntiAliasing`, `MSAASamples`, `TextureFiltering`,
 `RoadSheenFix`, `TAAOverlayFix`, `TAANoFXAA`, `FXAA`, `SMAA`, `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness`
 (153-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
-`EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay`,
-`AOStrength` and `BorderGlow` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
+`EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
+`AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 
 Looks: `looks/<preset>.ini` is the preset at Intensity Medium (the default of a new TMVS installation),
 `looks/<preset>-low|-medium|-high|-extreme.ini` the four levels, all 15 built-in presets, in TMVS' preset format
@@ -319,3 +316,59 @@ bound keys against TMVS from the table above:
 The bloom halo is now within a factor 0.5 - 3 of TMVS' (Vibrant: 77 % at sunset, 46 % at night) where it was a fifth.
 The neon glow is unchanged (the host's own `improved.glow`, see above): 99.9th percentile 0.17 / 0.25 (Vibrant sunset /
 night), 12 % / 18 % of the pixels.
+
+### Host ccf94a9: engine lights, neon spill, AO, sun shadows, GI (2026-12-21)
+
+New in the host: lamps and particles above white (`PS_GameImageAdded`), `NeonLight` spill, point sampling as TMVS binds
+it, AO, screen-space sun shadows and GI. With the chain running, the improved look's glow, haze, sun disc and AO are off;
+the neon comes from `tmvs.BorderGlow`. Pack change: `BorderGlow` binds `tmvs.BorderGlow` instead of `improved.glow`,
+`Floodlights` and `LampSkyHalos` are new params bound to `tmvs.Floodlights` / `tmvs.LampSkyHalos` (78 `tmvs.*` keys, 105
+params), values from `tmvs_presetdump` in every look and level. The lamp input `lamps` and `tmvs.LampGlare`/`LampHaze` are
+not in 8.6 at ccf94a9 (nor in `tmf-shaderpack`), so `PS_Final`'s lamp scale is not built. Pictures and numbers:
+`G:\Coding\_build\tmvs-opentmf-wgsl\compare5\` (`host\`, `halo\`, `timing\`, `stats-4-5.txt`, `halo.txt`), the same scenes
+and command lines as before, render-bench of `G:\Coding\_build\tmnf-rust\rb-ccf94a9\`. The base pictures without a pack are
+unchanged (mean difference 0.00). Host check: `tmf-shaderpack` of ccf94a9 loads the pack with 0 warnings, 78 params bound,
+all 75 looks at every level without an unknown key, and applying look A then B equals B on the defaults for all 3600 pairs.
+
+Host picture against the base picture, previous build (1963ffb) / ccf94a9, Vibrant and the extremes; TMVS for comparison:
+
+| Scene, look | Luma | Contrast | Brightest 1 % | Saturation |
+|---|---|---|---|---|
+| sunset, Vibrant | x0.94 / x0.94 | x0.86 / x0.86 | 0.783 / 0.780 | x1.25 / x1.21 |
+| sunset, Realistic | x0.92 / x0.91 | x0.86 / x0.87 | 0.773 / 0.771 | x0.96 / x0.89 |
+| day, Vibrant | x0.93 / x0.95 | x0.92 / x0.89 | 0.916 / 0.838 | x1.13 / x1.15 |
+| day, Night | x0.27 / x0.26 | x0.49 / **x0.29** | 0.792 / **0.248** | x1.24 / x1.27 |
+| night, Vibrant | x1.00 / x1.10 | x0.94 / x1.04 | 0.856 / 0.912 | x1.06 / x1.08 |
+| night, Golden Hour | x1.70 / x1.78 | x1.52 / x1.57 | 0.855 / 0.918 | x0.92 / x0.94 |
+| night, Night | x0.80 / x0.97 | x0.88 / x1.01 | 0.880 / 0.904 | x1.20 / x1.10 |
+| TMVS 462 sunset, Vibrant | x0.95 | x1.01 | 0.910 | x1.19 |
+| TMVS 462, Night | x0.27 | x0.28 | 0.322 | x1.39 |
+| TMVS 463 night, Vibrant / Golden Hour / Night | x1.01 / 1.81 / 0.89 | x0.97 / 1.87 / 0.99 | 0.716 / 0.759 / 0.716 | x1.25 / 1.16 / 1.32 |
+
+All 12 cases: `compare5\stats-4-5.txt`. The day-for-night of Night by day now matches TMVS in the whole distribution (luma
+x0.26 / contrast x0.29 / brightest 1 % 0.248, TMVS on its sunset capture x0.27 / x0.28 / 0.322); on a night map Vibrant
+and Night come to TMVS' brightness (x1.10 against x1.01, x0.97 against x0.89), Golden Hour to its lift (x1.78 against
+x1.81). The brightest 1 % by day went back to 0.838 (0.83 - 0.91 in TMVS), the contrast at sunset is still x0.82 - 0.87
+(TMVS x0.94 - 1.01), saturation of Vibrant at sunset x1.21 (x1.19). The clipped share is 0.05 - 0.46 %.
+
+Halo (change by `Bloom` / `BorderGlow` from 0 to the look's value, 99.9th percentile of the luma change, Vibrant / Night
+look), previous build / ccf94a9 against TMVS:
+
+| | Bloom, sunset | Bloom, night | Neon, sunset | Neon, night |
+|---|---|---|---|---|
+| TMVS (462 / 463) | 0.066 / 0.022 | 0.056 / 0.080 | 0.005 / 0.003 | 0.133 / 0.177 |
+| host 1963ffb | 0.051 / 0.066 | 0.026 / 0.067 | 0.172 / 0.242 | 0.254 / 0.345 |
+| host ccf94a9 | 0.022 / 0.028 | 0.036 / 0.043 | 0.115 / 0.162 | 0.000 / 0.000 |
+
+Bloom is between 0.3 and 1.3 times TMVS' (sunset Vibrant 0.33, night Vibrant 0.64, Night look at night 0.54, Night look at
+sunset 1.3). Neon: on the night track no neon strip is in the picture, `tmvs.BorderGlow` 0 against the look's value changes
+nothing (0 pixels), where the improved look's glow (lamps included) changed 18 % of it; the sunset track changes 0.9 % (Vibrant)
+and 0.4 % (Night) of the pixels, TMVS 462 0.04 %. So the neon glow is no longer a lamp glow; no comparison with TMVS'
+night capture on a map with neon strips was made here.
+
+GPU time per pass of the host's TMVS chain (`render-bench --tmvs-timing`, C15 sunset, 1920x1080, MSAA 4, Vibrant, 300
+frames, RTX 2080 Ti): Medium and Extreme give the same chain, 1.91 ms and 1.89 ms (the levels only change the pack's own values,
+the host's passes are the same): `PS_LightSurfaceEngine` 0.52, `PS_LightingEngine` 0.20, `PS_OcclusionShadow` 0.18,
+`PS_Reflect` 0.15, `PS_GI` 0.11, `PS_Clouds` 0.09, `PS_SkyAverage` 0.07, `PS_GameImageAdded` 0.06, `PS_SpillDownSource`
+0.06, `PS_LinearDepth` 0.05, `PS_Prepare` 0.05, `PS_SpillSourceEngine` 0.05, the rest below 0.03. The host's own passes take
+0.45 ms (PostFx 0.19). The pack's passes are not in this list.
