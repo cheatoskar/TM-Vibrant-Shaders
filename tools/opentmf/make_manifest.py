@@ -190,7 +190,7 @@ def main():
         "games": ["opentmf"],
         "online": "online-ok",
         "description": "The TMVS colour grade, tone curve, bloom, lens effects, depth of field and sharpening, with the TMVS presets at every Intensity level.",
-        "author": "The TM Horizon authors",
+        "author": "cheatoskar",
         "license": "MIT",
         "homepage": "https://github.com/cheatoskar/TM-Vibrant-Shaders",
         "enabled_by_default": False,
