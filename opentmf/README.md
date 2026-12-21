@@ -45,7 +45,7 @@ TMVS settings the pack does not have as a param (config.cpp line of the field in
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
 `VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
-`AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness` (154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 `RoadSheenFix` (default 1) and `TextureFiltering` (0-16, default 0) are params bound to the host's engine switches
@@ -180,7 +180,20 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     Then Esc closes the window as in TMVS (overlay.cpp:503; an open popup takes it first, menu.cpp:1397). Without it
     the mouse works on the window (OpenTMF passes it to ImGui when ImGui wants it), the keys go to the game, and Esc
     opens the game's pause menu.
+- `src/autoquality.*`: `src/autoquality.cpp` with the same effects, order, thresholds and waits (20 s after a start or a
+  pause, 4 s after a hitch). It measures in `on_frame` with its own clock and lowers only the copy of the settings that
+  goes to the host, so nothing of it is saved. OpenTMF gives plugins no GPU time per pass, so it takes TMVS' path for
+  drivers without timestamps: one effect per decision.
+- `src/misc.*`, `src/splits.cpp`, `src/confetti.cpp`, `src/replay.*`: the split times, the Session panel and the finish
+  effects of `src/misc/`, drawn in `draw_overlay` in OpenTMF's theme.
+  - `src/race.*` gives them the race: `get_car_state`, `get_checkpoint_times`, the ghosts' times and the events.
+  - Best runs are in `<data>/plugins/data/tmvs-look/splits/<uid>.txt`, in TMVS' format.
+  - The replays for "Replay file" and your best sectors come from TrackMania's `Tracks/Replays`, OpenTMF's `replays`
+    folder and `<data>/plugins/data/tmvs-look/Replays`. They are only read, on a thread.
+  - No checkpoint positions, no minimap, no line: only times and speeds.
 - Tests (`native/build.cmd`):
+  - `tmvs_autoquality_test`: `tools/aqtest.cpp`, plus order, waits, blocking and the path with GPU times.
+  - `tmvs_replay_test`: `tools/replaytest.cpp`; with files or folders as arguments it reads real replays.
   - `tmvs_model_test` covers the model.
   - `tmvs_host_test` runs a fake host with the shader API (set_look/get_look as in 8.4, the look files, param
     types from plugin.json, the host's switch per mood, `capture_keyboard`). It draws the window and the Mods entry
@@ -195,7 +208,10 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - the window opens with F8, at TMVS' place and size, also full screen, and stays where it was moved;
     - every page in the round tabs and in the side bar;
     - Esc closes it with `capture_keyboard` and not without it;
-    - every built-in preset's picture loads from `thumbnails/` beside the library.
+    - every built-in preset's picture loads from `thumbnails/` beside the library;
+    - whole races: checkpoints, a late finish event, restarts, a respawn, a new best, ghosts, photo mode, watching a
+      replay, another map, the menus, a restart of the game;
+    - auto quality with made-up frame times: what the host gets, and that none of it is saved.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
   - `libtmvs-look.so` (Linux x64, `build_linux.sh` in WSL with g++ 13: static libstdc++ and libgcc, stripped;
@@ -248,6 +264,10 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - No help panel on the right in Stadium (menu.cpp:4128 `withHelp`, from 820 px). The tooltips on every row stay.
 - Video, Resource packs, Misc and Clips are always in the bar. TMVS hides them in a game without their part
   (menu.cpp:3230-3237); here their rows say what waits for OpenTMF.
+- Split times: "Record (TMX, auto)" compares with my best. The TMX download needs the `network` permission, which this
+  package does not ask for.
+- Split times: the speed at a checkpoint is the car's in the frame that reports it. A ghost has times but no speeds.
+- Auto quality cannot see that the CPU or a frame limit holds the frame rate back, because that check needs GPU times.
 - Built-in slugs (`vibrant`, `golden-hour`, …) are rejected as names for your presets. The host would otherwise
   load your file in place of the built-in look.
 
@@ -263,12 +283,13 @@ show "Waits for OpenTMF":
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 
 - headlights, neon trail, DoF autofocus on the car
-- MSAA samples, render scale/FSR, auto quality
+- MSAA samples, render scale/FSR
+- GPU time per pass for auto quality and the cost per effect
 - real night, moon, game clouds, fence shadows, overlap fix
 - weather sound, resource packs
 - video export, photo mode, clips
-- minimap and finish effects
-- GPU cost per effect, preset screenshots, writing the map comment for "Set as Author's Shader"
+- minimap (replays and video export only)
+- preset screenshots, writing the map comment for "Set as Author's Shader"
 
 ## How close it is
 
