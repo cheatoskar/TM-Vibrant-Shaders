@@ -864,6 +864,9 @@ void* g_clipPlayer = nullptr;                  // the clip player whose tracks r
 unsigned g_clipPlayerFrame = 0;                // in which frame (g_engineFrames)
 float g_mapDayTime = -1.0f;                   // the loaded map's own time of day (-1 unknown)
 bool g_nightForced = false;                   // the game lights it at midnight instead
+bool g_bakedAtNight = false;                  // ... and did at load, when its lightmap was baked
+bool g_bakeFromCache = false;                 // this map's lightmap came from the game's cache
+bool g_cacheSaveLogged = false;
 void* g_weather = nullptr;                    // this map's weather (the last to jump in time)
 float g_weatherTime = -1.0f;                  // the time of day the game asked it for last
 // The game loads a map (CGameCtnApp::InitChallengeDataWithLoadScreen: LoadDecorationAndCollection
@@ -2218,6 +2221,7 @@ void __fastcall setChallengeDetour(void* self, void* edx, void* challenge) {
         reportNightJumps();
         g_weather = nullptr;
         g_nightForced = false;
+        g_bakedAtNight = false;
         g_mapDayTime = -1.0f;
         g_sceneChallenge = nullptr;
     }
@@ -2739,7 +2743,13 @@ void* __fastcall moonColorDetour(void* light, void* edx, const float* rgb) {
 }
 
 int __fastcall cacheUpToDateDetour(void* self, void* edx) {
-    if (g_moonMode == 0) return g_cacheUpToDate(self, edx);
+    if (g_moonMode == 0) {
+        // Up to date: the game takes the cached bake (its own day bake, see cacheSaveDetour) instead
+        // of baking with the light of this load.
+        const int upToDate = g_cacheUpToDate(self, edx);
+        if (upToDate) g_bakeFromCache = true;
+        return upToDate;
+    }
     if (!g_cacheLogged) {
         g_cacheLogged = true;
         TMVS_LOG("engine: lightmap cache not used: the game bakes this map's light with the changed moon (and doesn't save it)");
@@ -2750,7 +2760,18 @@ int __fastcall cacheUpToDateDetour(void* self, void* edx) {
 int __fastcall cacheSaveDetour(void* self, void* edx) {
     // Not g_moonMode: real night switched off during the map clears it (relightNight), and a save
     // after that would store the changed moon's bake as the map's own.
-    return g_moonBaked ? 0 : g_cacheSave(self, edx);
+    if (g_moonBaked) return 0;
+    // Nor a bake at a forced midnight: the cache's key ignores the light, and the moon's shadows
+    // (the lightmap's sun mask, baked from the moon's direction) would come back on every later
+    // load of the map by day: a day map without sun even after loading it again.
+    if (g_bakedAtNight) {
+        if (!g_cacheSaveLogged) {
+            g_cacheSaveLogged = true;
+            TMVS_LOG("engine: lightmap cache not saved: this map was lit at midnight (night sky), its day bake stays the cached one");
+        }
+        return 0;
+    }
+    return g_cacheSave(self, edx);
 }
 
 // EngineMoon, once per map load, before the scene (and with it the lightmap) is made: the
@@ -2785,10 +2806,14 @@ void __fastcall loadSceneDetour(void* self, void* edx) {
     // A map's load (null: the editor changing the decoration, a menu scene).
     g_sceneChallenge = g_loadingChallenge;
     sunDiagEpoch(true, 0);
+    // This load bakes the lightmap (or takes it from the cache) after the weather's jump below.
+    g_bakeFromCache = false;
+    g_cacheSaveLogged = false;
     if (!time || !(*time >= 0.0f && *time <= 1.0f)) {
         // Nothing of the last map carries over (its forced midnight, its time of day).
         g_weather = nullptr;
         g_nightForced = false;
+        g_bakedAtNight = false;
         g_mapDayTime = -1.0f;
         decideMoon(-1.0f, false);
         g_loadScene(self, edx);
@@ -2798,6 +2823,7 @@ void __fastcall loadSceneDetour(void* self, void* edx) {
     g_mapDayTime = original;
     g_weather = nullptr; // the last map's (set again by the jumps of this load)
     g_nightForced = g_wantNight && g_wantNight(original);
+    g_bakedAtNight = g_nightForced;
     TMVS_LOG("engine: map time of day %.3f%s", original, g_nightForced ? ", lit at midnight (night sky)" : "");
     if (g_nightForced) *time = 0.0f;
     decideMoon(original, g_nightForced);
@@ -5046,7 +5072,14 @@ bool relightNight(bool night) {
     }
     if (night) noteNightClock();
     else g_nightClock = -1.0f;
+    if (lightmapStale())
+        TMVS_LOG("engine: the lightmap stays as baked at load (%s light): its shadows fit again after the map is loaded again",
+                 g_bakedAtNight ? "the night's" : "the day's");
     return true;
+}
+
+bool lightmapStale() {
+    return g_mapDayTime >= 0.0f && g_sceneChallenge && !g_bakeFromCache && g_bakedAtNight != g_nightForced;
 }
 
 bool keepNight(bool fix) {
@@ -5739,6 +5772,11 @@ std::string currentMapUid() {
     if (g_legacy) return g_legacyState.challenge ? std::string(g_legacyMapUid) : std::string();
     const BYTE* challenge = static_cast<const BYTE*>(currentChallenge());
     return challenge ? idText(challenge + kChallengeUid) : std::string();
+}
+
+std::string loadingMapUid() {
+    if (g_legacy || !g_loadingChallenge) return std::string();
+    return idText(static_cast<const BYTE*>(g_loadingChallenge) + kChallengeUid);
 }
 
 namespace {

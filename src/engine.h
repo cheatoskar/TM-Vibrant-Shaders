@@ -251,6 +251,12 @@ bool mapLitAtNight();
 // Real night switched on or off while a map runs: the weather jumps to midnight or back to the
 // map's time (only call it in gameplay: the weather of a map that was left may be gone).
 bool relightNight(bool night);
+// The map's lightmap no longer fits its light: it was baked at load at midnight (night sky) and real
+// night is off now, or the other way round. The lightmap's sun mask is the shadow of the light that
+// shone at the bake (the moon from the side, the black hole, or the map's sun), so the sun of the
+// other time falls on the wrong shadows until the map is loaded again. False with a lightmap from
+// the game's cache (the map's own day bake) and without a map.
+bool lightmapStale();
 // Real night kept: when the weather's clock left the forced midnight (an end-of-race replay may
 // set it itself, the sun came back), it is logged and, with `fix`, jumped back. Once a frame in
 // gameplay, before the scene is drawn. True when it jumped.
@@ -407,6 +413,9 @@ const void* currentMap();
 std::string idText(const void* id);
 // The map's UID (its CMwId at challenge +0xdc), "" none.
 std::string currentMapUid();
+// The UID of the map being loaded (inside its decoration's load, also in setNightAtLoad's callback,
+// before SetChallenge makes it the current one), "" none.
+std::string loadingMapUid();
 // The 2006 engine (ESWC, Sunrise, Original), for the minimap (src/misc/mapview.cpp), read only. The open
 // map's block list as it stands (its count and storage: a change means the editor changed the blocks),
 // false: no map or not readable.

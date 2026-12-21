@@ -1346,7 +1346,7 @@ bool Config::selectPreset(const std::string& name) {
     m_mapLook = false; // your choice: it is your look from now on
     preset = name;
     if (autoMood && rememberMoodPick && mood != Mood::Unknown) moodPreset[static_cast<int>(mood)] = name;
-    else if (autoMood) manualPick = true;
+    else if (autoMood) notePick();
     markDirty();
     return true;
 }
@@ -1377,9 +1377,51 @@ void Config::setIntensity(Intensity level) {
     applyNamed(preset);
 }
 
+void Config::notePick() {
+    manualPick = true;
+    m_pickMap = m_openMap; // none open: the next map opened takes it (onMapOpen)
+    m_moodRecheck = false;
+}
+
+bool Config::revertToBase() {
+    if (m_basePreset == kMapLookPreset) {
+        // A map's look: its own look again.
+        const bool enabled = settings.enabled;
+        settings = m_baseline;
+        settings.enabled = enabled;
+        preset = kMapLookPreset;
+        markDirty();
+        return true;
+    }
+    if (!applyNamed(m_basePreset)) return false;
+    m_mapLook = false;
+    preset = m_basePreset;
+    markDirty();
+    TMVS_LOG("config: changes discarded, back to %s%s", preset.c_str(),
+             !autoMood ? "" : (manualPick ? " (your pick, on this map)" : " (presets per map type stay on)"));
+    return true;
+}
+
+void Config::onMapOpen(const std::string& uid) {
+    if (uid == m_openMap) return;
+    m_openMap = uid;
+    if (uid.empty() || !manualPick) return; // the menu: a pick waits for the next map
+    if (m_pickMap.empty()) {
+        m_pickMap = uid; // picked with no map open: this map's
+        return;
+    }
+    if (m_pickMap == uid) return; // the same map again (restart, its replay, the export)
+    manualPick = false;
+    m_pickMap.clear();
+    m_moodRecheck = true; // this map's preset, also when its type is the last map's
+    markDirty();
+    TMVS_LOG("config: another map: the pick %s ends, presets per map type again", preset.c_str());
+}
+
 void Config::resumeMoodPresets() {
     if (!manualPick) return;
     manualPick = false;
+    m_pickMap.clear();
     markDirty();
     TMVS_LOG("config: presets per map type again");
     // This map's own preset now (real night follows it, see relightOnSwitch).
@@ -1409,7 +1451,7 @@ bool Config::saveUserPreset(const std::string& requested, const std::string& des
     m_baseline = settings;
     m_basePreset = name;
     if (autoMood && rememberMoodPick && mood != Mood::Unknown) moodPreset[static_cast<int>(mood)] = name;
-    else if (autoMood) manualPick = true;
+    else if (autoMood) notePick();
     markDirty();
     return true;
 }
@@ -1462,10 +1504,13 @@ bool Config::takePictureRequest(std::string& name) {
 }
 
 void Config::onMoodDetected(Mood m) {
-    if (m == mood || m == Mood::Unknown) return;
-    mood = m;
-    markDirty();
-    TMVS_LOG("config: map mood %s", moodName(m));
+    if (m == Mood::Unknown || (m == mood && !m_moodRecheck)) return;
+    m_moodRecheck = false;
+    if (m != mood) {
+        mood = m;
+        markDirty();
+        TMVS_LOG("config: map mood %s", moodName(m));
+    }
     // The map's own look wins, and your own unsaved tweaks win over the mood presets: a map
     // change must not throw them away.
     if (m_mapLook || preset == kCustomPreset) return;

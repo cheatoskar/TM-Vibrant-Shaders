@@ -235,13 +235,21 @@ public:
     bool autoMood = true;
     std::string moodPreset[static_cast<int>(Mood::Count)] = {"Vibrant", "Golden Hour", "Night"};
     Mood mood = Mood::Unknown;
-    // You picked a preset in the menu (with "Picked preset applies to all maps of this type"
-    // off): it holds on every map, also on ones of another type, until you choose a preset for
-    // a map type again (Maps page) or resumeMoodPresets(). Before, the next map of another type
-    // switched to its preset: Horizon picked, the replay's video export loaded Golden Hour.
+    // You picked a preset in the menu (with "Remember preset picks" off): it holds on the map it
+    // was picked on (picked with no map open: on the next one), also when that map is loaded again
+    // (restart, its replays, the video export: Horizon picked, the export loaded Golden Hour before
+    // 1.4.0). A map with another UID ends it and gets its map type's preset again (until 2.2.0 the
+    // pick held on every map until the Maps page's button: on a night map no Night look came).
+    // Also ended by choosing a preset for a map type (Maps page) or resumeMoodPresets().
     bool manualPick = false;
     void resumeMoodPresets();
     void onMoodDetected(Mood m);
+    // The map open now, by its UID ("" none: the menu). Called at every map load (before the look
+    // for the map is decided) and when a map closes or opens again.
+    void onMapOpen(const std::string& uid);
+    // "Discard" / "Reset preset": back to the preset your changes started from. Not a pick: the
+    // presets per map type stay as they are (on, their choice, a pick still running).
+    bool revertToBase();
     // The look a map of this mood gets once loaded (its mood preset, or the current look).
     Settings lookForMood(Mood m) const;
 
@@ -272,6 +280,10 @@ private:
     Settings m_ownSettings;       // your look while a map look is shown
     std::string m_ownPreset;
     std::string m_mapComments;    // of the current map, to apply its look when switched on
+    std::string m_openMap;        // onMapOpen: the UID of the map open now ("" none)
+    std::string m_pickMap;        // the map a hand pick holds on ("" none yet: the next map opened)
+    bool m_moodRecheck = false;   // a pick ended: the next mood report applies the preset even unchanged
+    void notePick();
     Settings m_baseline;
     std::string m_basePreset = "Vibrant";
     Settings m_ownBaseline;       // yours while a map look is shown

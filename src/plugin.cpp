@@ -5764,6 +5764,7 @@ void processSceneOne(IDirect3DDevice9* device) {
         static int s_mapLoads = 0;
         if (engine::mapLoads() != s_mapLoads) {
             s_mapLoads = engine::mapLoads();
+            Config::get().onMapOpen(engine::currentMapUid());
             Config::get().onMapComments(engine::mapComments());
         }
     }
@@ -7964,12 +7965,14 @@ void onPresent(IDirect3DDevice9* device) {
             if (!engine::mapOpen() && s_loadsAtClose < 0) {
                 TMVS_LOG("engine: map closed");
                 s_loadsAtClose = engine::mapLoads();
+                Config::get().onMapOpen(std::string());
                 Config::get().onMapComments(std::string());
             }
         }
         if (s_loadsAtClose >= 0 && engine::mapOpen()) {
             if (engine::mapLoads() == s_loadsAtClose) {
                 TMVS_LOG("engine: the same map open again");
+                Config::get().onMapOpen(engine::currentMapUid());
                 Config::get().onMapComments(engine::mapComments());
             }
             s_loadsAtClose = -1;
@@ -8098,6 +8101,9 @@ bool nightFor(float dayTime, bool log) {
 }
 
 bool nightAtLoad(float dayTime) {
+    // The map being loaded, before its look is decided: a preset picked on another map ends here.
+    const std::string uid = engine::loadingMapUid();
+    if (!uid.empty()) Config::get().onMapOpen(uid);
     const Settings& s = Config::get().settings;
     if (!s.enabled || !s.gameNight) {
         TMVS_LOG("config: real night off (setting)");

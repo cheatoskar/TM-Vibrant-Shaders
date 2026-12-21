@@ -1348,6 +1348,17 @@ void pageTitle(const char* title, const char* hint) {
     ImGui::Spacing();
 }
 
+// The open map's shadows are from the other time of day (a look with or without a night sky picked
+// during the map): one line, until the map is loaded again.
+void mapLightLine() {
+    const char* note = g_host && g_host->mapLightNote ? g_host->mapLightNote() : nullptr;
+    if (!note) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, g_accent);
+    ImGui::TextWrapped("%s", note);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
 // A rounded chip that is either on or off (the filters of the shader page).
 bool chip(const char* label, bool on) {
     if (themed()) {
@@ -1713,6 +1724,7 @@ void drawShaders(Config& config) {
         if (ImGui::IsItemHovered()) showTip(tooltipFor(intensityName(level)));
     }
     ImGui::Spacing();
+    mapLightLine();
 
     // Your changes on top of a preset: offer to keep them.
     if (config.preset == kCustomPreset) {
@@ -1731,7 +1743,7 @@ void drawShaders(Config& config) {
         ImGui::SameLine();
         if (ImGui::Button("Discard")) ImGui::OpenPopup("Discard changes?");
         if (confirm("Discard changes?", ("Discard all changes to " + config.basePreset() + "?").c_str(), "Discard")) {
-            config.selectPreset(config.basePreset());
+            config.revertToBase(); // not a pick: the presets per map type stay
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -2116,7 +2128,7 @@ bool drawCustomize(Config& config, Settings& s) {
         ImGui::SameLine();
         if (ImGui::Button("Discard changes")) ImGui::OpenPopup("Discard changes?");
         if (confirm("Discard changes?", ("Discard all changes to " + config.basePreset() + "?").c_str(), "Discard")) {
-            config.selectPreset(config.basePreset());
+            config.revertToBase(); // not a pick: the presets per map type stay
         }
     }
     return look;
@@ -2150,17 +2162,9 @@ bool drawStudio(Config& config, Settings& s) {
     sameLineIfRoom("Reset preset");
     if (ImGui::Button("Reset preset")) ImGui::OpenPopup("Reset preset?");
     if (confirm("Reset preset?", ("Reset all settings to " + config.basePreset() + "?").c_str(), "Reset")) {
-        // Back to the preset your changes started from (a map's look: its own look again).
-        if (config.basePreset() == kMapLookPreset) {
-            const Settings look = config.baseline();
-            const bool enabled = s.enabled;
-            s = look;
-            s.enabled = enabled;
-            config.preset = kMapLookPreset;
-            config.markDirty();
-        } else {
-            config.selectPreset(config.basePreset());
-        }
+        // Back to the preset your changes started from (a map's look: its own look again; `s` is
+        // config.settings). Not a pick: the presets per map type stay as they are.
+        config.revertToBase();
     }
     if (g_host->reloadShaders) {
         const std::string reload = "Reload shaders (" + keyText(keys::Action::Reload) + ")";
@@ -2286,8 +2290,9 @@ void drawMaps(Config& config, const std::vector<std::string>& names) {
     }
     ImGui::SameLine();
     ImGui::TextDisabled("this map: %s", moodName(config.mood));
+    mapLightLine();
     if (config.autoMood && config.manualPick) {
-        ImGui::TextWrapped("%s is used on every map until you pick a preset for a map type below.", config.preset.c_str());
+        ImGui::TextWrapped("%s stays on this map. The next map gets its map type preset.", config.preset.c_str());
         if (ImGui::Button("Use map type presets")) config.resumeMoodPresets();
     }
     ImGui::Spacing();
@@ -2885,7 +2890,7 @@ bool drawSettings(Config& config, Settings& s) {
     panels.push_back({"Presets and maps", 4.0f, [&config] {
                           if (switchRow("Preset per map type", &config.autoMood,
                                         "Day, sunset and night maps each use their own preset (see Maps). Off: one preset everywhere.\n"
-                                        "A preset you pick applies to all maps until you pick one for a map type.") &&
+                                        "A preset you pick stays on that map. The next map gets its type's preset.") &&
                               config.autoMood)
                               config.resumeMoodPresets();
                           ImGui::BeginDisabled(!config.autoMood);
