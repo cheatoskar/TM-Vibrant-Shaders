@@ -589,6 +589,13 @@ typedef struct OtmfHostApi {
     OtmfResult (*shader_set_look)(OtmfPluginHandle plugin, const char* look_or_empty, const char* level_or_null);
     OtmfResult (*shader_get_look)(OtmfPluginHandle plugin, char* look, size_t look_size, char* level, size_t level_size,
                                   int32_t* auto_look);
+    /* Keyboard for a plugin's own ImGui window (ui), docs/PLUGIN-API.md 5.2. While on: hotkeys come first (only F keys
+     * while a text field has the focus), then every key and character goes to ImGui; the game does not see a press while
+     * ImGui wants the keyboard (io.WantCaptureKeyboard), and never Esc. A release goes where its press went. The host
+     * shows ImGui's pointer, also in a race. Several plugins may hold it; each frees only its own. Freed by the host when
+     * the plugin is switched off, disabled or stopped after an error. Main thread; repeating a call is harmless.
+     * PERMISSION without "ui", NOT_SUPPORTED without an ImGui context. */
+    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
 } OtmfHostApi;
 
 /* ------------------------------------------------------------------ plugin side -------------------- */

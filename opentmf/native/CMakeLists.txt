@@ -57,7 +57,7 @@ function(tmvs_flags target)
 endfunction()
 
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp ${MODEL})
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.
@@ -84,6 +84,7 @@ endif()
 # The menu's model (config.cpp's port) alone.
 add_executable(tmvs_model_test tests/model_test.cpp ${MODEL})
 tmvs_flags(tmvs_model_test)
+target_compile_definitions(tmvs_model_test PRIVATE TMVS_CODES="${CMAKE_CURRENT_SOURCE_DIR}/tests/tmvs_codes.txt")
 
 # The plugin with a fake OpenTMF host that has the shader API (set_look/get_look emulated as PLUGIN-API 8.4 says).
 add_executable(tmvs_host_test tests/fake_host_test.cpp ${PLUGIN})

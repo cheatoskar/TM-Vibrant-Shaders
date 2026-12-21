@@ -92,6 +92,7 @@ def main():
     write_zip(os.path.join(out, shaders_only), base, [])
 
     thumbs = [(os.path.join(THUMBS, f), "thumbnails/" + f) for f in sorted(os.listdir(THUMBS)) if f.endswith(".jpg")]
+    thumbs.append((os.path.join(ROOT, "packaging", "icons", "icon_a_128.png"), "icon.png"))  # the menu's header
     for platform, (src, lib) in LIBS.items():
         if not os.path.isfile(src):
             print("no %s library (%s): no %s ZIP" % (platform, src, platform))

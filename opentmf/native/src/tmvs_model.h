@@ -142,6 +142,8 @@ public:
 
     // The machine settings of the other pages (photo mode, clips, misc, resource packs), saved under their key.
     float value(const char* key, float fallback) const;
+    std::string text(const char* key) const; // the same for a text ("": none)
+    void setText(const char* key, const std::string& v);
     void setValue(const char* key, float v);
 
     std::string folder() const { return m_folder; }
@@ -165,6 +167,7 @@ private:
     std::string m_mapComments;
     bool m_dirty = false;
     double m_dirtySince = 0.0, m_now = 0.0;
+    mutable std::vector<std::pair<std::string, std::string>> m_texts;
     mutable std::vector<std::pair<std::string, float>> m_values; // read from the store when first asked
     Store* m_store = nullptr;
     std::vector<std::pair<std::string, std::string>> m_written; // what save() wrote last

@@ -27,6 +27,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -126,6 +127,31 @@ ImTextureID picture(const std::string& preset) {
     }
     return static_cast<ImTextureID>(p.texture);
 }
+
+// The mod's icon (icon.png in the package): shrunk close to size once, the GPU does the rest.
+ImTextureID headerIcon(int size) {
+    Picture& p = g_pictures["\x01icon"];
+    if (!p.tried) {
+        p.tried = true;
+        int w = 0, h = 0;
+        std::vector<unsigned char> rgba;
+        if (g_o && g_o->create_texture_rgba && thumbs::decodeFile(g_packFolder + "/icon.png", size * 3 / 2, rgba, w, h))
+            p.texture = g_o->create_texture_rgba(g_p, static_cast<uint32_t>(w), static_cast<uint32_t>(h), rgba.data());
+    }
+    return static_cast<ImTextureID>(p.texture);
+}
+
+#if defined(_WIN32) && !defined(TMVS_TEST_HOOKS)
+// TMVS' folder and link buttons (menu.cpp openLink). Only our own folders and our project's pages come here.
+bool openTarget(const std::string& target) {
+    if (target.rfind("https://", 0) != 0) {
+        std::error_code ec;
+        fs::create_directories(fs::u8path(target), ec);
+    }
+    const std::wstring wide = fs::u8path(target).wstring();
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+#endif
 
 // --- the LUT list in the host's order (crates/tmf-plugins shader.rs: the pack's, then <data>/luts/*.cube sorted) ---------
 void scanLuts() {
@@ -320,26 +346,22 @@ void readMap() {
 }
 
 // --- the window, the entry under Mods, hotkeys --------------------------------------------------------------------------
-// OpenTMF ABI 1.1 addition (announced 21.12.2026, not in the c230475 header yet): the plugin holds the keyboard while its
-// window is open; every key then goes to ImGui, Esc never to the game. Read past the end of OtmfHostApi only when the
-// host's table says it is that long (the size rule), as OTMF_HAS does.
-struct OtmfHostApiNext {
-    OtmfHostApi base;
-    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
-};
-static_assert(offsetof(OtmfHostApiNext, capture_keyboard) == sizeof(OtmfHostApi), "capture_keyboard follows OtmfHostApi");
-
-OtmfResult (*captureKeyboardFn())(OtmfPluginHandle, int32_t) {
-    if (!g_o || g_o->size < offsetof(OtmfHostApiNext, capture_keyboard) + sizeof(void*)) return nullptr;
-    return reinterpret_cast<const OtmfHostApiNext*>(g_o)->capture_keyboard;
-}
-
+// capture_keyboard (ABI 1.1, PLUGIN-API 5.2): every key goes to ImGui, Esc never to the game, and OpenTMF shows ImGui's
+// pointer in a race (it does not count windows from draw_overlay for that). Held while the menu window is open. A page's
+// own window that stays with the menu closed holds it only while the pointer is over it, as TMVS shows its pointer there
+// (overlay.cpp:1043): held all the time, the game would never get Esc.
 bool g_captured = false;
-void holdKeyboard(bool on) {
-    auto fn = captureKeyboardFn();
-    if (!fn || on == g_captured) return;
-    if (fn(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
+void holdKeyboard() {
+    const bool on = g_running && g_ui && (g_menu.showOverlay || (g_menu.windowsKept && ImGui::GetIO().WantCaptureMouse));
+    if (on != g_captured && OTMF_HAS(OtmfHostApi, g_o, capture_keyboard) && g_o->capture_keyboard) {
+        if (g_o->capture_keyboard(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
+    }
     g_menu.keyboardCaptured = g_captured;
+}
+// OpenTMF frees it itself when the plugin is switched off, disabled or stopped: what we think we hold starts over.
+void forgetKeyboard() {
+    g_captured = false;
+    g_menu.keyboardCaptured = false;
 }
 
 void HORIZON_CALL drawModsEntry(void*) {
@@ -406,6 +428,11 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_menu.h = h;
     g_menu.config = &g_config;
     g_menu.picture = &picture;
+    g_menu.icon = &headerIcon;
+#if defined(_WIN32) && !defined(TMVS_TEST_HOOKS)
+    g_menu.open = &openTarget;
+#endif
+    forgetKeyboard();
     g_menu.dataFolder = g_store.dataFolder();
     g_menu.version = TMVS_VERSION;
     g_running = true;
@@ -435,7 +462,9 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
-    holdKeyboard(false);
+    g_menu.showOverlay = g_menu.windowsKept = false;
+    if (g_running) holdKeyboard();
+    forgetKeyboard();
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
     if (g_o && g_o->release_texture) {
@@ -447,10 +476,8 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
-    if (!enabled) {
-        g_menu.showOverlay = false;
-        holdKeyboard(false);
-    }
+    if (!enabled) g_menu.showOverlay = false;
+    forgetKeyboard();
     if (!enabled && g_running && g_config.dirty()) g_config.save(g_store);
 }
 
@@ -469,9 +496,9 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
     if (g_ui) {
-        holdKeyboard(g_menu.showOverlay);
+        holdKeyboard();
         drawMenuWindow(g_menu);
-        holdKeyboard(g_menu.showOverlay);
+        holdKeyboard();
         endMenuFrame(g_menu);
     }
     syncHost();
@@ -506,6 +533,14 @@ HORIZON_EXPORT void tmvs_test_auto(int32_t on) {
 HORIZON_EXPORT void tmvs_test_effects_key(void) { onEffectsKey(nullptr); }
 HORIZON_EXPORT int32_t tmvs_test_window_open(void) { return g_menu.showOverlay ? 1 : 0; }
 HORIZON_EXPORT void tmvs_test_page(int32_t page) { g_config.setValue("General.MenuPage", static_cast<float>(page)); }
+HORIZON_EXPORT const char* tmvs_test_share(void) {
+    static std::string s;
+    s = g_config.shareCode() + " " + g_config.mapTag();
+    for (int i = 0; i < kFieldCount; i++) s += "," + formatValue(kFields[i], g_config.settings.v[i]);
+    return s.c_str();
+}
+HORIZON_EXPORT int32_t tmvs_test_menu_page(void) { return static_cast<int32_t>(g_config.value("General.MenuPage", 0.0f)); }
+HORIZON_EXPORT void tmvs_test_detach(int32_t page) { detachMenuPage(g_menu, page); }
 HORIZON_EXPORT void tmvs_test_full(int32_t on) { g_config.setValue("General.MenuFull", on ? 1.0f : 0.0f); }
 // The picture of every built-in preset from the package folder: the number that loaded.
 HORIZON_EXPORT int32_t tmvs_test_pictures(void) {

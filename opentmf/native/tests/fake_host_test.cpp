@@ -19,6 +19,7 @@
 #include "opentmf_imgui.h"
 #include "opentmf_plugin.h"
 #include "tmvs_model.h"
+#include "tmvs_ui.h"
 
 extern "C" const OtmfPluginInfo* otmf_plugin_info(void);
 extern "C" int32_t otmf_plugin_init(const OtmfHostApi* host, OtmfPluginCallbacks* out);
@@ -30,8 +31,11 @@ extern "C" void tmvs_test_reset(void);
 extern "C" void tmvs_test_auto(int32_t on);
 extern "C" int32_t tmvs_test_window_open(void);
 extern "C" void tmvs_test_page(int32_t page);
+extern "C" int32_t tmvs_test_menu_page(void);
+extern "C" void tmvs_test_detach(int32_t page);
 extern "C" void tmvs_test_full(int32_t on);
 extern "C" int32_t tmvs_test_pictures(void);
+extern "C" const char* tmvs_test_share(void);
 
 namespace fs = std::filesystem;
 using namespace tmvs;
@@ -416,7 +420,7 @@ OtmfHostApi makeHost(bool abi11) {
 
 int g_escape = 0; // 2: press Esc in the next frame, 1: release it
 
-// capture_keyboard (OpenTMF, announced for ABI 1.1 after c230475): the entry right after OtmfHostApi.
+// capture_keyboard (OpenTMF 80c6be0, ABI 1.1).
 int g_keyboardHeld = 0;
 int g_keyboardCalls = 0;
 OtmfResult captureKeyboard(OtmfPluginHandle, int32_t on) {
@@ -424,18 +428,12 @@ OtmfResult captureKeyboard(OtmfPluginHandle, int32_t on) {
     g_keyboardCalls++;
     return OTMF_OK;
 }
-struct HostNext {
-    OtmfHostApi base;
-    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
-};
-HostNext makeHostNext(bool capture) {
-    HostNext n = {};
-    n.base = makeHost(true);
-    if (capture) {
-        n.base.size = sizeof(HostNext);
-        n.capture_keyboard = &captureKeyboard;
-    }
-    return n;
+// capture false: an OpenTMF whose table ends before it.
+OtmfHostApi makeHostKeys(bool capture) {
+    OtmfHostApi a = makeHost(true);
+    a.size = capture ? sizeof(a) : static_cast<uint32_t>(offsetof(OtmfHostApi, capture_keyboard));
+    a.capture_keyboard = &captureKeyboard;
+    return a;
 }
 
 // One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
@@ -490,6 +488,100 @@ std::string stateField(const char* key) {
 float expected(const char* preset, int level, FieldId f) { return kPresetValues[builtInIndex(preset)][level][f][0]; }
 bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
 
+bool drawn(const char* window) {
+    const ImGuiWindow* w = ImGui::FindWindowByName(window);
+    return w && w->Active;
+}
+
+// The alpha of the last dark rectangle from the menu window's top left corner (ui::glass).
+int groundAlpha() {
+    const ImGuiWindow* w = ImGui::FindWindowByName("TM Vibrant Shaders");
+    int alpha = -1;
+    if (!w) return alpha;
+    for (const ImDrawVert& v : w->DrawList->VtxBuffer) {
+        if (near(v.pos.x, w->Pos.x) && near(v.pos.y, w->Pos.y) && ((v.col >> IM_COL32_R_SHIFT) & 255u) == 6u) alpha = static_cast<int>(v.col >> IM_COL32_A_SHIFT);
+    }
+    return alpha;
+}
+
+// One frame with TMVS' slider and cycler alone in a window, for keys and the mouse on them.
+struct Widgets {
+    float value = 0.25f;
+    int choice = 0;
+    ImVec2 slider, sliderMax, cycler, cyclerMax;
+    bool focused = false;
+};
+void widgetFrame(Widgets& w) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(100, 100));
+    ImGui::SetNextWindowSize(ImVec2(500, 200));
+    ImGui::Begin("widgets");
+    {
+        const ui::Frame style(reinterpret_cast<const HorizonHostApi*>(0), true);
+        static const char* const kItems[] = {"A", "B", "C"};
+        w.slider = ImGui::GetCursorScreenPos();
+        ui::themeSlider("##slider", &w.value, false, 0.0f, 1.0f, "%.2f", 300.0f);
+        w.sliderMax = ImGui::GetItemRectMax();
+        w.cycler = ImGui::GetCursorScreenPos();
+        ui::cycler("##cycler", &w.choice, kItems, 3, ImVec2(200, 24));
+        w.focused = ImGui::IsItemFocused();
+        w.cyclerMax = ImGui::GetItemRectMax();
+    }
+    ImGui::End();
+    ImGui::Render();
+}
+void tap(Widgets& w, ImGuiKey key) {
+    ImGui::GetIO().AddKeyEvent(key, true);
+    widgetFrame(w);
+    ImGui::GetIO().AddKeyEvent(key, false);
+    widgetFrame(w);
+}
+void click(Widgets& w, ImVec2 at) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(at.x, at.y);
+    widgetFrame(w);
+    io.AddMouseButtonEvent(0, true);
+    widgetFrame(w);
+    io.AddMouseButtonEvent(0, false);
+    widgetFrame(w);
+}
+
+// The keys OpenTMF 80c6be0 gives ImGui (arrows, Ctrl, the period) on the menu's own widgets.
+void checkKeys() {
+    Widgets w;
+    widgetFrame(w);
+    widgetFrame(w);
+    ImGuiIO& io = ImGui::GetIO();
+    // Ctrl+click on a slider: type the value
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_LeftCtrl, true);
+    click(w, ImVec2(w.slider.x + 60, (w.slider.y + w.sliderMax.y) * 0.5f));
+    io.AddKeyEvent(ImGuiKey_LeftCtrl, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    widgetFrame(w);
+    check(io.WantTextInput && near(w.value, 0.25f), "Ctrl+click on a slider opens its text field, the value stays");
+    for (char c : std::string("0.75")) io.AddInputCharacter(static_cast<unsigned>(c));
+    widgetFrame(w);
+    widgetFrame(w);
+    tap(w, ImGuiKey_Enter);
+    check(near(w.value, 0.75f), "typed 0.75, Enter: the slider is at 0.75 (" + std::to_string(w.value) + ")");
+    widgetFrame(w);
+    check(!io.WantTextInput, "the text field is closed again");
+    // a click on the value goes on, the arrow keys follow while it has the focus
+    click(w, ImVec2((w.cycler.x + w.cyclerMax.x) * 0.5f, (w.cycler.y + w.cyclerMax.y) * 0.5f));
+    check(w.choice == 1, "a click on a choice goes to the next one");
+    check(w.focused, "... and gives it the focus");
+    tap(w, ImGuiKey_RightArrow);
+    check(w.choice == 2, "right arrow: the next choice");
+    tap(w, ImGuiKey_LeftArrow);
+    tap(w, ImGuiKey_LeftArrow);
+    check(w.choice == 0, "left arrow twice: two back");
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    widgetFrame(w);
+}
+
 OtmfPluginCallbacks start(OtmfHostApi& host) {
     g_panels.clear();
     g_hotkeys.clear();
@@ -541,8 +633,7 @@ int main(int argc, char** argv) {
     for (const auto& e : fs::directory_iterator(fs::u8path(TMVS_TEST_THUMBS), ec)) {
         if (e.path().extension() == ".jpg") fs::copy_file(e.path(), exeDir / "thumbnails" / e.path().filename(), fs::copy_options::overwrite_existing, ec);
     }
-    HostNext hostNext = makeHostNext(true);
-    OtmfHostApi& host = hostNext.base;
+    OtmfHostApi host = makeHostKeys(true);
     setMap("DayMap", "Day");
     OtmfPluginCallbacks cb = start(host);
     check(g_panels.size() == 1 && std::string(g_panels[0].key) == "look" && (g_panels[0].flags & OTMF_PANEL_MENU_PAGE), "one entry under Mods (the pages are in the window)");
@@ -622,6 +713,7 @@ int main(int argc, char** argv) {
         ImGui::SetWindowPos(win, ImVec2(300, 100));
         frame(cb, 2);
         check(win && near(win->Pos.x, 300.0f) && near(win->Pos.y, 100.0f), "a moved window stays where it was put");
+        const std::string shareBefore = tmvs_test_share();
         // every page in both bars: round tabs (Stadium) and the side bar (Exchange, Classic)
         for (uint32_t theme : {OTMF_THEME_STADIUM, OTMF_THEME_EXCHANGE, OTMF_THEME_CLASSIC}) {
             g_style.theme = theme;
@@ -631,12 +723,86 @@ int main(int argc, char** argv) {
             }
         }
         g_style.theme = OTMF_THEME_STADIUM;
+        // drawing the pages alone changes nothing: a locked setting shows OpenTMF's state, the look keeps its own value
+        check(tmvs_test_share() == shareBefore, "the share code is the same after every page was drawn");
+        // MenuPage is TMVS' number of the page (menu.cpp:1171), not its place in the bar; an unknown one is Settings
+        tmvs_test_page(ui::kVideo);
+        frame(cb, 200);
+        check(static_cast<int>(std::atof(g_settings["General.MenuPage"].c_str())) == 7, "the Video page is saved as 7");
+        // the host's style is as it was after our window
+        ImGui::GetStyle().FrameRounding = 11.0f;
+        frame(cb);
+        check(near(ImGui::GetStyle().FrameRounding, 11.0f), "the host's ImGui style is untouched");
+        // Stadium's glass: TMVS' tint over the blurred game; without a blur from OpenTMF a dense ground
+        g_style.theme = OTMF_THEME_STADIUM;
+        g_style.menu_blur = 0;
+        g_style.menu_tint = {6.0f / 255.0f, 12.0f / 255.0f, 16.0f / 255.0f, 0.62f};
+        frame(cb);
+        check(groundAlpha() >= 246, "no blur: the window's ground is dense (" + std::to_string(groundAlpha()) + " of 255)");
+        g_style.menu_blur = 1;
+        frame(cb);
+        check(groundAlpha() == 158, "with OpenTMF's blur: TMVS' tint, 62 % (" + std::to_string(groundAlpha()) + " of 255)");
+        g_style.menu_blur = 0;
+        // a page in a window of its own
+        const char* const kStudioWindow = "Studio##tmvsWindow_studio";
+        tmvs_test_page(ui::kStudio);
+        tmvs_test_detach(ui::kStudio);
+        for (uint32_t theme : {OTMF_THEME_EXCHANGE, OTMF_THEME_CLASSIC, OTMF_THEME_STADIUM}) {
+            g_style.theme = theme;
+            frame(cb, 3);
+        }
+        check(drawn(kStudioWindow), "Studio is in its own window");
+        check(tmvs_test_menu_page() == ui::kShaders, "the menu goes to the first page still in it");
+        const ImGuiWindow* studio = ImGui::FindWindowByName(kStudioWindow);
+        check(studio && near(studio->Size.x, 560.0f) && near(studio->Size.y, 560.0f) && near(studio->Pos.x, 672.0f) && near(studio->Pos.y, 60.0f),
+              "560 x 560 at 35 % of the width");
         tmvs_test_page(0);
         frame(cb);
         g_escape = 2;
         frame(cb, 2);
         check(tmvs_test_window_open() == 0 && g_keyboardHeld == 0, "Esc closes the window and gives the keyboard back");
+        frame(cb);
+        check(!drawn(kStudioWindow), "a page's window closes with the menu");
+        // kept open: it stays, and the keyboard is held only while the pointer is over it (Esc is the game's else)
+        cb.shutdown();
+        check(g_settings["Windows.studio"].rfind("1,0,0,672,60,560,560,100", 0) == 0, "saved: " + g_settings["Windows.studio"]);
+        g_settings["Windows.studio"] = "1,0,1,672,60,560,560,100";
+        cb = start(host);
+        frame(cb, 3);
+        check(drawn(kStudioWindow) && tmvs_test_window_open() == 0 && g_keyboardHeld == 0, "kept open without the menu, the keyboard stays the game's");
+        ImGui::GetIO().AddMousePosEvent(800.0f, 300.0f);
+        frame(cb, 3);
+        check(g_keyboardHeld == 1, "the pointer over it: OpenTMF shows its pointer");
+        ImGui::GetIO().AddMousePosEvent(20.0f, 1000.0f);
+        frame(cb, 3);
+        check(g_keyboardHeld == 0, "the pointer away: the keyboard is free");
+        cb.shutdown();
+        g_settings.erase("Windows.studio");
+        cb = start(host);
+        frame(cb, 2);
+        // switched off and on: the host has freed the keyboard, the next window asks again
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        frame(cb);
+        check(g_keyboardHeld == 1, "the window holds the keyboard");
+        g_keyboardHeld = 0; // OpenTMF frees it itself
+        if (cb.set_enabled) cb.set_enabled(0);
+        if (cb.set_enabled) cb.set_enabled(1);
+        frame(cb);
+        check(tmvs_test_window_open() == 0 && g_keyboardHeld == 0, "off and on: closed and free");
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        frame(cb);
+        check(g_keyboardHeld == 1, "opened again: held again");
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        frame(cb);
+        // anti-aliasing off: no MSAA in the host either (plugin.cpp:1962)
+        tmvs_test_edit("AntiAliasing", 0.0f);
+        frame(cb);
+        check(g_params["MSAASamples"].v[0] == 0.0f, "Anti-aliasing off: MSAASamples 0 on the host");
+        tmvs_test_edit("AntiAliasing", 1.0f);
+        frame(cb);
+        check(g_params["MSAASamples"].v[0] == 4.0f, "... and 4 again with it on");
     }
+    checkKeys();
     g_hotkeys[1].cb(g_hotkeys[1].user);
     frame(cb);
     g_hotkeys[1].cb(g_hotkeys[1].user);
@@ -683,9 +849,9 @@ int main(int argc, char** argv) {
 
     // ---- an OpenTMF without capture_keyboard: the window opens, Esc stays the game's (the window ignores it)
     {
-        HostNext plain = makeHostNext(false);
+        OtmfHostApi plain = makeHostKeys(false);
         g_keyboardCalls = 0;
-        cb = start(plain.base);
+        cb = start(plain);
         g_hotkeys[1].cb(g_hotkeys[1].user);
         frame(cb, 2);
         g_escape = 2;

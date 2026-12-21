@@ -1,5 +1,5 @@
-// The TMVS menu's pages (src/menu.cpp) drawn with Horizon's ck widgets on OpenTMF's menu: one menu page each, in TMVS'
-// order. What OpenTMF cannot do yet is in the menu too, with a short note under its label.
+// The TMVS menu's pages (src/menu.cpp) in their own window on OpenTMF, with TMVS' widgets (tmvs_ui.h), in TMVS' order.
+// What OpenTMF cannot do yet is in the menu too, with a short note under its label.
 #pragma once
 
 #include <string>
@@ -20,10 +20,13 @@ struct MenuContext {
     std::vector<std::string> luts;     // the LUT choices in the host's order: the pack's, then <data>/luts/*.cube
     std::string menuKey = "F8", effectsKey = "F7";
     ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
+    ImTextureID (*icon)(int size) = nullptr;                     // the mod's icon for the header, size pixels
+    bool (*open)(const std::string& target) = nullptr;           // a folder or web page; null or false: copied instead
     std::string dataFolder;            // <data>/plugins/data/tmvs-look
     std::string version;
     bool showOverlay = false;          // the menu window (TMVS: config.showOverlay, F8; not saved)
     bool keyboardCaptured = false;     // capture_keyboard holds the keys for the window: Esc closes it
+    bool windowsKept = false;          // a page's own window stays on screen with the menu closed
     int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
 };
 
@@ -52,6 +55,7 @@ void drawAboutPage(MenuContext& m);
 
 // The menu window over the game (menu.cpp:3395 drawMenu), from draw_overlay. Returns whether it is still open.
 bool drawMenuWindow(MenuContext& m);
+void detachMenuPage(MenuContext& m, int id); // the page (ui::Page) in a window of its own
 // The short entry under Mods: open the window, preset, Intensity, presets per map type, Effects.
 void drawModsPage(MenuContext& m);
 

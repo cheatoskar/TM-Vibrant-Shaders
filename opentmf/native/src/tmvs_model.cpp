@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -757,13 +758,94 @@ std::string shareStatusLine(const ShareStats& stats) {
 
 // --- INI ----------------------------------------------------------------------------------------------------------------
 
+namespace {
+
+void appendUtf8(std::string& out, uint32_t c) {
+    if (c < 0x80u) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800u) {
+        out += static_cast<char>(0xC0u | (c >> 6));
+        out += static_cast<char>(0x80u | (c & 0x3Fu));
+    } else if (c < 0x10000u) {
+        out += static_cast<char>(0xE0u | (c >> 12));
+        out += static_cast<char>(0x80u | ((c >> 6) & 0x3Fu));
+        out += static_cast<char>(0x80u | (c & 0x3Fu));
+    } else {
+        out += static_cast<char>(0xF0u | (c >> 18));
+        out += static_cast<char>(0x80u | ((c >> 12) & 0x3Fu));
+        out += static_cast<char>(0x80u | ((c >> 6) & 0x3Fu));
+        out += static_cast<char>(0x80u | (c & 0x3Fu));
+    }
+}
+
+bool isUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const size_t more = c < 0x80 ? 0 : (c >= 0xC2 && c < 0xE0) ? 1 : (c >= 0xE0 && c < 0xF0) ? 2 : (c >= 0xF0 && c < 0xF5) ? 3 : 9;
+        if (more == 9 || i + more >= s.size() + (more ? 0 : 1)) return false;
+        for (size_t k = 1; k <= more; k++) {
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += more + 1;
+    }
+    return true;
+}
+
+// TMVS writes its preset files in Windows' code page, or UTF-16 when the file was that (inifile.cpp). OpenTMF reads
+// UTF-8 only. true: s was not UTF-8 and now is.
+bool toUtf8(std::string& s) {
+    std::string out;
+    if (s.size() >= 2 && static_cast<unsigned char>(s[0]) == 0xFF && static_cast<unsigned char>(s[1]) == 0xFE) {
+        for (size_t i = 2; i + 1 < s.size(); i += 2) {
+            auto unit = [&](size_t at) { return static_cast<uint32_t>(static_cast<unsigned char>(s[at]) | (static_cast<unsigned char>(s[at + 1]) << 8)); };
+            uint32_t c = unit(i);
+            if (c >= 0xD800u && c < 0xDC00u && i + 3 < s.size() && unit(i + 2) >= 0xDC00u && unit(i + 2) < 0xE000u) {
+                c = 0x10000u + ((c - 0xD800u) << 10) + (unit(i + 2) - 0xDC00u);
+                i += 2;
+            } else if (c >= 0xD800u && c < 0xE000u) {
+                c = '?';
+            }
+            if (c) appendUtf8(out, c);
+        }
+    } else if (!isUtf8(s)) {
+        // 0x80..0x9F of code page 1252, the rest is Latin-1
+        static const uint16_t kHigh[32] = {0x20AC, 0x81,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+                                           0x2039, 0x0152, 0x8D,   0x017D, 0x8F,   0x90,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+                                           0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D,   0x017E, 0x0178};
+        for (char ch : s) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            appendUtf8(out, c >= 0x80 && c < 0xA0 ? kHigh[c - 0x80] : c);
+        }
+    } else {
+        return false;
+    }
+    s = out;
+    return true;
+}
+
+// A preset file copied over from TMVS: OpenTMF can only load it as UTF-8.
+void makeUtf8(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return;
+    std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    if (!toUtf8(all)) return;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << all;
+}
+
+} // namespace
+
 bool IniFile::read(const std::string& path) {
     sections.clear();
     std::ifstream in(pathOf(path), std::ios::binary);
     if (!in) return false;
+    std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    toUtf8(all);
+    std::istringstream text(all);
     std::string line, section;
     bool first = true;
-    while (std::getline(in, line)) {
+    while (std::getline(text, line)) {
         if (first && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF && static_cast<unsigned char>(line[1]) == 0xBB &&
             static_cast<unsigned char>(line[2]) == 0xBF)
             line.erase(0, 3);
@@ -852,7 +934,12 @@ void Config::scanUserPresets() {
     std::error_code ec;
     for (fs::directory_iterator it(pathOf(presetDir()), ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path p = it->path();
+#if defined(_WIN32)
+        if (lower(p.extension().u8string()) != ".ini") continue; // string() throws on a name outside the code page
+#else
         if (lower(p.extension().string()) != ".ini") continue;
+#endif
+        makeUtf8(p);
 #if defined(_WIN32)
         const std::string name = p.stem().u8string();
 #else
@@ -1185,6 +1272,24 @@ float Config::value(const char* key, float fallback) const {
     return v;
 }
 
+std::string Config::text(const char* key) const {
+    for (const auto& kv : m_texts) {
+        if (kv.first == key) return kv.second;
+    }
+    std::string v;
+    if (!m_store || !m_store->get(key, v)) v.clear();
+    m_texts.emplace_back(key, v);
+    return v;
+}
+
+void Config::setText(const char* key, const std::string& v) {
+    if (text(key) == v) return;
+    for (auto& kv : m_texts) {
+        if (kv.first == key) kv.second = v;
+    }
+    markDirty();
+}
+
 void Config::setValue(const char* key, float v) {
     value(key, v);
     for (auto& kv : m_values) {
@@ -1235,6 +1340,35 @@ float floatOf(Store& store, const char* key, float fallback) {
 
 } // namespace
 
+namespace {
+// The installation's settings are held to what they can be (config.cpp:2379-2465); the look's own values are read as they are.
+void clampSystem(Look& s) {
+    auto reset = [&s](FieldId id, float lo, float hi, float fallback) { // out of range: the default
+        if (s[id] < lo || s[id] > hi) s[id] = fallback;
+    };
+    auto hold = [&s](FieldId id, float lo, float hi) { s[id] = std::clamp(s[id], lo, hi); };
+    reset(F_EngineMoon, 0, 2, 1);
+    reset(F_VideoCodec, 0, 3, 1);
+    s[F_AntiAliasing] = s[F_AntiAliasing] > 0.0f ? 1.0f : 0.0f;
+    hold(F_VideoQuality, 0, 100);
+    hold(F_VideoEncoder, 0, 1);
+    hold(F_VideoFfmpegPreset, 0, 2);
+    hold(F_VideoShutter, 45, 360);
+    hold(F_VideoGrain, 0, 1);
+    hold(F_VideoAspect, 0, 2);
+    hold(F_VideoHdrPeak, 400, 4000);
+    hold(F_VideoHdrWhite, 100, 400);
+    hold(F_MSAASamples, 0, 8);
+    hold(F_TextureFiltering, 0, 16);
+    hold(F_RoadSheenFix, 0, 1);
+    hold(F_ViewDistance, 0, 4);
+    hold(F_BlockDetail, 0, 4);
+    hold(F_GrassReach, 0, 3);
+    hold(F_RenderScale, 0.5f, 1);
+    hold(F_FsrSharpness, 0, 1);
+}
+} // namespace
+
 void Config::load(Store& store) {
     m_folder = store.dataFolder();
     m_store = &store;
@@ -1266,6 +1400,21 @@ void Config::load(Store& store) {
         const std::string key = std::string("Settings.") + f.key;
         if (store.get(key.c_str(), text)) parseStored(f, text, settings.v[i]);
     }
+    // Anti-aliasing from before the one choice: On with TAA or FXAA. The ghost's colour from before its switch.
+    if (!store.get("Settings.AntiAliasing", text) && (store.get("Settings.TAA", text) || store.get("Settings.FXAA", text)))
+        settings[F_AntiAliasing] = intOf(store, "Settings.TAA", 0) || intOf(store, "Settings.FXAA", 0) ? 1.0f : 0.0f;
+    if (!store.get("Settings.GhostTint", text)) {
+        const bool had = store.get("Settings.GhostColor", text) && !text.empty();
+        const float* c = settings.v[F_GhostColor];
+        const bool white = c[0] >= 0.999f && c[1] >= 0.999f && c[2] >= 0.999f;
+        settings[F_GhostTint] = had && !white && settings[F_GhostVisibility] > 0.0f ? 1.0f : 0.0f;
+        if (had && (white || settings[F_GhostVisibility] <= 0.0f)) {
+            const Look defaults = defaultLook();
+            for (int k = 0; k < 3; k++) settings.v[F_GhostColor][k] = defaults.v[F_GhostColor][k];
+            settings[F_GhostVisibility] = defaults[F_GhostVisibility];
+        }
+    }
+    clampSystem(settings);
     if (preset == kCustomPreset) {
         m_basePreset = presetFromText(store.get("General.BasePreset", text) ? text : std::string(), "Vibrant");
         applyPreset(settings, 0);
@@ -1278,11 +1427,14 @@ void Config::load(Store& store) {
             const std::string key = std::string("Settings.") + f.key;
             if (store.get(key.c_str(), text)) parseStored(f, text, settings.v[i]);
         }
+        // A file from before SMAA keeps its FXAA (config.cpp readFields).
+        if (store.get("Settings.FXAA", text) && !store.get("Settings.SMAA", text)) settings[F_SMAA] = 0.0f;
     } else if (!applyNamed(preset)) {
         preset = "Vibrant";
         applyNamed(preset);
     }
     m_values.clear();
+    m_texts.clear();
     m_written.clear();
     m_dirty = false;
 }
@@ -1300,7 +1452,7 @@ void Config::save(Store& store) {
     put("General.CheckForUpdates", checkUpdates ? "1" : "0");
     put("General.Lut", lutFile);
     char amount[32];
-    snprintf(amount, sizeof(amount), "%.3f", lutAmount);
+    snprintf(amount, sizeof(amount), "%.2f", lutAmount);
     put("General.LutAmount", amount);
     put("General.RememberMoodPick", rememberMoodPick ? "1" : "0");
     put("General.ManualPick", manualPick ? "1" : "0");
@@ -1312,6 +1464,9 @@ void Config::save(Store& store) {
         char v[48];
         snprintf(v, sizeof(v), "%.4f", kv.second);
         put(kv.first, v);
+    }
+    for (const auto& kv : m_texts) {
+        if (!kv.second.empty()) put(kv.first, kv.second);
     }
     for (const auto& kv : all) {
         bool unchanged = false;
