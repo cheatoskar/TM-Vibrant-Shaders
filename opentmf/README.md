@@ -550,3 +550,20 @@ Pictures (short runs, no timing), OpenTMF's `render-bench` of 5ea3caf built outs
   of a host step's output now shows its input (before: the empty declared target).
 
 Numbers and pictures: `G:\Coding\_build\tmvs-opentmf-wgsl\compare8\` (`checks.txt`, `run1.txt` - `run3.txt`, `taa\`).
+
+### Host a7d9d64: skipped passes (2026-12-21)
+
+The host skips a pass where it would only copy (PLUGIN-API 8.7, `skip_if`, d7bbda0 and a7d9d64). Marked on TMVS' own
+conditions, written by `make_manifest.py`:
+
+- `fxaa`, `smaa-edges`, `smaa-weights`, `smaa-blend`: `frame.mode.y>1` (MSAA), `frame.mode.z>1` (samples per video
+  frame), `param:AntiAliasing==0`, `param:FXAA==0` (the shaders' `edge_aa()`, src/pipeline.cpp:4350-4351); `fxaa` also
+  with `param:SMAA!=0`, the three SMAA passes with `param:SMAA==0`. `smaa-blend` forwards `aa`, `fxaa` its only input.
+  The TAA-with-jitter case of `edge_aa()` is an AND of two params, which `skip_if` cannot say: it stays in the shaders.
+- `dof-*`: `param:DepthOfField<=0` (pipeline.cpp:4099, `dof = depthOfField > 0`); `dof-composite` forwards `scene`,
+  `dof-focus-store` keeps its persistent focus as it was (the shader does the same when off). `CinematicOnlyInReplays`
+  needs `frame.mode.x`, not a `skip_if` term: it stays in `dof_on()`.
+
+Off stays off and on stays the same: every skipped pass returns its input unchanged under that condition (the
+shaders' own early returns). `tmf-shaderpack` of a7d9d64 (built outside the OpenTMF repo) loads the pack with 0
+warnings, 114 params, 84 bound to `tmvs.*`, 3600 look pairs A-then-B equal B. No render-bench run.

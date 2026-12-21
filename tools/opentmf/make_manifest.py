@@ -148,12 +148,18 @@ def main():
     # The host's TAA step writes here: TMVS' m_taa is A16B16G16R16F (src/pipeline.cpp:4345-4346), its input m_ldr2 8 bit.
     targets.append({"name": "taa_out", "format": "rgba16float", "scale": 1.0})
 
+    # Passes the host skips (OpenTMF PLUGIN-API 8.7, a7d9d64) where they would only copy, on TMVS' own conditions.
+    # Edge smoothing: edge_aa() in passes/fxaa.wgsl and smaa_*.wgsl (src/pipeline.cpp:4350-4351, MSAA and video samples
+    # as frame.mode.y/z); its TAA-with-jitter case needs an AND and stays in the shaders. Depth of field: pipeline.cpp:4099
+    # (dof = DepthOfField > 0); the CinematicOnlyInReplays case needs frame.mode.x and stays in dof.wgsl's dof_on().
+    AA_OFF = ["frame.mode.y>1", "frame.mode.z>1", "param:AntiAliasing==0", "param:FXAA==0"]
+    DOF_OFF = ["param:DepthOfField<=0"]
     passes = [
-        {"name": "dof-focus", "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
-        {"name": "dof-focus-store", "shader": "passes/store.wgsl", "inputs": ["focus_next"], "output": "focus", "slot": "hdr"},
-        {"name": "dof-blur", "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
-        {"name": "dof-smooth", "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
-        {"name": "dof-composite", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-focus", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
+        {"name": "dof-focus-store", "skip_if": DOF_OFF, "shader": "passes/store.wgsl", "inputs": ["focus_next"], "output": "focus", "slot": "hdr"},
+        {"name": "dof-blur", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
+        {"name": "dof-smooth", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
+        {"name": "dof-composite", "skip_if": DOF_OFF, "skip_forward": "scene", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
         {"name": "bloom-down-1", "shader": "passes/bloom.wgsl", "entry": "fs_down_first", "inputs": ["cine", "cine"], "output": "bd1", "slot": "hdr"},
     ]
     for i in range(2, 7):
@@ -169,11 +175,11 @@ def main():
         {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted", "lamps"], "output": "scene", "slot": "hdr"},
         {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:@Lut"], "output": "display", "slot": "after-scene"},
         # TMVS' chain Final -> [FXAA | SMAA] -> Sharpen (src/pipeline.cpp:4356); each pass copies when its edge smoothing is off.
-        {"name": "fxaa", "shader": "passes/fxaa.wgsl", "inputs": ["display"], "output": "aa", "slot": "after-scene"},
-        {"name": "smaa-edges", "shader": "passes/smaa_edges.wgsl", "inputs": ["display"], "output": "smaa_edges", "slot": "after-scene"},
-        {"name": "smaa-weights", "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
+        {"name": "fxaa", "skip_if": AA_OFF + ["param:SMAA!=0"], "shader": "passes/fxaa.wgsl", "inputs": ["display"], "output": "aa", "slot": "after-scene"},
+        {"name": "smaa-edges", "skip_if": AA_OFF + ["param:SMAA==0"], "shader": "passes/smaa_edges.wgsl", "inputs": ["display"], "output": "smaa_edges", "slot": "after-scene"},
+        {"name": "smaa-weights", "skip_if": AA_OFF + ["param:SMAA==0"], "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
          "output": "smaa_weights", "slot": "after-scene"},
-        {"name": "smaa-blend", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
+        {"name": "smaa-blend", "skip_if": AA_OFF + ["param:SMAA==0"], "skip_forward": "aa", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
         # The host's TMVS TAA (OpenTMF PLUGIN-API 8.6 at 5ea3caf), where TMVS runs it: after the edge smoothing, before the
         # sharpening (src/pipeline.cpp:4356, 4412-4438). With tmvs.TAA off the host lets sharpen read aa_out as taa_out.
         {"host": "taa", "input": "aa_out", "output": "taa_out", "slot": "after-scene"},

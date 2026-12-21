@@ -170,6 +170,9 @@
     "passes": [
       {
         "name": "dof-focus",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/dof.wgsl",
         "entry": "fs_focus",
         "inputs": [
@@ -183,6 +186,9 @@
       },
       {
         "name": "dof-focus-store",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/store.wgsl",
         "inputs": [
           "focus_next"
@@ -192,6 +198,9 @@
       },
       {
         "name": "dof-blur",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/dof.wgsl",
         "entry": "fs_blur",
         "inputs": [
@@ -205,6 +214,9 @@
       },
       {
         "name": "dof-smooth",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/dof.wgsl",
         "entry": "fs_smooth",
         "inputs": [
@@ -218,6 +230,10 @@
       },
       {
         "name": "dof-composite",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
+        "skip_forward": "scene",
         "shader": "passes/dof.wgsl",
         "inputs": [
           "scene",
@@ -394,6 +410,13 @@
       },
       {
         "name": "fxaa",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA!=0"
+        ],
         "shader": "passes/fxaa.wgsl",
         "inputs": [
           "display"
@@ -403,6 +426,13 @@
       },
       {
         "name": "smaa-edges",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
         "shader": "passes/smaa_edges.wgsl",
         "inputs": [
           "display"
@@ -412,6 +442,13 @@
       },
       {
         "name": "smaa-weights",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
         "shader": "passes/smaa_weights.wgsl",
         "inputs": [
           "smaa_edges",
@@ -423,6 +460,14 @@
       },
       {
         "name": "smaa-blend",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
+        "skip_forward": "aa",
         "shader": "passes/smaa_blend.wgsl",
         "inputs": [
           "aa",
