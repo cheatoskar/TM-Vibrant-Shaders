@@ -22,6 +22,7 @@ A new look for Horror, fixes for night maps, best runs and presets, no more blac
 **OpenTMF (new, needs OpenTMF 0.4.0)**
 - TMVS as a plugin for Windows, Linux and Android: the menu (`F8`), the presets with their Intensity levels, your own presets, and share codes that work in the mod and in OpenTMF.
 - **Photo mode** (`F6`) with the compare split, the **video export** settings, and the **split times** with the Session panel.
+- **On a phone it is slow for now**: about 18 fps on my Galaxy S24 Ultra, 60 without it, and *Low* is no faster than *Medium*. A lighter level for phones comes later.
 - Not in it yet: clips, HDR10 video, lens depth of field in the video export, the fix for overlapping blocks, and the minimap.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`, TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).

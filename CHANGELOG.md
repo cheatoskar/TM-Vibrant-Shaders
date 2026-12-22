@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0 and modules 2.4.0 (unreleased)
+## 2.3.0 and modules 2.4.0 (2026-12-22)
 
 **Changed (all games)**
 - **Horror, new at every Intensity level**: a darker night with more fog, and lamps that stay on. Your headlights still light the road. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
@@ -18,7 +18,7 @@
 **Fixed (TMNF, TMUF)**
 - **Video export of an endless clip** (#33): with *Keep playing* on a track (a camera shake in a map's intro, for example) the export could stop right after it started, with one frame in the video. That is a bug of the game, it does the same without the mod: it turns the clip's endless end into 0. I work around it: the export now ends with the last block of your tracks. A clip with an end of its own is exported as before. If no block has an end, a line on the screen says what to do. `tmvs.log`: `engine: video export: the clip runs from ...`.
 - **Booster pads in the night fog**: under the mod's night sky the fog over a booster pad came out up to 6 times too bright, a pale patch with a hard edge, worst in thick fog (Horror on Island's turbo road). It now has the same colour as the fog around it; the pads keep their glow.
-- **No black edges in VR**: with TrackMania Forever OpenXR and *Effects in VR*, surfaces more than 120 m away had black outlines and blotches (the globe behind the main menu, for example), since 2.0.0. The shadow blur computed `pow(0, 0)`, which is 1 in Direct3D 9 but not a number in D3D9On12, which the VR mod renders through. Fixed by jiink (#36).
+- **No black edges in VR**: with TrackMania Forever OpenXR and *Effects in VR*, surfaces more than 120 m away had black outlines and blotches (the globe behind the main menu, for example), since 2.0.0. The shadow blur computed `pow(0, 0)`, which is 1 in Direct3D 9 but can be not a number in D3D9On12, which the VR mod renders through. Fixed by jiink (#36).
 - **Discard and Reset preset keep the presets per map type**: *Discard* (Shaders and Customize pages) and *Reset preset* (Studio) counted as picking the preset by hand, and a hand pick held on every map until the *Use map type presets* button on the Maps page: on a night map no Night look came. They now only undo your changes; the presets per map type stay as set on the Maps page.
 - **A preset picked by hand holds on that map only**: also when the map is loaded again (restart, its replays, the video export). The next map with another UID gets its map type's preset again (a pick in the menu with no map open holds on the next map). `tmvs.log`: `config: another map: the pick ... ends`.
 - **Night look to day look during a map**: the map's shadows (its lightmap) are baked at load with the light of that moment, at a forced midnight with the moon's (or the black hole's) direction, so after switching to a day look the sun fell on the night's shadows: parts of the map without sun until it was loaded again (my test 2026-12-20, IslandA1, Neon/Black hole -> Realistic). The sky, sun and fog still switch at once; the *Shaders* and *Maps* pages now say that the shadows fit after the next load of the map, and the log says so too (`engine: the lightmap stays as baked at load ...`). A bake at a forced midnight is no longer saved to the game's lightmap cache, where it would have come back on later day loads of the map.
