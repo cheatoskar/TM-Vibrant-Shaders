@@ -1,11 +1,35 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 and modules 2.4.0 (2026-12-22)
+
+**Changed (all games)**
+- **Horror, new at every Intensity level**: a darker night with more fog, and lamps that stay on. Your headlights still light the road. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
+
+**Changed (TMNF, TMUF)**
+- **The game's clouds go when the look has its own**: in Stadium the game's clouds drifted through my volumetric clouds (Vibrant from Medium on, Rainy, Storm, Snowstorm) and left their edges over the mod's own skies (Golden Hour, Horror and all night presets). Now the game doesn't draw them while the look has its own sky or clouds. Looks that keep the game's sky keep its clouds, and the other environments are as before. *Game clouds* (`GameSkyClouds`, before: *Game sunset clouds*) brings them back; it is still off by default.
+
+**Fixed (all games)**
+- **Split times: a run seen only from the middle is no best run** (Forever, ESWC, Sunrise, Original): with *Split times* switched on in the middle of a run (or off and on again across a restart) the finish was saved as your best run without its first checkpoints, and every later comparison was a row off. Such a run now counts for the session's finish times only. `tmvs.log`: `seen only from the middle: not saved`.
+- **Your best run's file is replaced as a whole**: it was written over, so a crash or a full disk in that moment left half a file. Existing files read as before.
+- **Author's Shader: your map's comments stay whole**: when an older code in the comments had lost its closing `]`, *Set as Author's Shader* removed everything behind it, up to the end of the comments. Now only the broken code goes (also in the OpenTMF menu, and in TrackMania 2).
+- **Names and descriptions of your presets are cut between two characters**: a long name in an alphabet with several bytes per character (from 40 bytes on) could end in half a character: the file got another name than the preset, which was then not found again.
+- **Deleting your preset in use**: its look stays as Custom as before, but *Discard* and *Reset preset* did nothing afterwards. They now go back to Vibrant.
 
 **Fixed (TMNF, TMUF)**
+- **Video export of an endless clip** (#33): with *Keep playing* on a track (a camera shake in a map's intro, for example) the export could stop right after it started, with one frame in the video. That is a bug of the game, it does the same without the mod: it turns the clip's endless end into 0. I work around it: the export now ends with the last block of your tracks. A clip with an end of its own is exported as before. If no block has an end, a line on the screen says what to do. `tmvs.log`: `engine: video export: the clip runs from ...`.
+- **Wind in the menu after a video export**: exporting a replay from the menu with the car still driving at the end left the game's wind sound running in the menu, until the next race. The game only ends that sound from its camera update, which is gone once the export is over. I stop it when the export ends. `tmvs.log`: `engine: video export: the game's wind sound was ...`.
+- **Booster pads in the night fog**: under the mod's night sky the fog over a booster pad came out up to 6 times too bright, a pale patch with a hard edge, worst in thick fog (Horror on Island's turbo road). It now has the same colour as the fog around it; the pads keep their glow.
+- **No black edges in VR**: with TrackMania Forever OpenXR and *Effects in VR*, surfaces more than 120 m away had black outlines and blotches (the globe behind the main menu, for example), since 2.0.0. The shadow blur computed `pow(0, 0)`, which is 1 in Direct3D 9 but can be not a number in D3D9On12, which the VR mod renders through. Fixed by jiink (#36).
 - **Discard and Reset preset keep the presets per map type**: *Discard* (Shaders and Customize pages) and *Reset preset* (Studio) counted as picking the preset by hand, and a hand pick held on every map until the *Use map type presets* button on the Maps page: on a night map no Night look came. They now only undo your changes; the presets per map type stay as set on the Maps page.
 - **A preset picked by hand holds on that map only**: also when the map is loaded again (restart, its replays, the video export). The next map with another UID gets its map type's preset again (a pick in the menu with no map open holds on the next map). `tmvs.log`: `config: another map: the pick ... ends`.
 - **Night look to day look during a map**: the map's shadows (its lightmap) are baked at load with the light of that moment, at a forced midnight with the moon's (or the black hole's) direction, so after switching to a day look the sun fell on the night's shadows: parts of the map without sun until it was loaded again (my test 2026-12-20, IslandA1, Neon/Black hole -> Realistic). The sky, sun and fog still switch at once; the *Shaders* and *Maps* pages now say that the shadows fit after the next load of the map, and the log says so too (`engine: the lightmap stays as baked at load ...`). A bake at a forced midnight is no longer saved to the game's lightmap cache, where it would have come back on later day loads of the map.
+
+**Added (OpenTMF, needs OpenTMF 0.4.0)**
+- **TMVS as a plugin for OpenTMF**, the open rebuild of TrackMania Nations/United Forever. It needs OpenTMF 0.4.0 or newer, older versions have no plugins. For Windows, Linux and Android, with the presets and their Intensity levels, the F8 menu (presets with pictures, presets per map type, Customize and Studio, your own presets, resource packs), auto quality and the finish effects. The presets have the same values as in the mod, and share codes and the Author's Shader work in both. The plugin has the mod's version number from now on. Files: `tmvs-look-2.3.0-<platform>.zip`.
+- **Photo mode in OpenTMF**: OpenTMF's own photo mode (`F6`) with TMVS' panel (`Ctrl+F6`) and the compare split, against the game's image or another preset. Depth of field is drawn at full resolution there.
+- **Video export settings in OpenTMF**: the *Video* page sets codec (H.264, HEVC, AV1), quality or bitrate, 10 bit, encoder, shutter, crop and grain for OpenTMF's own video export, with my presets (YouTube, Best, Editing, Small, Discord). OpenTMF needs ffmpeg for it.
+- **Split times in OpenTMF**: the split times and the Session panel, against your best run, the fastest ghost in the race or a replay file. The best runs are OpenTMF's own, those of the mod are not read.
+- **Not in the OpenTMF version yet**: clips (instant replay; the page is there and says so), HDR10 video, lens depth of field in the video export (the normal depth of field is in the video), the fix for overlapping blocks (*Overlapping blocks: last placed on top*) and the minimap. All differences: [opentmf/README.md](opentmf/README.md#not-as-in-tmvs).
 
 ## 2.2.0 and modules 2.3.0 (2026-12-18)
 

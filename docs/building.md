@@ -84,10 +84,19 @@ GPU clocks vary between runs; compare benchmarks by their ratio to the `LinearDe
 | `tools/preview.cpp`, `tools/installer.cpp` | Previewer and setup |
 | `packaging/` | ModLoader description files, the zip's README |
 
+## Open points
+
+Known, not fixed yet:
+
+- Saving a preset under the name of another one of yours replaces it without asking (`Config::saveUserPreset`; the OpenTMF menu too).
+- A preset of yours named like an old one is taken for it after the next start: names that begin with a digit, `Keep`, and the former names `Neon Night`, `Event Horizon`, `Thunderstorm`, `Cinematic`, `Rainy Day` (`presetFromText` in `src/config.cpp`; the OpenTMF menu too).
+- No split times on a track with more than 128 checkpoint times, all laps counted (`engine::RaceTimes::kMax`; the OpenTMF menu too).
+- `PS_Shelter` and `PS_SkyBlackHole` (`shaders/tmvs.hlsl`): leaving their loops early (`break`, or `return` inside the loop) is reported to have no effect, so they cost their full number of steps. Reported 2026-12-22, not measured yet.
+
 ## Conventions
 
 - A new pixel shader entry point goes into the `Pass` enum and `kEntryPoints` in `pipeline.cpp` and into `TMVS_ENTRIES` in `CMakeLists.txt`, in the same order.
 - Every visual feature is a setting with a field in `fields()`, and is off or cheap by default. Passes that contribute nothing are skipped, not passed through.
 - New engine hooks need an address for both game builds in `kBuilds` (`src/engine.cpp`).
-- Every push to `main` builds on GitHub Actions; a `v*` tag publishes a release (a tag with a suffix is a pre-release).
-- After a tag's release the job `modloader-server` rebuilds the ModLoader update server on GitHub Pages (branch `gh-pages`): `modloader/index.json` lists every release that is not marked as a pre-release, `modloader/beta/index.json` all of them, each from 1.4.0-rc.2 on with its `TMVS-modloader.zip` (the DLL alone, made from the release's `TMVibrantShaders.dll` and served from Pages next to the index, not attached to the release), SHA-256 and changelog from `CHANGELOG.md`. One-time setup: *Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`*. Check the format locally with `python tools/modloader_server.py selftest` (uses `build/Release/TMVibrantShaders.dll`; `--reference https://fullspeed.mooo.com/modloader/index.json` compares with a working server).
+- Every push to `main` builds on GitHub Actions, the mod and the OpenTMF plugin. How a release is made: [release.md](release.md).
+- When a release is published, the workflow `modloader.yml` rebuilds the ModLoader update server on GitHub Pages (branch `gh-pages`): `modloader/index.json` lists every release that is not marked as a pre-release, `modloader/beta/index.json` all of them, each from 1.4.0-rc.2 on with its `TMVS-modloader.zip` (the DLL alone, made from the release's `TMVibrantShaders.dll` and served from Pages next to the index, not attached to the release), SHA-256 and changelog from `CHANGELOG.md`. One-time setup: *Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`*. Check the format locally with `python tools/modloader_server.py selftest` (uses `build/Release/TMVibrantShaders.dll`; `--reference https://fullspeed.mooo.com/modloader/index.json` compares with a working server).

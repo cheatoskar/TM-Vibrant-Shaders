@@ -229,6 +229,8 @@ void hostTyping();
 void hideSunFlare(bool hide);
 // A night sky replaces the game's: the environment's painted horizon (Island's sunset ring) isn't drawn.
 void hideGameSky(bool hide);
+// The look draws its own sky or clouds: the game's cloud sprites (Stadium) aren't drawn.
+void hideGameClouds(bool hide);
 // Real night under night skies: at each map load `decide` gets the map's time of day (0..1,
 // night outside (0.25, 0.75]) and answers whether the game lights the map at midnight
 // instead (its own moon, fog and sky; no baked sun). Visual only: the map stays as it is.
@@ -531,6 +533,10 @@ bool setVideoSound(bool on);
 // True while the export runs (its fiber ran this frame or the one before), with its settings.
 // False without the hook or when the game's memory doesn't look as expected.
 bool videoExport(VideoExport& out);
+
+// Whether the last export stopped at once because its clip has no end, and none was found for it (once per
+// export). An endless clip whose blocks do end gets the last one's end instead (src/clipend.h).
+bool takeExportWithoutEnd();
 
 // Environment mods ("resource packs", Skins\<Environment>\Mod\*.zip): which one a map loads
 // with. The game asks CGameCtnChallenge::GetModPackDesc at every map load (the load screen,

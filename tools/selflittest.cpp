@@ -131,6 +131,24 @@ int main() {
         CHECK(!padIsRoadSurface(nullptr));
     }
 
+    {
+        // The game's clouds: the two shaders of Clouds2.Material in Stadium.pak (Nations and United Forever), as the
+        // game names its files, copies of a material ("?12") included.
+        using tmshaders::selflit::isGameClouds;
+        CHECK(isGameClouds(L"<virtual>C:\\Program Files (x86)\\TmUnitedForever\\GameData\\Clouds\\Media\\Shader\\CloudsPC2.Shader.Gbx"));
+        CHECK(isGameClouds(L"<virtual>C:\\Program Files (x86)\\TmNationsForever\\GameData\\Clouds\\Media\\Shader\\CloudsPC2.Shader.Gbx?12"));
+        CHECK(isGameClouds(L"C:\\GD\\Clouds\\Media\\Shader\\Clouds.Shader.Gbx"));
+        // The sky dome, Island's painted ring, the ground and glass with cloud shadows, a texture, the menu.
+        CHECK(!isGameClouds(L"C:\\GD\\Sky\\Media\\Shader\\SkyDayPC2.Shader.Gbx"));
+        CHECK(!isGameClouds(L"C:\\GD\\Island\\Media\\Shader\\IslandSkyPC1.Shader.Gbx"));
+        CHECK(!isGameClouds(kStadiumShader));
+        CHECK(!isGameClouds(L"C:\\GD\\Clouds\\Media\\Shader\\TDiff PC3.Shader.Gbx")); // a folder does not count
+        CHECK(!isGameClouds(L"C:\\GD\\Stadium\\Media\\Moods\\Day\\Clouds.Texture.Gbx"));
+        CHECK(!isGameClouds(L"C:\\GD\\Menu\\Media\\Shader\\Clouds.Shader.Gbx"));
+        CHECK(!isGameClouds(L""));
+        CHECK(!isGameClouds(nullptr));
+    }
+
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

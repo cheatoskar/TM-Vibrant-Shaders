@@ -22,7 +22,7 @@ enum class Preset : int {
     ReplayCinema,    // film look with motion blur and depth of field for replays
     Storm,           // dark, overcast, pouring rain, soaked track, lightning
     Snowstorm,       // blizzard: driving snow, snow fields, white-out haze
-    Horror,          // black night: every lamp and neon strip off, only the car's headlights light the road
+    Horror,          // black night in thick fog: the car's headlights and a little lamp light
     Night,           // 2.0: a calm starry night to race in (the default night preset; no black hole)
     Custom,
     Count
@@ -270,6 +270,7 @@ private:
     bool namedSettings(const std::string& name, Settings& out) const;
     Settings ownSettings() const;
     void leaveMapLook();
+    void forgetBase(const std::string& name); // a preset of yours was deleted
     void scanUserPresets();
     std::wstring presetFile(const std::string& name) const;
 

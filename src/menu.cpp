@@ -533,7 +533,7 @@ const char* tooltipFor(const char* key) {
         {"DisableGameFX", "Turns off the game's own bloom and colour filter. (next map)"},
         {"GameNight", "Lights day maps like midnight under night skies."},
         {"EngineMoon", "Moonlight under the black hole sky: from the black hole, the game's own, or off. (next map)"},
-        {"GameSkyClouds", "Keeps the game's sunset clouds, and their reflection in the sea, under night skies."},
+        {"GameSkyClouds", "Keeps the game's own clouds when the look has its own sky or clouds. Under night skies also the sunset in the sea."},
         {"GameHdr", "Draws in high dynamic range so bright lights keep detail. Captures include it."},
         {"CleanHighlights", "Evens out floodlit white at night. Off: the old look with patchy highlights."},
         {"EngineLights", "Lamps and glows use the game's own light sources. Needs Game HDR."},
@@ -1460,7 +1460,7 @@ const BuiltInInfo kBuiltIn[] = {
     {"Replay Cinema", "Film look with motion blur and depth of field, for replays.", 3},
     {"Storm", "Low clouds, pouring rain, deep puddles, lightning and thunder.", 3},
     {"Snowstorm", "A blizzard: driving snow and thick haze close around you.", 2},
-    {"Horror", "Black night in thick fog. Only your headlights light the road.", 2},
+    {"Horror", "Black night in thick fog. Your headlights and a little lamp light.", 2},
     {"Night", "A calm starry night to race in. Soft glow, no black hole.", 2},
 };
 

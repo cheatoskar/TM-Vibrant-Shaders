@@ -814,7 +814,9 @@ float4 PS_BilateralBlur(float2 uv : TEXCOORD0) : COLOR0 {
         // The normals' weight eases off with distance (to none at 120 m): far away the normals rebuilt
         // from the depth waver from pixel to pixel, every neighbour counted as another surface and the
         // shadows' dither stayed as speckles on distant grass and walls (my screens 225, 226, 235).
-        w *= pow(saturate(dot(nd.xyz, centerND.xyz)), 4.0 * saturate(1.0 - centerND.w / 120.0)) + 0.001;
+        // Never pow(0, 0): Direct3D 9 makes it 1, but D3D9On12 (the VR mod) computes exp2(0 * log2(0)) by
+        // IEEE rules, a NaN, and every surface past 120 m next to one facing away came out black.
+        w *= pow(max(saturate(dot(nd.xyz, centerND.xyz)), 1e-4), 4.0 * saturate(1.0 - centerND.w / 120.0)) + 0.001;
         sum += tex2Dlod(s0, float4(suv, 0, 0)).rgb * w;
         wsum += w;
     }
@@ -3905,9 +3907,10 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     if (u_SunView.w > 0.5) fogColor += sunScatter(rd, u_Atmo.z * 0.6) * daylight * volume.a;
     // At night under our sky the haze is our sky's colour at the horizon (before the night's
     // darkening below, hence the division): the far sea ran into the sky without a grey stripe.
+    // Booster pads (selfLit) skip that darkening, so their haze is not divided either.
     if (!gameLight && u_Sky.y > 0.0 && u_Sky.x > 0.5) {
         float4 haze = nightHaze(float3(rd.x, 0.0, rd.z), daylight, skyAvg);
-        fogColor = lerp(fogColor, haze.rgb / lerp(1.0, 0.16, u_Sky.y), u_Sky.y);
+        fogColor = lerp(fogColor, haze.rgb / lerp(lerp(1.0, 0.16, u_Sky.y), 1.0, selfLit), u_Sky.y);
         fogAmount = max(fogAmount, 0.6 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
     }
     c = lerp(c, fogColor, saturate(fogAmount));

@@ -1,14 +1,15 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tm_vibrant_shaders VERSION 2.2.0 LANGUAGES CXX RC)
+project(tm_vibrant_shaders VERSION 2.3.0 LANGUAGES CXX RC)
 
-# 2.2.0-dev until the release tag sets it (CI: -DTM_SHADERS_VERSION=<tag>).
+# 2.3.0-dev until a release sets it (CI: -DTM_SHADERS_VERSION=<version>). maniaplanet/ and the OpenTMF plugin
+# (tools/opentmf/make_manifest.py) carry the same number: tools/check_versions.py.
 if(NOT DEFINED TM_SHADERS_VERSION)
   set(TM_SHADERS_VERSION "${PROJECT_VERSION}-dev")
 endif()
-# The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development, 2.2 with TMVS 2.1, 2.3 with TMVS 2.2); they carry the same
-# core as the standalone of TM_SHADERS_VERSION. A tag's suffix (-rc.1, -dev) goes to both.
-set(TMVS_MODULES_BASE_VERSION "2.3.0")
+# The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development, 2.2 with TMVS 2.1, 2.3 with TMVS 2.2, 2.4 with TMVS 2.3); they carry the same
+# core as the standalone of TM_SHADERS_VERSION. A version's suffix (-rc.1, -dev) goes to both.
+set(TMVS_MODULES_BASE_VERSION "2.4.0")
 if(NOT DEFINED TMVS_MODULES_VERSION)
   set(TMVS_MODULES_VERSION "${TMVS_MODULES_BASE_VERSION}")
   string(FIND "${TM_SHADERS_VERSION}" "-" TMVS_SUFFIX_AT)
@@ -676,6 +677,11 @@ add_executable(tmvs_grassreachtest tools/grassreachtest.cpp)
 target_include_directories(tmvs_grassreachtest PRIVATE src)
 target_compile_options(tmvs_grassreachtest PRIVATE ${TMVS_OPTIONS})
 
+# The end the video export gets for an endless clip ("Keep playing"; src/clipend.h).
+add_executable(tmvs_clipendtest tools/clipendtest.cpp)
+target_include_directories(tmvs_clipendtest PRIVATE src)
+target_compile_options(tmvs_clipendtest PRIVATE ${TMVS_OPTIONS})
+
 # The minimap's rules without a game: block kinds (no waypoint block told apart from its road), block names, and
 # on the older games never on screen while a car is driven (src/misc/minimapblocks.h).
 add_executable(tmvs_minimaptest tools/minimaptest.cpp)
@@ -691,6 +697,20 @@ target_compile_options(tmvs_sharetest PRIVATE ${TMVS_OPTIONS})
 add_executable(tmvs_moodpicktest tools/moodpicktest.cpp)
 target_link_libraries(tmvs_moodpicktest PRIVATE tmvs_core)
 target_compile_options(tmvs_moodpicktest PRIVATE ${TMVS_OPTIONS})
+
+# The split times' best run with a made-up race: which runs are saved, and how (development tool).
+if(TMVS_MISC_TOOLS)
+  add_executable(tmvs_splitstest tools/splitstest.cpp src/misc/replay.cpp
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+  target_include_directories(tmvs_splitstest PRIVATE src ${imgui_SOURCE_DIR})
+  target_compile_definitions(tmvs_splitstest PRIVATE TMVS_MISC_TOOLS=1)
+  target_link_libraries(tmvs_splitstest PRIVATE tmvs_core)
+  target_compile_options(tmvs_splitstest PRIVATE /EHsc /permissive- /utf-8)
+  set_source_files_properties(tools/splitstest.cpp PROPERTIES COMPILE_OPTIONS /W4)
+endif()
 
 # Intensity test (TMVS 2.0): Extreme is each preset as tuned, High the same without the space skies,
 # Medium and Low only toward neutral (development tool).
@@ -806,7 +826,7 @@ set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_init
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
   tmvs_readbacktest tmvs_perfcputest tmvs_shaderpatchtest)
 if(TMVS_MISC_TOOLS)
-  list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)
+  list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest tmvs_splitstest)
 endif()
 foreach(t ${TMVS_SANDBOXED_TESTS})
   target_sources(${t} PRIVATE tools/testenv.cpp)
@@ -827,7 +847,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest moodpicktest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()

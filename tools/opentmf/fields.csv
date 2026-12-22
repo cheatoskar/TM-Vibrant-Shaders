@@ -142,7 +142,7 @@ RenderScale,"Render scale (FSR)",Image quality,float,0.5,1
 FsrSharpness,"FSR sharpening",Image quality,float,0,1
 GameNight,"Real night",Game integration,bool,0,1
 EngineMoon,"Game moonlight",Game integration,int,0,2
-GameSkyClouds,"Game sunset clouds",Game integration,bool,0,1
+GameSkyClouds,"Game clouds",Game integration,bool,0,1
 GameHdr,"Game HDR",Game integration,bool,0,1
 EngineLights,"Game light sources",Game integration,bool,0,1
 CleanHighlights,"Clean highlights",Game integration,bool,0,1

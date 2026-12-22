@@ -172,7 +172,7 @@ const std::vector<Field>& fields() {
 
         TMVS_FIELD("GameNight", "Real night", "Game integration", Bool, gameNight, 0.0f, 1.0f),
         TMVS_FIELD("EngineMoon", "Game moonlight", "Game integration", Int, engineMoon, 0.0f, 2.0f),
-        TMVS_FIELD("GameSkyClouds", "Game sunset clouds", "Game integration", Bool, gameSkyClouds, 0.0f, 1.0f),
+        TMVS_FIELD("GameSkyClouds", "Game clouds", "Game integration", Bool, gameSkyClouds, 0.0f, 1.0f),
         TMVS_FIELD("GameHdr", "Game HDR", "Game integration", Bool, gameHdr, 0.0f, 1.0f),
         TMVS_FIELD("EngineLights", "Game light sources", "Game integration", Bool, engineLights, 0.0f, 1.0f),
         TMVS_FIELD("CleanHighlights", "Clean highlights", "Game integration", Bool, cleanHighlights, 0.0f, 1.0f),
@@ -222,6 +222,39 @@ const char* intensityName(Intensity level) {
     }
 }
 
+// Horror per level, all in one place (picked from pictures of C12 and IslandA2 at night, 2026-12-22): darker and
+// foggier from Low to Extreme, the lamps weaker but never off.
+//  - The haze: at full FogDensity alone hardly thicker than before, so it comes closer (HazeDistance) and stands higher
+//    (FogHeightFalloff). At night it has the sky's colour: under a nearly black sky it only made the distance darker,
+//    a brighter sky (SkyBrightness) shows it as fog.
+//  - Closer haze makes the headlights' beam in it brighter, a white wall ahead: the beam goes down with it. About as
+//    strong at every level (it is multiplied by the haze), a third weaker than first picked after driving with it.
+//  - The closer haze takes from the lamps too: Floodlights makes up for that.
+// Extreme's values are here and not in applyPreset: a map's [TMVS:...] tag counts from applyPreset, a tag made earlier
+// has to give the same look.
+static void applyHorrorLevel(Settings& s, int level) {
+    struct Level {
+        float floodlights, borderGlow, lampHaze, fogDensity, hazeDistance, fogHeightFalloff, carHeadlights, headlightBeam, skyBrightness, exposure;
+    };
+    static const Level kLevels[4] = {
+        {0.8f, 0.5f, 2.0f, 3.0f, 0.35f, 0.4f, 0.9f, 0.19f, 0.3f, -0.46f},
+        {0.7f, 0.42f, 2.0f, 4.5f, 0.25f, 0.3f, 0.87f, 0.12f, 0.35f, -0.5f},
+        {0.6f, 0.34f, 2.0f, 5.5f, 0.17f, 0.2f, 0.83f, 0.08f, 0.4f, -0.53f},
+        {0.5f, 0.28f, 2.0f, 6.0f, 0.12f, 0.1f, 0.8f, 0.055f, 0.45f, -0.55f},
+    };
+    const Level& v = kLevels[level];
+    s.floodlights = v.floodlights;
+    s.borderGlow = v.borderGlow;
+    s.lampHaze = v.lampHaze;
+    s.fogDensity = v.fogDensity;
+    s.hazeDistance = v.hazeDistance;
+    s.fogHeightFalloff = v.fogHeightFalloff;
+    s.carHeadlights = v.carHeadlights;
+    s.carHeadlightBeam = v.headlightBeam;
+    s.skyBrightness = v.skyBrightness;
+    s.exposure = v.exposure;
+}
+
 void applyIntensity(Settings& s, Preset preset, Intensity level) {
     if (level < Intensity::Low || level >= Intensity::Count || preset < Preset::Vibrant || preset >= Preset::Custom) return;
     const int i = static_cast<int>(level);
@@ -252,6 +285,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             s.starAmount = 2.0f;
         }
         if (preset == Preset::Aurora) s.skyEffectSize = 1.3f; // a strong aurora (1 = as up to 1.7)
+        if (preset == Preset::Horror) applyHorrorLevel(s, i);
         return;
     }
 
@@ -446,11 +480,8 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.vignette, 0.12f, 0.2f, 0.25f);
             break;
         case Preset::Horror:
-            // Black night at every level, only the headlights: Low keeps some of the game's lamps and
-            // a thinner fog, Extreme is Horror as it was (every lamp off, thick fog).
-            at(s.floodlights, 0.4f, 0.2f, 0.1f);
-            at(s.borderGlow, 0.3f, 0.15f, 0.05f);
-            at(s.fogDensity, 2.0f, 3.5f, 4.2f);
+            // Black night at every level: the headlights and a little lamp light in the fog.
+            applyHorrorLevel(s, i);
             at(s.skyNight, 0.75f, 0.85f, 0.93f);
             at(s.vignette, 0.3f, 0.4f, 0.48f);
             break;
@@ -573,6 +604,14 @@ std::string narrow(const std::wstring& text) {
     return out;
 }
 
+// At most `bytes` bytes, never half a character (half of one is no file name and no text).
+std::string cutUtf8(const std::string& text, size_t bytes) {
+    if (text.size() <= bytes) return text;
+    size_t n = bytes;
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) n--;
+    return text.substr(0, n);
+}
+
 // Older settings files stored presets by index.
 std::string presetFromText(const std::wstring& text, const std::string& fallback) {
     if (text.empty()) return fallback;
@@ -663,8 +702,7 @@ std::string sanitizeName(const std::string& name) {
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    if (out.size() > 40) out.resize(40);
-    return out;
+    return cutUtf8(out, 40);
 }
 
 bool isBuiltIn(const std::string& name) {
@@ -1463,10 +1501,24 @@ void Config::deleteUserPreset(const std::string& name) {
     m_pictureVersion++;
     scanUserPresets();
     if (preset == name) preset = kCustomPreset; // keep the current look
+    forgetBase(name);
     for (auto& mp : moodPreset) {
         if (mp == name) mp.clear();
     }
     markDirty();
+}
+
+// The look stays as Custom, but there is nothing to go back to: Vibrant is its base from now on, as after a restart.
+void Config::forgetBase(const std::string& name) {
+    if (m_ownPreset == name) m_ownPreset = kCustomPreset;
+    if (m_ownBasePreset == name) {
+        m_ownBasePreset = presetName(Preset::Vibrant);
+        namedSettings(m_ownBasePreset, m_ownBaseline);
+    }
+    if (m_basePreset == name) {
+        m_basePreset = presetName(Preset::Vibrant);
+        namedSettings(m_basePreset, m_baseline);
+    }
 }
 
 std::string Config::presetDescription(const std::string& name) const {
@@ -1481,7 +1533,7 @@ void Config::setPresetDescription(const std::string& name, const std::string& de
     // One line (the INI file has no line breaks), not longer than the card shows.
     std::string line;
     for (char ch : description) line += (ch == '\r' || ch == '\n' || ch == '\t') ? ' ' : ch;
-    if (line.size() > 140) line.resize(140);
+    line = cutUtf8(line, 140);
     WritePrivateProfileStringW(L"Info", L"Description", line.empty() ? nullptr : widen(line).c_str(), presetFile(name).c_str());
 }
 
@@ -1615,6 +1667,21 @@ std::string Config::mapTag() const {
     return compactTag(index, base, settings);
 }
 
+namespace {
+// Where a "[TMVS:" code ends, `from` being behind the colon: after its ], with the line breaks pasting puts into it.
+// Without one (cut off or edited by hand) only its first piece goes: what follows is the author's text.
+size_t compactTagEnd(const std::string& text, size_t from) {
+    const auto codeEnd = [&](bool spaces) {
+        size_t i = from;
+        while (i < text.size() && (isalnum(static_cast<unsigned char>(text[i])) || text[i] == '-' || text[i] == '_' ||
+                                   (spaces && isspace(static_cast<unsigned char>(text[i]))))) i++;
+        return i;
+    };
+    const size_t closed = codeEnd(true);
+    return closed < text.size() && text[closed] == ']' ? closed + 1 : codeEnd(false);
+}
+} // namespace
+
 std::string Config::withMapTag(const std::string& comments, const std::string& tag) {
     // The author's own text stays; an older tag of ours goes.
     std::string out = comments;
@@ -1622,8 +1689,8 @@ std::string Config::withMapTag(const std::string& comments, const std::string& t
     for (char& ch : lower) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
     size_t at;
     while ((at = lower.find("[tmvs")) != std::string::npos) {
-        size_t end = lower[at + 5] == ':' ? lower.find(']', at) : lower.find_first_of("\r\n", at);
-        end = end == std::string::npos ? lower.size() : end + (lower[at + 5] == ':' ? 1 : 0);
+        size_t end = lower[at + 5] == ':' ? compactTagEnd(lower, at + 6) : lower.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = lower.size();
         out.erase(at, end - at);
         lower.erase(at, end - at);
     }
@@ -2162,7 +2229,8 @@ void applyPreset(Settings& s, Preset preset) {
             // Black night: the game's lamps are taken out (Floodlights 0 removes the light its additive
             // draws add, the lamps' glow and their spill; the neon strips and every glow with them) and
             // what the game baked into the night is darkened by the night itself (Night darkening 1,
-            // GameLight stays off). Only the car's headlights light the road, in thick fog.
+            // GameLight stays off). Only the car's headlights light the road, in thick fog. What a player gets has
+            // some lamp light again and more fog: applyHorrorLevel. This stays the base of the map tags.
             s.skyMode = 2;
             s.starAmount = 0.5f;
             s.skyBrightness = 0.25f;

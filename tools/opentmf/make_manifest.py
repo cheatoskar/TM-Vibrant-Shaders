@@ -51,6 +51,8 @@ PARAMS = [
     ("GodRayDecay", "float", "improved.shaft_decay"),
     ("AOStrength", "float", "improved.ao"),
     ("GameHdr", "bool", None),
+    # TMVS' Video grain: the film grain in a video (plugin.cpp:6294), read by display.wgsl alone.
+    ("VideoGrain", "float", None),
 ]
 
 # The TMVS settings the host renders itself: `tmvs.<Key>` (OpenTMF docs/PLUGIN-API.md 8.6 and crates/tmf-shaderpack/src/tmvs.rs
@@ -68,7 +70,48 @@ HOST_KEYS = [
     "Lightning", "Wind", "LensDrops", "WeatherShelter", "Spray", "WeatherSound", "Reflections", "ReflectionBlur",
     "WaterSurfaces", "WaterClarity", "WaterLook", "WaterCalm", "WaterSplash", "CleanWater", "SharpWaterMirror",
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
-    "TAARawSamples", "Quality", "SkyColorDrop",
+    "TAARawSamples", "Quality", "SkyColorDrop", "RoadSheenFix", "TextureFiltering",
+] + [
+    # ViewDistance and WaterFarReflections: OpenTMF has them. NightSurfaces is not bound: OpenTMF keeps EngineLights on,
+    # and TMVS uses NightSurfaces only without it (src/pipeline.cpp:4327).
+    "ViewDistance", "WaterFarReflections",
+] + [
+    # Ghost*, DofAutofocus and CarHeadlight*: OpenTMF 97c8c9f has them. The rest is bound before the host has it (the
+    # loader logs "host effect unknown, only the uniform is set" for each); the menu shows those as "Waits for OpenTMF":
+    # kWaiting in opentmf/native/src/menu_pages.cpp.
+    "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "FocusDistance", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
+    "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
+    "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon",
+]
+# The video export (config.cpp:136-151): OpenTMF starts its exporter with them. VideoExportBest: OpenTMF raises
+# Quality to 2 in the export's values only. Not bound: VideoSoundRender (always so in OpenTMF), and VideoLensDof, VideoHdr,
+# VideoHdrPeak, VideoHdrWhite (not in OpenTMF).
+VIDEO_HOST_KEYS = ["VideoCodec", "VideoQuality", "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
+                   "VideoShutter", "VideoAspect", "VideoExportBest"]
+HOST_KEYS += VIDEO_HOST_KEYS
+LABELS = {"VideoOwnFrames": "Blend samples"}  # TMVS: "Blend samples in HDR"; OpenTMF blends finished 8-bit pictures
+# Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
+SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",
+                    "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds",
+                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon"] + VIDEO_HOST_KEYS
+# Host keys that are no TMVS setting: Effects on/off (F7, settings.enabled) and Studio's Debug view (settings.debugView).
+EXTRA_HOST_PARAMS = [
+    {"name": "Enabled", "type": "bool", "default": True, "group": "Game integration", "label": "Effects",
+     "host": "tmvs.Enabled",
+     "description": "Effects on/off (F7 in TMVS, settings.enabled). OpenTMF e6251b1: 0 stops the host's TMVS parts, absent counts as 1; the native part switches the pack's passes itself. Not part of the looks."},
+    {"name": "DebugView", "type": "int", "default": 0, "min": 0, "max": 8, "group": "Game integration", "label": "Debug view",
+     "host": "tmvs.DebugView",
+     "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."},
+] + [
+    # Photo mode (OpenTMF 97c8c9f runs it, F6): settings.ini [General] in TMVS (config.h:139-145), so not part of the looks.
+    # SplitPhotoLabels and MapFileNames: names in and of the photos.
+    {"name": n, "type": t, "default": d, **({"min": lo, "max": hi} if t != "bool" else {}), "group": "Photo mode", "label": l,
+     "host": "tmvs." + n, "description": "Photo mode (src/config.h:139). Not part of the looks."}
+    for n, t, d, lo, hi, l in (
+        ("PhotoAuto", "bool", False, 0, 1, "Auto photo mode"), ("PhotoHideHud", "bool", True, 0, 1, "Hide HUD"),
+        ("PhotoHideCar", "bool", False, 0, 1, "Hide car"), ("PhotoTiles", "int", 2, 2, 4, "Hi-res photo"),
+        ("PhotoDof", "float", 0.5, 0.0, 1.0, "Aperture"), ("SplitPhotoLabels", "bool", True, 0, 1, "Photo labels"),
+        ("MapFileNames", "bool", True, 0, 1, "Map names"))
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
@@ -94,7 +137,7 @@ def main():
         if key in HOST_KEYS:
             host = "tmvs." + key
         fd = fields[key]
-        p = {"name": key, "type": kind, "label": fd["label"], "group": GROUPS.get(fd["category"], fd["category"])}
+        p = {"name": key, "type": kind, "label": LABELS.get(key, fd["label"]), "group": GROUPS.get(fd["category"], fd["category"])}
         v = defaults[key]
         if kind == "color":
             p["default"] = [round(float(x), 4) for x in v.split(";")] + [1.0]
@@ -116,9 +159,22 @@ def main():
             p["description"] = "TMVS' switch behind AntiAliasing (in the game applyAntiAliasing sets FXAA = AntiAliasing and SMAA on, settings.h:262-276); kept to choose FXAA. Not part of the looks."
         if key in ("TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples"):
             p["description"] = "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
+        if key == "ViewDistance":
+            p["description"] = "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        elif key in SYSTEM_HOST_KEYS:
+            p["description"] = "Host setting (tmvs.%s). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks." % key
+        if key == "VideoGrain":
+            p["description"] = "The film grain in a video, times FilmGrain (src/plugin.cpp:6294). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+        if key == "MSAASamples":
+            # The menu offers 2, 4 and 8; 0 is AntiAliasing off (plugin.cpp:1962-1963: no MSAA then), which the host cannot see.
+            p["min"] = 0
+            p["description"] += " 0: anti-aliasing is off."
+        if key in ("RoadSheenFix", "TextureFiltering"):
+            p["description"] = "Host engine switch (tmvs.%s, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks." % key
         if key == "AntiAliasing":
             p["description"] = "Edge smoothing after the colour look (TMVS: SMAA, or FXAA with SMAA off). TMVS skips it where MSAA drew the edges (src/plugin.cpp:6213); the pack cannot see the host's MSAA. Not part of the looks (an installation setting in TMVS)."
         params.append(p)
+    params += EXTRA_HOST_PARAMS
     params.append({"name": "Lut", "type": "lut", "default": -1, "group": "Colour", "label": "Colour look (LUT)",
                    "description": "-1 = none. Not part of presets (settings.ini [General] Lut in TMVS)."})
     params.append({"name": "LutAmount", "type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "group": "Colour", "label": "Amount"})
@@ -128,16 +184,15 @@ def main():
         {"name": "dof_a", "format": "rgba16float", "scale": 0.5},
         {"name": "dof_b", "format": "rgba16float", "scale": 0.5},
         {"name": "cine", "format": "rgba16float", "scale": 1.0},
+        {"name": "dof_full", "format": "rgba16float", "scale": 1.0},
     ]
     for i in range(1, 7):
         targets.append({"name": "bd%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
     for i in range(1, 6):
         targets.append({"name": "bu%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
-    # The one value a pack keeps between frames is a persistent 1x1 r32float (spec 8.3, tmvs-needs H5): the eased auto
-    # focus and the eased exposure. A pass cannot read and write one target, so each is computed into a small plain
-    # target and copied (store.wgsl).
-    targets.append({"name": "focus_next", "format": "r32float", "scale": 0.015625})
-    targets.append({"name": "focus", "format": "r32float", "scale": 1.0, "persistent": True})
+    # The one value a pack keeps between frames is a persistent 1x1 r32float (spec 8.3, tmvs-needs H5): the eased
+    # exposure. A pass cannot read and write one target, so it is computed into a small plain target and copied
+    # (store.wgsl). The eased focus is the host's (input `focus`, OpenTMF 4f20ce6), so no target may have that name.
     targets.append({"name": "adapt_next", "format": "r32float", "scale": 0.015625})
     targets.append({"name": "adapted", "format": "r32float", "scale": 1.0, "persistent": True})
     # The display-referred image and the edge smoothing's targets: A8R8G8B8 in TMVS (src/pipeline.cpp:299-300, 1281).
@@ -146,12 +201,20 @@ def main():
     # The host's TAA step writes here: TMVS' m_taa is A16B16G16R16F (src/pipeline.cpp:4345-4346), its input m_ldr2 8 bit.
     targets.append({"name": "taa_out", "format": "rgba16float", "scale": 1.0})
 
+    # Passes the host skips (OpenTMF PLUGIN-API 8.7, a7d9d64) where they would only copy, on TMVS' own conditions.
+    # Edge smoothing: edge_aa() in passes/fxaa.wgsl and smaa_*.wgsl (src/pipeline.cpp:4350-4351, MSAA and video samples
+    # as frame.mode.y/z); its TAA-with-jitter case needs an AND and stays in the shaders. Depth of field: pipeline.cpp:4099
+    # (dof = DepthOfField > 0); the CinematicOnlyInReplays case needs frame.mode.x and stays in dof.wgsl's dof_on().
+    AA_OFF = ["frame.mode.y>1", "frame.mode.z>1", "param:AntiAliasing==0", "param:FXAA==0"]
+    DOF_OFF = ["param:DepthOfField<=0"]
+    # Photo mode's full-resolution blur (src/pipeline.cpp:4111-4141) costs nothing elsewhere: skipped, `scene` stands in.
+    NO_PHOTO = DOF_OFF + ["frame.mode.w==0"]
     passes = [
-        {"name": "dof-focus", "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
-        {"name": "dof-focus-store", "shader": "passes/store.wgsl", "inputs": ["focus_next"], "output": "focus", "slot": "hdr"},
-        {"name": "dof-blur", "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
-        {"name": "dof-smooth", "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
-        {"name": "dof-composite", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-blur", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus", "scene"], "output": "dof_a", "slot": "hdr"},
+        {"name": "dof-smooth", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus", "dof_a"], "output": "dof_b", "slot": "hdr"},
+        {"name": "dof-photo-blur", "skip_if": NO_PHOTO, "skip_forward": "scene", "shader": "passes/dof.wgsl", "entry": "fs_photo_blur", "inputs": ["scene", "scene", "depth", "focus", "scene"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-photo-smooth", "skip_if": NO_PHOTO, "skip_forward": "scene", "shader": "passes/dof.wgsl", "entry": "fs_photo_smooth", "inputs": ["cine", "scene", "depth", "focus", "scene"], "output": "dof_full", "slot": "hdr"},
+        {"name": "dof-composite", "skip_if": DOF_OFF, "skip_forward": "scene", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus", "dof_full"], "output": "cine", "slot": "hdr"},
         {"name": "bloom-down-1", "shader": "passes/bloom.wgsl", "entry": "fs_down_first", "inputs": ["cine", "cine"], "output": "bd1", "slot": "hdr"},
     ]
     for i in range(2, 7):
@@ -167,11 +230,11 @@ def main():
         {"name": "final", "shader": "passes/final.wgsl", "inputs": ["cine", "bu1", "bd3", "depth", "adapted", "lamps"], "output": "scene", "slot": "hdr"},
         {"name": "display", "shader": "passes/display.wgsl", "inputs": ["scene", "lut:@Lut"], "output": "display", "slot": "after-scene"},
         # TMVS' chain Final -> [FXAA | SMAA] -> Sharpen (src/pipeline.cpp:4356); each pass copies when its edge smoothing is off.
-        {"name": "fxaa", "shader": "passes/fxaa.wgsl", "inputs": ["display"], "output": "aa", "slot": "after-scene"},
-        {"name": "smaa-edges", "shader": "passes/smaa_edges.wgsl", "inputs": ["display"], "output": "smaa_edges", "slot": "after-scene"},
-        {"name": "smaa-weights", "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
+        {"name": "fxaa", "skip_if": AA_OFF + ["param:SMAA!=0"], "shader": "passes/fxaa.wgsl", "inputs": ["display"], "output": "aa", "slot": "after-scene"},
+        {"name": "smaa-edges", "skip_if": AA_OFF + ["param:SMAA==0"], "shader": "passes/smaa_edges.wgsl", "inputs": ["display"], "output": "smaa_edges", "slot": "after-scene"},
+        {"name": "smaa-weights", "skip_if": AA_OFF + ["param:SMAA==0"], "shader": "passes/smaa_weights.wgsl", "inputs": ["smaa_edges", "texture:smaa_area", "texture:smaa_search"],
          "output": "smaa_weights", "slot": "after-scene"},
-        {"name": "smaa-blend", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
+        {"name": "smaa-blend", "skip_if": AA_OFF + ["param:SMAA==0"], "skip_forward": "aa", "shader": "passes/smaa_blend.wgsl", "inputs": ["aa", "smaa_weights"], "output": "aa_out", "slot": "after-scene"},
         # The host's TMVS TAA (OpenTMF PLUGIN-API 8.6 at 5ea3caf), where TMVS runs it: after the edge smoothing, before the
         # sharpening (src/pipeline.cpp:4356, 4412-4438). With tmvs.TAA off the host lets sharpen read aa_out as taa_out.
         {"host": "taa", "input": "aa_out", "output": "taa_out", "slot": "after-scene"},

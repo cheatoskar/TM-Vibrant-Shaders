@@ -1,44 +1,68 @@
 name: build
 
-# Every push builds the mod on a clean machine, which proves the repo contains everything
-# needed. A "v*" tag also publishes a GitHub release with the zip, the DLL and SHA-256 sums.
+# Every push builds the mod and its OpenTMF plugin on clean machines, which proves the repo contains everything needed.
+#
+# A release: "Run workflow" on main with the version. When every job is green, the last one makes a DRAFT release with all
+# files and one SHA256SUMS.txt. It goes out when I press "Publish release" there, which also makes the tag; then
+# modloader.yml rebuilds the ModLoader update server. See docs/release.md.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Make a draft release of this version, for example 2.3.0 or 2.3.0-rc.1 (empty: only build)"
+        type: string
+        default: ""
 
 permissions:
-  contents: write # the tag build creates the release
+  contents: read
+
+env:
+  # the Horizon SDK, menu code and Dear ImGui the OpenTMF plugin is built with (HORIZON_HOST in opentmf/native)
+  HORIZON_CLIENT_REF: ui-core-v1.0.5
+  NDK_VERSION: 28.2.13676358
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      flag: ${{ steps.v.outputs.flag }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      # The mod, TrackMania 2's build and the OpenTMF plugin carry one number. A version with a suffix is a pre-release.
+      - name: Version
+        id: v
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/check_versions.py ${VERSION:+"$VERSION"}
+          if [ -n "$VERSION" ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::a release is made from main"; exit 1; }
+            if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+              echo "::error::v$VERSION is out already"; exit 1
+            fi
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "flag=-DTM_SHADERS_VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+          case "$VERSION" in *-*) pre=true;; *) pre=false;; esac
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: version
     runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      # The tag is the version (v1.0.0-beta.1 -> 1.0.0-beta.1). A tag with a suffix is a
-      # pre-release. bash, so the -D flag reaches CMake unmangled.
-      - name: Version
-        id: v
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/v}"
-            echo "flag=-DTM_SHADERS_VERSION=$version" >> "$GITHUB_OUTPUT"
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
-          else
-            echo "flag=" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
-
       # TrackMania Forever is 32-bit, so everything is built for Win32.
       - name: Configure
         shell: bash
-        run: cmake -S . -B build -A Win32 ${{ steps.v.outputs.flag }}
+        run: cmake -S . -B build -A Win32 ${{ needs.version.outputs.flag }}
 
       - name: Build
         run: cmake --build build --config Release
@@ -52,7 +76,7 @@ jobs:
       # same zip (the setup installs either game), so it is built before the package.
       - name: Configure ManiaPlanet
         shell: bash
-        run: cmake -S maniaplanet -B build-mp -A x64 ${{ steps.v.outputs.flag }}
+        run: cmake -S maniaplanet -B build-mp -A x64 ${{ needs.version.outputs.flag }}
 
       - name: Build ManiaPlanet
         run: cmake --build build-mp --config Release --target tmvs_mp
@@ -86,13 +110,129 @@ jobs:
           cmake --build build --config Release --target clips_zip
           cmake -DDIR=dist -P packaging/sha256sums.cmake
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod
+          path: dist/
+          if-no-files-found: error
+
+  # The TMVS menu and looks as an OpenTMF plugin (opentmf/native), with its tests.
+  opentmf-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cheatoskar/horizon-client
+          ref: ${{ env.HORIZON_CLIENT_REF }}
+          path: horizon-client
+      - name: Ninja
+        run: python -m pip install ninja
+      - name: Build and test
+        shell: cmd
+        run: |
+          pushd "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+          for /f "delims=" %%I in ('.\vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS=%%I"
+          popd
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S opentmf/native -B build-otmf -G Ninja -DCMAKE_BUILD_TYPE=Release "-DHORIZON_HOST=%CD:\=/%/horizon-client" || exit /b 1
+          cmake --build build-otmf || exit /b 1
+          ctest --test-dir build-otmf --output-on-failure --no-tests=error || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentmf-windows-x64
+          path: build-otmf/out/tmvs-look.dll
+          if-no-files-found: error
+
+  opentmf-linux-x64:
+    # like OpenTMF's own Linux build: Ubuntu 24.04 (glibc 2.39)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cheatoskar/horizon-client
+          ref: ${{ env.HORIZON_CLIENT_REF }}
+          path: horizon-client
+      - name: Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Build and test
+        run: |
+          cmake -S opentmf/native -B build-otmf -G Ninja -DCMAKE_BUILD_TYPE=Release -DHORIZON_HOST="$PWD/horizon-client"
+          cmake --build build-otmf
+          ctest --test-dir build-otmf --output-on-failure --no-tests=error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentmf-linux-x64
+          path: build-otmf/out/libtmvs-look.so
+          if-no-files-found: error
+
+  # Compiled and linked only: nothing here can run arm64 Android. The package check looks at the library.
+  opentmf-android-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cheatoskar/horizon-client
+          ref: ${{ env.HORIZON_CLIENT_REF }}
+          path: horizon-client
+      - name: Ninja and the NDK
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+      - name: Build
+        run: |
+          cmake -S opentmf/native -B build-otmf -G Ninja -DCMAKE_BUILD_TYPE=Release -DHORIZON_HOST="$PWD/horizon-client" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
+          cmake --build build-otmf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentmf-android-arm64
+          path: build-otmf/out/libtmvs-look.so
+          if-no-files-found: error
+
+  # Every pass of the shader pack through naga, the WGSL compiler OpenTMF uses.
+  wgsl-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run --release --locked --manifest-path tools/opentmf/wgsl-check/Cargo.toml -- validate opentmf/tmvs-look
+
+  # Everything a release has, on every build: the mod's files, the OpenTMF packages, one SHA256SUMS.txt, the notes.
+  bundle:
+    needs: [version, windows, opentmf-windows-x64, opentmf-linux-x64, opentmf-android-arm64, wgsl-check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mod
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: opentmf-*
+          path: libs
+      # A missing library, a wrong name, version or export stops here (check_package.py).
+      - name: OpenTMF packages
+        run: |
+          python3 tools/opentmf/package.py packages \
+            --windows-x64 libs/opentmf-windows-x64/tmvs-look.dll \
+            --linux-x64 libs/opentmf-linux-x64/libtmvs-look.so \
+            --android-arm64 libs/opentmf-android-arm64/libtmvs-look.so
+          cp packages/tmvs-look-*-windows-x64.zip packages/tmvs-look-*-linux-x64.zip packages/tmvs-look-*-android-arm64.zip dist/
+          cmake -DDIR=dist -P packaging/sha256sums.cmake
+
       # Release notes: RELEASE_NOTES.md, then a SHA-256 table (where people actually look).
       - name: Release notes
         shell: pwsh
+        env:
+          # {{TAG}} in the notes: the release's tag (pictures from the tagged tree, also for a pre-release).
+          TAG: ${{ needs.version.outputs.version && format('v{0}', needs.version.outputs.version) || github.sha }}
         run: |
           $body = @()
-          # {{TAG}} in the notes: this build's tag (pictures from the tagged tree, also for a pre-release).
-          if (Test-Path RELEASE_NOTES.md) { $body += (Get-Content RELEASE_NOTES.md -Encoding utf8) -replace '\{\{TAG\}\}', $env:GITHUB_REF_NAME; $body += "" }
+          if (Test-Path RELEASE_NOTES.md) { $body += (Get-Content RELEASE_NOTES.md -Encoding utf8) -replace '\{\{TAG\}\}', $env:TAG; $body += "" }
           $body += @("<details>", "<summary>SHA-256 checksums</summary>", "", "| File | SHA-256 |", "|---|---|")
           foreach ($line in Get-Content dist/SHA256SUMS.txt) {
             $h, $f = $line -split "  ", 2
@@ -106,69 +246,55 @@ jobs:
         with:
           name: TM-Vibrant-Shaders
           path: dist/
+          if-no-files-found: error
 
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
+  release:
+    needs: [version, bundle]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the draft release
+    env:
+      TAG: v${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TM-Vibrant-Shaders
+          path: dist
+
+      # Always a draft: TM Horizon's hub reads published releases only and does not look again at a ZIP it has refused, so
+      # every file has to be there when the release goes out.
+      - name: Draft release
         uses: softprops/action-gh-release@v2
         with:
           # A personal token (secret RELEASE_TOKEN, contents: write on this repo) makes me the
           # release's author; without it the release shows "github-actions released this".
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
-          name: TM Vibrant Shaders ${{ steps.v.outputs.version }}
-          prerelease: ${{ steps.v.outputs.prerelease }}
+          draft: true
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: TM Vibrant Shaders ${{ needs.version.outputs.version }}
+          prerelease: ${{ needs.version.outputs.prerelease }}
           files: |
             dist/TM-Vibrant-Shaders.zip
             dist/TMVibrantShaders.dll
             dist/TM-Clips.zip
             dist/TMVS-*-horizon.zip
             dist/openal-soft-*.tar.bz2
+            dist/tmvs-look-*-windows-x64.zip
+            dist/tmvs-look-*-linux-x64.zip
+            dist/tmvs-look-*-android-arm64.zip
             dist/SHA256SUMS.txt
           body_path: dist/release-notes.md
           fail_on_unmatched_files: true
           generate_release_notes: true
 
-  # The ModLoader update server: modloader/index.json (stable releases) and
-  # modloader/beta/index.json (with pre-releases) on GitHub Pages, served from the gh-pages
-  # branch. Rebuilt after every tag's release from every release's TMVibrantShaders.dll (from
-  # 1.4.0-rc.2 on): the zip the ModLoader downloads (the DLL; from 2.2.0 on also soft_oal.dll and its licence, taken from the release's TM-Vibrant-Shaders.zip) is made here and served next
-  # to the index, so the releases carry no zip people take by mistake. Run the workflow by hand
-  # to rebuild it without a release.
-  # One-time setup: Settings -> Pages -> Deploy from a branch -> gh-pages, / (root).
-  modloader-server:
-    needs: windows
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: modloader-server
-      cancel-in-progress: false
-    env:
-      GH_TOKEN: ${{ github.token }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      # Each version's DLL comes from its release (checked against the digest GitHub lists); its
-      # zip goes to site/modloader/files/<version>/ and is hashed there.
-      - name: Index
+      - name: Check what is in the draft
         run: |
-          python3 tools/modloader_server.py index --out-dir site/modloader
-          python3 tools/modloader_server.py check site/modloader/index.json site/modloader/beta/index.json
-          touch site/.nojekyll
-          # The icon both indexes and packaging/description.yaml point at: served with the index,
-          # so it shows in the ModLoader from the first release on (not only once it is on main).
-          cp packaging/icons/icon_a.png site/modloader/icon.png
-          for dir in site/modloader site/modloader/beta; do
-            printf '<!doctype html><meta charset="utf-8"><title>TM Vibrant Shaders ModLoader server</title><p>TrackMania ModLoader update server for <a href="https://github.com/%s">TM Vibrant Shaders</a>. Add <code>https://%s.github.io/%s/%s/</code> under <code>servers:</code> in <code>%%LOCALAPPDATA%%\\TMLoader\\config.yaml</code>. Versions: <a href="index.json">index.json</a>.</p>\n' \
-              "$GITHUB_REPOSITORY" "${GITHUB_REPOSITORY_OWNER,,}" "${GITHUB_REPOSITORY#*/}" "${dir#site/}" > "$dir/index.html"
-          done
-
-      # The site is generated whole each time: one fresh commit, force-pushed.
-      - name: Publish to gh-pages
-        run: |
-          cd site
-          git init -q -b gh-pages
-          git config user.name "cheatoskar"
-          git config user.email "140116603+cheatoskar@users.noreply.github.com"
-          git add -A
-          git commit -q -m "ModLoader server from ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
-          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          gh release download "$TAG" -D there
+          cd there
+          sha256sum --check --strict SHA256SUMS.txt
+          [ "$(ls | wc -l)" = "$(($(wc -l < SHA256SUMS.txt) + 1))" ] || { ls; echo "::error::files the list does not name"; exit 1; }
+          echo "The draft $TAG is complete: open it under Releases and press Publish release." >> "$GITHUB_STEP_SUMMARY"

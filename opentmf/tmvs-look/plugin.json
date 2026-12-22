@@ -41,6 +41,11 @@
         "scale": 1.0
       },
       {
+        "name": "dof_full",
+        "format": "rgba16float",
+        "scale": 1.0
+      },
+      {
         "name": "bd1",
         "format": "rgba16float",
         "scale": 0.5
@@ -94,17 +99,6 @@
         "name": "bu5",
         "format": "rgba16float",
         "scale": 0.03125
-      },
-      {
-        "name": "focus_next",
-        "format": "r32float",
-        "scale": 0.015625
-      },
-      {
-        "name": "focus",
-        "format": "r32float",
-        "scale": 1.0,
-        "persistent": true
       },
       {
         "name": "adapt_next",
@@ -169,61 +163,90 @@
     ],
     "passes": [
       {
-        "name": "dof-focus",
-        "shader": "passes/dof.wgsl",
-        "entry": "fs_focus",
-        "inputs": [
-          "scene",
-          "scene",
-          "depth",
-          "focus"
-        ],
-        "output": "focus_next",
-        "slot": "hdr"
-      },
-      {
-        "name": "dof-focus-store",
-        "shader": "passes/store.wgsl",
-        "inputs": [
-          "focus_next"
-        ],
-        "output": "focus",
-        "slot": "hdr"
-      },
-      {
         "name": "dof-blur",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/dof.wgsl",
         "entry": "fs_blur",
         "inputs": [
           "scene",
           "scene",
           "depth",
-          "focus"
+          "focus",
+          "scene"
         ],
         "output": "dof_a",
         "slot": "hdr"
       },
       {
         "name": "dof-smooth",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
         "shader": "passes/dof.wgsl",
         "entry": "fs_smooth",
         "inputs": [
           "dof_a",
           "dof_a",
           "depth",
-          "focus"
+          "focus",
+          "dof_a"
         ],
         "output": "dof_b",
         "slot": "hdr"
       },
       {
+        "name": "dof-photo-blur",
+        "skip_if": [
+          "param:DepthOfField<=0",
+          "frame.mode.w==0"
+        ],
+        "skip_forward": "scene",
+        "shader": "passes/dof.wgsl",
+        "entry": "fs_photo_blur",
+        "inputs": [
+          "scene",
+          "scene",
+          "depth",
+          "focus",
+          "scene"
+        ],
+        "output": "cine",
+        "slot": "hdr"
+      },
+      {
+        "name": "dof-photo-smooth",
+        "skip_if": [
+          "param:DepthOfField<=0",
+          "frame.mode.w==0"
+        ],
+        "skip_forward": "scene",
+        "shader": "passes/dof.wgsl",
+        "entry": "fs_photo_smooth",
+        "inputs": [
+          "cine",
+          "scene",
+          "depth",
+          "focus",
+          "scene"
+        ],
+        "output": "dof_full",
+        "slot": "hdr"
+      },
+      {
         "name": "dof-composite",
+        "skip_if": [
+          "param:DepthOfField<=0"
+        ],
+        "skip_forward": "scene",
         "shader": "passes/dof.wgsl",
         "inputs": [
           "scene",
           "dof_b",
           "depth",
-          "focus"
+          "focus",
+          "dof_full"
         ],
         "output": "cine",
         "slot": "hdr"
@@ -394,6 +417,13 @@
       },
       {
         "name": "fxaa",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA!=0"
+        ],
         "shader": "passes/fxaa.wgsl",
         "inputs": [
           "display"
@@ -403,6 +433,13 @@
       },
       {
         "name": "smaa-edges",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
         "shader": "passes/smaa_edges.wgsl",
         "inputs": [
           "display"
@@ -412,6 +449,13 @@
       },
       {
         "name": "smaa-weights",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
         "shader": "passes/smaa_weights.wgsl",
         "inputs": [
           "smaa_edges",
@@ -423,6 +467,14 @@
       },
       {
         "name": "smaa-blend",
+        "skip_if": [
+          "frame.mode.y>1",
+          "frame.mode.z>1",
+          "param:AntiAliasing==0",
+          "param:FXAA==0",
+          "param:SMAA==0"
+        ],
+        "skip_forward": "aa",
         "shader": "passes/smaa_blend.wgsl",
         "inputs": [
           "aa",
@@ -673,7 +725,8 @@
         "group": "Cinematic",
         "default": 0.0,
         "min": 0.0,
-        "max": 200.0
+        "max": 200.0,
+        "host": "tmvs.FocusDistance"
       },
       {
         "name": "BokehSize",
@@ -765,6 +818,16 @@
         "default": true,
         "host": "tmvs.GameHdr",
         "description": "Bound to the host's TMVS passes (tmvs.GameHdr): the host draws the game's float image with it. The tone shoulder is 3.0 wide with it, else 1.7 (shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292)."
+      },
+      {
+        "name": "VideoGrain",
+        "type": "float",
+        "label": "Video grain",
+        "group": "Cinematic",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "description": "The film grain in a video, times FilmGrain (src/plugin.cpp:6294). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "ShadowStrength",
@@ -1510,6 +1573,460 @@
         "min": 0.0,
         "max": 30.0,
         "host": "tmvs.SkyColorDrop"
+      },
+      {
+        "name": "RoadSheenFix",
+        "type": "int",
+        "label": "Road sheen fix",
+        "group": "Image quality",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.RoadSheenFix",
+        "description": "Host engine switch (tmvs.RoadSheenFix, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks."
+      },
+      {
+        "name": "TextureFiltering",
+        "type": "int",
+        "label": "Texture filtering",
+        "group": "Image quality",
+        "default": 0,
+        "min": 0,
+        "max": 16,
+        "host": "tmvs.TextureFiltering",
+        "description": "Host engine switch (tmvs.TextureFiltering, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks."
+      },
+      {
+        "name": "ViewDistance",
+        "type": "int",
+        "label": "View distance",
+        "group": "Game integration",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "host": "tmvs.ViewDistance",
+        "description": "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "WaterFarReflections",
+        "type": "bool",
+        "label": "Far water reflections",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.WaterFarReflections",
+        "description": "Host setting (tmvs.WaterFarReflections). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostTint",
+        "type": "bool",
+        "label": "Ghost colour",
+        "group": "Game integration",
+        "default": false,
+        "host": "tmvs.GhostTint",
+        "description": "Host setting (tmvs.GhostTint). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostColor",
+        "type": "color",
+        "label": "Colour",
+        "group": "Game integration",
+        "default": [
+          1.0,
+          0.25,
+          0.2,
+          1.0
+        ],
+        "host": "tmvs.GhostColor",
+        "description": "Host setting (tmvs.GhostColor). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GhostVisibility",
+        "type": "float",
+        "label": "Ghost visibility",
+        "group": "Game integration",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.GhostVisibility",
+        "description": "Host setting (tmvs.GhostVisibility). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "DofAutofocus",
+        "type": "int",
+        "label": "Focus on",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.DofAutofocus"
+      },
+      {
+        "name": "CarHeadlights",
+        "type": "float",
+        "label": "Car headlights",
+        "group": "Lighting",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.CarHeadlights"
+      },
+      {
+        "name": "CarHeadlightRange",
+        "type": "float",
+        "label": "Headlight range (m)",
+        "group": "Lighting",
+        "default": 90.0,
+        "min": 20.0,
+        "max": 200.0,
+        "host": "tmvs.CarHeadlightRange"
+      },
+      {
+        "name": "CarHeadlightBeam",
+        "type": "float",
+        "label": "Headlight beam",
+        "group": "Lighting",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.CarHeadlightBeam"
+      },
+      {
+        "name": "NeonTrail",
+        "type": "float",
+        "label": "Neon trail",
+        "group": "Neon trail",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 3.0,
+        "host": "tmvs.NeonTrail",
+        "description": "Host setting (tmvs.NeonTrail). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailColor",
+        "type": "color",
+        "label": "Trail colour",
+        "group": "Neon trail",
+        "default": [
+          0.1,
+          0.65,
+          1.0,
+          1.0
+        ],
+        "host": "tmvs.TrailColor",
+        "description": "Host setting (tmvs.TrailColor). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailWidth",
+        "type": "float",
+        "label": "Trail width (m)",
+        "group": "Neon trail",
+        "default": 0.2,
+        "min": 0.0500000007,
+        "max": 1.0,
+        "host": "tmvs.TrailWidth",
+        "description": "Host setting (tmvs.TrailWidth). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailTyres",
+        "type": "bool",
+        "label": "Tyre lines",
+        "group": "Neon trail",
+        "default": true,
+        "host": "tmvs.TrailTyres",
+        "description": "Host setting (tmvs.TrailTyres). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailDuration",
+        "type": "float",
+        "label": "Trail fade (s)",
+        "group": "Neon trail",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 120.0,
+        "host": "tmvs.TrailDuration",
+        "description": "Host setting (tmvs.TrailDuration). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "TrailKeepRuns",
+        "type": "int",
+        "label": "Earlier runs kept",
+        "group": "Neon trail",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "host": "tmvs.TrailKeepRuns",
+        "description": "Host setting (tmvs.TrailKeepRuns). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "CasterAlphaTest",
+        "type": "bool",
+        "label": "Fence shadows",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.CasterAlphaTest",
+        "description": "Host setting (tmvs.CasterAlphaTest). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GameSkyClouds",
+        "type": "bool",
+        "label": "Game clouds",
+        "group": "Game integration",
+        "default": false,
+        "host": "tmvs.GameSkyClouds",
+        "description": "Host setting (tmvs.GameSkyClouds). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "OverlapFix",
+        "type": "bool",
+        "label": "Overlapping blocks: last placed on top",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.OverlapFix",
+        "description": "Host setting (tmvs.OverlapFix). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "MSAASamples",
+        "type": "int",
+        "label": "Anti-aliasing quality",
+        "group": "Image quality",
+        "default": 4,
+        "min": 0,
+        "max": 8,
+        "host": "tmvs.MSAASamples",
+        "description": "Host setting (tmvs.MSAASamples). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks. 0: anti-aliasing is off."
+      },
+      {
+        "name": "RenderScale",
+        "type": "float",
+        "label": "Render scale (FSR)",
+        "group": "Image quality",
+        "default": 1.0,
+        "min": 0.5,
+        "max": 1.0,
+        "host": "tmvs.RenderScale",
+        "description": "Host setting (tmvs.RenderScale). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "FsrSharpness",
+        "type": "float",
+        "label": "FSR sharpening",
+        "group": "Image quality",
+        "default": 0.8,
+        "min": 0.0,
+        "max": 1.0,
+        "host": "tmvs.FsrSharpness",
+        "description": "Host setting (tmvs.FsrSharpness). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "GameNight",
+        "type": "bool",
+        "label": "Real night",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.GameNight",
+        "description": "Host setting (tmvs.GameNight). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "EngineMoon",
+        "type": "int",
+        "label": "Game moonlight",
+        "group": "Game integration",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.EngineMoon",
+        "description": "Host setting (tmvs.EngineMoon). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoCodec",
+        "type": "int",
+        "label": "Video format",
+        "group": "Cinematic",
+        "default": 1,
+        "min": 0,
+        "max": 3,
+        "host": "tmvs.VideoCodec",
+        "description": "Host setting (tmvs.VideoCodec). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoQuality",
+        "type": "int",
+        "label": "Video quality",
+        "group": "Cinematic",
+        "default": 80,
+        "min": 0,
+        "max": 100,
+        "host": "tmvs.VideoQuality",
+        "description": "Host setting (tmvs.VideoQuality). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "Video10Bit",
+        "type": "bool",
+        "label": "10-bit video",
+        "group": "Cinematic",
+        "default": false,
+        "host": "tmvs.Video10Bit",
+        "description": "Host setting (tmvs.Video10Bit). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoBitrate",
+        "type": "float",
+        "label": "Video bitrate (Mbit/s)",
+        "group": "Cinematic",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 200.0,
+        "host": "tmvs.VideoBitrate",
+        "description": "Host setting (tmvs.VideoBitrate). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoEncoder",
+        "type": "int",
+        "label": "Video encoder",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.VideoEncoder",
+        "description": "Host setting (tmvs.VideoEncoder). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoFfmpegPreset",
+        "type": "int",
+        "label": "ffmpeg preset",
+        "group": "Cinematic",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.VideoFfmpegPreset",
+        "description": "Host setting (tmvs.VideoFfmpegPreset). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoOwnFrames",
+        "type": "bool",
+        "label": "Blend samples",
+        "group": "Cinematic",
+        "default": true,
+        "host": "tmvs.VideoOwnFrames",
+        "description": "Host setting (tmvs.VideoOwnFrames). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoShutter",
+        "type": "float",
+        "label": "Shutter angle",
+        "group": "Cinematic",
+        "default": 360.0,
+        "min": 45.0,
+        "max": 360.0,
+        "host": "tmvs.VideoShutter",
+        "description": "Host setting (tmvs.VideoShutter). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoAspect",
+        "type": "int",
+        "label": "Video crop",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.VideoAspect",
+        "description": "Host setting (tmvs.VideoAspect). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoExportBest",
+        "type": "bool",
+        "label": "Best export quality",
+        "group": "Cinematic",
+        "default": true,
+        "host": "tmvs.VideoExportBest",
+        "description": "Host setting (tmvs.VideoExportBest). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "Enabled",
+        "type": "bool",
+        "default": true,
+        "group": "Game integration",
+        "label": "Effects",
+        "host": "tmvs.Enabled",
+        "description": "Effects on/off (F7 in TMVS, settings.enabled). OpenTMF e6251b1: 0 stops the host's TMVS parts, absent counts as 1; the native part switches the pack's passes itself. Not part of the looks."
+      },
+      {
+        "name": "DebugView",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "group": "Game integration",
+        "label": "Debug view",
+        "host": "tmvs.DebugView",
+        "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."
+      },
+      {
+        "name": "PhotoAuto",
+        "type": "bool",
+        "default": false,
+        "group": "Photo mode",
+        "label": "Auto photo mode",
+        "host": "tmvs.PhotoAuto",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoHideHud",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Hide HUD",
+        "host": "tmvs.PhotoHideHud",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoHideCar",
+        "type": "bool",
+        "default": false,
+        "group": "Photo mode",
+        "label": "Hide car",
+        "host": "tmvs.PhotoHideCar",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoTiles",
+        "type": "int",
+        "default": 2,
+        "min": 2,
+        "max": 4,
+        "group": "Photo mode",
+        "label": "Hi-res photo",
+        "host": "tmvs.PhotoTiles",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "PhotoDof",
+        "type": "float",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "group": "Photo mode",
+        "label": "Aperture",
+        "host": "tmvs.PhotoDof",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "SplitPhotoLabels",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Photo labels",
+        "host": "tmvs.SplitPhotoLabels",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "MapFileNames",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Map names",
+        "host": "tmvs.MapFileNames",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
       },
       {
         "name": "Lut",

@@ -41,12 +41,16 @@ EFFECTS = [
     ("neutral", ""),
     ("exposure", "Exposure=0.6"),
     ("auto-exposure", "AutoExposure=1"),
+    ("auto-exposure-night-sky", "AutoExposure=1 SkyMode=2"),
+    ("auto-exposure-ring-world", "AutoExposure=1 SkyMode=5 SkyEffectSize=1"),
     ("contrast", "Contrast=1.3"),
     ("saturation", "Saturation=1.5"),
     ("vibrance", "Vibrance=0.8"),
     ("white-balance", "Temperature=0.5 Tint=-0.4"),
     ("lift-gamma-gain", "Lift=0.04 Gamma=1.2 Gain=1.15"),
     ("split-toning", "SplitToning=1"),
+    ("split-toning-game-sun", "SplitToning=1 GameSunColor=1"),
+    ("split-toning-black-hole", "SplitToning=1 GameSunColor=1 SkyMode=3 SkyEffectSize=1"),
     ("tone-knee", "ToneKnee=0.85"),
     ("bloom", "Bloom=0.3 BloomRadius=0.9"),
     ("chromatic-aberration", "ChromaticAberration=1"),
@@ -194,7 +198,8 @@ def main():
         subprocess.run(common + ["--shaders", shaders_hdr, "--batch", hdr_batch], check=True, stdout=subprocess.DEVNULL)
         for case, ref, sets, look in mine:
             png = ref.replace("-tmvs.bmp", "-pack.png")
-            cmd = [tool, "run", PACK, inp, png, "--tmvs-linear", "--mood", str(mood)] + sets + (["--look", look] if look else [])
+            # AntiAliasing: NEUTRAL_LIGHT has it off for TMVS, the pack's own default is on (3 % of the pixels off by more than 4).
+            cmd = [tool, "run", PACK, inp, png, "--tmvs-linear", "--mood", str(mood), "--set", "AntiAliasing=0"] + sets + (["--look", look] if look else [])
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             r = subprocess.run([tool, "compare", ref, png, "--diff", ref.replace("-tmvs.bmp", "-diff.png")], check=True,
                                capture_output=True, text=True)

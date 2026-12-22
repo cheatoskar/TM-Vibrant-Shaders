@@ -1,20 +1,23 @@
 // TMVS depth of field (shaders/tmvs.hlsl PS_Focus, circleOfConfusion, PS_DofBlur, dofComposite), slot hdr.
 // The host prepends the prelude (docs/PLUGIN-API.md 8.3 of OpenTMF): Frame, Params, samp, linear_depth, view_ray, VsOut.
 //
-// fs_focus  inputs: scene, scene, depth, focus            -> focus_next (PS_Focus: auto focus eased over time;
-//                                                            store.wgsl then copies it into the persistent `focus`)
 // fs_blur   inputs: scene, scene, depth, focus            -> dof_a (half resolution)
 // fs_smooth inputs: dof_a, dof_a, depth, focus            -> dof_b (half resolution)
-// fs_main   inputs: scene, dof_b, depth, focus            -> cine  (full resolution)
+// fs_main   inputs: scene, dof_b, depth, focus, dof_full  -> cine  (full resolution)
+// Photo mode and video export (frame.mode.w 1; the host skips both passes elsewhere), full resolution, src/pipeline.cpp:4111-4141:
+// fs_photo_blur   inputs: scene, scene, depth, focus, scene -> cine
+// fs_photo_smooth inputs: cine, scene, depth, focus, scene  -> dof_full (skipped: `scene`, which fs_main does not read)
+// Only fs_main reads the fifth input; the other passes list one because the module declares it.
 //
-// Differences to TMVS (README, "What is not in it"): the auto focus looks at the middle of the frame only (no
-// focus on the car, DofAutofocus Car needs the car's position, and no click focus: photo mode), the blur is
-// always half resolution (TMVS' video export and photo mode use full resolution; a target's size is fixed in the
-// manifest), and there is no camera motion blur (it reprojects with the world matrices the prelude does not have).
+// `focus` is the host's (PLUGIN-API 8.3): TMVS' PS_Focus with DofAutofocus and FocusDistance, eased over time.
+//
+// Difference to TMVS (README, "What is not in it"): no camera motion blur here (it reprojects with the world matrices
+// the prelude does not have).
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
 @group(1) @binding(1) var aux_tex: texture_2d<f32>;
 @group(1) @binding(2) var depth_tex: texture_2d<f32>;
 @group(1) @binding(3) var focus_tex: texture_2d<f32>;
+@group(1) @binding(4) var full_tex: texture_2d<f32>;
 
 const SKY_Z: f32 = 60000.0;
 
@@ -42,6 +45,14 @@ fn view_z_half(uv: vec2<f32>) -> f32 {
                min(view_z(c + vec2<f32>(-o.x, o.y)), view_z(c + vec2<f32>(o.x, o.y))));
 }
 
+// The depth a blur pass reads: TMVS binds the full or the half copy with the target's size (pipeline.cpp:4132).
+fn blur_z(uv: vec2<f32>, full: bool) -> f32 {
+    if (full) {
+        return view_z(uv);
+    }
+    return view_z_half(uv);
+}
+
 // Interleaved gradient noise (TMVS ign; the frame number turns it as TMVS' TAA index does).
 fn ign(pixel: vec2<f32>) -> f32 {
     let p = pixel + frame.time.w * 5.588238;
@@ -59,12 +70,18 @@ fn dof_on() -> bool {
     return params.DepthOfField > 0.0 && (params.CinematicOnlyInReplays == 0 || cinematic_mode());
 }
 
+// Photo mode: TMVS' best settings too, and the full resolution.
+fn photo() -> bool {
+    return frame.mode.w > 0.5;
+}
+
 // The video export takes TMVS' best settings (src/pipeline.cpp:4114 "best": 64 and 32 samples, no per-pixel turn).
 fn best() -> bool {
     return frame.mode.x > 2.5 && frame.mode.x < 3.5;
 }
 
-// PS_Focus without the car and the click: FocusDistance, else the harmonic mean of nine depths around (0.5, 0.56).
+// Only where the host has no focus (0: its TMVS chain does not run), and not eased: FocusDistance, else the harmonic
+// mean of nine depths around (0.5, 0.56).
 fn focus_target() -> f32 {
     if (params.FocusDistance > 0.0) {
         return params.FocusDistance;
@@ -79,24 +96,12 @@ fn focus_target() -> f32 {
     return 9.0 / inv;
 }
 
-// The eased focus: lerp(previous, focus, 1 - exp(-dt * 4)) (src/pipeline.cpp:4105, the blend of kFocus). The stored
-// value is 0 until a frame wrote it (TMVS: the reset flag and "!(previous > 0 && previous < 1e5)").
-@fragment
-fn fs_focus(in: VsOut) -> @location(0) vec4<f32> {
-    var previous = textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
-    if (!dof_on()) {
-        // Off: the focus stays as it was.
-        return vec4<f32>(previous, 0.0, 0.0, 1.0);
-    }
-    let focus = focus_target();
-    if (!(previous > 0.0 && previous < 1e5)) {
-        previous = focus;
-    }
-    return vec4<f32>(mix(previous, focus, 1.0 - exp(-frame.time.y * 4.0)), 0.0, 0.0, 1.0);
-}
-
 fn focus_distance() -> f32 {
-    return textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
+    let host = textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
+    if (host > 0.0) {
+        return host;
+    }
+    return focus_target();
 }
 
 fn max_px() -> f32 {
@@ -109,9 +114,9 @@ fn coc(z: f32, focus: f32) -> f32 {
 }
 
 // Gathered bokeh on a golden-angle spiral (PS_DofBlur). n samples, rotation share, reach.
-fn gather(uv: vec2<f32>, pixel: vec2<f32>, n: i32, turn: f32, radius: f32) -> vec4<f32> {
+fn gather(uv: vec2<f32>, pixel: vec2<f32>, n: i32, turn: f32, radius: f32, full: bool) -> vec4<f32> {
     let focus = focus_distance();
-    let z = view_z_half(uv);
+    let z = blur_z(uv, full);
     let c0 = abs(coc(z, focus));
     let mp = max_px();
     let reach_px = mp * radius;
@@ -125,7 +130,7 @@ fn gather(uv: vec2<f32>, pixel: vec2<f32>, n: i32, turn: f32, radius: f32) -> ve
         let r = sqrt((f32(i) + 0.5) / f32(n)) * reach_px;
         dir = vec2<f32>(-0.737369 * dir.x - 0.675490 * dir.y, 0.675490 * dir.x - 0.737369 * dir.y);
         let suv = uv + dir * r * frame.size.zw;
-        let sz = view_z_half(suv);
+        let sz = blur_z(suv, full);
         let scoc = abs(coc(sz, focus));
         let in_front = sz < z;
         let reach = select(min(scoc, c0), scoc, in_front);
@@ -141,21 +146,37 @@ fn gather(uv: vec2<f32>, pixel: vec2<f32>, n: i32, turn: f32, radius: f32) -> ve
 
 @fragment
 fn fs_blur(in: VsOut) -> @location(0) vec4<f32> {
-    if (!dof_on()) {
+    if (!dof_on() || photo()) {
         return vec4<f32>(0.0);
     }
     let b = best();
-    return gather(in.uv, in.pos.xy, select(16, 64, b), select(1.0, 0.0, b), 1.0);
+    return gather(in.uv, in.pos.xy, select(16, 64, b), select(1.0, 0.0, b), 1.0, false);
 }
 
 // The second, smaller pass smooths the grain of the 16 samples and the rings on bright lights.
 @fragment
 fn fs_smooth(in: VsOut) -> @location(0) vec4<f32> {
-    if (!dof_on()) {
+    if (!dof_on() || photo()) {
         return vec4<f32>(0.0);
     }
     let b = best();
-    return gather(in.uv, in.pos.xy, select(12, 32, b), select(1.0, 0.0, b), 0.3);
+    return gather(in.uv, in.pos.xy, select(12, 32, b), select(1.0, 0.0, b), 0.3, false);
+}
+
+@fragment
+fn fs_photo_blur(in: VsOut) -> @location(0) vec4<f32> {
+    if (!dof_on()) {
+        return vec4<f32>(0.0);
+    }
+    return gather(in.uv, in.pos.xy, 64, 0.0, 1.0, true);
+}
+
+@fragment
+fn fs_photo_smooth(in: VsOut) -> @location(0) vec4<f32> {
+    if (!dof_on()) {
+        return vec4<f32>(0.0);
+    }
+    return gather(in.uv, in.pos.xy, 32, 0.0, 0.3, true);
 }
 
 // dofComposite: src = the sharp scene, aux = the blur (a = how much blur covers the pixel).
@@ -165,6 +186,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (!dof_on()) {
         return vec4<f32>(sharp, 1.0);
     }
-    let blur = textureSampleLevel(aux_tex, samp, in.uv, 0.0);
+    var blur = textureSampleLevel(aux_tex, samp, in.uv, 0.0);
+    if (photo()) {
+        blur = textureSampleLevel(full_tex, samp, in.uv, 0.0);
+    }
     return vec4<f32>(mix(sharp, blur.rgb, smoothstep(0.05, 0.35, blur.a)), 1.0);
 }
