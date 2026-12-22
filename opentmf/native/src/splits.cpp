@@ -14,6 +14,7 @@
 #include "misc_internal.h"
 #include "plugin_log.h"
 #include "race.h"
+#include "tmvs_ui.h"
 
 #if defined(_MSC_VER)
 #pragma warning(disable : 4456 4457) // TMVS' panel code reuses names in inner scopes
@@ -231,9 +232,9 @@ void timeText(char* out, size_t size, int ms) {
 }
 
 void deltaText(char* out, size_t size, int ms) {
-    char t[32];
-    timeText(t, sizeof(t), ms);
-    snprintf(out, size, "%c%s", ms > 0 ? '+' : (ms < 0 ? '-' : ' '), t);
+    if (size < 2) return;
+    out[0] = ms > 0 ? '+' : (ms < 0 ? '-' : ' ');
+    timeText(out + 1, size - 1, ms);
 }
 
 OverlayLook g_look; // the look of the panel being drawn (kind 0: Classic, the colours below)
@@ -1145,8 +1146,7 @@ bool drawPage() {
     Settings& s = settings();
     bool changed = false;
     static const char* const kCompare[] = {"Record (TMX, auto)", "Ghost in the race", "My best", "Replay file"};
-    changed |= ImGui::Combo("Compare with", &s.splitCompare, kCompare, 4);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ghost: the fastest ghost you race against.\nWithout one: your best.");
+    changed |= ui::choiceRow("Compare with", &s.splitCompare, kCompare, 4, "Ghost: the fastest ghost you race against. Without one: your best.");
     // The record needs the package's network permission and the TMX download (src/misc/tmx.cpp).
     if (s.splitCompare == kCompareRecord) ImGui::TextDisabled("Record: not in OpenTMF yet, compared with your best");
     if (g.uid.empty()) {

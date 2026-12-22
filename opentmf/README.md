@@ -231,7 +231,7 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
       replay, another map, the menus, a restart of the game;
     - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
     - the resource packs in a folder and how the choices are saved.
-  - `tmvs_host_test <data> --shots <out> <repo>` draws every page in every theme without a graphics card, one PNG per
+  - `tmvs_host_test <data> --shots <out> <repo> [key=value ...]` draws every page in every theme without a graphics card, one PNG per
     page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)

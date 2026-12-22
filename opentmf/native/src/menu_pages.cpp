@@ -396,8 +396,8 @@ void savePresetPopup(MenuContext& m) {
         bool enter = ImGui::InputTextWithHint("##name", "name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SetNextItemWidth(360.0f * s_scale);
         enter |= ImGui::InputTextWithHint("##description", "Description (optional)", description, 141, ImGuiInputTextFlags_EnterReturnsTrue);
-        // TMVS: "The current game view becomes its picture." OpenTMF has no screenshot for plugins yet.
-        ImGui::TextDisabled("No picture: %s.", kNeedsHost);
+        if (m.canPicture) ImGui::TextDisabled("The current game view becomes its picture.");
+        else ImGui::TextDisabled("No picture: %s.", kNeedsHost); // an OpenTMF without capture_view
         if (ImGui::Button("Save") || enter) {
             if (m.config->saveUserPreset(name, description)) {
                 g_descriptions.erase(sanitizeName(name));
@@ -1441,21 +1441,41 @@ void drawPacksPage(MenuContext& m) {
 }
 
 // --- Misc (src/misc/misc.cpp:432) ----------------------------------------------------------------------------------------
+// A value of the minimap: saved under its key, needs OpenTMF.
+bool waitingSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
+    bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f;
+    if (ui::switchRow(label, &v, tip, kNeedsHost)) m.config->setValue(key, v ? 1.0f : 0.0f);
+    return v;
+}
+void waitingSlider(MenuContext& m, const char* key, const char* label, float fallback, float lo, float hi, const char* format, const char* tip) {
+    float v = m.config->value(key, fallback);
+    if (ui::sliderRow(label, &v, lo, hi, format, tip, kNeedsHost)) m.config->setValue(key, v);
+}
+
 void drawMiscPage(MenuContext& m) {
-    ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
-    ImGui::Spacing();
-    ImGui::SeparatorText("Minimap");
-    if (hostSwitch(m, "Misc.Minimap", "Minimap", false, "In replays and exported videos, never while you drive.")) {
-        hostSlider(m, "Misc.MinimapSize", "Size", 260.0f, 120.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
-        hostSlider(m, "Misc.MinimapOpacity", "Opacity", 0.85f, 0.2f, 1.0f, "%.2f", nullptr);
-        hostSwitch(m, "Misc.MinimapAttached", "Top right##minimap", true, "Off: where you drag it. Videos keep it top right.");
-        hostSwitch(m, "Misc.MinimapTextured", "Real look", true, "The blocks as the game draws them, seen from above. Off: plain squares.");
-        if (hostSwitch(m, "Misc.MinimapAutoZoom", "Auto zoom", true, "Follows the car: closer when slow, wider when fast. Off: the whole map.")) {
-            hostSlider(m, "Misc.MinimapZoom", "Zoom", 1.0f, 0.5f, 2.0f, "%.2fx", nullptr);
-            hostSwitch(m, "Misc.MinimapRotate", "Rotate with car", true, "The car points up. Off: north up.");
-        }
-    }
-    misc::drawPage(); // misc.cpp: split times and finish effects
+    ui::pageTitle("Misc", "Drag and resize the windows while this menu is open.");
+    Panels panels;
+    panels.push_back({"Split times", misc::splitsOn() ? 12.0f : 1.5f, [] {
+                          misc::drawSplitsPanel();
+                          return false;
+                      }});
+    panels.push_back({"Finish effects", 2.5f, [] {
+                          misc::drawFinishPanel();
+                          return false;
+                      }});
+    panels.push_back({"Minimap", m.config->value("Misc.Minimap", 0.0f) != 0.0f ? 9.0f : 1.5f, [&m] {
+                          if (!waitingSwitch(m, "Misc.Minimap", "Minimap", false, "In replays and exported videos, never while you drive.")) return false;
+                          waitingSlider(m, "Misc.MinimapSize", "Size", 260.0f, 120.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
+                          waitingSlider(m, "Misc.MinimapOpacity", "Opacity", 0.85f, 0.2f, 1.0f, "%.2f", "How solid the map is.");
+                          waitingSwitch(m, "Misc.MinimapAttached", "Top right", true, "Off: where you drag it. Videos keep it top right.");
+                          waitingSwitch(m, "Misc.MinimapTextured", "Real look", true, "The blocks as the game draws them, seen from above. Off: plain squares.");
+                          if (waitingSwitch(m, "Misc.MinimapAutoZoom", "Auto zoom", true, "Follows the car: closer when slow, wider when fast. Off: the whole map.")) {
+                              waitingSlider(m, "Misc.MinimapZoom", "Zoom", 1.0f, 0.5f, 2.0f, "%.2fx", "Closer or wider than auto zoom picks.");
+                              waitingSwitch(m, "Misc.MinimapRotate", "Rotate with car", true, "The car points up. Off: north up.");
+                          }
+                          return false;
+                      }});
+    ui::panelColumns(panels, 420.0f);
 }
 
 // --- Clips (src/clips/clips.cpp:1072, defaults src/clips/settings.h:10) ----------------------------------------------------

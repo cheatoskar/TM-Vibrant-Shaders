@@ -97,7 +97,7 @@ target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${P
 # Auto quality on made-up frame sequences; the replay reader (files or folders as arguments: real replays too).
 add_executable(tmvs_autoquality_test tests/autoquality_test.cpp src/autoquality.cpp src/gpu_passes.cpp src/cost.cpp src/plugin_log.cpp ${MODEL})
 tmvs_flags(tmvs_autoquality_test)
-add_executable(tmvs_replay_test tests/replay_test.cpp ${FEATURES} ${MODEL})
+add_executable(tmvs_replay_test tests/replay_test.cpp src/tmvs_ui.cpp src/cost.cpp ${FEATURES} ${MODEL})
 tmvs_flags(tmvs_replay_test)
 target_link_libraries(tmvs_replay_test PRIVATE imgui tmvs_thumbs)
 

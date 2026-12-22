@@ -242,6 +242,29 @@ void raceTests() {
     checkField("best", "9400,19000,28000", "restart of the game: the best run is read again");
     checkField("sectors", "9200,9600,9000", "and the best sectors");
     check(drawn("Split times##tmvs"), "split times are still on");
+    // the Misc page with every part open, in each look: drawing it changes nothing
+    tmvs_test_value("Misc.Minimap", 1.0f);
+    frame(cb, 200);
+    const std::map<std::string, std::string> closed = g_settings;
+    const uint32_t theme = g_style.theme;
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_page(9);
+    frame(cb, 200);
+    const std::map<std::string, std::string> open = g_settings; // with the page and the window kept
+    for (uint32_t look : {OTMF_THEME_STADIUM, OTMF_THEME_EXCHANGE, OTMF_THEME_CLASSIC}) {
+        g_style.theme = look;
+        for (int compare = 0; compare < 4; compare++) {
+            tmvs_test_value("Misc.SplitCompare", static_cast<float>(compare));
+            frame(cb, 3);
+        }
+        tmvs_test_value("Misc.SplitCompare", 2.0f);
+        frame(cb, 200);
+        check(g_settings == open, "the Misc page in look " + std::to_string(look) + " changes no setting");
+    }
+    check(closed.at("Misc.SplitCompare") == open.at("Misc.SplitCompare"), "nor does opening it");
+    g_style.theme = theme;
+    g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_value("Misc.Minimap", 0.0f);
     cb.shutdown();
 }
 

@@ -13,6 +13,7 @@
 #include "horizon_ui/ckui.h"
 #include "plugin_log.h"
 #include "race.h"
+#include "tmvs_ui.h"
 
 namespace tmvs {
 namespace misc {
@@ -376,52 +377,48 @@ void draw(const Frame& frame) {
     confetti::draw(frame);
 }
 
-// misc.cpp:466 drawPage from "Split times" on.
-void drawPage() {
+// misc.cpp:466 drawPage from "Split times" on, with the rows of TMVS' other pages.
+bool splitsOn() { return g_config && on("Misc.Splits", false); }
+
+void drawSplitsPanel() {
     if (!g_config) return;
     readSettings();
     Settings& s = g_settings;
-    bool changed = false;
-    ImGui::SeparatorText("Split times");
-    changed |= ImGui::Checkbox("Split times", &s.splits);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your time at each checkpoint against a reference, and each sector after the finish.");
+    bool changed = ui::switchRow("Split times", &s.splits, "Your time at each checkpoint against a reference, and each sector after the finish.");
     if (s.splits) {
-        changed |= ImGui::SliderFloat("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px");
-        changed |= ImGui::SliderFloat("Opacity##splits", &s.splitOpacity, 0.2f, 1.0f, "%.2f");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The background of the split times and the Session panel.");
-        changed |= ImGui::Checkbox("Sector clock", &s.splitBar);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Time in the current sector against the reference's sector time.");
-        if (ImGui::Checkbox("Top right", &s.splitAttached)) {
+        changed |= splits::drawPage();
+        changed |= ui::switchRow("Sector clock", &s.splitBar, "Time in the current sector against the reference's sector time.");
+        changed |= ui::switchRow("Session panel", &s.session, "Attempts, best, median and last times, theoretical best, sector speeds.");
+        if (s.session && ui::switchRow("Attach to split times", &s.sessionAttached, "Sits under the split times and moves with them.")) {
+            s.sessionX = s.sessionY = -1.0f;
+            changed = true;
+        }
+        if (ui::switchRow("Top right", &s.splitAttached, "Off: where you drag it.")) {
             s.splitX = s.splitY = -1.0f; // unticked: it stays where it is
             changed = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: where you drag it.");
-        changed |= ImGui::Checkbox("Session panel", &s.session);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attempts, best, median and last times, theoretical best, sector speeds.");
-        if (s.session) {
-            if (ImGui::Checkbox("Attach to split times", &s.sessionAttached)) {
-                s.sessionX = s.sessionY = -1.0f;
-                changed = true;
-            }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sits under the split times and moves with them.");
-        }
-        if (ImGui::Button("Reset position##splits")) {
+        changed |= ui::sliderRow("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
+        changed |= ui::sliderRow("Opacity", &s.splitOpacity, 0.2f, 1.0f, "%.2f", "The background of the split times and the Session panel.");
+        if (!ui::stadium()) ui::rowIndent();
+        if (ImGui::Button("Reset position")) {
             s.splitAttached = s.sessionAttached = true;
             s.splitX = s.splitY = s.sessionX = s.sessionY = -1.0f;
             changed = true;
         }
-        changed |= splits::drawPage();
-    }
-
-    ImGui::SeparatorText("Finish effects");
-    static const char* const kEffects[] = {"Off", "Subtle", "Big"};
-    changed |= ImGui::Combo("Finish effect", &s.finishEffect, kEffects, 3);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Confetti at the finish, fireworks for a new best. Never in photos or videos.");
-    if (s.finishEffect > 0) {
-        ImGui::SameLine();
-        if (ImGui::Button("Test")) confetti::start(s.finishEffect == 2, true);
     }
     if (changed) settingsChanged();
+}
+
+void drawFinishPanel() {
+    if (!g_config) return;
+    readSettings();
+    Settings& s = g_settings;
+    static const char* const kEffects[] = {"Off", "Subtle", "Big"};
+    if (ui::choiceRow("Finish effect", &s.finishEffect, kEffects, 3, "Confetti at the finish, fireworks for a new best. Never in photos or videos.")) settingsChanged();
+    if (s.finishEffect > 0) {
+        if (!ui::stadium()) ui::rowIndent();
+        if (ImGui::Button("Test")) confetti::start(s.finishEffect == 2, true);
+    }
 }
 
 } // namespace misc

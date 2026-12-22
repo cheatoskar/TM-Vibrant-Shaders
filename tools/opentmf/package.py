@@ -35,7 +35,7 @@ LIBS = {
 RELEASES = "https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/download/v%s/%s"
 CHANGELOG_HYBRID = ("The TMVS menu in OpenTMF's plugin menu: presets with pictures, Intensity, presets per map type, "
                     "Customize and Studio with every setting, your presets, share codes, Author's Shader, F7 Effects, "
-                    "F8 menu window. With the looks of the shader pack.")
+                    "F8 menu window, split times, finish effects, auto quality. With the looks of the shader pack.")
 
 
 def pack_files():

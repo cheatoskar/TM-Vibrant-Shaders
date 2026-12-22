@@ -855,6 +855,11 @@ int main(int argc, char** argv) {
         g_attached = true;
         frame(cb, 3);
         g_hotkeys[1].cb(g_hotkeys[1].user);
+        for (int i = 5; i < argc; i++) { // Misc.Splits=1: a page with its parts open
+            const std::string a = argv[i];
+            const size_t eq = a.find('=');
+            if (eq != std::string::npos) tmvs_test_value(a.substr(0, eq).c_str(), static_cast<float>(std::atof(a.c_str() + eq + 1)));
+        }
         return takeShots(cb, argv[3], argv[4]);
     }
     check(g_panels.size() == 1 && std::string(g_panels[0].key) == "look" && (g_panels[0].flags & OTMF_PANEL_MENU_PAGE), "one entry under Mods (the pages are in the window)");
