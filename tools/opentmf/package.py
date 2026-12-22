@@ -1,9 +1,13 @@
 """Builds the OpenTMF package ZIPs of tmvs-look and their index entry (nothing is uploaded).
 
-    python tools/opentmf/package.py <out dir> [--windows-x64 <dll>] [--linux-x64 <so>] [--android-arm64 <so>]
+    python tools/opentmf/package.py <out dir> [--build <dir>] [--windows-x64 <dll>] [--linux-x64 <so>]
+                                    [--android-arm64 <so>] [--allow-missing]
 
-Default libraries (opentmf/native/build.cmd, build_linux.sh): G:/Coding/_build/tmvs-menu/x64/out/tmvs-look.dll,
-.../linux/libtmvs-look.so and .../android/out/libtmvs-look.so. A platform without its library gets no ZIP.
+The libraries: one option per platform, or --build, the BUILD_ROOT of opentmf/native/build.cmd and build_linux.sh
+(<dir>/x64/out/tmvs-look.dll, <dir>/linux/libtmvs-look.so, <dir>/android/out/libtmvs-look.so; default: the environment
+variable BUILD_ROOT, else my G:/Coding/_build/tmvs-menu). A missing library is an error; with --allow-missing its
+platform gets no ZIP. Every hybrid ZIP is checked (check_package.py). GitHub does all of it for a release
+(.github/workflows/build.yml, docs/release.md).
 
 - <out>/tmvs-look-<version>-<platform>.zip for windows-x64, linux-x64 and android-arm64: the hybrid package
   (PLUGIN-API 8.4): kind "native" with the shader section, the menu's library in "binaries", the permissions ui,
@@ -16,22 +20,27 @@ Default libraries (opentmf/native/build.cmd, build_linux.sh): G:/Coding/_build/t
   ("<version>+<platform>").
 - <out>/SHA256SUMS.txt: the hybrid ZIPs' SHA-256 (sha256sum format).
 """
+import argparse
 import hashlib
 import json
 import os
 import sys
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_package  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 PACK = os.path.join(ROOT, "opentmf", "tmvs-look")
 THUMBS = os.path.join(ROOT, "thumbnails")
-BUILD = "G:/Coding/_build/tmvs-menu"
-LIBS = {
-    "windows-x64": (os.path.join(BUILD, "x64", "out", "tmvs-look.dll"), "tmvs-look.dll"),
-    "linux-x64": (os.path.join(BUILD, "linux", "libtmvs-look.so"), "libtmvs-look.so"),
-    "android-arm64": (os.path.join(BUILD, "android", "out", "libtmvs-look.so"), "libtmvs-look.so"),
+DEFAULT_BUILD = "G:/Coding/_build/tmvs-menu"
+LIBS = {  # platform: (below the build folder, name in the ZIP)
+    "windows-x64": ("x64/out/tmvs-look.dll", "tmvs-look.dll"),
+    "linux-x64": ("linux/libtmvs-look.so", "libtmvs-look.so"),
+    "android-arm64": ("android/out/libtmvs-look.so", "libtmvs-look.so"),
 }
+ZIP_TIME = (2026, 1, 1, 0, 0, 0)  # fixed: the same input gives the same ZIP
 RELEASES = "https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/download/v%s/%s"
 CHANGELOG_HYBRID = ("The TMVS menu in OpenTMF's plugin menu: presets with pictures, Intensity, presets per map type, "
                     "Customize and Studio with every setting, your presets, share codes, Author's Shader, F7 Effects, "
@@ -46,15 +55,21 @@ def pack_files():
 
 
 def write_zip(path, manifest, extra):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for full, rel in pack_files():
+    files = {rel: full for full, rel in list(pack_files()) + extra}
+    with zipfile.ZipFile(path, "w") as z:
+        for rel in sorted(files):
             if rel == "plugin.json":
-                z.writestr("plugin.json", json.dumps(manifest, indent=2) + "\n")
+                data = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
             else:
-                z.write(full, rel)
-        for full, rel in extra:
-            z.write(full, rel)
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+                with open(files[rel], "rb") as f:
+                    data = f.read()
+            info = zipfile.ZipInfo(rel, ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            z.writestr(info, data)
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def hybrid_manifest(base, platform, lib):
@@ -68,6 +83,7 @@ def hybrid_manifest(base, platform, lib):
                   "tools/opentmf/package.py: the native part is the TMVS menu (opentmf/native)." % platform)
     # ui: the menu pages, F7/F8, preset pictures and GPU times; read-game: the map's mood, uid and comments; game-control:
     # "Set as Author's Shader" (set_map_comments, only in the editor); shader: the pack.
+    m["icon"] = "icon.png"  # the hub takes the index's picture from this key
     m["permissions"] = ["ui", "read-game", "game-control", "shader"]
     m["description"] = ("The TMVS menu and looks: presets, Intensity, presets per map type, every setting, "
                         "share codes and the Author's Shader.")
@@ -75,13 +91,18 @@ def hybrid_manifest(base, platform, lib):
 
 
 def main():
-    args = sys.argv[1:]
-    if not args:
-        print(__doc__)
-        return 1
-    out = args[0]
-    for i in range(1, len(args) - 1, 2):
-        LIBS[args[i].lstrip("-")] = (args[i + 1], os.path.basename(args[i + 1]))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("out")
+    ap.add_argument("--build", default=os.environ.get("BUILD_ROOT") or DEFAULT_BUILD)
+    for platform in LIBS:
+        ap.add_argument("--" + platform, dest=platform)
+    ap.add_argument("--allow-missing", action="store_true")
+    args = ap.parse_args()
+    out = args.out
+    libs = {p: getattr(args, p) or os.path.join(args.build, below) for p, (below, _) in LIBS.items()}
+    missing = ["%s (%s)" % (p, src) for p, src in libs.items() if not os.path.isfile(src)]
+    if missing and not args.allow_missing:
+        sys.exit("error: no library for " + ", ".join(missing))
     os.makedirs(out, exist_ok=True)
     base = json.load(open(os.path.join(PACK, "plugin.json")))
     assert base["kind"] == "shader", "opentmf/tmvs-look/plugin.json is the pack's template (kind shader)"
@@ -90,16 +111,23 @@ def main():
 
     # by hand only (see above): kept out of the index
     shaders_only = "tmvs-look-%s-shaders-only.zip" % version
-    write_zip(os.path.join(out, shaders_only), base, [])
+    texts = [(os.path.join(ROOT, "LICENSE"), "LICENSE.txt"),
+             (os.path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES.md")]
+    write_zip(os.path.join(out, shaders_only), base, texts)
 
     thumbs = [(os.path.join(THUMBS, f), "thumbnails/" + f) for f in sorted(os.listdir(THUMBS)) if f.endswith(".jpg")]
     thumbs.append((os.path.join(ROOT, "packaging", "icons", "icon_a_128.png"), "icon.png"))  # the menu's header
-    for platform, (src, lib) in LIBS.items():
+    for platform, src in libs.items():
+        lib = LIBS[platform][1]
         if not os.path.isfile(src):
             print("no %s library (%s): no %s ZIP" % (platform, src, platform))
             continue
         name = "tmvs-look-%s-%s.zip" % (version, platform)
-        digest = write_zip(os.path.join(out, name), hybrid_manifest(base, platform, lib), [(src, lib)] + thumbs)
+        digest = write_zip(os.path.join(out, name), hybrid_manifest(base, platform, lib), [(src, lib)] + thumbs + texts)
+        try:
+            check_package.check_package(os.path.join(out, name))
+        except check_package.Refused as e:
+            sys.exit("error: %s" % e)
         versions["%s+%s" % (version, platform)] = (name, platform, digest, CHANGELOG_HYBRID)
 
     entry = {
