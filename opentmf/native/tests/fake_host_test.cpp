@@ -376,7 +376,8 @@ const OtmfStyle* style() { return &g_style; }
 const OtmfUiMetrics* uiMetrics() { return &g_metrics; }
 const OtmfGameInfo* gameInfo() { return &g_game; }
 int32_t g_gameState = OTMF_STATE_SOLO_RACE;
-uint32_t g_hostFlags = 0;
+uint32_t g_hostFlags = 0;   // OpenTMF's own and the other plugins'
+uint32_t g_pluginFlags = 0; // ours, kept while we are off (otmf_host.cpp Owner::hostFlags)
 double g_t = 100.0; // the plugin's clock (s)
 double g_frameSeconds = 1.0 / 60.0;
 uint32_t g_frameFlags = 0;
@@ -392,7 +393,8 @@ int32_t registerHotkey(OtmfPluginHandle, const char* action, const char*, const 
 const char* hotkeyText(OtmfPluginHandle, int32_t handle) {
     return handle >= 0 && handle < static_cast<int32_t>(g_hotkeys.size()) ? g_hotkeys[handle].key.c_str() : "";
 }
-int32_t menuOpen() { return 1; }
+int32_t g_hostMenu = 0; // OpenTMF's own menu is open
+int32_t menuOpen() { return g_hostMenu; }
 uint64_t createTexture(OtmfPluginHandle, uint32_t w, uint32_t h, const void* rgba) {
     if (!w || !h || !rgba) return 0;
     if (g_keepPixels) {
@@ -417,7 +419,13 @@ OtmfResult openPage(OtmfPluginHandle, const char* key) {
     return OTMF_OK;
 }
 void notify(OtmfPluginHandle, const OtmfToast*) {}
-uint32_t hostFlags() { return g_hostFlags; }
+uint32_t hostFlags() { return g_hostFlags | g_pluginFlags; }
+void setHostFlag(OtmfPluginHandle, uint32_t flag, int32_t on) {
+    flag &= OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO;
+    g_pluginFlags = on ? g_pluginFlags | flag : g_pluginFlags & ~flag;
+}
+// otmf_host.cpp otmf_ui_frame_end: no widgets with a flag on, but always with OpenTMF's menu open.
+bool widgetsLeave() { return !g_hostMenu && (hostFlags() & (OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO)) != 0; }
 int32_t currentView() { return 0; }
 const OtmfVideoFrame* videoFrame() { return nullptr; }
 void disableSelf(OtmfPluginHandle, const char* reason) {
@@ -459,6 +467,7 @@ OtmfHostApi makeHost(bool abi11) {
     a.unregister_panel = &unregisterPanel;
     a.open_page = &openPage;
     a.notify = &notify;
+    a.set_host_flag = &setHostFlag;
     a.host_flags = &hostFlags;
     a.current_view = &currentView;
     a.video_frame = &videoFrame;
@@ -613,7 +622,7 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
             ImGui::End();
         }
         for (const OtmfPanelDef& p : widgets) {
-            if (!(p.flags & OTMF_PANEL_HUD) || g_widgetHidden) continue;
+            if (!(p.flags & OTMF_PANEL_HUD) || g_widgetHidden || widgetsLeave()) continue;
             ImGui::SetNextWindowPos(g_widget);
             ImGui::Begin(p.key, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
             const float scale = g_style.scale;
@@ -772,6 +781,7 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
 
 #include "race_part.h"
 #include "photo_part.h"
+#include "widgets_part.h"
 #include "video_part.h"
 #include "lock_part.h"
 #include "together_part.h"
@@ -1532,6 +1542,7 @@ int main(int argc, char** argv) {
     raceTests();
     photoTests();
     autoQualityTests();
+    widgetTests();
     reviewTests(exeDir);
     check(g_wrongType.empty(), "still every param with its type");
 

@@ -198,6 +198,12 @@ that is switched on again about the map it missed. CMake stops with an older exp
   - While the window is open the plugin holds the keyboard with `capture_keyboard` (OpenTMF 80c6be0, checked with
     `OTMF_HAS`). OpenTMF then shows the pointer in a race too, and Esc closes the window as in TMVS (overlay.cpp:503;
     an open popup takes it first, menu.cpp:1397). On an OpenTMF without it the keys and Esc stay the game's.
+  - While the window is open and OpenTMF's own menu is not, the plugin sets `OTMF_HOST_FLAG_PHOTO`: other plugins' widgets,
+    the bar and toasts leave the screen, as Horizon's do for TMVS (plugin.cpp:8021). My split times stay and can be moved.
+    `host_flags` is the sum of everybody's flags, so mine is taken off for a moment when the plugin asks whether a photo
+    or a video is being taken.
+  - The split times' place is a widget of their own, which goes too. Its last place counts meanwhile. Without one yet (just
+    switched on, a new map) the widgets stay for up to 8 more frames.
   - A page's own window that is kept open without the menu holds it only while the pointer is over the window. That is
     when TMVS shows its pointer (overlay.cpp:1043). Held all the time, the game would never get Esc.
 - `src/autoquality.*`: `src/autoquality.cpp` with the same effects, order, thresholds and waits (20 s after a start or a
@@ -260,6 +266,8 @@ that is switched on again about the map it missed. CMake stops with an older exp
     - GPU times are asked for only while they are on screen or auto quality works;
     - whole races: checkpoints, a late finish event, restarts, a respawn, a new best, ghosts, photo mode, watching a
       replay, another map, the menus, a restart of the game;
+    - the F8 window hides OpenTMF's widgets, and they are back however it closes (`tests/widgets_part.h`); the split times
+      stay, photo mode is still noticed, auto quality still measures;
     - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
     - photo mode with the two functions and without them: panel, bar, what hides when, the wheel's aperture, the texts for
       the split's other side (their size too), a look OpenTMF refuses or drops;

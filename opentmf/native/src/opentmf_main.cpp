@@ -612,11 +612,37 @@ void logSink(const char* text) {
 
 bool videoFrame() { return g_o && g_o->video_frame && g_o->video_frame(); }
 
-// Photo mode (OpenTMF's own sets no host flag), a screenshot, a frame of a video: no windows of the Misc page, and no
-// auto quality decision.
+// Our menu open: OpenTMF's widgets, bar and toasts leave the screen, as Horizon's do for TMVS (plugin.cpp:8021, the photo
+// flag). Not while OpenTMF's own menu is open.
+bool g_widgetsOff = false;     // our photo flag is on
+bool g_widgetsWereOff = false; // ... when OpenTMF drew its widgets last (after draw_overlay)
+void hideWidgets(bool on) {
+    if (!OTMF_HAS(OtmfHostApi, g_o, set_host_flag) || !g_o->set_host_flag) return;
+    g_o->set_host_flag(g_p, OTMF_HOST_FLAG_PHOTO, on ? 1 : 0);
+    g_widgetsOff = on;
+}
+void followMenu() {
+    const bool theirs = g_o && g_o->menu_open && g_o->menu_open();
+    const bool on = g_running && g_ui && g_menu.showOverlay && !theirs && !misc::needsWidget();
+    if (on != g_widgetsOff) hideWidgets(on);
+}
+
+// The host flags without ours. host_flags is the sum of all plugins' and OpenTMF's own, so ours is taken off for the
+// question: OpenTMF keeps the bits per plugin, answers at once, and hides by them only outside of our calls.
+uint32_t othersFlags() {
+    if (!g_o || !g_o->host_flags) return 0;
+    if (!g_widgetsOff) return g_o->host_flags();
+    hideWidgets(false);
+    const uint32_t flags = g_o->host_flags();
+    hideWidgets(true);
+    return flags;
+}
+
+// Photo mode (OpenTMF 0.4.0's sets no host flag, a later one does), a screenshot, a frame of a video: no windows of the
+// Misc page, and no auto quality decision. Our own menu is none of them.
 bool capturing() {
     if (photo::state().active) return true;
-    if (g_o && g_o->host_flags && (g_o->host_flags() & (OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO))) return true;
+    if (othersFlags() & (OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO)) return true;
     return videoFrame();
 }
 
@@ -667,6 +693,7 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_p = hzot::plugin();
     g_ui = horizon_imgui_attach(h);
     g_sync = Sync();
+    g_widgetsOff = g_widgetsWereOff = false;
     g_pictures.clear();
     g_packFolder = packageFolder();
     g_config = Config();
@@ -736,7 +763,10 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
     g_menu.showOverlay = g_menu.windowsKept = false;
-    if (g_running) holdKeyboard();
+    if (g_running) {
+        holdKeyboard();
+        hideWidgets(false);
+    }
     forgetKeyboard();
     misc::shutdown();
     clips::shutdown();
@@ -755,6 +785,8 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
     if (!enabled) g_menu.showOverlay = false;
+    if (g_running) hideWidgets(false); // OpenTMF keeps the bit of a plugin that is off: it would count again when it is on
+    g_widgetsWereOff = false;
     forgetKeyboard();
     g_pictureName.clear(); // the host does not call back a plugin that is off
     clips::forget();
@@ -765,7 +797,10 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
     if (!e || !g_running) return;
     race::onEvent(static_cast<uint32_t>(e->type), e->time_ms); // Horizon's event numbers are OpenTMF's
     if (e->type == HORIZON_EVENT_CHECKPOINT) clips::onCheckpoint(e->time_ms);
+    // Another map or the menus: the widgets are back until a frame with our menu open says otherwise.
+    if (g_widgetsOff && (e->type == HORIZON_EVENT_MAP_LOADED || e->type == HORIZON_EVENT_MENU_ENTERED)) hideWidgets(false);
     if (e->type == HORIZON_EVENT_MAP_LOADED) {
+        misc::mapLoaded();
         readMap();
     } else if (e->type == HORIZON_EVENT_MENU_ENTERED) {
         closeMap();
@@ -789,7 +824,10 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
         misc::Frame f;
         f.menuOpen = g_menu.showOverlay;
         f.hide = capturing();
+        f.widgetsOff = g_widgetsWereOff;
         misc::draw(f);
+        followMenu();
+        g_widgetsWereOff = g_widgetsOff;
         // The clips' message also in photo mode, as in TMVS (overlay.cpp:1046), but in no picture.
         const bool shot = g_o && g_o->host_flags && (g_o->host_flags() & OTMF_HOST_FLAG_CAPTURE);
         if (!g_menu.hideWindows && !shot) drawClipToast();

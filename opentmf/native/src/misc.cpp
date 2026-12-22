@@ -65,6 +65,7 @@ void contentHeightOnly(ImGuiSizeCallbackData* data) {
 // them. It is in the left column: at the right, under WR Hunter, it covered the game's speed and distance (OpenTMF does
 // not report the game's own displays, get_hud_rects).
 constexpr char kSlotKey[] = "split-times"; // "splits" was at the right for one test build: its saved place is not taken over
+constexpr int kSlotWait = 8; // more than it needs; hidden in OpenTMF's layout it never comes
 constexpr int kSlotFrames = 4; // OpenTMF knows its size, and so its place, after 3 (horizon-ui-core panels.cpp, slotFrames)
 struct HostSlot {
     bool registered = false, refused = false;
@@ -72,6 +73,7 @@ struct HostSlot {
     bool shown = false; // ... in the frame before this one
     int frames = 0;     // drawn so far
     bool placed = false;
+    int wait = 0;       // frames our menu leaves OpenTMF's widgets on the screen for it: registered or a map loaded with the menu open
     float scale = 0.0f; // the menu's scale times the widget's own size in OpenTMF's layout
     ImVec2 pos, size;
 };
@@ -96,7 +98,7 @@ void HORIZON_CALL drawSlot(void*) {
 }
 
 // Once a frame, before the windows: the widget while the split times are on and attached.
-void followSlot() {
+void followSlot(bool widgetsOff) {
     const bool want = g_settings.splits && g_settings.splitAttached;
     if (g_slot.registered && !want) {
         g_h->unregister_panel(g_h->plugin, kSlotKey); // dragged away: another widget may have the place
@@ -117,9 +119,11 @@ void followSlot() {
         g_slot.size = ImVec2(g_settings.splitWidth * k, g_settings.session && g_settings.sessionAttached ? attachedHeight() : 330.0f * k);
         g_slot.registered = ck::abiAtLeast(g_h, 2) && g_h->register_panel && g_h->register_panel(g_h->plugin, &d) == HORIZON_OK;
         g_slot.refused = !g_slot.registered;
+        g_slot.wait = kSlotWait;
     }
-    g_slot.shown = g_slot.seen;
+    if (g_slot.seen || !widgetsOff) g_slot.shown = g_slot.seen; // hidden by our own menu: as it was before
     g_slot.seen = false;
+    if (g_slot.wait > 0 && splits::wanted()) g_slot.wait--; // only where OpenTMF draws it: on a map
 }
 
 // Not while its widget has no place yet, or is hidden or minimised in OpenTMF.
@@ -462,7 +466,7 @@ void draw(const Frame& frame) {
     // A finish while hidden (photo mode, a screenshot) has no effect later.
     if (splits::takeFinish(time, best) && g_settings.finishEffect > 0 && !frame.hide) confetti::start(g_settings.finishEffect == 2, best);
     if (frame.hide) return;
-    followSlot();
+    followSlot(frame.widgetsOff);
     if (splits::wanted() && slotOpen()) {
         ImVec2 size;
         splits::draw(frame, size);
@@ -471,6 +475,9 @@ void draw(const Frame& frame) {
     }
     confetti::draw(frame);
 }
+
+void mapLoaded() { g_slot.wait = kSlotWait; }
+bool needsWidget() { return g_config && g_slot.registered && g_slot.wait > 0 && !(g_slot.shown && g_slot.placed) && splits::wanted(); }
 
 // misc.cpp:466 drawPage from "Split times" on, with the rows of TMVS' other pages.
 bool splitsOn() { return g_config && on("Misc.Splits", false); }
