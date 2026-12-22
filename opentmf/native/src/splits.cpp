@@ -1001,7 +1001,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
     }
     windowChrome(frame, "Session", true);
     ImGui::SetWindowFontScale(kFontScale * textScale());
-    char a[32], b[64];
+    char a[32], b[96];
     const float panelPx = ImGui::GetFont()->FontSize * kFontScale * textScale();
     if (look.stadium()) heading(look, "Session", panelPx); // its own name, like the strips' map name
     // Labelled lines: what it is on the left (with a tooltip), the number on the right.

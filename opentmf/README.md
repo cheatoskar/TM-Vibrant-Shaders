@@ -253,7 +253,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - the pack's passes and host keys in the generated tables are those of `plugin.json`;
     - the resource packs in a folder and how the choices are saved.
   - `tmvs_host_test <data> --shots <out> <repo> [key=value ...]` draws every page in every theme without a graphics card, one PNG per
-    page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side.
+    page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side. And
+    `<theme>_photo.png`: photo mode's panel and the compare split's bar.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
   - `libtmvs-look.so` (Linux x64, `build_linux.sh` in WSL with g++ 13: static libstdc++ and libgcc, stripped;
@@ -310,6 +311,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   - Compare split needs a map (a race or replay on screen). In TMVS it can be switched on in the menus too and waits.
   - No message when Ctrl+F6 hides the panel: OpenTMF writes the line at the top left.
   - No line above the bar's list about light the preset cannot show (photo.cpp:568): it is about real night and the moon.
+  - A split photo names my side "Your look" when the menu says "Custom" or the name of my own preset: OpenTMF writes the
+    labels and knows built-in looks only (photo.cpp:114 takes the menu's name).
   - With the pointer on the panel or the bar, Esc does not end photo mode (the plugin holds the keyboard then, or OpenTMF
     would show no pointer).
 - The side bar does not name F12 (frame capture).
@@ -802,9 +805,12 @@ the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
 - **Against TMVS** (`tmvs_preview --photo`, depth of field alone as in `parity.py`, `FocusDistance` 12, `BokehSize` 14,
   no edge smoothing on either side, captures 462 and 463): mean 0.33 and 0.33, 0.00 % of the pixels off by more than 4.
   The half resolution blur against TMVS outside photo mode: 0.64 and 0.52.
-- **Loader** (`tmf-shaderpack` of 31c9a2c, built outside its repo): 25 passes, 0 problems,
-  3600 look pairs A-then-B equal B, the 12 warnings from before.
-- Not checked: a run in OpenTMF's photo mode.
+- **Loader** (`tmf-shaderpack` of c480f97, built outside its repo): 25 passes, 0 problems, 3600 look pairs A-then-B
+  equal B, 7 warnings for host keys OpenTMF does not have yet (12 before the neon trail).
+- **In OpenTMF** (my own copy of the client built 2026-12-22, 11:13; replay of C15-Speed at 1600x900, its own test script
+  for keys, wheel and clicks): F6, the panel and Ctrl+F6, the wheel's aperture (kept after a restart), zoom, vignette,
+  Clear focus, a clicked focus, Hide car, F7, the compare split with the game's image and with Neon, a photo and a hi-res
+  photo of 2 x 2 tiles without seams and without anything of the menu in them.
 
 **Video export:** TMVS takes the same blur there (`best = in.photo || in.video`, src/pipeline.cpp:4114; `in.video` is
 `g_exporting`, src/plugin.cpp:5998), unless its lens depth of field runs (`VideoLensDof` and `VideoOwnFrames`, both on by

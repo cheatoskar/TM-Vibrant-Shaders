@@ -829,6 +829,26 @@ int takeShots(const OtmfPluginCallbacks& cb, const std::string& out, const std::
                 n++;
             }
         }
+        // photo mode with the compare split, the menu closed: its panel and the bar
+        g_hotkeys[1].cb(g_hotkeys[1].user);
+        photoFlag(OTMF_PHOTO_ACTIVE | OTMF_PHOTO_SPLIT, true);
+        photo::setOther("Neon");
+        for (int i = 0; i < 5; i++) {
+            frame(cb); // the state from OpenTMF
+            ImGui::NewFrame();
+            if (back.w) ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(kBack), ImVec2(0, 0), io.DisplaySize);
+            cb.draw_overlay();
+            ImGui::Render();
+        }
+        shots::Image picture;
+        picture.w = 1920;
+        picture.h = 1080;
+        picture.rgba.assign(1920u * 1080u * 4u, 40);
+        shots::draw(picture, ImGui::GetDrawData());
+        written += shots::writePng(out + "/" + theme.name + "_photo.png", picture) ? 1 : 0;
+        photoFlag(OTMF_PHOTO_ACTIVE | OTMF_PHOTO_SPLIT, false);
+        frame(cb);
+        g_hotkeys[1].cb(g_hotkeys[1].user);
     }
     std::printf("%d pictures in %s\n", written, out.c_str());
     return written ? 0 : 1;
@@ -1000,7 +1020,8 @@ int main(int argc, char** argv) {
     for (const auto& e : fs::directory_iterator(fs::u8path(TMVS_TEST_THUMBS), ec)) {
         if (e.path().extension() == ".jpg") fs::copy_file(e.path(), exeDir / "thumbnails" / e.path().filename(), fs::copy_options::overwrite_existing, ec);
     }
-    OtmfHostApi host = makeHostKeys(true);
+    resetPhoto();
+    OtmfHostApi host = shotRun ? makeHostPhoto() : makeHostKeys(true);
     setMap("DayMap", "Day");
     OtmfPluginCallbacks cb = start(host);
     if (shotRun) {
