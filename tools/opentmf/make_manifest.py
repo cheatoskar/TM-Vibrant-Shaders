@@ -171,6 +171,7 @@ def main():
         {"name": "dof_a", "format": "rgba16float", "scale": 0.5},
         {"name": "dof_b", "format": "rgba16float", "scale": 0.5},
         {"name": "cine", "format": "rgba16float", "scale": 1.0},
+        {"name": "dof_full", "format": "rgba16float", "scale": 1.0},
     ]
     for i in range(1, 7):
         targets.append({"name": "bd%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
@@ -193,10 +194,14 @@ def main():
     # (dof = DepthOfField > 0); the CinematicOnlyInReplays case needs frame.mode.x and stays in dof.wgsl's dof_on().
     AA_OFF = ["frame.mode.y>1", "frame.mode.z>1", "param:AntiAliasing==0", "param:FXAA==0"]
     DOF_OFF = ["param:DepthOfField<=0"]
+    # Photo mode's full-resolution blur (src/pipeline.cpp:4111-4141) costs nothing elsewhere: skipped, `scene` stands in.
+    NO_PHOTO = DOF_OFF + ["frame.mode.w==0"]
     passes = [
-        {"name": "dof-blur", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
-        {"name": "dof-smooth", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
-        {"name": "dof-composite", "skip_if": DOF_OFF, "skip_forward": "scene", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-blur", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus", "scene"], "output": "dof_a", "slot": "hdr"},
+        {"name": "dof-smooth", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus", "dof_a"], "output": "dof_b", "slot": "hdr"},
+        {"name": "dof-photo-blur", "skip_if": NO_PHOTO, "skip_forward": "scene", "shader": "passes/dof.wgsl", "entry": "fs_photo_blur", "inputs": ["scene", "scene", "depth", "focus", "scene"], "output": "cine", "slot": "hdr"},
+        {"name": "dof-photo-smooth", "skip_if": NO_PHOTO, "skip_forward": "scene", "shader": "passes/dof.wgsl", "entry": "fs_photo_smooth", "inputs": ["cine", "scene", "depth", "focus", "scene"], "output": "dof_full", "slot": "hdr"},
+        {"name": "dof-composite", "skip_if": DOF_OFF, "skip_forward": "scene", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus", "dof_full"], "output": "cine", "slot": "hdr"},
         {"name": "bloom-down-1", "shader": "passes/bloom.wgsl", "entry": "fs_down_first", "inputs": ["cine", "cine"], "output": "bd1", "slot": "hdr"},
     ]
     for i in range(2, 7):

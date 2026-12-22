@@ -9,7 +9,7 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 
 | TMVS (settings) | Pass(es) | Slot |
 |---|---|---|
-| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `focus` (the host's PS_Focus, eased), `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
+| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `focus` (the host's PS_Focus, eased), `dof-blur`, `dof-smooth`, in photo mode `dof-photo-blur`, `dof-photo-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
 | Bloom: `Bloom`, `BloomRadius` | `bloom-down-1..6`, `bloom-up-5..1` (PS_BloomDown, PS_BloomUp) | hdr |
 | Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
 | Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
@@ -84,9 +84,9 @@ already draws itself (its improved look), the rest needs host functions. Differe
   closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). The focus
   distance is the host's input `focus` (OpenTMF 4f20ce6, PLUGIN-API 8.3): PS_Focus with `tmvs.DofAutofocus` (car) and
   `tmvs.FocusDistance`, eased as in TMVS. Where it is 0 (the host's TMVS chain does not run) the shader measures the
-  middle itself, not eased. No target of the pack may be called `focus`: the host's input wins. Not in the pack: the
-  blur is always half resolution (TMVS' video export and photo mode use full resolution); camera motion blur (the
-  host's, `tmvs.MotionBlur`).
+  middle itself, not eased. No target of the pack may be called `focus`: the host's input wins. Photo mode
+  (`frame.mode.w`) blurs at full resolution with 64 and 32 samples, as TMVS does. Not in the pack: full resolution in
+  the video export (TMVS has it there too); camera motion blur (the host's, `tmvs.MotionBlur`).
 - **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
   sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
   stay away.
@@ -738,3 +738,19 @@ targets are gone and `FocusDistance` is bound to `tmvs.FocusDistance`.
   - auto focus: mean 0.01 and 0.00, 0.01 % of the pixels off by more than 2 (the host reads its own linear depth).
 - **Loader** (`tmf-shaderpack` of 4f20ce6, built outside its repo): 23 passes and the TAA step, 113 params bound,
   3600 look pairs A-then-B equal B. 12 warnings, as before: host keys the menu already binds and OpenTMF does not have yet.
+
+### Photo mode's depth of field (2026-12-22)
+
+Needs a host whose `skip_if` knows `frame.mode.w`: OpenTMF 4f20ce6 refuses the pack ("unknown term").
+
+`dof-photo-blur` and `dof-photo-smooth` are TMVS' "best" blur (src/pipeline.cpp:4111-4141): full resolution and full
+depth, 64 and 32 samples, no per-pixel turn. The host skips both outside photo mode; there the half resolution passes
+return at once and `dof-composite` takes `dof_full`. What stays outside photo mode is the memory of `dof_full`, because
+the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
+
+- **Pictures** (`wgsl-check`, capture 462, Vibrant, `FocusDistance` 12, `BokehSize` 14): outside photo mode 0 pixels
+  different from the pack before, in a replay, in the video export and with depth of field off; off in photo mode too.
+  Photo mode against the half resolution blur: mean 0.65, 1.4 % of the pixels off by more than 4.
+- **Loader** (`tmf-shaderpack` of 4f20ce6 with that one term added, in a copy outside its repo): 25 passes, 0 problems,
+  3600 look pairs A-then-B equal B, the 12 warnings from before.
+- Not checked: a run in OpenTMF's photo mode.

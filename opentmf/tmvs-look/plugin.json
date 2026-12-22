@@ -41,6 +41,11 @@
         "scale": 1.0
       },
       {
+        "name": "dof_full",
+        "format": "rgba16float",
+        "scale": 1.0
+      },
+      {
         "name": "bd1",
         "format": "rgba16float",
         "scale": 0.5
@@ -168,7 +173,8 @@
           "scene",
           "scene",
           "depth",
-          "focus"
+          "focus",
+          "scene"
         ],
         "output": "dof_a",
         "slot": "hdr"
@@ -184,9 +190,48 @@
           "dof_a",
           "dof_a",
           "depth",
-          "focus"
+          "focus",
+          "dof_a"
         ],
         "output": "dof_b",
+        "slot": "hdr"
+      },
+      {
+        "name": "dof-photo-blur",
+        "skip_if": [
+          "param:DepthOfField<=0",
+          "frame.mode.w==0"
+        ],
+        "skip_forward": "scene",
+        "shader": "passes/dof.wgsl",
+        "entry": "fs_photo_blur",
+        "inputs": [
+          "scene",
+          "scene",
+          "depth",
+          "focus",
+          "scene"
+        ],
+        "output": "cine",
+        "slot": "hdr"
+      },
+      {
+        "name": "dof-photo-smooth",
+        "skip_if": [
+          "param:DepthOfField<=0",
+          "frame.mode.w==0"
+        ],
+        "skip_forward": "scene",
+        "shader": "passes/dof.wgsl",
+        "entry": "fs_photo_smooth",
+        "inputs": [
+          "cine",
+          "scene",
+          "depth",
+          "focus",
+          "scene"
+        ],
+        "output": "dof_full",
         "slot": "hdr"
       },
       {
@@ -200,7 +245,8 @@
           "scene",
           "dof_b",
           "depth",
-          "focus"
+          "focus",
+          "dof_full"
         ],
         "output": "cine",
         "slot": "hdr"
