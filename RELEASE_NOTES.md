@@ -11,7 +11,7 @@ A new look for Horror, fixes for night maps, best runs and presets, no more blac
 - **Split times**: a run seen only from the middle is no longer saved as your best run, and a crash while saving no longer destroys the old one.
 
 **Nations/United Forever**
-- **Clouds**: Stadium's own clouds no longer drift through my clouds and skies. *Game clouds* brings them back.
+- **Clouds**: Stadium's own clouds no longer drift through my clouds and skies (Vibrant from Medium on, Rainy, Storm, Snowstorm, Golden Hour, Horror and all night looks). *Game clouds* brings them back.
 - **Booster pads at night**: the fog over them was far too bright. It now matches the fog around it.
 - **Discard and Reset preset** no longer switch off the presets per map type.
 - **A preset you pick by hand** holds on that map only. The next map gets the preset of its type again.
