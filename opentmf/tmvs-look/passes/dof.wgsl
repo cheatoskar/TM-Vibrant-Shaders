@@ -1,14 +1,13 @@
 // TMVS depth of field (shaders/tmvs.hlsl PS_Focus, circleOfConfusion, PS_DofBlur, dofComposite), slot hdr.
 // The host prepends the prelude (docs/PLUGIN-API.md 8.3 of OpenTMF): Frame, Params, samp, linear_depth, view_ray, VsOut.
 //
-// fs_focus  inputs: scene, scene, depth, focus            -> focus_next (PS_Focus: auto focus eased over time;
-//                                                            store.wgsl then copies it into the persistent `focus`)
 // fs_blur   inputs: scene, scene, depth, focus            -> dof_a (half resolution)
 // fs_smooth inputs: dof_a, dof_a, depth, focus            -> dof_b (half resolution)
 // fs_main   inputs: scene, dof_b, depth, focus            -> cine  (full resolution)
 //
-// Differences to TMVS (README, "What is not in it"): the auto focus looks at the middle of the frame only (no
-// focus on the car, DofAutofocus Car needs the car's position, and no click focus: photo mode), the blur is
+// `focus` is the host's (PLUGIN-API 8.3): TMVS' PS_Focus with DofAutofocus and FocusDistance, eased over time.
+//
+// Differences to TMVS (README, "What is not in it"): the blur is
 // always half resolution (TMVS' video export and photo mode use full resolution; a target's size is fixed in the
 // manifest), and there is no camera motion blur (it reprojects with the world matrices the prelude does not have).
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
@@ -64,7 +63,8 @@ fn best() -> bool {
     return frame.mode.x > 2.5 && frame.mode.x < 3.5;
 }
 
-// PS_Focus without the car and the click: FocusDistance, else the harmonic mean of nine depths around (0.5, 0.56).
+// Only where the host has no focus (0: its TMVS chain does not run), and not eased: FocusDistance, else the harmonic
+// mean of nine depths around (0.5, 0.56).
 fn focus_target() -> f32 {
     if (params.FocusDistance > 0.0) {
         return params.FocusDistance;
@@ -79,24 +79,12 @@ fn focus_target() -> f32 {
     return 9.0 / inv;
 }
 
-// The eased focus: lerp(previous, focus, 1 - exp(-dt * 4)) (src/pipeline.cpp:4105, the blend of kFocus). The stored
-// value is 0 until a frame wrote it (TMVS: the reset flag and "!(previous > 0 && previous < 1e5)").
-@fragment
-fn fs_focus(in: VsOut) -> @location(0) vec4<f32> {
-    var previous = textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
-    if (!dof_on()) {
-        // Off: the focus stays as it was.
-        return vec4<f32>(previous, 0.0, 0.0, 1.0);
-    }
-    let focus = focus_target();
-    if (!(previous > 0.0 && previous < 1e5)) {
-        previous = focus;
-    }
-    return vec4<f32>(mix(previous, focus, 1.0 - exp(-frame.time.y * 4.0)), 0.0, 0.0, 1.0);
-}
-
 fn focus_distance() -> f32 {
-    return textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
+    let host = textureLoad(focus_tex, vec2<i32>(0, 0), 0).r;
+    if (host > 0.0) {
+        return host;
+    }
+    return focus_target();
 }
 
 fn max_px() -> f32 {

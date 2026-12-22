@@ -77,7 +77,7 @@ HOST_KEYS = [
     # Ghost*, DofAutofocus and CarHeadlight*: OpenTMF 97c8c9f has them. The rest is bound before the host has it (the
     # loader logs "host effect unknown, only the uniform is set" for each); the menu shows those as "Waits for OpenTMF":
     # kWaiting in opentmf/native/src/menu_pages.cpp.
-    "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
+    "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "FocusDistance", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
     "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
     "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness",
 ]
@@ -176,11 +176,9 @@ def main():
         targets.append({"name": "bd%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
     for i in range(1, 6):
         targets.append({"name": "bu%d" % i, "format": "rgba16float", "scale": 0.5 ** i})
-    # The one value a pack keeps between frames is a persistent 1x1 r32float (spec 8.3, tmvs-needs H5): the eased auto
-    # focus and the eased exposure. A pass cannot read and write one target, so each is computed into a small plain
-    # target and copied (store.wgsl).
-    targets.append({"name": "focus_next", "format": "r32float", "scale": 0.015625})
-    targets.append({"name": "focus", "format": "r32float", "scale": 1.0, "persistent": True})
+    # The one value a pack keeps between frames is a persistent 1x1 r32float (spec 8.3, tmvs-needs H5): the eased
+    # exposure. A pass cannot read and write one target, so it is computed into a small plain target and copied
+    # (store.wgsl). The eased focus is the host's (input `focus`, OpenTMF 4f20ce6), so no target may have that name.
     targets.append({"name": "adapt_next", "format": "r32float", "scale": 0.015625})
     targets.append({"name": "adapted", "format": "r32float", "scale": 1.0, "persistent": True})
     # The display-referred image and the edge smoothing's targets: A8R8G8B8 in TMVS (src/pipeline.cpp:299-300, 1281).
@@ -196,8 +194,6 @@ def main():
     AA_OFF = ["frame.mode.y>1", "frame.mode.z>1", "param:AntiAliasing==0", "param:FXAA==0"]
     DOF_OFF = ["param:DepthOfField<=0"]
     passes = [
-        {"name": "dof-focus", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_focus", "inputs": ["scene", "scene", "depth", "focus"], "output": "focus_next", "slot": "hdr"},
-        {"name": "dof-focus-store", "skip_if": DOF_OFF, "shader": "passes/store.wgsl", "inputs": ["focus_next"], "output": "focus", "slot": "hdr"},
         {"name": "dof-blur", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_blur", "inputs": ["scene", "scene", "depth", "focus"], "output": "dof_a", "slot": "hdr"},
         {"name": "dof-smooth", "skip_if": DOF_OFF, "shader": "passes/dof.wgsl", "entry": "fs_smooth", "inputs": ["dof_a", "dof_a", "depth", "focus"], "output": "dof_b", "slot": "hdr"},
         {"name": "dof-composite", "skip_if": DOF_OFF, "skip_forward": "scene", "shader": "passes/dof.wgsl", "inputs": ["scene", "dof_b", "depth", "focus"], "output": "cine", "slot": "hdr"},
