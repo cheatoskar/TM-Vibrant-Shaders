@@ -1585,6 +1585,20 @@ ui::PanelDef photoModePanel(MenuContext& m) {
                 const bool host = photo::present();
                 const char* const note = host ? nullptr : kNeedsHost;
                 const photo::State& mode = photo::state();
+                // An indented ImGui control as TMVS has here (sliders, the list), greyed out without the two functions.
+                const auto indented = [&](bool works, const char* tip, const auto& control) {
+                    ui::rowIndent();
+                    if (works) {
+                        control();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::showTip(tip);
+                        return;
+                    }
+                    {
+                        Greyed grey;
+                        control();
+                    }
+                    hostTip(tip);
+                };
                 photoSwitch(m, "General.PhotoAuto", "Auto photo mode", false, "Starts with the free camera (cam 7), offline only.\nF6 toggles it anywhere.", nullptr);
                 photoSwitch(m, "General.PhotoHideHud", "Hide HUD", true, "Off: the HUD stays visible in photo mode. Photos never include it.", nullptr);
                 photoSwitch(m, "General.PhotoHideEditor", "Hide editor", false,
@@ -1594,15 +1608,15 @@ ui::PanelDef photoModePanel(MenuContext& m) {
                 int tiles = std::clamp(static_cast<int>(config.value("General.PhotoTiles", 2.0f)), 2, 4);
                 char factor[48];
                 std::snprintf(factor, sizeof(factor), "%d x %d tiles = %.1fx", tiles, tiles, static_cast<double>(tiles) * 0.84);
-                if (ui::sliderRowInt("Hi-res photo", &tiles, 2, 4, factor,
-                                     "Shift+F12 takes a photo this many times the screen size. Pause the replay while it renders.", note))
-                    config.setValue("General.PhotoTiles", static_cast<float>(tiles));
+                indented(host, "Shift+F12 takes a photo this many times the screen size. Pause the replay while it renders.", [&] {
+                    if (ImGui::SliderInt("Hi-res photo", &tiles, 2, 4, factor)) config.setValue("General.PhotoTiles", static_cast<float>(tiles));
+                });
                 float dof = std::clamp(config.value("General.PhotoDof", 0.5f), 0.0f, 1.0f);
                 char aperture[32];
                 std::snprintf(aperture, sizeof(aperture), "f/%.1f", static_cast<double>(photo::fNumber(dof)));
-                if (ui::sliderRow("Aperture", &dof, 0.0f, 1.0f, aperture,
-                                  "f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game."))
-                    photo::setAperture(dof);
+                indented(true, "f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game.", [&] {
+                    if (ImGui::SliderFloat("Aperture", &dof, 0.0f, 1.0f, aperture)) photo::setAperture(dof);
+                });
                 photoSwitch(m, "General.MapFileNames", "Map names", true, tipFor("MapFileNames"), note);
                 // Photo mode's own state, not saved (as in TMVS). It brings the mode on, so it needs a map.
                 bool split = mode.split;
@@ -1622,25 +1636,15 @@ ui::PanelDef photoModePanel(MenuContext& m) {
                     sides.push_back(names[i].c_str());
                     if (names[i] == photo::other()) side = static_cast<int>(i) + 1;
                 }
-                ui::rowIndent();
-                const auto otherSide = [&] {
+                indented(host, "The game's image or a preset on the other side.\nA preset runs the effects twice (photo mode only).", [&] {
                     if (ImGui::Combo("Other side", &side, sides.data(), static_cast<int>(sides.size())))
                         photo::setOther(side > 0 ? names[static_cast<size_t>(side) - 1] : std::string());
-                };
-                const char* const otherTip = "The game's image or a preset on the other side.\nA preset runs the effects twice (photo mode only).";
-                if (host) {
-                    otherSide();
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::showTip(otherTip);
-                } else {
-                    {
-                        Greyed grey;
-                        otherSide();
-                    }
-                    hostTip(otherTip);
-                }
+                });
                 photoSwitch(m, "General.SplitPhotoLabels", "Photo labels", true, tipFor("SplitPhotoLabels"), note);
                 float line = mode.splitAt;
-                if (ui::sliderRow("Line", &line, 0.0f, 1.0f, "%.2f", "Line position from the left. Ctrl+Shift+wheel in the game.", note)) photo::setSplitAt(line);
+                indented(host, "Line position from the left. Ctrl+Shift+wheel in the game.", [&] {
+                    if (ImGui::SliderFloat("Line", &line, 0.0f, 1.0f, "%.2f")) photo::setSplitAt(line);
+                });
                 bool swapped = mode.swapped;
                 if (ui::switchRow("Swap sides", &swapped, "Shows the game's image on the right.", note)) photo::setSwapped(swapped);
                 ImGui::EndDisabled();
