@@ -198,7 +198,8 @@ def main():
         subprocess.run(common + ["--shaders", shaders_hdr, "--batch", hdr_batch], check=True, stdout=subprocess.DEVNULL)
         for case, ref, sets, look in mine:
             png = ref.replace("-tmvs.bmp", "-pack.png")
-            cmd = [tool, "run", PACK, inp, png, "--tmvs-linear", "--mood", str(mood)] + sets + (["--look", look] if look else [])
+            # AntiAliasing: NEUTRAL_LIGHT has it off for TMVS, the pack's own default is on (3 % of the pixels off by more than 4).
+            cmd = [tool, "run", PACK, inp, png, "--tmvs-linear", "--mood", str(mood), "--set", "AntiAliasing=0"] + sets + (["--look", look] if look else [])
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             r = subprocess.run([tool, "compare", ref, png, "--diff", ref.replace("-tmvs.bmp", "-diff.png")], check=True,
                                capture_output=True, text=True)
