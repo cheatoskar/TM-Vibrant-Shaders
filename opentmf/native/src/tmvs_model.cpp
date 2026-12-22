@@ -1364,7 +1364,7 @@ void clampSystem(Look& s) {
     };
     auto hold = [&s](FieldId id, float lo, float hi) { s[id] = std::clamp(s[id], lo, hi); };
     reset(F_EngineMoon, 0, 2, 1);
-    reset(F_VideoCodec, 0, 3, 1);
+    reset(F_VideoCodec, 1, 3, 1); // no 0: OpenTMF has no "Game's AVI"
     s[F_AntiAliasing] = s[F_AntiAliasing] > 0.0f ? 1.0f : 0.0f;
     hold(F_VideoQuality, 0, 100);
     hold(F_VideoEncoder, 0, 1);

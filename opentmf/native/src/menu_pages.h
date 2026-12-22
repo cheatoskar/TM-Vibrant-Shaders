@@ -20,6 +20,7 @@ struct MenuContext {
     bool hostAuto = false, hostLookKnown = false;
     std::vector<std::string> luts;     // the LUT choices in the host's order: the pack's, then <data>/luts/*.cube
     std::string menuKey = "F8", effectsKey = "F7";
+    std::string saveKey = "F4", lastRunKey = "Ctrl+F4", runSoFarKey = "Ctrl+Shift+F4"; // the clips' keys
     ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
     bool canPicture = false;           // the host takes pictures of the game (capture_view)
     ImTextureID (*icon)(int size) = nullptr;                     // the mod's icon for the header, size pixels
@@ -56,7 +57,8 @@ void drawPerformancePage(MenuContext& m);
 void drawVideoPage(MenuContext& m);
 void drawPacksPage(MenuContext& m);
 void drawMiscPage(MenuContext& m);
-void drawClipsPage(MenuContext& m);
+void drawClipsPage(MenuContext& m); // clips_page.cpp
+void drawClipToast();               // "Clip saved 0:42.37" in the game, 3 s
 void drawSettingsPage(MenuContext& m);
 void drawAboutPage(MenuContext& m);
 

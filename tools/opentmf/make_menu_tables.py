@@ -58,6 +58,10 @@ def main():
     menu = read("src/menu.cpp")
     tips_block = menu[menu.index("} kTips[] = {"):menu.index("for (const auto& t : kTips)")]
     tips = dict(re.findall(r'\{"(\w+)", ("(?:[^"\\]|\\.)*")\}', tips_block))
+    # The one text that is wrong in OpenTMF: it has no TMVS folder, and its graphics card encoders run through ffmpeg too.
+    old = "needs ffmpeg.exe in your TMVS folder or on PATH and can slow the export."
+    assert old in tips["VideoEncoder"]
+    tips["VideoEncoder"] = tips["VideoEncoder"].replace(old, "can slow the export. Both need ffmpeg: its path is set in the launcher.")
     builtin_block = menu[menu.index("const BuiltInInfo kBuiltIn[] = {"):menu.index("const BuiltInInfo* builtInInfo")]
     builtin = re.findall(r'\{"([^"]+)", ("(?:[^"\\]|\\.)*"), (\d)\}', builtin_block)
     assert len(builtin) == 15, builtin

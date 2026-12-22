@@ -43,8 +43,8 @@ it next to the table's fields, so it comes from `applyPreset` like the rest.
 
 TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
-`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); the video export
-`VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
+`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); of the video export
+`VideoExportBest` (native part), `VideoSoundRender`, `VideoLensDof`, `VideoHdr`, `VideoHdrPeak`, `VideoHdrWhite` (136-151, see "Video export and clips"); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
 `RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
@@ -151,7 +151,7 @@ python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.
 `opentmf/native` is the TMVS menu as the native part of the package (PLUGIN-API 8.4, hybrid: `kind` `native` with the
 shader section). It is a port of `src/menu.cpp` and `src/config.cpp`. The pages, groups and order are the same, and
 so are the texts, tooltips, ranges, defaults and reset logic. It is built against OpenTMF's ABI 1.1 header
-(`native/third_party/opentmf`, from OpenTMF 80c6be0, MIT, see the LICENSE there) through the Horizon SDK's adapter
+(`native/third_party/opentmf`, from OpenTMF cc8d88c, MIT, see the LICENSE there) through the Horizon SDK's adapter
 `horizon_on_opentmf.h`.
 
 - `src/tmvs_model.*`: config.cpp's port: presets, Intensity, presets per map type, manual pick per map, Custom,
@@ -196,6 +196,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   it cuts by measured cost and turns nothing off when the game or the CPU holds the frame rate back. It asks only in a
   race with auto quality on. While OpenTMF has no times yet it decides nothing. On a GPU without timestamps
   (NOT_SUPPORTED) it takes TMVS' path for such drivers: one effect per decision, without that check.
+- `src/clips.*`, `src/clip_runs.*`, `src/clips_page.cpp`: the clips (instant replay) of `src/clips/`. `src/clips_host.*` is
+  the only file that calls OpenTMF's recorder. See "Video export and clips".
 - `src/misc.*`, `src/splits.cpp`, `src/confetti.cpp`, `src/replay.*`: the split times, the Session panel and the finish
   effects of `src/misc/`, drawn in `draw_overlay` in OpenTMF's theme.
   - `src/race.*` gives them the race: `get_car_state`, `get_checkpoint_times`, the ghosts' times and the events.
@@ -206,6 +208,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - Tests (`native/build.cmd`):
   - `tmvs_autoquality_test`: `tools/aqtest.cpp`, plus order, waits, blocking the path with GPU times and the pass names.
   - `tmvs_replay_test`: `tools/replaytest.cpp`; with files or folders as arguments it reads real replays.
+  - `tmvs_clips_test`: the run, name and buffer cases of `tools/clipstest.cpp`, checkpoint clips, and whole races against
+    a made-up recorder.
   - `tmvs_exit_test`, `tmvs_exit_shutdown_test`: a process that loads the built library, uses split times and ends,
     without and with `shutdown`. The exit code has to be 0 (a thread nobody joined ended the game with 0xC0000409).
   - `tmvs_model_test` covers the model. It also holds share codes, map codes and preset files to `tests/tmvs_codes.txt`,
@@ -258,6 +262,32 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - In OpenTMF's main menu the pack runs with `frame.mode.x == 4` (shader_packs.rs:20-22). No pass skips there; only
   depth of field stays off (dof.wgsl:51-56). TMVS does the same: it shades the menus' 3D backgrounds
   (plugin.cpp:7842), and its depth of field only runs in replays and the video export (plugin.cpp:6253).
+
+### Video export and clips
+
+Video: OpenTMF exports in a program of its own, started from its replay browser. It gets the values the host has at that
+moment. Nine settings go there as `tmvs.<Key>`: `VideoCodec`, `VideoQuality`, `Video10Bit`, `VideoBitrate`,
+`VideoEncoder`, `VideoFfmpegPreset`, `VideoOwnFrames`, `VideoShutter`, `VideoAspect`. An OpenTMF that does not know a key
+leaves its row grey. `VideoGrain` is in `passes/display.wgsl`: it scales the film grain in a video when samples are blended
+(plugin.cpp:6294). `VideoExportBest` sets Quality to High (plugin.cpp:6247) while no map is drawn, and auto quality does
+not lower anything there, so an export from the menus is never reduced.
+
+Clips: OpenTMF records, keeps the last seconds in memory and cuts a span into an MP4 (`clips_get_state`, `clips_save`). It
+reads the recording's settings itself (`Clips.Enabled`, size, frame rate, bitrate, encoder, sound, buffer, HUD). The plugin
+decides what is saved and when: finished runs, personal bests, sectors, the keys, the lists and the message. The
+calls are compiled in only with an `opentmf_plugin.h` that has them and are asked for with `OTMF_HAS`.
+
+Not as in TMVS:
+
+- No "Game's AVI" among the formats; a saved one becomes MP4 (H.264).
+- No HDR10, so "Dynamic range" has two choices and the HDR10 chip is off. No lens depth of field. Sound render is always on.
+- The tooltip of Video encoder: both encoders run through ffmpeg, whose path is set in OpenTMF's launcher.
+- An export started while a map is drawn keeps your own Quality and what auto quality has lowered.
+- The clips' keys (F4, Ctrl+F4, Ctrl+Shift+F4) are changed in OpenTMF's settings, not on the page.
+- Best times are in `<data>/plugins/data/tmvs-look/clip-bests.ini`, not in TMClips/bests.ini.
+- Clips are in OpenTMF's folder. The page shows the one OpenTMF names. Where OpenTMF cannot record, the page is one line that says so.
+- Sound sources OpenTMF cannot record yet are in the list but not to pick.
+- OpenTMF sends the finish event up to 30 frames late. The clip's end counts from the frame the finish time showed up.
 
 ### Left out
 
@@ -325,7 +355,9 @@ OpenTMF 0a79c9a does not know these; without the function they are the fixed lis
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 
 - real night, moon
-- video export, clips, photo mode's hi-res photos and compare split
+- video export: HDR10 (`VideoHdr`, `VideoHdrPeak`, `VideoHdrWhite`), lens depth of field; the nine keys above and the clips'
+  two functions need an OpenTMF that has them
+- photo mode's hi-res photos and compare split
 - minimap (replays and video export only)
 
 ## How close it is

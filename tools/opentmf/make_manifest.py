@@ -51,6 +51,8 @@ PARAMS = [
     ("GodRayDecay", "float", "improved.shaft_decay"),
     ("AOStrength", "float", "improved.ao"),
     ("GameHdr", "bool", None),
+    # TMVS' Video grain: the film grain in a video (plugin.cpp:6294), read by display.wgsl alone.
+    ("VideoGrain", "float", None),
 ]
 
 # The TMVS settings the host renders itself: `tmvs.<Key>` (OpenTMF docs/PLUGIN-API.md 8.6 and crates/tmf-shaderpack/src/tmvs.rs
@@ -81,10 +83,15 @@ HOST_KEYS = [
     "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
     "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness",
 ]
+# The video export (config.cpp:136-151): OpenTMF starts its exporter with them. Not bound: VideoExportBest (the native part
+# does it), VideoSoundRender (always so in OpenTMF), and VideoLensDof, VideoHdr, VideoHdrPeak, VideoHdrWhite (not in OpenTMF).
+VIDEO_HOST_KEYS = ["VideoCodec", "VideoQuality", "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
+                   "VideoShutter", "VideoAspect"]
+HOST_KEYS += VIDEO_HOST_KEYS
 # Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
 SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",
                     "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds",
-                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness"]
+                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness"] + VIDEO_HOST_KEYS
 # Host keys that are no TMVS setting: Effects on/off (F7, settings.enabled) and Studio's Debug view (settings.debugView).
 EXTRA_HOST_PARAMS = [
     {"name": "Enabled", "type": "bool", "default": True, "group": "Game integration", "label": "Effects",
@@ -152,6 +159,8 @@ def main():
             p["description"] = "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
         elif key in SYSTEM_HOST_KEYS:
             p["description"] = "Host setting (tmvs.%s). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks." % key
+        if key == "VideoGrain":
+            p["description"] = "The film grain in a video, times FilmGrain (src/plugin.cpp:6294). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
         if key == "MSAASamples":
             # The menu offers 2, 4 and 8; 0 is AntiAliasing off (plugin.cpp:1962-1963: no MSAA then), which the host cannot see.
             p["min"] = 0

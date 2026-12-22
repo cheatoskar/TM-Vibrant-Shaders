@@ -58,8 +58,9 @@ endfunction()
 
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
 # auto quality; the Misc page's tools (split times, finish effects) with the race from the plugin API
-set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})
+set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp
+    src/clips.cpp src/clip_runs.cpp src/clips_host.cpp) # the clips; the recorder is OpenTMF's
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp src/clips_page.cpp ${FEATURES} ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.
@@ -100,10 +101,15 @@ tmvs_flags(tmvs_autoquality_test)
 add_executable(tmvs_replay_test tests/replay_test.cpp src/tmvs_ui.cpp src/cost.cpp ${FEATURES} ${MODEL})
 tmvs_flags(tmvs_replay_test)
 target_link_libraries(tmvs_replay_test PRIVATE imgui tmvs_thumbs)
+# The clips: tools/clipstest.cpp's cases for the runs and names, then whole races against a made-up recorder.
+add_executable(tmvs_clips_test tests/clips_test.cpp src/tmvs_ui.cpp src/cost.cpp ${FEATURES} ${MODEL})
+tmvs_flags(tmvs_clips_test)
+target_link_libraries(tmvs_clips_test PRIVATE imgui tmvs_thumbs)
 
 if(TMVS_RUN_TESTS)
     add_test(NAME tmvs_autoquality_test COMMAND tmvs_autoquality_test)
     add_test(NAME tmvs_replay_test COMMAND tmvs_replay_test)
+    add_test(NAME tmvs_clips_test COMMAND tmvs_clips_test ${CMAKE_BINARY_DIR}/clips_test_data)
     add_test(NAME tmvs_model_test COMMAND tmvs_model_test ${CMAKE_BINARY_DIR}/model_test_data)
     add_test(NAME tmvs_host_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/host_test_data)
     # the process ends with the library loaded and split times on: exit code 0

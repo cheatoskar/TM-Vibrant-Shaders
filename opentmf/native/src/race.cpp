@@ -96,6 +96,16 @@ std::string currentMapUid() {
     return map && map->uid ? map->uid : "";
 }
 
+std::string currentMapName() {
+    const OtmfMapInfo* map = g_o && g_o->current_map ? g_o->current_map(g_p) : nullptr;
+    return map && map->name ? map->name : "";
+}
+
+int currentMapAuthorTime() {
+    const OtmfMapInfo* map = g_o && g_o->current_map ? g_o->current_map(g_p) : nullptr;
+    return map && map->author_time > 0 ? map->author_time : -1;
+}
+
 bool shaded() {
     const int32_t s = g_o && g_o->get_game_state ? g_o->get_game_state() : OTMF_STATE_UNKNOWN;
     return s == OTMF_STATE_SOLO_RACE || s == OTMF_STATE_END_RACE || s == OTMF_STATE_NET_RACE || s == OTMF_STATE_EDITOR || s == OTMF_STATE_REPLAY;

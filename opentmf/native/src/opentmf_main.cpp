@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "autoquality.h"
+#include "clips_host.h"
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
 #include "gpu_passes.h"
@@ -389,6 +390,14 @@ bool pushParam(const char* key, PackType type, const float* v) {
     return true;
 }
 
+// Auto quality lowers only this copy, the settings stay (plugin.cpp:6212). OpenTMF's video export is a program of its own
+// that gets the values the host has when it starts, from the menus. So while no map is drawn they are the full ones, with
+// Best export quality also TMVS' Quality 2 (plugin.cpp:6247).
+void exportQuality(Look& s) {
+    if (race::shaded()) g_autoQuality.apply(s);
+    else if (s.on(F_VideoExportBest)) s[F_Quality] = 2.0f;
+}
+
 void syncHost() {
     if (!g_o || !g_o->shader_set_float || !g_o->shader_set_int || !g_o->shader_set_vec4) return;
     if (!sendLook()) return;
@@ -396,7 +405,7 @@ void syncHost() {
     Look s = g_config.shownLook();
     applyAntiAliasing(s); // settings.h:262: the copy the frame renders with
     if (s.i(F_AntiAliasing) < 1) s[F_MSAASamples] = 0.0f; // plugin.cpp:1962: no MSAA with anti-aliasing off
-    g_autoQuality.apply(s); // only in this copy, the settings stay (plugin.cpp:6212)
+    exportQuality(s);
     // Every 120 frames all of it again: cheap, and undoes whatever else changed the host's values.
     if (++g_sync.frames % 120 == 0) invalidateParams();
     for (int i = 0; i < kFieldCount; i++) {
@@ -506,6 +515,7 @@ void HORIZON_CALL drawModsEntry(void*) {
 }
 
 int32_t g_effectsKey = -1, g_menuKey = -1;
+int32_t g_saveKey = -1, g_lastRunKey = -1, g_runSoFarKey = -1; // the clips' (src/clips/settings.h:39-41)
 
 void onEffectsKey(void*) {
     if (!g_running) return;
@@ -518,6 +528,16 @@ void onMenuKey(void*) {
     if (g_running) g_menu.showOverlay = !g_menu.showOverlay;
 }
 
+void onSaveKey(void*) {
+    if (g_running) clips::run(clips::Action::SaveLast);
+}
+void onLastRunKey(void*) {
+    if (g_running) clips::run(clips::Action::SaveLastRun);
+}
+void onRunSoFarKey(void*) {
+    if (g_running) clips::run(clips::Action::SaveRunSoFar);
+}
+
 void keyTexts() {
     if (!g_o || !g_o->hotkey_text) return;
     if (g_effectsKey >= 0) {
@@ -527,6 +547,11 @@ void keyTexts() {
     if (g_menuKey >= 0) {
         const char* t = g_o->hotkey_text(g_p, g_menuKey);
         if (t) g_menu.menuKey = *t ? t : "-";
+    }
+    const std::pair<int32_t, std::string*> clipKeys[] = {{g_saveKey, &g_menu.saveKey}, {g_lastRunKey, &g_menu.lastRunKey}, {g_runSoFarKey, &g_menu.runSoFarKey}};
+    for (const auto& k : clipKeys) {
+        const char* t = k.first >= 0 ? g_o->hotkey_text(g_p, k.first) : nullptr;
+        if (t) *k.second = *t ? t : "-";
     }
 }
 
@@ -618,11 +643,12 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_autoQuality = AutoQuality();
     race::attach(g_o, g_p);
     misc::boot(g_config, h);
+    clips::boot(g_config, clips::hostBridge(g_o, g_p));
     g_running = true;
     scanLuts();
     h->subscribe(h->plugin, HORIZON_EVENT_BIT(HORIZON_EVENT_MAP_LOADED) | HORIZON_EVENT_BIT(HORIZON_EVENT_MENU_ENTERED) |
                                 HORIZON_EVENT_BIT(HORIZON_EVENT_RACE_START) | HORIZON_EVENT_BIT(HORIZON_EVENT_RESPAWN) |
-                                HORIZON_EVENT_BIT(HORIZON_EVENT_FINISH));
+                                HORIZON_EVENT_BIT(HORIZON_EVENT_CHECKPOINT) | HORIZON_EVENT_BIT(HORIZON_EVENT_FINISH));
     // The pages are in the window (F8); under Mods one short entry opens it (OpenTMF's Mods tab strip has no room for
     // eleven page names).
     if (ck::abiAtLeast(h, 2) && h->register_panel) {
@@ -640,6 +666,12 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     if (g_o && g_o->register_hotkey) {
         g_effectsKey = g_o->register_hotkey(g_p, "effects", "Effects on/off", "F7", &onEffectsKey, nullptr);
         g_menuKey = g_o->register_hotkey(g_p, "menu", "TMVS menu", "F8", &onMenuKey, nullptr);
+        g_saveKey = g_lastRunKey = g_runSoFarKey = -1;
+        if (clips::support() == clips::Support::Works) { // no keys that do nothing
+            g_saveKey = g_o->register_hotkey(g_p, "clip-last-seconds", "Save last seconds", "F4", &onSaveKey, nullptr);
+            g_lastRunKey = g_o->register_hotkey(g_p, "clip-last-run", "Save last run", "Ctrl+F4", &onLastRunKey, nullptr);
+            g_runSoFarKey = g_o->register_hotkey(g_p, "clip-run-so-far", "Save run so far", "Ctrl+Shift+F4", &onRunSoFarKey, nullptr);
+        }
     }
     keyTexts();
     readMap();
@@ -651,6 +683,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
     if (g_running) holdKeyboard();
     forgetKeyboard();
     misc::shutdown();
+    clips::shutdown();
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
     race::attach(nullptr, nullptr);
@@ -667,12 +700,14 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
     if (!enabled) g_menu.showOverlay = false;
     forgetKeyboard();
     g_pictureName.clear(); // the host does not call back a plugin that is off
+    clips::forget();
     if (!enabled && g_running && g_config.dirty()) g_config.save(g_store);
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
     if (!e || !g_running) return;
     race::onEvent(static_cast<uint32_t>(e->type), e->time_ms); // Horizon's event numbers are OpenTMF's
+    if (e->type == HORIZON_EVENT_CHECKPOINT) clips::onCheckpoint(e->time_ms);
     if (e->type == HORIZON_EVENT_MAP_LOADED) {
         readMap();
     } else if (e->type == HORIZON_EVENT_MENU_ENTERED) {
@@ -684,6 +719,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
+    clips::update();
     if (g_ui) {
         holdKeyboard();
         drawMenuWindow(g_menu);
@@ -693,6 +729,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
         f.menuOpen = g_menu.showOverlay;
         f.hide = capturing();
         misc::draw(f);
+        if (!f.hide) drawClipToast();
     }
     watchEditor();
     syncHost();

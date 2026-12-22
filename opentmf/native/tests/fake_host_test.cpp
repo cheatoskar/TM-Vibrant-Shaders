@@ -33,6 +33,7 @@
 #include "cost.h"
 #include "opentmf_plugin.h"
 #include "plugin_log.h"
+#include "clips.h"
 #include "menu_pages.h"
 #include "packs.h"
 #include "shots.h"
@@ -513,7 +514,9 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
 }
 // shader_host_key_known, get_mod_packs (OpenTMF 0a79c9a, ABI 1.1): the keys OpenTMF lacks there.
 std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
+                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
+                                          "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
+                                          "VideoOwnFrames",  "VideoShutter",  "VideoAspect"};
 int g_knownCalls = 0;
 int32_t hostKeyKnown(OtmfPluginHandle, const char* key) {
     g_knownCalls++;
@@ -530,6 +533,8 @@ int32_t getModPacks(OtmfPluginHandle, OtmfModPack* out, int32_t capacity) {
     for (int32_t i = 0; i < capacity && i < static_cast<int32_t>(kept.size()); i++) out[i] = {kept[i][0].c_str(), kept[i][1].c_str(), kept[i][2].c_str()};
     return static_cast<int32_t>(kept.size());
 }
+#include "clips_part.h"
+
 // capture false: an OpenTMF whose table ends before it.
 OtmfHostApi makeHostKeys(bool capture) {
     OtmfHostApi a = makeHost(true);
@@ -540,6 +545,7 @@ OtmfHostApi makeHostKeys(bool capture) {
     a.set_map_comments = &setMapComments;
     a.shader_host_key_known = &hostKeyKnown;
     a.get_mod_packs = &getModPacks;
+    addClips(a);
     return a;
 }
 
@@ -707,6 +713,7 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
 }
 
 #include "race_part.h"
+#include "video_part.h"
 
 // ---- --shots <out> <repo>: every page in every theme as a picture (shots.h), with the fonts and colours TMVS has
 // (menu.cpp ownTheme, loadFonts). OpenTMF's own are close to them.
@@ -993,6 +1000,11 @@ int main(int argc, char** argv) {
     for (const auto& e : fs::directory_iterator(fs::u8path(TMVS_TEST_THUMBS), ec)) {
         if (e.path().extension() == ".jpg") fs::copy_file(e.path(), exeDir / "thumbnails" / e.path().filename(), fs::copy_options::overwrite_existing, ec);
     }
+    for (int i = 5; shotRun && i < argc; i++) { // fake.clips=1|2 and fake.clipfolder=<folder>, see clips_part.h
+        const std::string a = argv[i];
+        if (a.rfind("fake.clips=", 0) == 0) g_clipsFake = std::atoi(a.c_str() + 11);
+        if (a.rfind("fake.clipfolder=", 0) == 0) g_clipFolder = a.substr(16);
+    }
     OtmfHostApi host = makeHostKeys(true);
     setMap("DayMap", "Day");
     OtmfPluginCallbacks cb = start(host);
@@ -1003,7 +1015,7 @@ int main(int argc, char** argv) {
         for (int i = 5; i < argc; i++) { // Misc.Splits=1: a page with its parts open
             const std::string a = argv[i];
             const size_t eq = a.find('=');
-            if (eq != std::string::npos) tmvs_test_value(a.substr(0, eq).c_str(), static_cast<float>(std::atof(a.c_str() + eq + 1)));
+            if (eq != std::string::npos && a.rfind("fake.", 0) != 0) tmvs_test_value(a.substr(0, eq).c_str(), static_cast<float>(std::atof(a.c_str() + eq + 1)));
         }
         return takeShots(cb, argv[3], argv[4]);
     }
@@ -1408,6 +1420,8 @@ int main(int argc, char** argv) {
     cb.shutdown();
 
     hostListTests();
+    videoTests();
+    clipsTests();
     raceTests();
     autoQualityTests();
     check(g_wrongType.empty(), "still every param with its type");
