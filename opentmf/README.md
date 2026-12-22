@@ -302,6 +302,10 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   (menu.cpp:3230-3237); here their rows say what waits for OpenTMF.
 - Split times: "Record (TMX, auto)" compares with my best. The TMX download needs the `network` permission, which this
   package does not ask for.
+- Split times, "Top right": TMVS has a fixed place (src/misc/splits.cpp:708). Here OpenTMF places them with the other
+  plugins' widgets: at the top right, below what is there, beside the game's own display. An empty widget "Split times"
+  holds the place (misc.cpp `HostSlot`), the windows are drawn over it with their own look, width and opacity. OpenTMF's
+  layout moves and hides them too. Dragged in the F8 menu they stay there and the widget goes.
 - Split times: the speed at a checkpoint is the car's in the frame that reports it. A ghost has times but no speeds.
 - Auto quality on a GPU without timestamps cannot see that the CPU or a frame limit holds the frame rate back.
 - Auto quality: OpenTMF's GPU times are averages over a quarter second. TMVS' passes the host has no own pass for

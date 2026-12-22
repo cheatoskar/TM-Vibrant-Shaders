@@ -56,6 +56,67 @@ void contentHeightOnly(ImGuiSizeCallbackData* data) {
     if (place->contentHeight > 0.0f) data->DesiredSize.y = place->contentHeight;
 }
 
+// "Top right": TMVS puts the split times at a fixed place (src/misc/splits.cpp:708), where another plugin's widget may
+// be. OpenTMF places widgets itself, below each other: an empty one as large as the split times and the Session panel
+// under them holds their place, and the two windows are drawn over it. Moving it in OpenTMF's layout moves them.
+constexpr char kSlotKey[] = "splits";
+constexpr int kSlotFrames = 4; // OpenTMF knows its size, and so its place, after 3 (horizon-ui-core panels.cpp, slotFrames)
+struct HostSlot {
+    bool registered = false, refused = false;
+    bool seen = false;  // OpenTMF drew it since the last frame
+    bool shown = false; // ... in the frame before this one
+    int frames = 0;     // drawn so far
+    bool placed = false;
+    ImVec2 pos, size;
+};
+HostSlot g_slot;
+
+void HORIZON_CALL drawSlot(void*) {
+    if (!g_config) return;
+    // Hidden, OpenTMF draws it as a tab of our page instead: there it has a page's room, on the screen none.
+    const HorizonUiMetrics* m = ck::abiAtLeast(g_h, 4) && g_h->ui_metrics ? g_h->ui_metrics() : nullptr;
+    if (m && m->page_w > 0.0f) {
+        ImGui::TextDisabled("Options: F8, Misc.");
+        return;
+    }
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    g_slot.pos = ImVec2(floorf(at.x), floorf(at.y));
+    g_slot.seen = true;
+    if (g_slot.frames < kSlotFrames) g_slot.frames++;
+    g_slot.placed = g_slot.frames >= kSlotFrames;
+    ImGui::Dummy(g_slot.size);
+}
+
+// Once a frame, before the windows: the widget while the split times are on and attached.
+void followSlot() {
+    const bool want = g_settings.splits && g_settings.splitAttached;
+    if (g_slot.registered && !want) {
+        g_h->unregister_panel(g_h->plugin, kSlotKey); // dragged away: another widget may have the place
+        g_slot.registered = false;
+    }
+    if (want && !g_slot.registered && !g_slot.refused && splits::wanted()) {
+        HorizonPanelDef d = {};
+        d.size = sizeof(d);
+        d.key = kSlotKey;
+        d.title = "Split times";
+        d.flags = HORIZON_PANEL_HUD | HORIZON_PANEL_NO_BACKGROUND | HORIZON_PANEL_ON_MAP;
+        d.draw = &drawSlot;
+        d.default_x = 0.9f; // the slot at the top right
+        d.default_y = 0.05f;
+        // The first place is chosen before the windows were drawn once: about their height with an empty session.
+        const float k = screenScale();
+        g_slot = HostSlot();
+        g_slot.size = ImVec2(g_settings.splitWidth * k, (g_settings.session && g_settings.sessionAttached ? 420.0f : 300.0f) * k);
+        g_slot.registered = ck::abiAtLeast(g_h, 2) && g_h->register_panel && g_h->register_panel(g_h->plugin, &d) == HORIZON_OK;
+        g_slot.refused = !g_slot.registered;
+    }
+    g_slot.shown = g_slot.seen;
+    g_slot.seen = false;
+}
+
+// Not while its widget has no place yet, or is hidden or minimised in OpenTMF.
+bool slotOpen() { return !g_slot.registered || (g_slot.shown && g_slot.placed); }
+
 bool apart(ImVec2 a, ImVec2 b) {
     return fabsf(a.x - b.x) > 0.5f || fabsf(a.y - b.y) > 0.5f;
 }
@@ -83,6 +144,14 @@ void settingsChanged() {
     g_config->setValue("Misc.SessionX", s.sessionX);
     g_config->setValue("Misc.SessionY", s.sessionY);
     g_config->setValue("Misc.FinishEffect", static_cast<float>(s.finishEffect));
+}
+
+ImVec2 attachedPlace(float width) {
+    if (g_slot.placed) return g_slot.pos;
+    // TMVS' place: at the top right, where it sat under the minimap (260 px down at 1440p), below the game's map name
+    // and author; right at the top it covered them (my test).
+    const float k = screenScale(), margin = 16.0f * k;
+    return ImVec2(ImGui::GetIO().DisplaySize.x - width - margin, margin + 260.0f * k);
 }
 
 float screenScale() {
@@ -349,6 +418,7 @@ void boot(Config& config, const HorizonHostApi* h) {
     g_settings = Settings();
     confetti::clear();
     splits::reset();
+    g_slot = HostSlot();
     readSettings();
     pluginLog("misc: split times %s (compare with %d), finish effect %d", g_settings.splits ? "on" : "off", g_settings.splitCompare,
               g_settings.finishEffect);
@@ -373,7 +443,12 @@ void draw(const Frame& frame) {
     // A finish while hidden (photo mode, a screenshot) has no effect later.
     if (splits::takeFinish(time, best) && g_settings.finishEffect > 0 && !frame.hide) confetti::start(g_settings.finishEffect == 2, best);
     if (frame.hide) return;
-    if (splits::wanted()) splits::draw(frame);
+    followSlot();
+    if (splits::wanted() && slotOpen()) {
+        ImVec2 size;
+        splits::draw(frame, size);
+        if (g_slot.registered) g_slot.size = size;
+    }
     confetti::draw(frame);
 }
 
