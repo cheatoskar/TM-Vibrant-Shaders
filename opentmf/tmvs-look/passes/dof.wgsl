@@ -4,15 +4,15 @@
 // fs_blur   inputs: scene, scene, depth, focus            -> dof_a (half resolution)
 // fs_smooth inputs: dof_a, dof_a, depth, focus            -> dof_b (half resolution)
 // fs_main   inputs: scene, dof_b, depth, focus, dof_full  -> cine  (full resolution)
-// Photo mode (frame.mode.w 1; the host skips both passes elsewhere), full resolution, src/pipeline.cpp:4111-4141:
+// Photo mode and video export (frame.mode.w 1; the host skips both passes elsewhere), full resolution, src/pipeline.cpp:4111-4141:
 // fs_photo_blur   inputs: scene, scene, depth, focus, scene -> cine
 // fs_photo_smooth inputs: cine, scene, depth, focus, scene  -> dof_full (skipped: `scene`, which fs_main does not read)
 // Only fs_main reads the fifth input; the other passes list one because the module declares it.
 //
 // `focus` is the host's (PLUGIN-API 8.3): TMVS' PS_Focus with DofAutofocus and FocusDistance, eased over time.
 //
-// Differences to TMVS (README, "What is not in it"): the video export blurs at half resolution (TMVS: full, as
-// in photo mode), and there is no camera motion blur (it reprojects with the world matrices the prelude does not have).
+// Difference to TMVS (README, "What is not in it"): no camera motion blur here (it reprojects with the world matrices
+// the prelude does not have).
 @group(1) @binding(0) var src_tex: texture_2d<f32>;
 @group(1) @binding(1) var aux_tex: texture_2d<f32>;
 @group(1) @binding(2) var depth_tex: texture_2d<f32>;

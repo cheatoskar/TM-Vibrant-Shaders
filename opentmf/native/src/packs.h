@@ -14,8 +14,10 @@ struct Pack {
     std::string detail;      // "4.0 MB"
 };
 
-// The one place that knows where the packs come from (OpenTMF wants to list them itself later). No folder or no access
-// to it (Android): empty.
+// A ZIP by its environment, file name and full path (OpenTMF's get_mod_packs names them).
+Pack fromFile(const std::string& environment, const std::string& file, const std::string& path);
+
+// Our own search, for an OpenTMF without get_mod_packs. No folder or no access to it (Android): empty.
 std::vector<Pack> scan(const std::string& userFolder);
 
 // Stadium first, then every environment that has a pack.

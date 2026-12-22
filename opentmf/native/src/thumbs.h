@@ -15,4 +15,7 @@ bool decodeFile(const std::string& path, int maxWidth, std::vector<unsigned char
 constexpr int kThumbWidth = 384, kThumbHeight = 216;
 bool writeThumbnail(const std::string& path, const unsigned char* rgba, int w, int h, int rowBytes);
 
+// src/image.cpp inflateRaw: a deflate stream without a zlib header, exactly expected bytes (a replay's samples).
+bool inflateRaw(const void* data, size_t size, size_t expected, std::vector<unsigned char>& out);
+
 } // namespace thumbs

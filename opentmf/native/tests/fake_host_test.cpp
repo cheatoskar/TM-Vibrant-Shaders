@@ -5,6 +5,9 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -14,11 +17,23 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#undef near
+#undef far
+#else
+#include <dlfcn.h>
+#endif
+
+#include "misc_internal.h"
 #include "opentmf_imgui.h"
 #include "cost.h"
 #include "opentmf_plugin.h"
+#include "plugin_log.h"
+#include "menu_pages.h"
 #include "packs.h"
 #include "shots.h"
 #include "thumbs.h"
@@ -35,10 +50,13 @@ extern "C" void tmvs_test_reset(void);
 extern "C" void tmvs_test_auto(int32_t on);
 extern "C" int32_t tmvs_test_window_open(void);
 extern "C" void tmvs_test_page(int32_t page);
+extern "C" bool tmvs_test_packs(std::vector<packs::Pack>& out);
 extern "C" int32_t tmvs_test_menu_page(void);
 extern "C" void tmvs_test_detach(int32_t page);
 extern "C" void tmvs_test_full(int32_t on);
 extern "C" int32_t tmvs_test_pictures(void);
+extern "C" int32_t tmvs_test_reduced(void);
+extern "C" const char* tmvs_test_summary(void);
 extern "C" int32_t tmvs_test_save(const char* name);
 extern "C" void tmvs_test_request_picture(const char* name);
 extern "C" int32_t tmvs_test_picture(const char* name);
@@ -343,6 +361,10 @@ const OtmfStyle* style() { return &g_style; }
 const OtmfUiMetrics* uiMetrics() { return &g_metrics; }
 const OtmfGameInfo* gameInfo() { return &g_game; }
 int32_t g_gameState = OTMF_STATE_SOLO_RACE;
+uint32_t g_hostFlags = 0;
+double g_t = 100.0; // the plugin's clock (s)
+double g_frameSeconds = 1.0 / 60.0;
+uint32_t g_frameFlags = 0;
 int32_t gameState() { return g_gameState; }
 int32_t isOnline() { return 0; }
 int32_t actionsAllowed(OtmfPluginHandle) { return 1; }
@@ -374,7 +396,7 @@ OtmfResult openPage(OtmfPluginHandle, const char* key) {
     return OTMF_OK;
 }
 void notify(OtmfPluginHandle, const OtmfToast*) {}
-uint32_t hostFlags() { return 0; }
+uint32_t hostFlags() { return g_hostFlags; }
 int32_t currentView() { return 0; }
 const OtmfVideoFrame* videoFrame() { return nullptr; }
 void disableSelf(OtmfPluginHandle, const char* reason) {
@@ -468,14 +490,19 @@ void answerView(OtmfResult result) {
     cb(nullptr, &image);
 }
 int g_timesCalls = 0;
-OtmfResult gpuTimes(OtmfPluginHandle, OtmfGpuTimes* out) {
-    static const OtmfGpuPassTime passes[] = {{"scene/opaque", 3.0f}, {"tmvs/LinearDepth", 0.29f}, {"tmvs/OcclusionShadow", 0.42f}, {"tmvs/BilateralBlur", 0.2f},
+const OtmfGpuPassTime kTimes[] = {{"scene/opaque", 3.0f}, {"tmvs/LinearDepth", 0.29f}, {"tmvs/OcclusionShadow", 0.42f}, {"tmvs/BilateralBlur", 0.2f},
                                              {"tmvs/HeightSplat", 0.81f}, {"tmvs/sky-env", 0.1f}, {"pack/tmvs-look/bloom-down-1", 0.2f},
                                              {"pack/tmvs-look/bloom-up-1", 0.13f}, {"pack/tmvs-look/final", 0.18f}, {"host/depth copy", 0.05f}};
+const OtmfGpuPassTime* g_times = kTimes;
+uint32_t g_timesCount = 10;
+OtmfResult g_timesResult = OTMF_OK;
+OtmfResult gpuTimes(OtmfPluginHandle, OtmfGpuTimes* out) {
     g_timesCalls++;
-    out->count = 10;
-    out->passes = passes;
-    out->total_ms = 5.38f;
+    if (g_timesResult != OTMF_OK) return g_timesResult;
+    out->count = g_timesCount;
+    out->passes = g_timesCount ? g_times : nullptr;
+    out->total_ms = 0.0f;
+    for (uint32_t i = 0; i < g_timesCount; i++) out->total_ms += g_times[i].ms;
     return OTMF_OK;
 }
 OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
@@ -483,6 +510,25 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
     g_mapComments = comments;
     g_map.comments = g_mapComments.c_str();
     return OTMF_OK;
+}
+// shader_host_key_known, get_mod_packs (OpenTMF 0a79c9a, ABI 1.1): the keys OpenTMF lacks there.
+std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
+                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
+int g_knownCalls = 0;
+int32_t hostKeyKnown(OtmfPluginHandle, const char* key) {
+    g_knownCalls++;
+    if (std::strncmp(key, "tmvs.", 5)) return 0;
+    return std::find(g_unknownKeys.begin(), g_unknownKeys.end(), key + 5) == g_unknownKeys.end();
+}
+std::vector<std::array<std::string, 3>> g_modFiles;
+int g_modCalls = 0;
+int32_t getModPacks(OtmfPluginHandle, OtmfModPack* out, int32_t capacity) {
+    static std::vector<std::array<std::string, 3>> kept; // the last answer's strings go with the next call
+    for (auto& k : kept) k.fill("gone");
+    kept = g_modFiles;
+    g_modCalls++;
+    for (int32_t i = 0; i < capacity && i < static_cast<int32_t>(kept.size()); i++) out[i] = {kept[i][0].c_str(), kept[i][1].c_str(), kept[i][2].c_str()};
+    return static_cast<int32_t>(kept.size());
 }
 // capture false: an OpenTMF whose table ends before it.
 OtmfHostApi makeHostKeys(bool capture) {
@@ -492,12 +538,15 @@ OtmfHostApi makeHostKeys(bool capture) {
     a.capture_view = &captureView;
     a.gpu_times = &gpuTimes;
     a.set_map_comments = &setMapComments;
+    a.shader_host_key_known = &hostKeyKnown;
+    a.get_mod_packs = &getModPacks;
     return a;
 }
 
 // One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
 void frame(const OtmfPluginCallbacks& cb, int count = 1) {
     for (int n = 0; n < count; n++) {
+        setTestClock(g_t += g_frameSeconds);
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1920, 1080);
         io.DeltaTime = 1.0f / 60.0f;
@@ -514,10 +563,15 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
         }
         if (cb.draw_overlay) cb.draw_overlay();
         ImGui::Render();
+        OtmfFrameInfo info = {};
+        info.size = sizeof(info);
+        info.flags = g_frameFlags;
+        info.gpu_frame_ms = -1.0;
+        if (cb.on_frame) cb.on_frame(&info);
     }
 }
 
-void event(const OtmfPluginCallbacks& cb, uint32_t type) {
+void event(const OtmfPluginCallbacks& cb, uint32_t type, int32_t timeMs = -1) {
     // shader.rs set_mood: at a map load the host applies the mood's look to packs in auto mode, before the plugins hear of it.
     if (type == OTMF_EVENT_MAP_LOADED && g_attached && g_auto) {
         const std::string file = lookFile(moodLook(), g_level);
@@ -529,6 +583,7 @@ void event(const OtmfPluginCallbacks& cb, uint32_t type) {
     OtmfEvent e = {};
     e.size = sizeof(e);
     e.type = type;
+    e.time_ms = timeMs;
     e.map = g_inMap && type == OTMF_EVENT_MAP_LOADED ? &g_map : nullptr;
     e.path = "";
     e.source = "";
@@ -641,14 +696,17 @@ void checkKeys() {
     widgetFrame(w);
 }
 
+decltype(&otmf_plugin_init) g_init = &otmf_plugin_init; // --exit: the one of the library itself
 OtmfPluginCallbacks start(OtmfHostApi& host) {
     g_panels.clear();
     g_hotkeys.clear();
     OtmfPluginCallbacks cb = {};
     cb.size = sizeof(cb);
-    check(otmf_plugin_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
+    check(g_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
     return cb;
 }
+
+#include "race_part.h"
 
 // ---- --shots <out> <repo>: every page in every theme as a picture (shots.h), with the fonts and colours TMVS has
 // (menu.cpp ownTheme, loadFonts). OpenTMF's own are close to them.
@@ -771,6 +829,113 @@ int takeShots(const OtmfPluginCallbacks& cb, const std::string& out, const std::
 
 } // namespace
 
+static void hostListTests() {
+    std::printf("--- host keys and resource packs from OpenTMF\n");
+    const auto works = [](const char* key) {
+        for (const FieldDef& f : kFields) {
+            if (!std::strcmp(f.key, key)) return support(f) == Support::Works;
+        }
+        return false;
+    };
+    // the generated tables fit the pack
+    const std::string manifest = readFile(std::string(TMVS_PACK) + "/plugin.json");
+    for (const char* pass : kPasses) check(manifest.find("\"name\": \"" + std::string(pass) + "\"") != std::string::npos, std::string("pass ") + pass + " is in plugin.json");
+    int bound = 0;
+    for (const FieldDef& f : kFields) {
+        const bool inManifest = manifest.find("\"host\": \"tmvs." + std::string(f.key) + "\"") != std::string::npos;
+        if (inManifest != f.hostKey) check(false, std::string(f.key) + ": host key as in plugin.json");
+        bound += f.hostKey ? 1 : 0;
+    }
+    check(bound > 90, std::to_string(bound) + " settings bound to host keys, as in plugin.json");
+
+    const std::vector<std::string> today = g_unknownKeys;
+    g_unknownKeys = {"NeonLight"};
+    g_knownCalls = 0;
+    const std::string zip = g_data + "/host list.zip";
+    if (std::FILE* f = std::fopen(zip.c_str(), "wb")) {
+        std::fputs("PK", f);
+        std::fclose(f);
+    }
+    g_modFiles.clear();
+    for (int i = 0; i < 70; i++) g_modFiles.push_back({"Stadium", "Pack " + std::to_string(i) + ".zip", zip});
+    g_modFiles.push_back({"Speed", "Desert.ZIP", g_data + "/not there.zip"});
+    OtmfHostApi host = makeHostKeys(true);
+    OtmfPluginCallbacks cb = start(host);
+    check(g_knownCalls == bound, "each host key asked once at the start (" + std::to_string(g_knownCalls) + ")");
+    check(works("NeonTrail") && works("RenderScale") && works("GameSkyClouds"), "keys OpenTMF has: their rows are free");
+    check(!works("NeonLight") && works("Contrast"), "a key it lacks: not; the pack's own settings always");
+    if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_page(0);
+    g_modCalls = 0;
+    frame(cb, 5);
+    check(g_modCalls == 0, "resource packs are not asked for on another page");
+    tmvs_test_page(8);
+    frame(cb, 30);
+    check(g_modCalls == 2 && g_knownCalls == bound, "the page opens: the list once, again with room for all 71 (" + std::to_string(g_modCalls) + " calls), no key again");
+    std::vector<packs::Pack> list;
+    check(tmvs_test_packs(list) && list.size() == 71 && list[0].environment == "Stadium" && list[0].name == "Pack 0" && list[0].detail == "0.0 MB" &&
+              list[70].environment == "Speed" && list[70].file == "Desert.ZIP" && list[70].name == "Desert" && list[70].detail.empty(),
+          "all 71 with their own copies of the names");
+    g_modFiles.resize(2);
+    tmvs_test_page(0);
+    frame(cb, 3);
+    g_modCalls = 0;
+    tmvs_test_page(8);
+    frame(cb, 10);
+    check(g_modCalls == 1, "opened again: asked again, once");
+    tmvs_test_page(0);
+    cb.shutdown();
+
+    // ---- an OpenTMF whose table ends before the two
+    OtmfHostApi without = makeHostKeys(true);
+    without.size = static_cast<uint32_t>(offsetof(OtmfHostApi, shader_host_key_known));
+    g_unknownKeys = today;
+    g_knownCalls = g_modCalls = 0;
+    cb = start(without);
+    check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "without shader_host_key_known: the fixed list");
+    if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_page(8);
+    frame(cb, 3);
+    list.clear();
+    check(!tmvs_test_packs(list) && g_knownCalls == 0 && g_modCalls == 0, "without get_mod_packs: our own search, no call past the table");
+    tmvs_test_page(0);
+    cb.shutdown();
+    // ---- both functions, with the keys OpenTMF 0a79c9a has: the same rows as the fixed list
+    cb = start(host);
+    check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "OpenTMF 0a79c9a: the same rows as the fixed list");
+    cb.shutdown();
+}
+
+// --exit <library> [shutdown]: the plugin as OpenTMF loads it, with split times on and their threads used, and then the
+// process ends, with or without shutdown. ctest looks at the exit code.
+static int exitTest(const char* library, bool shutdown) {
+#if defined(_WIN32)
+    HMODULE lib = LoadLibraryW(fs::u8path(library).c_str());
+    void* init = lib ? reinterpret_cast<void*>(GetProcAddress(lib, "otmf_plugin_init")) : nullptr;
+#else
+    void* lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    void* init = lib ? dlsym(lib, "otmf_plugin_init") : nullptr;
+#endif
+    check(init != nullptr, std::string("loaded: ") + library);
+    if (!init) return 1;
+    g_init = reinterpret_cast<decltype(g_init)>(init);
+    g_settings["Misc.Splits"] = "1";
+    static OtmfHostApi host = makeHostKeys(true);
+    addRace(host);
+    OtmfPluginCallbacks cb = start(host);
+    g_attached = true;
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    checkpoint(cb, 2000, 100.0f);
+    frame(cb, 30);
+    check(drawn("Split times##tmvs"), "split times drawn: their thread has been started");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // it is done, but nobody joined it
+    if (shutdown) cb.shutdown();
+    std::printf("%s, the process ends %s shutdown\n", g_failures ? "FAILED" : "passed", shutdown ? "after" : "without");
+    std::fflush(stdout);
+    return g_failures ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     g_data = argc > 1 ? argv[1] : "host_test_data";
     std::error_code ec;
@@ -815,9 +980,11 @@ int main(int argc, char** argv) {
     g_game.user_folder = userFolder.c_str();
     g_game.install_folder = "";
 
+    if (argc > 3 && !std::strcmp(argv[2], "--exit")) return exitTest(argv[3], argc > 4);
+
     const OtmfPluginInfo* info = otmf_plugin_info();
     check(info && std::strcmp(info->id, "tmvs-look") == 0, "plugin info: tmvs-look");
-    check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS), "caps: shader and game events");
+    check(info && (info->caps & OTMF_CAP_SHADER) && (info->caps & OTMF_CAP_GAME_EVENTS) && (info->caps & OTMF_CAP_FRAME), "caps: shader, game events, frame");
 
     // ---- a new installation on a day map; the host attaches the pack a few frames after init
     // the preset pictures where the package has them: thumbnails/ next to the library (here the test program)
@@ -833,6 +1000,11 @@ int main(int argc, char** argv) {
         g_attached = true;
         frame(cb, 3);
         g_hotkeys[1].cb(g_hotkeys[1].user);
+        for (int i = 5; i < argc; i++) { // Misc.Splits=1: a page with its parts open
+            const std::string a = argv[i];
+            const size_t eq = a.find('=');
+            if (eq != std::string::npos) tmvs_test_value(a.substr(0, eq).c_str(), static_cast<float>(std::atof(a.c_str() + eq + 1)));
+        }
         return takeShots(cb, argv[3], argv[4]);
     }
     check(g_panels.size() == 1 && std::string(g_panels[0].key) == "look" && (g_panels[0].flags & OTMF_PANEL_MENU_PAGE), "one entry under Mods (the pages are in the window)");
@@ -1001,8 +1173,9 @@ int main(int argc, char** argv) {
         frame(cb);
         check(g_params["MSAASamples"].v[0] == 4.0f, "... and 4 again with it on");
     }
-    // ---- the cost per effect: asked for only while it is on screen
+    // ---- the cost per effect: asked for only while it is on screen (auto quality asks only in a race)
     {
+        g_gameState = OTMF_STATE_MAIN_MENU;
         if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
         tmvs_test_page(0);
         frame(cb, 2);
@@ -1018,6 +1191,7 @@ int main(int argc, char** argv) {
         const int calls = g_timesCalls;
         frame(cb, 3);
         check(g_timesCalls == calls, "... and not any more on another page");
+        g_gameState = OTMF_STATE_SOLO_RACE;
         cost::Times t;
         cost::add(t, "scene/opaque", 3.0f);
         cost::add(t, "tmvs/BilateralBlur", 0.5f);
@@ -1232,6 +1406,11 @@ int main(int argc, char** argv) {
     check(!g_loadLookCalls.empty() && g_loadLookCalls.back() == "dreamy-extreme", "ABI 1.0: shader_load_look(\"dreamy-extreme\")");
     check(near(g_params["Contrast"].v[0], expected("Dreamy", 3, F_Contrast)), "ABI 1.0: Contrast = Dreamy Extreme");
     cb.shutdown();
+
+    hostListTests();
+    raceTests();
+    autoQualityTests();
+    check(g_wrongType.empty(), "still every param with its type");
 
     ImGui::DestroyContext();
     std::printf("%s (%d failed)\n", g_failures ? "FAILED" : "passed", g_failures);

@@ -110,4 +110,12 @@ bool decodeFile(const std::string& path, int maxWidth, std::vector<unsigned char
     return true;
 }
 
+bool inflateRaw(const void* data, size_t size, size_t expected, std::vector<unsigned char>& out) {
+    if (size > 0x7fffffff || expected > 0x7fffffff) return false;
+    out.resize(expected);
+    const int n = stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), static_cast<int>(expected),
+                                                   static_cast<const char*>(data), static_cast<int>(size));
+    return n == static_cast<int>(expected);
+}
+
 } // namespace thumbs

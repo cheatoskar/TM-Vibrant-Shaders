@@ -9,7 +9,7 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 
 | TMVS (settings) | Pass(es) | Slot |
 |---|---|---|
-| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `focus` (the host's PS_Focus, eased), `dof-blur`, `dof-smooth`, in photo mode `dof-photo-blur`, `dof-photo-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
+| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `focus` (the host's PS_Focus, eased), `dof-blur`, `dof-smooth`, in photo mode and the video export `dof-photo-blur`, `dof-photo-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
 | Bloom: `Bloom`, `BloomRadius` | `bloom-down-1..6`, `bloom-up-5..1` (PS_BloomDown, PS_BloomUp) | hdr |
 | Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
 | Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
@@ -45,7 +45,7 @@ TMVS settings the pack does not have as a param (config.cpp line of the field in
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); the video export
 `VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
-`AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness` (154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
+`RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 `RoadSheenFix` (default 1) and `TextureFiltering` (0-16, default 0) are params bound to the host's engine switches
@@ -84,9 +84,9 @@ already draws itself (its improved look), the rest needs host functions. Differe
   closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). The focus
   distance is the host's input `focus` (OpenTMF 4f20ce6, PLUGIN-API 8.3): PS_Focus with `tmvs.DofAutofocus` (car) and
   `tmvs.FocusDistance`, eased as in TMVS. Where it is 0 (the host's TMVS chain does not run) the shader measures the
-  middle itself, not eased. No target of the pack may be called `focus`: the host's input wins. Photo mode
-  (`frame.mode.w`) blurs at full resolution with 64 and 32 samples, as TMVS does. Not in the pack: full resolution in
-  the video export (TMVS has it there too); camera motion blur (the host's, `tmvs.MotionBlur`).
+  middle itself, not eased. No target of the pack may be called `focus`: the host's input wins. Photo mode and the
+  video export (`frame.mode.w` 1, in the export since OpenTMF 8c726c0) blur at full resolution with 64 and 32 samples,
+  as TMVS does. Not in the pack: camera motion blur (the host's, `tmvs.MotionBlur`).
 - **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
   sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
   stay away.
@@ -190,7 +190,24 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     an open popup takes it first, menu.cpp:1397). On an OpenTMF without it the keys and Esc stay the game's.
   - A page's own window that is kept open without the menu holds it only while the pointer is over the window. That is
     when TMVS shows its pointer (overlay.cpp:1043). Held all the time, the game would never get Esc.
+- `src/autoquality.*`: `src/autoquality.cpp` with the same effects, order, thresholds and waits (20 s after a start or a
+  pause, 4 s after a hitch). It measures in `on_frame` with its own clock and lowers only the copy of the settings that
+  goes to the host, so nothing of it is saved. `src/gpu_passes.*` gives it OpenTMF's `gpu_times` under TMVS' pass names, so
+  it cuts by measured cost and turns nothing off when the game or the CPU holds the frame rate back. It asks only in a
+  race with auto quality on. While OpenTMF has no times yet it decides nothing. On a GPU without timestamps
+  (NOT_SUPPORTED) it takes TMVS' path for such drivers: one effect per decision, without that check.
+- `src/misc.*`, `src/splits.cpp`, `src/confetti.cpp`, `src/replay.*`: the split times, the Session panel and the finish
+  effects of `src/misc/`, drawn in `draw_overlay` in OpenTMF's theme.
+  - `src/race.*` gives them the race: `get_car_state`, `get_checkpoint_times`, the ghosts' times and the events.
+  - Best runs are in `<data>/plugins/data/tmvs-look/splits/<uid>.txt`, in TMVS' format.
+  - The replays for "Replay file" and your best sectors come from TrackMania's `Tracks/Replays`, OpenTMF's `replays`
+    folder and `<data>/plugins/data/tmvs-look/Replays`. They are only read, on a thread.
+  - No checkpoint positions, no minimap, no line: only times and speeds.
 - Tests (`native/build.cmd`):
+  - `tmvs_autoquality_test`: `tools/aqtest.cpp`, plus order, waits, blocking the path with GPU times and the pass names.
+  - `tmvs_replay_test`: `tools/replaytest.cpp`; with files or folders as arguments it reads real replays.
+  - `tmvs_exit_test`, `tmvs_exit_shutdown_test`: a process that loads the built library, uses split times and ends,
+    without and with `shutdown`. The exit code has to be 0 (a thread nobody joined ended the game with 0xC0000409).
   - `tmvs_model_test` covers the model. It also holds share codes, map codes and preset files to `tests/tmvs_codes.txt`,
     which the mod's own code wrote (`tmvs_presetdump --codes`): every built-in preset at every Intensity, and twelve
     looks with most settings moved.
@@ -213,9 +230,15 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - every built-in preset's picture loads from `thumbnails/` beside the library;
     - a preset's own picture: when it is asked for, saved, and given up;
     - the Author's Shader in a race and in the editor, and "Set as Author's Shader";
-    - GPU times are asked for only while they are on screen;
+    - GPU times are asked for only while they are on screen or auto quality works;
+    - whole races: checkpoints, a late finish event, restarts, a respawn, a new best, ghosts, photo mode, watching a
+      replay, another map, the menus, a restart of the game;
+    - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
+    - the rows' state and the resource packs with OpenTMF's own answers (`shader_host_key_known`, `get_mod_packs`) and
+      without the two functions;
+    - the pack's passes and host keys in the generated tables are those of `plugin.json`;
     - the resource packs in a folder and how the choices are saved.
-  - `tmvs_host_test <data> --shots <out> <repo>` draws every page in every theme without a graphics card, one PNG per
+  - `tmvs_host_test <data> --shots <out> <repo> [key=value ...]` draws every page in every theme without a graphics card, one PNG per
     page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side.
 - Builds:
   - `tmvs-look.dll` (Windows x64, MSVC, static runtime)
@@ -265,7 +288,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   preset's own look is taken: TMVS would also take a card's hover preview.
 - GPU cost per effect (menu.cpp:85): OpenTMF's `gpu_times`, its passes and the pack's in TMVS' groups. The game's own
   scene is left out of the total.
-- Resource packs: the choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
+- Resource packs: the list comes from OpenTMF (`get_mod_packs`), once each time the page opens and with "Refresh". An
+  OpenTMF without it: my own search in the player's `Skins`. The choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
   inside the ZIP.
 - Photo mode is OpenTMF's own (F6); its settings are the keys `tmvs.Photo*`. Hi-res photos, the compare split and the
   photo keys wait for OpenTMF.
@@ -276,6 +300,12 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   readable. With a blur it is TMVS' tint (62 %) again, without a new build.
 - Video, Resource packs, Misc and Clips are always in the bar. TMVS hides them in a game without their part
   (menu.cpp:3230-3237); here their rows say what waits for OpenTMF.
+- Split times: "Record (TMX, auto)" compares with my best. The TMX download needs the `network` permission, which this
+  package does not ask for.
+- Split times: the speed at a checkpoint is the car's in the frame that reports it. A ghost has times but no speeds.
+- Auto quality on a GPU without timestamps cannot see that the CPU or a frame limit holds the frame rate back.
+- Auto quality: OpenTMF's GPU times are averages over a quarter second. TMVS' passes the host has no own pass for
+  (ClearWater) count as 0 ms, so auto quality leaves them on.
 - Preset files copied over from TMVS are rewritten as UTF-8 when the menu finds them (TMVS writes Windows' code page):
   OpenTMF reads UTF-8 only. Back in TMVS the settings are the same; umlauts in the description line show wrong there.
 - Built-in slugs (`vibrant`, `golden-hour`, …) are rejected as names for your presets. The host would otherwise
@@ -283,21 +313,20 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 
 ### Waits for OpenTMF
 
-Every row without a host key shows "Needs OpenTMF" and is greyed out. The rows bound to a key OpenTMF is building
-show "Waits for OpenTMF":
+A row OpenTMF has no function or host key for shows "Not in OpenTMF yet" and is greyed out. For the settings the pack
+binds to a host key (`tmvs.<Key>`), the menu asks OpenTMF once at the start with `shader_host_key_known`: a key it knows
+frees the row, without a new build. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
+OpenTMF 0a79c9a does not know these; without the function they are the fixed list `kWaiting` in menu_pages.cpp:
 
 - NeonTrail, TrailColor, TrailWidth, TrailTyres, TrailDuration, TrailKeepRuns
 - CasterAlphaTest, GameSkyClouds, OverlapFix
 - MSAASamples (0 while Anti-aliasing is off), RenderScale, FsrSharpness
 
-A key OpenTMF has comes off the list `kWaiting` in menu_pages.cpp; nothing else changes.
-
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 
-- auto quality
 - real night, moon
 - video export, clips, photo mode's hi-res photos and compare split
-- minimap and finish effects
+- minimap (replays and video export only)
 
 ## How close it is
 
@@ -761,6 +790,7 @@ the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
 **Video export:** TMVS takes the same blur there (`best = in.photo || in.video`, src/pipeline.cpp:4114; `in.video` is
 `g_exporting`, src/plugin.cpp:5998), unless its lens depth of field runs (`VideoLensDof` and `VideoOwnFrames`, both on by
 default, with 16 samples a frame or more, src/plugin.cpp:607): then the screen blur is off (pipeline.cpp:4129), which
-OpenTMF has no counterpart for. The pack needs no change for it: with `frame.mode.x` 3 and `frame.mode.w` 1 it already
-does this. The host has to set both while it exports; until then the export stays at half resolution.
-Measured as above against `tmvs_preview --video` (462, 463): 0.33 and 0.33, today's half resolution 0.46 and 0.39.
+OpenTMF has no counterpart for. OpenTMF sets `frame.mode.x` 3 and `frame.mode.w` 1 while it exports (8c726c0), so the
+pack does this there; an older one exports at half resolution.
+Measured as above against `tmvs_preview --video` (462, 463): 0.33 and 0.33, the half resolution 0.46 and 0.39.
+Not checked: a video exported by OpenTMF with it.

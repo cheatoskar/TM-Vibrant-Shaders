@@ -57,7 +57,9 @@ function(tmvs_flags target)
 endfunction()
 
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp ${MODEL})
+# auto quality; the Misc page's tools (split times, finish effects) with the race from the plugin API
+set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp)
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.
@@ -92,7 +94,19 @@ tmvs_flags(tmvs_host_test)
 target_link_libraries(tmvs_host_test PRIVATE imgui tmvs_thumbs)
 target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${PACK}" TMVS_TEST_THUMBS="${CMAKE_CURRENT_SOURCE_DIR}/../../thumbnails")
 
+# Auto quality on made-up frame sequences; the replay reader (files or folders as arguments: real replays too).
+add_executable(tmvs_autoquality_test tests/autoquality_test.cpp src/autoquality.cpp src/gpu_passes.cpp src/cost.cpp src/plugin_log.cpp ${MODEL})
+tmvs_flags(tmvs_autoquality_test)
+add_executable(tmvs_replay_test tests/replay_test.cpp src/tmvs_ui.cpp src/cost.cpp ${FEATURES} ${MODEL})
+tmvs_flags(tmvs_replay_test)
+target_link_libraries(tmvs_replay_test PRIVATE imgui tmvs_thumbs)
+
 if(TMVS_RUN_TESTS)
+    add_test(NAME tmvs_autoquality_test COMMAND tmvs_autoquality_test)
+    add_test(NAME tmvs_replay_test COMMAND tmvs_replay_test)
     add_test(NAME tmvs_model_test COMMAND tmvs_model_test ${CMAKE_BINARY_DIR}/model_test_data)
     add_test(NAME tmvs_host_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/host_test_data)
+    # the process ends with the library loaded and split times on: exit code 0
+    add_test(NAME tmvs_exit_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/exit_test_data --exit $<TARGET_FILE:tmvs_look>)
+    add_test(NAME tmvs_exit_shutdown_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/exit_shutdown_test_data --exit $<TARGET_FILE:tmvs_look> shutdown)
 endif()

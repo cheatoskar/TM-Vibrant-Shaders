@@ -1,5 +1,5 @@
 // Pictures of the menu without a game or a graphics card: ImGui's draw lists drawn in software and written as PNG.
-//   tmvs_host_test <data folder> --shots <out folder> <repo folder>
+//   tmvs_host_test <data folder> --shots <out folder> <repo folder> [Misc.Splits=1 ...]
 // One file per theme, page and scroll position at 1920 x 1080, named like tools/menupreview.cpp's (the mod's own menu),
 // so the two can be laid side by side.
 #pragma once

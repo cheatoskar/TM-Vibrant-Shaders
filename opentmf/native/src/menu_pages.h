@@ -7,6 +7,7 @@
 
 #include "horizon_plugin.h"
 #include "imgui.h"
+#include "packs.h"
 #include "tmvs_model.h"
 
 namespace tmvs {
@@ -26,25 +27,26 @@ struct MenuContext {
     // The comments of the map open in the editor (false: none open), and putting new ones there. Null: not in this OpenTMF.
     bool (*mapComments)(std::string& comments) = nullptr;
     bool (*setMapComments)(const std::string& comments) = nullptr;
+    bool (*modPacks)(std::vector<packs::Pack>& out) = nullptr;   // OpenTMF's own list (get_mod_packs); null: we look ourselves
     std::string userFolder;            // the player's TrackMania folder (Skins, Tracks)
     std::string dataFolder;            // <data>/plugins/data/tmvs-look
     std::string version;
     bool showOverlay = false;          // the menu window (TMVS: config.showOverlay, F8; not saved)
     bool keyboardCaptured = false;     // capture_keyboard holds the keys for the window: Esc closes it
+    const char* autoQualityReduced = nullptr; // the effects auto quality turned off, nullptr none
     bool windowsKept = false;          // a page's own window stays on screen with the menu closed
     int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
 };
 
-// Works: OpenTMF does it. WaitsHost: bound to a host key OpenTMF is building. NeedsHost: no host key or function yet.
+// Works: OpenTMF does it. WaitsHost: bound to a host key this OpenTMF does not have. NeedsHost: no host key or function yet.
 // Locked: OpenTMF always has one state (it renders itself), shown with a note.
 enum class Support { Works, WaitsHost, NeedsHost, Locked };
 Support support(const FieldDef& f);
+// Asks once, at the start, which host keys (tmvs.<key>) this OpenTMF has. Null: it cannot say, a fixed list counts.
+void askHostKeys(bool (*known)(const char* key));
 bool supported(const FieldDef& f); // in OpenTMF's menu at all (menu.cpp supported + the TMNF host's rule)
 float lockedValue(const FieldDef& f);
 const char* lockedNote(const FieldDef& f);
-
-extern const char* const kNeedsHost;  // the status line under an entry OpenTMF has no function for yet
-extern const char* const kWaitsHost;  // ... under one bound to a host key OpenTMF is building
 
 void drawShadersPage(MenuContext& m);
 void drawCustomizePage(MenuContext& m);

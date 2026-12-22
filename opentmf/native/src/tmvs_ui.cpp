@@ -698,14 +698,17 @@ bool pick(const char* label, int* value, const char* const* items, int count) {
     return ImGui::Combo(label, value, items, count);
 }
 
-void noteAfter(const char* note) {
-    if (!note || !*note || stadium()) return;
+void noteAfter(const char* note, const char* shorter, bool plain) {
+    if (!note || !*note || (stadium() && !plain)) return;
     ImFont* f = themeFont(g_theme.fontSmall);
     const float size = std::floor(ImGui::GetFontSize() * 0.85f);
-    const float w = f->CalcTextSizeA(size, FLT_MAX, 0.0f, note).x;
     const ImVec2 last = ImGui::GetItemRectMax();
     const float right = ImGui::GetCurrentWindow()->WorkRect.Max.x;
-    if (last.x + 8.0f * g_scale + w > right) return;
+    const auto fits = [&](const char* t) { return last.x + 8.0f * g_scale + f->CalcTextSizeA(size, FLT_MAX, 0.0f, t).x <= right; };
+    if (!fits(note)) {
+        if (std::strcmp(note, kNeedsHost) || !fits(shorter)) return; // the tooltip has it
+        note = shorter;
+    }
     const ImVec2 at(last.x + 8.0f * g_scale, std::floor(ImGui::GetItemRectMin().y + (ImGui::GetItemRectSize().y - size) * 0.5f));
     ImGui::GetWindowDrawList()->AddText(f, size, at, ImGui::GetColorU32(ImGuiCol_TextDisabled), note);
 }

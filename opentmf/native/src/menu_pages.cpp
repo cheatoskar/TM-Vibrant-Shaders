@@ -12,13 +12,12 @@
 
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
+#include "misc.h"
 #include "packs.h"
 #include "tmvs_ui.h"
 
 namespace tmvs {
 
-const char* const kNeedsHost = "Needs OpenTMF";
-const char* const kWaitsHost = "Waits for OpenTMF";
 
 namespace {
 
@@ -86,8 +85,8 @@ bool confirm(const char* title, const std::string& question, const char* yes) { 
 // A row's status: the hint OpenTMF needs, a locked state's note.
 const char* statusOf(const FieldDef& f) {
     switch (support(f)) {
-        case Support::NeedsHost: return kNeedsHost;
-        case Support::WaitsHost: return kWaitsHost;
+        case Support::NeedsHost:
+        case Support::WaitsHost: return kNeedsHost;
         case Support::Locked: return lockedNote(f);
         default: return nullptr;
     }
@@ -297,7 +296,7 @@ struct Greyed {
 };
 void hostTip(const char* tip) {
     const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    ui::noteAfter(kNeedsHost);
+    ui::noteAfter(kNeedsHost, "Not yet", true);
     if (hovered) ui::showTip((tip ? std::string(tip) + "\n\n" + kNeedsHost : std::string(kNeedsHost)).c_str());
 }
 bool hostSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
@@ -395,8 +394,8 @@ void savePresetPopup(MenuContext& m) {
         bool enter = ImGui::InputTextWithHint("##name", "name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SetNextItemWidth(360.0f * s_scale);
         enter |= ImGui::InputTextWithHint("##description", "Description (optional)", description, 141, ImGuiInputTextFlags_EnterReturnsTrue);
-        // TMVS: "The current game view becomes its picture." OpenTMF has no screenshot for plugins yet.
-        ImGui::TextDisabled("No picture: %s.", kNeedsHost);
+        if (m.canPicture) ImGui::TextDisabled("The current game view becomes its picture.");
+        else ImGui::TextDisabled("No picture: not in OpenTMF yet."); // an OpenTMF without capture_view
         if (ImGui::Button("Save") || enter) {
             if (m.config->saveUserPreset(name, description)) {
                 g_descriptions.erase(sanitizeName(name));
@@ -771,17 +770,29 @@ const LockedField* lockedField(const FieldDef& f) {
     }
     return nullptr;
 }
-// Bound in plugin.json to keys OpenTMF builds on 21./22.12.2026 (the list of what it has to provide). A key OpenTMF has
-// comes off this list, nothing else.
+// Bound in plugin.json to keys an OpenTMF without shader_host_key_known does not have. A newer one is asked instead.
 const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
                                 "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
+bool g_keyMissing[kFieldCount] = {}; // the host key is not in this OpenTMF
 } // namespace
+
+void askHostKeys(bool (*known)(const char* key)) {
+    for (int i = 0; i < kFieldCount; i++) {
+        const FieldDef& f = kFields[i];
+        g_keyMissing[i] = false;
+        if (!f.hostKey) continue;
+        if (known) {
+            g_keyMissing[i] = !known((std::string("tmvs.") + f.key).c_str());
+            continue;
+        }
+        for (const char* key : kWaiting) g_keyMissing[i] |= same(key, f.key);
+    }
+}
 
 Support support(const FieldDef& f) {
     if (lockedField(f)) return Support::Locked;
-    for (const char* key : kWaiting) {
-        if (same(key, f.key)) return Support::WaitsHost;
-    }
+    if (g_keyMissing[&f - kFields]) return Support::WaitsHost;
+    if (same(f.key, "AutoQuality") || same(f.key, "TargetFPS")) return Support::Works; // autoquality.cpp, no param
     return f.inPack ? Support::Works : Support::NeedsHost;
 }
 
@@ -1193,9 +1204,13 @@ void drawMapsPage(MenuContext& m) {
                               s_result = setAuthorsShader(m) ? "Set. Save the map to keep it." : "No map open in the editor.";
                           }
                           ImGui::EndDisabled();
-                          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                              if (can) ImGui::SetTooltip("Stores the current preset in the map open in the editor.");
-                              else ImGui::SetTooltip("Stores the current preset in the map open in the editor.\n%s: copy the code into the map's comments.", kNeedsHost);
+                          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                              if (can) {
+                                  ImGui::SetTooltip("Stores the current preset in the map open in the editor.");
+                              } else {
+                                  ImGui::SetTooltip("Stores the current preset in the map open in the editor.\n%s: copy the code into the map's comments.", kNeedsHost);
+                              }
+                          }
                           ImGui::SameLine();
                           if (ImGui::Button("Copy code")) {
                               ImGui::SetClipboardText(c.mapTag().c_str());
@@ -1265,6 +1280,10 @@ void drawPerformancePage(MenuContext& m) {
     look |= drawKey(m, "RenderScale");
     look |= drawKey(m, "FsrSharpness");
     edited(m, look);
+    if (m.config->settings.on(F_AutoQuality)) {
+        if (m.autoQualityReduced) ImGui::TextWrapped("Turned off by auto quality: %s", m.autoQualityReduced);
+        else ImGui::TextDisabled("All effects on.");
+    }
     return false;
     }});
     panels.push_back({"Cost per effect", 14.0f, [] {
@@ -1351,10 +1370,13 @@ void drawPacksPage(MenuContext& m) {
     Config& config = *m.config;
     ui::pageTitle("Resource packs", "Texture mods from Skins\\<Environment>\\Mod, on every map.");
     static std::vector<packs::Pack> s_packs;
-    static bool s_scanned = false;
-    if (ImGui::Button("Refresh") || !s_scanned) {
-        s_packs = packs::scan(m.userFolder);
-        s_scanned = true;
+    static int s_frame = -2;
+    const int now = ImGui::GetFrameCount();
+    const bool opened = now - s_frame > 1 || now < s_frame; // not drawn in the last frame: the page opens
+    s_frame = now;
+    if (ImGui::Button("Refresh") || opened) {
+        s_packs.clear();
+        if (!m.modPacks || !m.modPacks(s_packs)) s_packs = packs::scan(m.userFolder);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Finds new packs.");
     ImGui::SameLine(0.0f, 20.0f * s_scale);
@@ -1431,32 +1453,41 @@ void drawPacksPage(MenuContext& m) {
 }
 
 // --- Misc (src/misc/misc.cpp:432) ----------------------------------------------------------------------------------------
+// A value of the minimap: saved under its key, needs OpenTMF.
+bool waitingSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
+    bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f;
+    if (ui::switchRow(label, &v, tip, kNeedsHost)) m.config->setValue(key, v ? 1.0f : 0.0f);
+    return v;
+}
+void waitingSlider(MenuContext& m, const char* key, const char* label, float fallback, float lo, float hi, const char* format, const char* tip) {
+    float v = m.config->value(key, fallback);
+    if (ui::sliderRow(label, &v, lo, hi, format, tip, kNeedsHost)) m.config->setValue(key, v);
+}
+
 void drawMiscPage(MenuContext& m) {
-    ImGui::TextWrapped("Only the track's shape and your times: no checkpoint positions, no ghost paths. Drag and resize the windows while this menu is open.");
-    ImGui::Spacing();
-    ImGui::SeparatorText("Minimap");
-    if (hostSwitch(m, "Misc.Minimap", "Minimap", false, "In replays and exported videos, never while you drive.")) {
-        hostSlider(m, "Misc.MinimapSize", "Size", 260.0f, 120.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
-        hostSlider(m, "Misc.MinimapOpacity", "Opacity", 0.85f, 0.2f, 1.0f, "%.2f", nullptr);
-        hostSwitch(m, "Misc.MinimapAttached", "Top right##minimap", true, "Off: where you drag it. Videos keep it top right.");
-        hostSwitch(m, "Misc.MinimapTextured", "Real look", true, "The blocks as the game draws them, seen from above. Off: plain squares.");
-        if (hostSwitch(m, "Misc.MinimapAutoZoom", "Auto zoom", true, "Follows the car: closer when slow, wider when fast. Off: the whole map.")) {
-            hostSlider(m, "Misc.MinimapZoom", "Zoom", 1.0f, 0.5f, 2.0f, "%.2fx", nullptr);
-            hostSwitch(m, "Misc.MinimapRotate", "Rotate with car", true, "The car points up. Off: north up.");
-        }
-    }
-    ImGui::SeparatorText("Split times");
-    if (hostSwitch(m, "Misc.Splits", "Split times", false, "Your time at each checkpoint against a reference, and each sector after the finish.")) {
-        hostSlider(m, "Misc.SplitWidth", "Width", 260.0f, 160.0f, 800.0f, "%.0f px", nullptr);
-        hostSlider(m, "Misc.SplitOpacity", "Opacity##splits", 1.0f, 0.2f, 1.0f, "%.2f", "The background of the split times and the Session panel.");
-        hostSwitch(m, "Misc.SplitBar", "Sector clock", true, "Time in the current sector against the reference's sector time.");
-        hostSwitch(m, "Misc.SplitAttached", "Top right", true, "Off: where you drag it.");
-        if (hostSwitch(m, "Misc.Session", "Session panel", true, "Attempts, best, median and last times, theoretical best, sector speeds."))
-            hostSwitch(m, "Misc.SessionAttached", "Attach to split times", true, "Sits under the split times and moves with them.");
-    }
-    ImGui::SeparatorText("Finish effects");
-    static const char* const kEffects[] = {"Off", "Subtle", "Big"};
-    hostCombo(m, "Misc.FinishEffect", "Finish effect", 0, kEffects, 3, "Confetti at the finish, fireworks for a new best. Never in photos or videos.");
+    ui::pageTitle("Misc", "Drag and resize the windows while this menu is open.");
+    Panels panels;
+    panels.push_back({"Split times", misc::splitsOn() ? 12.0f : 1.5f, [] {
+                          misc::drawSplitsPanel();
+                          return false;
+                      }});
+    panels.push_back({"Finish effects", 2.5f, [] {
+                          misc::drawFinishPanel();
+                          return false;
+                      }});
+    panels.push_back({"Minimap", m.config->value("Misc.Minimap", 0.0f) != 0.0f ? 9.0f : 1.5f, [&m] {
+                          if (!waitingSwitch(m, "Misc.Minimap", "Minimap", false, "In replays and exported videos, never while you drive.")) return false;
+                          waitingSlider(m, "Misc.MinimapSize", "Size", 260.0f, 120.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
+                          waitingSlider(m, "Misc.MinimapOpacity", "Opacity", 0.85f, 0.2f, 1.0f, "%.2f", "How solid the map is.");
+                          waitingSwitch(m, "Misc.MinimapAttached", "Top right", true, "Off: where you drag it. Videos keep it top right.");
+                          waitingSwitch(m, "Misc.MinimapTextured", "Real look", true, "The blocks as the game draws them, seen from above. Off: plain squares.");
+                          if (waitingSwitch(m, "Misc.MinimapAutoZoom", "Auto zoom", true, "Follows the car: closer when slow, wider when fast. Off: the whole map.")) {
+                              waitingSlider(m, "Misc.MinimapZoom", "Zoom", 1.0f, 0.5f, 2.0f, "%.2fx", "Closer or wider than auto zoom picks.");
+                              waitingSwitch(m, "Misc.MinimapRotate", "Rotate with car", true, "The car points up. Off: north up.");
+                          }
+                          return false;
+                      }});
+    ui::panelColumns(panels, 420.0f);
 }
 
 // --- Clips (src/clips/clips.cpp:1072, defaults src/clips/settings.h:10) ----------------------------------------------------
@@ -1871,7 +1902,7 @@ void drawWindowHeader(MenuContext& m, float sc) {
     ImGui::TextDisabled("%s", m.version.c_str());
 
     char fps[96];
-    std::snprintf(fps, sizeof(fps), "%.0f FPS", ImGui::GetIO().Framerate);
+    std::snprintf(fps, sizeof(fps), config.settings.on(F_AutoQuality) && m.autoQualityReduced ? "%.0f FPS  effects lowered" : "%.0f FPS", ImGui::GetIO().Framerate);
     const float h = ImGui::GetFrameHeight();
     const float right = ImGui::GetContentRegionMax().x;
     const float switchW = h * 1.8f, buttonW = h;

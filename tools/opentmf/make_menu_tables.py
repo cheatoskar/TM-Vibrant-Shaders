@@ -83,7 +83,7 @@ def main():
     assert len(raw) == 15 and kept, "run tools/presetdump.cpp with --raw and --kept first"
     keys = {f["key"] for f in every}
     for name in pack:
-        assert name in keys or name in ("Lut", "LutAmount", "Enabled", "DebugView"), "pack param without a TMVS field: " + name
+        assert name in keys or name in ("Lut", "LutAmount", "Enabled", "DebugView") or name.startswith("Photo"), "pack param without a TMVS field: " + name
     passes = [q["name"] for q in manifest["shader"]["passes"] if "name" in q]
     luts = [l["name"] for l in manifest["shader"]["luts"]]
 
@@ -102,6 +102,7 @@ def main():
             "    float min, max;", "    float def[3];   // src/settings.h default", "    const char* tip; // src/menu.cpp tooltipFor",
             "    bool inPack;     // a param of the pack (shader_set_*), named as the key",
             "    PackType packType; // its type in plugin.json: which shader_set_* takes it",
+            "    bool hostKey;    // the pack binds it to the host key tmvs.<key>",
             "    bool kept;       // applyPreset keeps it (an installation setting)",
             "    int line;        // src/config.cpp line of the field (0: not in the table)", "};",
             "struct BuiltInInfo {", "    const char* name;", "    const char* slug; // the pack's look file", "    const char* blurb;",
@@ -132,10 +133,11 @@ def main():
         ptype = pack[f["key"]]["type"] if f["key"] in pack else None
         ptype = {None: "kPackNone", "float": "kPackFloat", "bool": "kPackInt", "int": "kPackInt", "enum": "kPackInt",
                  "color": "kPackVec4", "vec4": "kPackVec4"}[ptype]
-        out.append('    {"%s", "%s", "%s", %s, %s, %s, {%s}, %s, %s, %s, %s, %d},' % (
+        out.append('    {"%s", "%s", "%s", %s, %s, %s, {%s}, %s, %s, %s, %s, %s, %d},' % (
             f["key"], f["label"], f["cat"], kinds[f["kind"]], c_float(f["min"]), c_float(f["max"]),
             ", ".join(c_float(x) for x in d), tips.get(f["key"], "nullptr"), "true" if f["key"] in pack else "false",
-            ptype, "true" if f["key"] in kept else "false", f["line"]))
+            ptype, "true" if pack.get(f["key"], {}).get("host") == "tmvs." + f["key"] else "false",
+            "true" if f["key"] in kept else "false", f["line"]))
     out.append("};")
     out.append("")
     out.append("// src/menu.cpp tooltipFor: the texts that are not a field's.")

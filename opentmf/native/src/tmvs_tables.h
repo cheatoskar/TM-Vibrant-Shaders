@@ -16,6 +16,7 @@ struct FieldDef {
     const char* tip; // src/menu.cpp tooltipFor
     bool inPack;     // a param of the pack (shader_set_*), named as the key
     PackType packType; // its type in plugin.json: which shader_set_* takes it
+    bool hostKey;    // the pack binds it to the host key tmvs.<key>
     bool kept;       // applyPreset keeps it (an installation setting)
     int line;        // src/config.cpp line of the field (0: not in the table)
 };
