@@ -45,9 +45,16 @@ fn sun_fade() -> f32 {
 
 // TMVS c9: the preset's sun colour, blended towards the game's light colour (its brightness the preset's).
 fn sun_colour() -> vec3<f32> {
-    let game = frame.sun_color.rgb;
-    let game_luma = luma(game);
     let preset = params.SunColor.rgb;
+    // The black hole's light: the warm white of its inner disk (src/pipeline.cpp:672-676, blackHoleLights in pipeline.h:217).
+    if ((params.SkyMode == 3 || params.SkyMode == 5) && params.SkyEffectSize > 0.0) {
+        return vec3<f32>(1.0, 0.8, 0.6) * (luma(preset) / 0.83);
+    }
+    // TMVS blends the light's colour as the game sets it (src/plugin.cpp:7739, src/pipeline.cpp:664-671); the host's is
+    // linearised.
+    let lin = max(frame.sun_color.rgb, vec3<f32>(0.0));
+    let game = select(1.055 * pow(lin, vec3<f32>(1.0 / 2.4)) - 0.055, lin * 12.92, lin <= vec3<f32>(0.0031308));
+    let game_luma = luma(game);
     if (game_luma <= 1e-3) {
         return preset;
     }

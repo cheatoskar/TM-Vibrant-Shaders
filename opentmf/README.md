@@ -113,7 +113,13 @@ already draws itself (its improved look), the rest needs host functions. Differe
   keeping (`u_Pass1.z`: ESWC, Sunrise, Original) and the HDR10 branch neither.
 - **LUT:** `Lut` picks a LUT by index (`lut:@Lut`): the pack's own (index 0 is the identity) and then the player's
   `.cube` files from `<data>/plugins/data/tmvs-look/luts` (TMVS' `luts` folder), -1 = none.
-- **Auto exposure at night** takes `frame.mood.x` = Night for TMVS' `nightSky || mapNight` (src/pipeline.cpp:698).
+- **Auto exposure at night** takes `frame.mood.x` = Night for TMVS' `nightSky || mapNight` (src/pipeline.cpp:698). So a
+  night sky (Sky 2 - 4) on a day map keeps the full auto exposure here.
+- **Sun colour of the split toning:** the host's `frame.sun_color` is linearised, TMVS blends the light's colour as the game
+  sets it (src/plugin.cpp:7739, src/pipeline.cpp:664-671), so `final.wgsl` turns it back first. Until 2026-12-22 it did not,
+  and bright areas came out too warm. My comparison missed it because `wgsl-check` handed the pack the raw colour too; it
+  linearises it now, as the host does. The black hole's own colour (pipeline.cpp:672-676) is in as well; its place in the
+  sky is not known to the pack, so the lens flare still follows the map's sun.
 - **Grain** is the same hash as TMVS and the same clock (`frame.time.x`), the noise is the same function.
 
 The host requirements are in my hand-off list for the OpenTMF side (not in this repo).

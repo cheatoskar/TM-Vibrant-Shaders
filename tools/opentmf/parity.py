@@ -47,6 +47,8 @@ EFFECTS = [
     ("white-balance", "Temperature=0.5 Tint=-0.4"),
     ("lift-gamma-gain", "Lift=0.04 Gamma=1.2 Gain=1.15"),
     ("split-toning", "SplitToning=1"),
+    ("split-toning-game-sun", "SplitToning=1 GameSunColor=1"),
+    ("split-toning-black-hole", "SplitToning=1 GameSunColor=1 SkyMode=3 SkyEffectSize=1"),
     ("tone-knee", "ToneKnee=0.85"),
     ("bloom", "Bloom=0.3 BloomRadius=0.9"),
     ("chromatic-aberration", "ChromaticAberration=1"),

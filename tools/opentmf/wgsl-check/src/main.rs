@@ -588,6 +588,11 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err("depth.r32 does not match color.png".into());
     }
     let f = |k: &str, i: usize| fj[k][i].as_f64().unwrap_or(0.0) as f32;
+    // The capture holds the light as the game set it; the host's frame.sun_color is linearised.
+    let sun = |i: usize| {
+        let c = f("sun_color", i);
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
     let near = fj["near"].as_f64().unwrap_or(0.1) as f32;
     let frame_bytes = |slot: f32| -> Vec<u8> {
         let night = if mood > 2.5 { 1.0 } else { 0.0 };
@@ -598,7 +603,7 @@ fn run(args: &[String]) -> Result<(), String> {
             near, 0.0, near, 0.0, // depth_lin: linear = z / (d + w)
             f("tan_half_fov", 0), f("tan_half_fov", 1), w as f32 / h as f32, 0.0, // view
             f("sun_uv", 0), f("sun_uv", 1), 1.0, fj["sun_above"].as_f64().unwrap_or(1.0) as f32, // sun
-            f("sun_color", 0), f("sun_color", 1), f("sun_color", 2), 0.0, // sun_color
+            sun(0), sun(1), sun(2), 0.0, // sun_color
             f("sun_view", 0), f("sun_view", 1), f("sun_view", 2), 0.0, // sun_view
             0.6, 0.65, 0.7, 0.0, // fog
             mood, night, sunset, 0.0, // mood
