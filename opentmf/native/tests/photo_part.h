@@ -159,13 +159,13 @@ const char* const kPhotoPanel = "##tmvsPhotoPanel";
 const char* const kSplitMine = "##tmvsSplitMine";
 const char* const kSplitOther = "##tmvsSplitOther";
 
-// The pointer on a control of the panel: down its left side until the control is under it.
-bool pointAt(const OtmfPluginCallbacks& cb, const char* label) {
+// The pointer on a control of the panel: down it, x px from its left side, until the control is under it.
+bool pointAt(const OtmfPluginCallbacks& cb, const char* label, float x = 24.0f) {
     ImGuiWindow* w = ImGui::FindWindowByName(kPhotoPanel);
     if (!w) return false;
     const ImGuiID id = w->GetID(label);
     for (float y = w->Pos.y + 2.0f; y < w->Pos.y + w->Size.y; y += 4.0f) {
-        ImGui::GetIO().AddMousePosEvent(w->Pos.x + 24.0f, y);
+        ImGui::GetIO().AddMousePosEvent(w->Pos.x + x, y);
         frame(cb);
         if (ImGui::GetCurrentContext()->HoveredId == id) return true;
     }
@@ -251,7 +251,7 @@ void photoTests() {
     check(drawn(kPhotoPanel), "... and shows it again");
     pointAway(cb);
     check(g_keyboardHeld == 0, "the pointer elsewhere: the keyboard is the game's");
-    check(pointAt(cb, "Zoom"), "Zoom is in the panel");
+    check(pointAt(cb, "Zoom", 90.0f), "Zoom is in the panel"); // right of its grab, which stands at 1x
     frame(cb);
     check(g_keyboardHeld == 1, "the pointer on the panel: OpenTMF shows its pointer");
     press(cb);
@@ -262,10 +262,11 @@ void photoTests() {
     check(pointAt(cb, "Hide car"), "Hide car is in the panel");
     press(cb);
     check(g_params["PhotoHideCar"].v[0] == 1.0f, "... and hides it");
-    pointAt(cb, "Hide editor"); // disabled: nothing to hover
+    const std::string editor = g_settings["General.PhotoHideEditor"];
+    check(pointAt(cb, "Hide editor"), "Hide editor is in the panel");
     press(cb);
-    check(g_settings.count("General.PhotoHideEditor") == 0, "Hide editor stays locked");
-    check(stateField("preset") == "Neon" && pointAt(cb, "Vignette"), "Vignette is in the panel");
+    check(g_settings["General.PhotoHideEditor"] == editor, "Hide editor stays locked (" + editor + ")");
+    check(stateField("preset") == "Neon" && pointAt(cb, "Vignette", 90.0f), "Vignette is in the panel");
     press(cb);
     check(stateField("preset") == "Custom", "... and makes the look Custom");
     tmvs_test_reset();
