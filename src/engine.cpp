@@ -84,6 +84,8 @@ struct GameBuild {
     // CHmsItem::SetCountShadowTexCasted(uchar, int) and SetShadowFakeEnable(int): the game's own setters of an
     // item's shadow (what CTrackMania::VehicleSetVisibility calls to take a hidden car's shadow away).
     uintptr_t itemSetShadowTex, itemSetShadowFake;
+    // void CAudioSound::Stop(): what the game's own UpdateListener calls to end the wind (see stopExportWind).
+    uintptr_t audioSoundStop;
 };
 
 // Same in both builds: CGameCtnApp holds the current map (a reference), the map its comments.
@@ -100,7 +102,7 @@ constexpr GameBuild kBuilds[] = {
      0x00573324, 0x008e17c0, 0x00573368, 0x00834ec0, 0x00baf1bc, 0x00d77c78, 0x007bf6b0, 0x007bf720, 0x007bff70, 0x00d54250,
      0x005a0db0, 0x0043d360, 0x00845f00, 0x00d69674, 0x00d69e48, 0x00d69e94,
      0x00b78bd4,
-     0x0053d7b0, 0x0053b760},
+     0x0053d7b0, 0x0053b760, 0x0079f440},
     {"United Forever", 0x00bd109c,
      {0x009a0710, 0x0099d4d0, 0x0099fc00, 0x009a2110, 0x009a3df0, 0x0095aad0, 0x0095d440, 0x0095ac50},
      {0x00693ff0, 0x00673f70, 0x006f44e0, 0x0054e030, 0x004bea30, 0x0047bed0, 0x00991bd0, 0x005a5100, 0x005f7010, 0x00690ee0, 0x0053fab0, 0x009719e0, 0x0096fbf0, 0x009591f0, 0x008fb9c0, 0x005e1da0, 0x00715780, 0x00673df0, 0x005741f0, 0x005deef0, 0x00542450, 0x00542d60,
@@ -110,7 +112,7 @@ constexpr GameBuild kBuilds[] = {
      0x005733a4, 0x008e2010, 0x005733e8, 0x00834ce0, 0x00baf19c, 0x00d792d8, 0x007bf1d0, 0x007bf240, 0x007bfa70, 0x00d558b0,
      0x005a0f90, 0x0043d3e0, 0x00846020, 0x00d6acd4, 0x00d6b4a8, 0x00d6b4f4,
      0x00b78bcc,
-     0x0053d5e0, 0x0053b5d0},
+     0x0053d5e0, 0x0053b5d0, 0x0079ef70},
 };
 const GameBuild* g_build = nullptr;
 
@@ -1320,15 +1322,23 @@ bool shootStepped(const void* fiber) {
     }
 }
 
+// Whether DoShoot is done with this fiber (the game writes -1 over its context).
+bool shootFinished(const void* fiber) {
+    return fiber && readable(fiber, sizeof(void*)) && *static_cast<const intptr_t*>(fiber) == -1;
+}
+
 void exportBegan(void* shooter); // logs the clip's start and end, gives an endless clip its end (below, by raceKind)
+void stopExportWind();           // after the export: ends the game's wind sound, which nothing else would (below)
+void exportSoundsTick();         // logs the game's sounds once more, 2 s after the export (below)
 
 // Runs once per frame while the export shoots (a fiber that is resumed every frame).
 void __fastcall doShootDetour(void* self, void* edx, void* fiber) {
     markCinematic(4);
     g_shooter = self;
     g_shootFrame = g_engineFrames;
-    const bool stepping = shootStepped(fiber);
+    const bool stepping = shootStepped(fiber), finished = shootFinished(fiber);
     g_doShoot(self, edx, fiber);
+    if (!finished && shootFinished(fiber)) stopExportWind();
     // The call that took the video's first step also set the clip's start and end. The end is first compared in
     // the next call (also with sub-frames, where a step is one sample), and by the sound pass after the frames.
     if (!stepping && shootStepped(fiber)) exportBegan(self);
@@ -2954,6 +2964,7 @@ int __fastcall frameBeginDetour(void* self, void* edx) {
     }
     logDisplayConfig();
     g_engineFrames++;
+    exportSoundsTick();
     {
         // Once a minute: what the memory checks cost (a system call each, readable()).
         static DWORD s_since = 0;
@@ -6394,6 +6405,85 @@ void exportBegan(void* self) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         TMVS_LOG("engine: video export: the clip can't be read, its end stays as it is");
     }
+}
+
+// --- The wind after a video export ---------------------------------------------
+
+// The wind you hear in a fast car is no sound of the car: it is one of the interface's sounds, made once at the
+// game's start, a loop. UpdateListener (called by the camera update of the clip viewer or of the race) plays it
+// from the camera's speed, from 75 km/h up, and is also the only one that stops it. An export of a replay from the
+// menu ends with the car still driving: the viewer's camera update is gone from then on, the map closes, and the
+// loop goes on in the menu until the next race moves a camera (my test 2026-12-22). The car's own sounds
+// belong to the map, the audio port drops them once it is closed.
+constexpr size_t kAppInterface = 0x28;          // CGameInterface*
+constexpr size_t kAppAudioPort = 0x68;          // CAudioPort*
+constexpr size_t kInterfaceSounds = 0xd0;       // CGameInterface: CFastArray<CAudioSound*>
+constexpr DWORD kWindSound = 12;                // 13 and 14: into a tunnel, out of it
+constexpr size_t kPortSounds = 0x48;            // CAudioPort: CFastBuffer<CAudioSound*>
+constexpr size_t kSoundVolume = 0x3c;           // float
+constexpr size_t kSoundPlug = 0x44;             // CPlugSound*
+constexpr size_t kSoundStarted = 0x50;          // when it was started, 0 = stopped
+constexpr size_t kSoundSize = 0x78;
+constexpr size_t kPlugSoundLoop = 0x24;         // int
+DWORD g_windCheckAt = 0;                        // when to log the sounds once more after an export (0 = not)
+
+// Logs how many of the game's sounds are playing, and how many of them are loops.
+void logGameSounds(const char* when) {
+    __try {
+        const BYTE* app = static_cast<const BYTE*>(g_app);
+        if (!app || !readable(app + kAppAudioPort, sizeof(void*))) return;
+        const BYTE* port = *reinterpret_cast<const BYTE* const*>(app + kAppAudioPort);
+        const BYTE* const* sounds = nullptr;
+        DWORD count = 0;
+        if (!port || !readable(port + kPortSounds, 8) || !fastBuffer(port + kPortSounds, 4096, sounds, count)) return;
+        int playing = 0, loops = 0;
+        for (DWORD i = 0; i < count; i++) {
+            const BYTE* sound = sounds[i];
+            if (!sound || !readable(sound, kSoundSize) || !*reinterpret_cast<const DWORD*>(sound + kSoundStarted)) continue;
+            playing++;
+            const BYTE* plug = *reinterpret_cast<const BYTE* const*>(sound + kSoundPlug);
+            if (plug && readable(plug + kPlugSoundLoop, sizeof(int)) && *reinterpret_cast<const int*>(plug + kPlugSoundLoop)) loops++;
+        }
+        TMVS_LOG("engine: %s: %d of the game's %lu sounds playing, %d of them loops", when, playing, count, loops);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void stopExportWind() {
+    if (!g_build || !g_app) return; // Nations and United Forever only
+    logGameSounds("video export: at its end");
+    __try {
+        const BYTE* app = static_cast<const BYTE*>(g_app);
+        if (!readable(app + kAppInterface, sizeof(void*))) return;
+        const BYTE* ui = *reinterpret_cast<const BYTE* const*>(app + kAppInterface);
+        const BYTE* const* sounds = nullptr;
+        DWORD count = 0;
+        if (!isOfClass(ui, "CGameInterface", true) || !readable(ui + kInterfaceSounds, 8) ||
+            !fastBuffer(ui + kInterfaceSounds, 256, sounds, count) || count <= kWindSound)
+            return;
+        BYTE* wind = const_cast<BYTE*>(sounds[kWindSound]);
+        if (!isOfClass(wind, "CAudioSound", true) || !readable(wind, kSoundSize)) return;
+        // push esi / mov esi, ecx / cmp [esi + 50h], 0 / je +0eh / mov ecx, [esi + 74h]
+        static const BYTE kStop[] = {0x56, 0x8b, 0xf1, 0x83, 0x7e, 0x50, 0x00, 0x74, 0x0e, 0x8b, 0x4e, 0x74};
+        const void* stop = reinterpret_cast<const void*>(rebase(g_build->audioSoundStop));
+        if (!readable(stop, sizeof(kStop)) || memcmp(stop, kStop, sizeof(kStop))) return;
+        float& volume = *reinterpret_cast<float*>(wind + kSoundVolume);
+        const bool playing = *reinterpret_cast<const DWORD*>(wind + kSoundStarted) != 0;
+        TMVS_LOG("engine: video export: the game's wind sound was %s (volume %.2f)%s", playing ? "still playing" : "silent", volume,
+                 playing ? ", stopped" : "");
+        if (playing) reinterpret_cast<void(__fastcall*)(void*, void*)>(rebase(g_build->audioSoundStop))(wind, nullptr);
+        volume = 0.0f; // as with a camera at rest: UpdateListener fades from here, the next race starts silent
+        g_windCheckAt = GetTickCount() + 2000;
+        if (!g_windCheckAt) g_windCheckAt = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        TMVS_LOG("engine: video export: the game's wind sound can't be read");
+    }
+}
+
+void exportSoundsTick() {
+    if (!g_windCheckAt || static_cast<int>(GetTickCount() - g_windCheckAt) < 0) return;
+    g_windCheckAt = 0;
+    logGameSounds("video export: 2 s later");
 }
 } // namespace
 
