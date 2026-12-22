@@ -209,6 +209,24 @@ bool mapComments(std::string& comments) {
 }
 bool setMapComments(const std::string& comments) { return g_o->set_map_comments(g_p, comments.c_str()) == OTMF_OK; }
 
+// The host's answer once at the start (shader_host_key_known, ABI 1.1).
+bool hostKeyKnown(const char* key) { return g_o->shader_host_key_known(g_p, key) != 0; }
+
+// The environment mods OpenTMF finds itself (get_mod_packs, ABI 1.1). Its strings live until the next call: copied.
+bool modPacks(std::vector<packs::Pack>& out) {
+    std::vector<OtmfModPack> rows(64);
+    int32_t n = g_o->get_mod_packs(g_p, rows.data(), static_cast<int32_t>(rows.size()));
+    if (n > static_cast<int32_t>(rows.size())) {
+        rows.resize(static_cast<size_t>(n));
+        n = std::min(n, g_o->get_mod_packs(g_p, rows.data(), n));
+    }
+    for (int32_t i = 0; i < n; i++) {
+        const OtmfModPack& r = rows[static_cast<size_t>(i)];
+        if (r.environment && r.file) out.push_back(packs::fromFile(r.environment, r.file, r.path ? r.path : ""));
+    }
+    return true;
+}
+
 // The mod's icon (icon.png in the package): shrunk close to size once, the GPU does the rest.
 ImTextureID headerIcon(int size) {
     Picture& p = g_pictures["\x01icon"];
@@ -586,6 +604,8 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
         g_menu.mapComments = &mapComments;
         g_menu.setMapComments = &setMapComments;
     }
+    askHostKeys(OTMF_HAS(OtmfHostApi, g_o, shader_host_key_known) && g_o->shader_host_key_known ? &hostKeyKnown : nullptr);
+    if (OTMF_HAS(OtmfHostApi, g_o, get_mod_packs) && g_o->get_mod_packs) g_menu.modPacks = &modPacks;
     if (const OtmfGameInfo* game = g_o && g_o->game_info ? g_o->game_info() : nullptr) g_menu.userFolder = game->user_folder ? game->user_folder : "";
     ui::g_gpuTimes = &gpuTimes;
 #if defined(_WIN32) && !defined(TMVS_TEST_HOOKS)
@@ -708,6 +728,7 @@ HORIZON_EXPORT void tmvs_test_auto(int32_t on) {
 HORIZON_EXPORT void tmvs_test_effects_key(void) { onEffectsKey(nullptr); }
 HORIZON_EXPORT int32_t tmvs_test_window_open(void) { return g_menu.showOverlay ? 1 : 0; }
 HORIZON_EXPORT void tmvs_test_page(int32_t page) { g_config.setValue("General.MenuPage", static_cast<float>(page)); }
+HORIZON_EXPORT bool tmvs_test_packs(std::vector<packs::Pack>& out) { return g_menu.modPacks && g_menu.modPacks(out); }
 HORIZON_EXPORT const char* tmvs_test_share(void) {
     static std::string s;
     s = g_config.shareCode() + " " + g_config.mapTag();

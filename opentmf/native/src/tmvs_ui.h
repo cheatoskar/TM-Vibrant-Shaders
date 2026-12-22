@@ -17,6 +17,10 @@
 #include "imgui_internal.h"
 
 namespace tmvs {
+
+// The note of a row OpenTMF has no function or host key for yet.
+inline constexpr const char* kNeedsHost = "Not in OpenTMF yet";
+
 namespace ui {
 
 // menu.h Theme. None is Classic: TMVS' menu as it was before the themes.
@@ -100,7 +104,8 @@ void rowControl(const Row& r, float width = 0.0f);
 bool rowEnd(Row& r, bool focused);
 void rowIndent();
 // The note after a control in Classic and Exchange, where there is room (the tooltip has it always).
-void noteAfter(const char* note);
+// shorter: taken where the note itself has no room. plain: a plain widget, which has no note of its own in Stadium.
+void noteAfter(const char* note, const char* shorter = "Not yet", bool plain = false);
 
 // A setting's explanation: into the help panel while one is shown, else a tooltip.
 void explain(const char* key, const char* title, const char* text, const char* note = nullptr);

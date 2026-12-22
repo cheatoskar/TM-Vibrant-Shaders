@@ -232,6 +232,9 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - whole races: checkpoints, a late finish event, restarts, a respawn, a new best, ghosts, photo mode, watching a
       replay, another map, the menus, a restart of the game;
     - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
+    - the rows' state and the resource packs with OpenTMF's own answers (`shader_host_key_known`, `get_mod_packs`) and
+      without the two functions;
+    - the pack's passes and host keys in the generated tables are those of `plugin.json`;
     - the resource packs in a folder and how the choices are saved.
   - `tmvs_host_test <data> --shots <out> <repo> [key=value ...]` draws every page in every theme without a graphics card, one PNG per
     page and scroll position, named like those of the mod's own `tmvs_menupreview`: made to lay them side by side.
@@ -283,7 +286,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   preset's own look is taken: TMVS would also take a card's hover preview.
 - GPU cost per effect (menu.cpp:85): OpenTMF's `gpu_times`, its passes and the pack's in TMVS' groups. The game's own
   scene is left out of the total.
-- Resource packs: the choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
+- Resource packs: the list comes from OpenTMF (`get_mod_packs`), once each time the page opens and with "Refresh". An
+  OpenTMF without it: my own search in the player's `Skins`. The choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
   inside the ZIP.
 - Photo mode is OpenTMF's own (F6); its settings are the keys `tmvs.Photo*`. Hi-res photos, the compare split and the
   photo keys wait for OpenTMF.
@@ -307,14 +311,14 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 
 ### Waits for OpenTMF
 
-Every row without a host key shows "Needs OpenTMF" and is greyed out. The rows bound to a key OpenTMF is building
-show "Waits for OpenTMF":
+A row OpenTMF has no function or host key for shows "Not in OpenTMF yet" and is greyed out. For the settings the pack
+binds to a host key (`tmvs.<Key>`), the menu asks OpenTMF once at the start with `shader_host_key_known`: a key it knows
+frees the row, without a new build. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
+OpenTMF 0a79c9a does not know these; without the function they are the fixed list `kWaiting` in menu_pages.cpp:
 
 - NeonTrail, TrailColor, TrailWidth, TrailTyres, TrailDuration, TrailKeepRuns
 - CasterAlphaTest, GameSkyClouds, OverlapFix
 - MSAASamples (0 while Anti-aliasing is off), RenderScale, FsrSharpness
-
-A key OpenTMF has comes off the list `kWaiting` in menu_pages.cpp; nothing else changes.
 
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 

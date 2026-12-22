@@ -505,6 +505,13 @@ typedef struct OtmfHudRect {
     uint32_t reserved; /* 0 */
 } OtmfHudRect;
 
+/* Array element of get_mod_packs: fixed, never grows. UTF-8. */
+typedef struct OtmfModPack {
+    const char* environment; /* folder name of the game: Stadium, Speed, Alpine, Rally, Island, Coast, Bay */
+    const char* file;        /* file name with .zip, the value of the setting ResourcePacks.<environment> */
+    const char* path;        /* full path of the ZIP */
+} OtmfModPack;
+
 typedef struct OtmfHostApi {
     uint32_t size;
     uint32_t abi;
@@ -663,6 +670,16 @@ typedef struct OtmfHostApi {
      * the map. NULL or text that is not UTF-8: INVALID_ARG. WRONG_STATE unless the editor has a map open, BUSY while
      * loading, PERMISSION, WRONG_THREAD. */
     OtmfResult (*set_map_comments)(OtmfPluginHandle plugin, const char* comments);
+    /* 1 when this host knows the host effect `key` of a shader package's param ("host": "tmvs.NeonLight",
+     * "improved.ao"), else 0 (also for NULL). An unknown key only sets the uniform. Any thread, no permission. */
+    int32_t (*shader_host_key_known)(OtmfPluginHandle plugin, const char* key);
+    /* The environment mods the ResourcePacks.* settings can choose (shader), docs/PLUGIN-API.md 8.6: the ZIPs of
+     * Skins\<environment>\Mod in the folders the host itself looks in, Stadium first, then by environment and name. A name
+     * that is in several folders is listed once, with the file the host would take. Returns how many there are; writes
+     * min(that, capacity). The strings are valid until the plugin's next call of this function. Reads the folders on
+     * every call: call it when a page opens, not every frame. 0 without "shader" (with OTMF_CAP_SHADER) and off
+     * the main thread. */
+    int32_t (*get_mod_packs)(OtmfPluginHandle plugin, OtmfModPack* out, int32_t capacity);
 } OtmfHostApi;
 
 /* ------------------------------------------------------------------ plugin side -------------------- */

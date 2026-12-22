@@ -5,6 +5,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +23,7 @@
 #include "cost.h"
 #include "opentmf_plugin.h"
 #include "plugin_log.h"
+#include "menu_pages.h"
 #include "packs.h"
 #include "shots.h"
 #include "thumbs.h"
@@ -37,6 +40,7 @@ extern "C" void tmvs_test_reset(void);
 extern "C" void tmvs_test_auto(int32_t on);
 extern "C" int32_t tmvs_test_window_open(void);
 extern "C" void tmvs_test_page(int32_t page);
+extern "C" bool tmvs_test_packs(std::vector<packs::Pack>& out);
 extern "C" int32_t tmvs_test_menu_page(void);
 extern "C" void tmvs_test_detach(int32_t page);
 extern "C" void tmvs_test_full(int32_t on);
@@ -497,6 +501,25 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
     g_map.comments = g_mapComments.c_str();
     return OTMF_OK;
 }
+// shader_host_key_known, get_mod_packs (OpenTMF 0a79c9a, ABI 1.1): the keys OpenTMF lacks there.
+std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
+                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
+int g_knownCalls = 0;
+int32_t hostKeyKnown(OtmfPluginHandle, const char* key) {
+    g_knownCalls++;
+    if (std::strncmp(key, "tmvs.", 5)) return 0;
+    return std::find(g_unknownKeys.begin(), g_unknownKeys.end(), key + 5) == g_unknownKeys.end();
+}
+std::vector<std::array<std::string, 3>> g_modFiles;
+int g_modCalls = 0;
+int32_t getModPacks(OtmfPluginHandle, OtmfModPack* out, int32_t capacity) {
+    static std::vector<std::array<std::string, 3>> kept; // the last answer's strings go with the next call
+    for (auto& k : kept) k.fill("gone");
+    kept = g_modFiles;
+    g_modCalls++;
+    for (int32_t i = 0; i < capacity && i < static_cast<int32_t>(kept.size()); i++) out[i] = {kept[i][0].c_str(), kept[i][1].c_str(), kept[i][2].c_str()};
+    return static_cast<int32_t>(kept.size());
+}
 // capture false: an OpenTMF whose table ends before it.
 OtmfHostApi makeHostKeys(bool capture) {
     OtmfHostApi a = makeHost(true);
@@ -505,6 +528,8 @@ OtmfHostApi makeHostKeys(bool capture) {
     a.capture_view = &captureView;
     a.gpu_times = &gpuTimes;
     a.set_map_comments = &setMapComments;
+    a.shader_host_key_known = &hostKeyKnown;
+    a.get_mod_packs = &getModPacks;
     return a;
 }
 
@@ -792,6 +817,83 @@ int takeShots(const OtmfPluginCallbacks& cb, const std::string& out, const std::
 }
 
 } // namespace
+
+static void hostListTests() {
+    std::printf("--- host keys and resource packs from OpenTMF\n");
+    const auto works = [](const char* key) {
+        for (const FieldDef& f : kFields) {
+            if (!std::strcmp(f.key, key)) return support(f) == Support::Works;
+        }
+        return false;
+    };
+    // the generated tables fit the pack
+    const std::string manifest = readFile(std::string(TMVS_PACK) + "/plugin.json");
+    for (const char* pass : kPasses) check(manifest.find("\"name\": \"" + std::string(pass) + "\"") != std::string::npos, std::string("pass ") + pass + " is in plugin.json");
+    int bound = 0;
+    for (const FieldDef& f : kFields) {
+        const bool inManifest = manifest.find("\"host\": \"tmvs." + std::string(f.key) + "\"") != std::string::npos;
+        if (inManifest != f.hostKey) check(false, std::string(f.key) + ": host key as in plugin.json");
+        bound += f.hostKey ? 1 : 0;
+    }
+    check(bound > 90, std::to_string(bound) + " settings bound to host keys, as in plugin.json");
+
+    const std::vector<std::string> today = g_unknownKeys;
+    g_unknownKeys = {"NeonLight"};
+    g_knownCalls = 0;
+    const std::string zip = g_data + "/host list.zip";
+    if (std::FILE* f = std::fopen(zip.c_str(), "wb")) {
+        std::fputs("PK", f);
+        std::fclose(f);
+    }
+    g_modFiles.clear();
+    for (int i = 0; i < 70; i++) g_modFiles.push_back({"Stadium", "Pack " + std::to_string(i) + ".zip", zip});
+    g_modFiles.push_back({"Speed", "Desert.ZIP", g_data + "/not there.zip"});
+    OtmfHostApi host = makeHostKeys(true);
+    OtmfPluginCallbacks cb = start(host);
+    check(g_knownCalls == bound, "each host key asked once at the start (" + std::to_string(g_knownCalls) + ")");
+    check(works("NeonTrail") && works("RenderScale") && works("GameSkyClouds"), "keys OpenTMF has: their rows are free");
+    check(!works("NeonLight") && works("Contrast"), "a key it lacks: not; the pack's own settings always");
+    if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_page(0);
+    g_modCalls = 0;
+    frame(cb, 5);
+    check(g_modCalls == 0, "resource packs are not asked for on another page");
+    tmvs_test_page(8);
+    frame(cb, 30);
+    check(g_modCalls == 2 && g_knownCalls == bound, "the page opens: the list once, again with room for all 71 (" + std::to_string(g_modCalls) + " calls), no key again");
+    std::vector<packs::Pack> list;
+    check(tmvs_test_packs(list) && list.size() == 71 && list[0].environment == "Stadium" && list[0].name == "Pack 0" && list[0].detail == "0.0 MB" &&
+              list[70].environment == "Speed" && list[70].file == "Desert.ZIP" && list[70].name == "Desert" && list[70].detail.empty(),
+          "all 71 with their own copies of the names");
+    g_modFiles.resize(2);
+    tmvs_test_page(0);
+    frame(cb, 3);
+    g_modCalls = 0;
+    tmvs_test_page(8);
+    frame(cb, 10);
+    check(g_modCalls == 1, "opened again: asked again, once");
+    tmvs_test_page(0);
+    cb.shutdown();
+
+    // ---- an OpenTMF whose table ends before the two
+    OtmfHostApi without = makeHostKeys(true);
+    without.size = static_cast<uint32_t>(offsetof(OtmfHostApi, shader_host_key_known));
+    g_unknownKeys = today;
+    g_knownCalls = g_modCalls = 0;
+    cb = start(without);
+    check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "without shader_host_key_known: the fixed list");
+    if (!tmvs_test_window_open()) g_hotkeys[1].cb(g_hotkeys[1].user);
+    tmvs_test_page(8);
+    frame(cb, 3);
+    list.clear();
+    check(!tmvs_test_packs(list) && g_knownCalls == 0 && g_modCalls == 0, "without get_mod_packs: our own search, no call past the table");
+    tmvs_test_page(0);
+    cb.shutdown();
+    // ---- both functions, with the keys OpenTMF 0a79c9a has: the same rows as the fixed list
+    cb = start(host);
+    check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "OpenTMF 0a79c9a: the same rows as the fixed list");
+    cb.shutdown();
+}
 
 int main(int argc, char** argv) {
     g_data = argc > 1 ? argv[1] : "host_test_data";
@@ -1262,6 +1364,7 @@ int main(int argc, char** argv) {
     check(near(g_params["Contrast"].v[0], expected("Dreamy", 3, F_Contrast)), "ABI 1.0: Contrast = Dreamy Extreme");
     cb.shutdown();
 
+    hostListTests();
     raceTests();
     autoQualityTests();
     check(g_wrongType.empty(), "still every param with its type");
