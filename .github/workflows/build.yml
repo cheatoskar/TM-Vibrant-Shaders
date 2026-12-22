@@ -40,7 +40,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 tools/check_versions.py $VERSION
+          python3 tools/check_versions.py ${VERSION:+"$VERSION"}
           if [ -n "$VERSION" ]; then
             [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::a release is made from main"; exit 1; }
             if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
