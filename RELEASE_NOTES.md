@@ -1,18 +1,25 @@
 ## TM Vibrant Shaders 2.3.0 and Horizon modules 2.4.0
 
-A darker Horror, fixes for night maps and presets, and the first version for OpenTMF.
+A new Horror preset, fixes for night maps, best runs and presets, and the first version for OpenTMF.
 
 **All games**
-- **Horror** is darker, and the fog is thicker and starts close to the car. The lamps stay on, weaker the higher the Intensity. If it is too much to race in, set *Intensity* to Low or Medium.
+- **Horror** is new: a darker night with more fog, and lamps that stay on. If it is too much to race in, set *Intensity* to Low.
+- **Your presets**: *Discard* and *Reset preset* work again after you deleted the preset in use. Long names with special characters no longer break.
+- **Set as Author's Shader** no longer removes your own text from the map's comments when an old code in them is damaged.
+
+**Nations/United Forever, Nations ESWC, Sunrise, Original**
+- **Split times**: a run seen only from the middle is no longer saved as your best run, and a crash while saving no longer destroys the old one.
 
 **Nations/United Forever**
-- **Booster pads at night**: the fog over them was far too bright, a pale patch with a hard edge. It now matches the fog around it.
-- **Discard and Reset preset** only undo your changes. They no longer switch off the presets per map type.
+- **Booster pads at night**: the fog over them was far too bright. It now matches the fog around it.
+- **Discard and Reset preset** no longer switch off the presets per map type.
 - **A preset you pick by hand** holds on that map only. The next map gets the preset of its type again.
 - **From a night look to a day look during a map**: the menu now says that the map's shadows fit after you load the map again.
 
 **OpenTMF 0.4.0 (new)**
-- TMVS as a plugin for Windows, Linux and Android: the menu, the presets with their Intensity levels, your own presets and share codes, which also work between the mod and OpenTMF. It does not have everything the mod has yet: [what is missing](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/opentmf/README.md).
+- TMVS as a plugin for Windows, Linux and Android: the menu (`F8`), the presets with their Intensity levels, your own presets, and share codes that work in the mod and in OpenTMF.
+- **Photo mode** (`F6`) with the compare split, the **video export** settings, and the **split times** with the Session panel.
+- Not in it yet: clips, HDR10 video, lens depth of field in the video export, the fix for overlapping blocks, and the minimap.
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`, TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
 
@@ -41,6 +48,8 @@ Not both in the same game: with the standalone mod and the modules installed, on
 Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own from then on.
 
 **With the setup:** download `TM-Vibrant-Shaders.zip`, extract it and run `TM-Vibrant-Shaders-Setup.exe`. It also installs into TrackMania 2, Nations ESWC, Sunrise and Original (*Install into another game folder*).
+
+**In OpenTMF (0.4.0 or newer):** open *Mods* in OpenTMF's launcher and install *TM Vibrant Shaders: Look*. Updates come the same way.
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 

@@ -310,6 +310,8 @@ reads the recording's settings itself (`Clips.Enabled`, size, frame rate, bitrat
 decides what is saved and when: finished runs, personal bests, sectors, the keys, the lists and the message. The
 calls are compiled in only with an `opentmf_plugin.h` that has them and are asked for with `OTMF_HAS`.
 
+OpenTMF 0.4.0 does not record clips yet: `clips_get_state` answers NOT_SUPPORTED, and the page is one line that says so.
+
 Not as in TMVS:
 
 - No "Game's AVI" among the formats; a saved one becomes MP4 (H.264).
