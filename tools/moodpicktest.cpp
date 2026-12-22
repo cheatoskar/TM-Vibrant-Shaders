@@ -3,8 +3,11 @@
 // they counted as a hand pick that held on every map: no Night look on night maps afterwards), a
 // hand pick holds on its map (also when it is loaded again) and ends on the next one, a pick made
 // with no map open holds on the next map, a share code is a pick, "Remember preset picks" stores
-// the pick as the map type's preset. Exit code 0 = all passed.
+// the pick as the map type's preset. Also your own presets (names, descriptions, deleting the one in use) and
+// the author's text around a map's code. Exit code 0 = all passed.
 #include "config.h"
+#include "log.h"
+#include <windows.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -174,6 +177,54 @@ int main() {
     CHECK(config.revertToBase() && !config.autoMood && !config.manualPick);
     CHECK(config.selectPreset(neon) && !config.manualPick);
     config.autoMood = true;
+
+    // Your own presets, in testdata\\presets (tools/testenv.cpp). A name is cut between two characters.
+    config.load();
+    config.autoMood = false;
+    const std::string cjk = "\xE7\xAB\x8B";
+    std::string longName;
+    for (int i = 0; i < 14; i++) longName += cjk; // 42 bytes: 40 would cut the last character
+    CHECK(config.saveUserPreset(longName, "My line"));
+    CHECK(config.preset == longName.substr(0, 39) && config.isUserPreset(config.preset));
+    CHECK(config.presetDescription(config.preset) == "My line");
+    config.setPresetDescription(config.preset, std::string(139, 'c') + "\xC3\xBC");
+    CHECK(config.presetDescription(config.preset) == std::string(139, 'c'));
+    config.setPresetDescription(config.preset, std::string(138, 'c') + "\xC3\xBC");
+    CHECK(config.presetDescription(config.preset) == std::string(138, 'c') + "\xC3\xBC"); // 140 bytes fit
+    config.deleteUserPreset(config.preset);
+
+    // The preset in use deleted: its look stays as Custom, Discard and Reset preset go back to Vibrant.
+    CHECK(config.selectPreset(neon));
+    CHECK(config.saveUserPreset("Test evening"));
+    const Settings evening = config.settings;
+    config.deleteUserPreset("Test evening");
+    CHECK(config.preset == kCustomPreset && diffs(config.settings, evening) == 0);
+    CHECK(config.basePreset() == vibrant);
+    CHECK(diffs(config.baseline(), builtIn(config, Preset::Vibrant)) == 0);
+    CHECK(config.revertToBase() && config.preset == vibrant);
+    CHECK(diffs(config.settings, builtIn(config, Preset::Vibrant)) == 0);
+    // Deleted while a map shows its Author's Shader: your look comes back the same way.
+    CHECK(config.selectPreset(neon) && config.saveUserPreset("Test evening"));
+    config.useMapLooks = true;
+    config.onMapComments("[TMVS] Preset=Storm");
+    CHECK(config.preset != "Test evening");
+    config.deleteUserPreset("Test evening");
+    config.onMapComments("");
+    CHECK(config.preset == kCustomPreset && diffs(config.settings, evening) == 0);
+    CHECK(config.revertToBase() && config.preset == vibrant);
+    // Another preset deleted: the one in use keeps its base.
+    CHECK(config.saveUserPreset("Test other") && config.selectPreset(neon));
+    config.deleteUserPreset("Test other");
+    CHECK(config.preset == neon && config.basePreset() == neon);
+    config.autoMood = true;
+
+    // The map's code: the author's own text stays, also behind a code without its ] (cut off).
+    CHECK(Config::withMapTag("Fun map [TMVS:AQ] end", "[TMVS:Ag]") == "Fun map  end [TMVS:Ag]");
+    CHECK(Config::withMapTag("Fun [TMVS:AQ\r\nID] end", "[TMVS:Ag]") == "Fun  end [TMVS:Ag]");
+    CHECK(Config::withMapTag("Fun map [TMVS] Preset=Neon\r\nend", "[TMVS:Ag]") == "Fun map \r\nend [TMVS:Ag]");
+    CHECK(Config::withMapTag("Fun map [TMVS:AQID by me, thanks!", "[TMVS:Ag]") == "Fun map  by me, thanks! [TMVS:Ag]");
+    CHECK(Config::withMapTag("[TMVS:AQID\nBy me [v2], thanks", "[TMVS:Ag]") == "\nBy me [v2], thanks [TMVS:Ag]");
+    CHECK(Config::withMapTag("[TMVS:", "[TMVS:Ag]") == "[TMVS:Ag]");
 
     printf("%s (%d failed)\n", g_failed ? "FAILED" : "all passed", g_failed);
     return g_failed ? 1 : 0;

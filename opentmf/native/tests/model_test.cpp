@@ -265,6 +265,10 @@ int main(int argc, char** argv) {
     CHECK(!g.mapLookActive());
     CHECK(g.preset == "Neon");
     CHECK(Config::withMapTag("Fun map [TMVS:AQ] end", "[TMVS:Ag]") == "Fun map  end [TMVS:Ag]");
+    // A code without its ] (cut off): the author's text behind it stays, also up to a ] of its own.
+    CHECK(Config::withMapTag("Fun map [TMVS:AQID by me, thanks!", "[TMVS:Ag]") == "Fun map  by me, thanks! [TMVS:Ag]");
+    CHECK(Config::withMapTag("[TMVS:AQID\nBy me [v2], thanks", "[TMVS:Ag]") == "\nBy me [v2], thanks [TMVS:Ag]");
+    CHECK(Config::withMapTag("Fun [TMVS:AQ\r\nID] end", "[TMVS:Ag]") == "Fun  end [TMVS:Ag]");
 
     // The other pages' settings are saved under their key.
     g.setValue("Clips.Seconds", 20.0f);

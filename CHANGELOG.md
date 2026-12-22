@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Fixed (all games)**
+- **Split times: a run seen only from the middle is no best run** (Forever, ESWC, Sunrise, Original): with *Split times* switched on in the middle of a run (or off and on again across a restart) the finish was saved as your best run without its first checkpoints, and every later comparison was a row off. Such a run now counts for the session's finish times only. `tmvs.log`: `seen only from the middle: not saved`.
+- **Your best run's file is replaced as a whole**: it was written over, so a crash or a full disk in that moment left half a file. Existing files read as before.
+- **Author's Shader: your map's comments stay whole**: when an older code in the comments had lost its closing `]`, *Set as Author's Shader* removed everything behind it, up to the end of the comments. Now only the broken code goes (also in the OpenTMF menu, and in TrackMania 2).
+- **Names and descriptions of your presets are cut between two characters**: a long name in an alphabet with several bytes per character (from 40 bytes on) could end in half a character: the file got another name than the preset, which was then not found again.
+- **Deleting your preset in use**: its look stays as Custom as before, but *Discard* and *Reset preset* did nothing afterwards. They now go back to Vibrant.
+
 **Fixed (TMNF, TMUF)**
 - **Discard and Reset preset keep the presets per map type**: *Discard* (Shaders and Customize pages) and *Reset preset* (Studio) counted as picking the preset by hand, and a hand pick held on every map until the *Use map type presets* button on the Maps page: on a night map no Night look came. They now only undo your changes; the presets per map type stay as set on the Maps page.
 - **A preset picked by hand holds on that map only**: also when the map is loaded again (restart, its replays, the video export). The next map with another UID gets its map type's preset again (a pick in the menu with no map open holds on the next map). `tmvs.log`: `config: another map: the pick ... ends`.

@@ -270,6 +270,7 @@ private:
     bool namedSettings(const std::string& name, Settings& out) const;
     Settings ownSettings() const;
     void leaveMapLook();
+    void forgetBase(const std::string& name); // a preset of yours was deleted
     void scanUserPresets();
     std::wstring presetFile(const std::string& name) const;
 

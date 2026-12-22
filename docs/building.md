@@ -84,6 +84,15 @@ GPU clocks vary between runs; compare benchmarks by their ratio to the `LinearDe
 | `tools/preview.cpp`, `tools/installer.cpp` | Previewer and setup |
 | `packaging/` | ModLoader description files, the zip's README |
 
+## Open points
+
+Known, not fixed yet:
+
+- Saving a preset under the name of another one of yours replaces it without asking (`Config::saveUserPreset`; the OpenTMF menu too).
+- A preset of yours named like an old one is taken for it after the next start: names that begin with a digit, `Keep`, and the former names `Neon Night`, `Event Horizon`, `Thunderstorm`, `Cinematic`, `Rainy Day` (`presetFromText` in `src/config.cpp`; the OpenTMF menu too).
+- No split times on a track with more than 128 checkpoint times, all laps counted (`engine::RaceTimes::kMax`; the OpenTMF menu too).
+- `PS_Shelter` and `PS_SkyBlackHole` (`shaders/tmvs.hlsl`): leaving their loops early (`break`, or `return` inside the loop) is reported to have no effect, so they cost their full number of steps. Reported 2026-12-22, not measured yet.
+
 ## Conventions
 
 - A new pixel shader entry point goes into the `Pass` enum and `kEntryPoints` in `pipeline.cpp` and into `TMVS_ENTRIES` in `CMakeLists.txt`, in the same order.
