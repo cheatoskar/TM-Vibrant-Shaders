@@ -9,7 +9,7 @@ Nothing here is published, and the D3D9 mod is not touched by it.
 
 | TMVS (settings) | Pass(es) | Slot |
 |---|---|---|
-| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `dof-focus` + `dof-focus-store` (PS_Focus, eased), `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
+| Depth of field: `DepthOfField`, `FocusDistance` (0 = auto focus), `BokehSize`, `CinematicOnlyInReplays` | `focus` (the host's PS_Focus, eased), `dof-blur`, `dof-smooth`, `dof-composite` (PS_DofBlur, dofComposite) | hdr |
 | Bloom: `Bloom`, `BloomRadius` | `bloom-down-1..6`, `bloom-up-5..1` (PS_BloomDown, PS_BloomUp) | hdr |
 | Auto exposure: `AutoExposure` (meter) | `exposure-meter` + `exposure-store` (PS_Luminance, PS_Adapt, eased) | hdr |
 | Chromatic aberration, lens flare, exposure, white balance, contrast, lift/gamma/gain, vibrance, saturation, split toning, tone curve (`ToneKnee`, `GameHdr`), vignette: `ChromaticAberration`, `LensFlare`, `Exposure`, `Temperature`, `Tint`, `Contrast`, `Lift`, `Gamma`, `Gain`, `Vibrance`, `Saturation`, `SplitToning`, `SunColor`, `SkyColor`, `GameSunColor`, `Vignette` | `final` (PS_Final up to the vignette) | hdr |
@@ -43,7 +43,7 @@ it next to the table's fields, so it comes from `applyPreset` like the rest.
 
 TMVS settings the pack does not have as a param (config.cpp line of the field in brackets), because the host knows no
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
-`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); `DofAutofocus` (133); the video export
+`ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); the video export
 `VideoCodec` ... `VideoSoundRender` (136-151, host function); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
 `AutoQuality`, `TargetFPS`, `RenderScale`, `FsrSharpness` (154-171, the host has its own settings); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
 `EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
@@ -73,18 +73,20 @@ modes, weather, water and reflections, the neon trail, motion blur. TAA is the h
 plan since 5ea3caf, below). Some of it OpenTMF
 already draws itself (its improved look), the rest needs host functions. Differences inside the ported passes:
 
-- **Auto exposure and auto focus** are eased over time as in TMVS (`1 - exp(-dt * 1.6)` and `1 - exp(-dt * 4)`,
-  src/pipeline.cpp:4275 and :4105), in the one 1x1 `r32float` target a pack may keep between frames (`persistent`;
-  `exposure-store`, `dof-focus-store` copy the new value into it). It starts as 0, so the stored exposure is the
+- **Auto exposure** is eased over time as in TMVS (`1 - exp(-dt * 1.6)`, src/pipeline.cpp:4275), in the one 1x1
+  `r32float` target a pack may keep between frames (`persistent`; `exposure-store` copies the new value into it). It starts
+  as 0, so the stored exposure is the
   value plus 200 (0 = nothing stored yet, TMVS' reset flag). TMVS also resets on a map change and a device reset;
   the pack cannot see those, so after a cut the value eases like in a long frame.
 - **Depth of field** runs in a replay, the replay editor and the video export, and in a race or menu only with
   `CinematicOnlyInReplays` off (`frame.mode.x`; src/plugin.cpp:6253). The video export takes TMVS' "best" settings
   (64 and 32 samples without per-pixel turn, src/pipeline.cpp:4114). The blur reads the depth like TMVS: the
-  closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). Not in the pack: focus on
-  the car (`DofAutofocus`: needs the car's position) and click focus (photo mode); the blur is always half
-  resolution (TMVS' video export and photo mode use full resolution, a target's size is fixed in the manifest);
-  camera motion blur (needs the world matrices).
+  closest of each 2x2 block, point sampled (PS_DownsampleND, shaders/tmvs.hlsl:270). The focus
+  distance is the host's input `focus` (OpenTMF 4f20ce6, PLUGIN-API 8.3): PS_Focus with `tmvs.DofAutofocus` (car) and
+  `tmvs.FocusDistance`, eased as in TMVS. Where it is 0 (the host's TMVS chain does not run) the shader measures the
+  middle itself, not eased. No target of the pack may be called `focus`: the host's input wins. Not in the pack: the
+  blur is always half resolution (TMVS' video export and photo mode use full resolution); camera motion blur (the
+  host's, `tmvs.MotionBlur`).
 - **Lens flare** comes only from light above 2.5 on 1/8 resolution (shaders/tmvs.hlsl:4750). In TMVS that is the
   sun's disc and lamps with the game's float image; OpenTMF's scene rarely goes above white, so the ghosts mostly
   stay away.
@@ -714,10 +716,25 @@ conditions, written by `make_manifest.py`:
   frame), `param:AntiAliasing==0`, `param:FXAA==0` (the shaders' `edge_aa()`, src/pipeline.cpp:4350-4351); `fxaa` also
   with `param:SMAA!=0`, the three SMAA passes with `param:SMAA==0`. `smaa-blend` forwards `aa`, `fxaa` its only input.
   The TAA-with-jitter case of `edge_aa()` is an AND of two params, which `skip_if` cannot say: it stays in the shaders.
-- `dof-*`: `param:DepthOfField<=0` (pipeline.cpp:4099, `dof = depthOfField > 0`); `dof-composite` forwards `scene`,
-  `dof-focus-store` keeps its persistent focus as it was (the shader does the same when off). `CinematicOnlyInReplays`
-  needs `frame.mode.x`, not a `skip_if` term: it stays in `dof_on()`.
+- `dof-*`: `param:DepthOfField<=0` (pipeline.cpp:4099, `dof = depthOfField > 0`); `dof-composite` forwards `scene`.
+  `CinematicOnlyInReplays` needs `frame.mode.x`, not a `skip_if` term: it stays in `dof_on()`.
 
 Off stays off and on stays the same: every skipped pass returns its input unchanged under that condition (the
 shaders' own early returns). `tmf-shaderpack` of a7d9d64 (built outside the OpenTMF repo) loads the pack with 0
 warnings, 114 params, 84 bound to `tmvs.*`, 3600 look pairs A-then-B equal B. No render-bench run.
+
+### Host 4f20ce6: the focus distance (2026-12-22)
+
+The host measures the focus as TMVS does (input `focus`, PLUGIN-API 8.3), so `dof-focus`, `dof-focus-store` and their two
+targets are gone and `FocusDistance` is bound to `tmvs.FocusDistance`.
+
+- **Fixed with it:** the pack's persistent target was called `focus` too. On a host with the input the blur read the
+  host's value, and `FocusDistance` was not bound: a focus distance set by hand did nothing, the auto focus was always
+  on. On capture 462 the old pack gave the auto focus' image with `FocusDistance` 12 (mean difference 0.01).
+- **Pictures** (`render-bench` of OpenTMF, a copy of its build of 2026-12-22 00:53, captures 462 and 463, Vibrant,
+  `BokehSize` 14, no timing; the old pack with its target renamed, so that it does what it was made for):
+  - depth of field off: 0 pixels different;
+  - `FocusDistance` 12: 0 pixels different (462 also as video export, and in a race, where the blur stays off);
+  - auto focus: mean 0.01 and 0.00, 0.01 % of the pixels off by more than 2 (the host reads its own linear depth).
+- **Loader** (`tmf-shaderpack` of 4f20ce6, built outside its repo): 23 passes and the TAA step, 113 params bound,
+  3600 look pairs A-then-B equal B. 12 warnings, as before: host keys the menu already binds and OpenTMF does not have yet.

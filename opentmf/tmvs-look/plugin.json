@@ -96,17 +96,6 @@
         "scale": 0.03125
       },
       {
-        "name": "focus_next",
-        "format": "r32float",
-        "scale": 0.015625
-      },
-      {
-        "name": "focus",
-        "format": "r32float",
-        "scale": 1.0,
-        "persistent": true
-      },
-      {
         "name": "adapt_next",
         "format": "r32float",
         "scale": 0.015625
@@ -168,34 +157,6 @@
       }
     ],
     "passes": [
-      {
-        "name": "dof-focus",
-        "skip_if": [
-          "param:DepthOfField<=0"
-        ],
-        "shader": "passes/dof.wgsl",
-        "entry": "fs_focus",
-        "inputs": [
-          "scene",
-          "scene",
-          "depth",
-          "focus"
-        ],
-        "output": "focus_next",
-        "slot": "hdr"
-      },
-      {
-        "name": "dof-focus-store",
-        "skip_if": [
-          "param:DepthOfField<=0"
-        ],
-        "shader": "passes/store.wgsl",
-        "inputs": [
-          "focus_next"
-        ],
-        "output": "focus",
-        "slot": "hdr"
-      },
       {
         "name": "dof-blur",
         "skip_if": [
@@ -718,7 +679,8 @@
         "group": "Cinematic",
         "default": 0.0,
         "min": 0.0,
-        "max": 200.0
+        "max": 200.0,
+        "host": "tmvs.FocusDistance"
       },
       {
         "name": "BokehSize",
