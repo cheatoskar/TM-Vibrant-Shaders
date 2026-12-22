@@ -1120,14 +1120,29 @@ std::string Config::mapTag() const {
     return compactTag(best, base, settings); // kTagPresets is the preset order
 }
 
+namespace {
+// config.cpp's: after the code's ], with the line breaks pasting puts into it. Without one (cut off or edited by hand)
+// only its first piece goes: what follows is the author's text.
+size_t compactTagEnd(const std::string& text, size_t from) {
+    const auto codeEnd = [&](bool spaces) {
+        size_t i = from;
+        while (i < text.size() && (isalnum(static_cast<unsigned char>(text[i])) || text[i] == '-' || text[i] == '_' ||
+                                   (spaces && isspace(static_cast<unsigned char>(text[i]))))) i++;
+        return i;
+    };
+    const size_t closed = codeEnd(true);
+    return closed < text.size() && text[closed] == ']' ? closed + 1 : codeEnd(false);
+}
+} // namespace
+
 std::string Config::withMapTag(const std::string& comments, const std::string& tag) {
     std::string out = comments;
     std::string low = lower(out);
     size_t at;
     while ((at = low.find("[tmvs")) != std::string::npos) {
         const bool compact = at + 5 < low.size() && low[at + 5] == ':';
-        size_t end = compact ? low.find(']', at) : low.find_first_of("\r\n", at);
-        end = end == std::string::npos ? low.size() : end + (compact ? 1 : 0);
+        size_t end = compact ? compactTagEnd(low, at + 6) : low.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = low.size();
         out.erase(at, end - at);
         low.erase(at, end - at);
     }

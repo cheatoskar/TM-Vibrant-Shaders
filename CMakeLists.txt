@@ -692,6 +692,20 @@ add_executable(tmvs_moodpicktest tools/moodpicktest.cpp)
 target_link_libraries(tmvs_moodpicktest PRIVATE tmvs_core)
 target_compile_options(tmvs_moodpicktest PRIVATE ${TMVS_OPTIONS})
 
+# The split times' best run with a made-up race: which runs are saved, and how (development tool).
+if(TMVS_MISC_TOOLS)
+  add_executable(tmvs_splitstest tools/splitstest.cpp src/misc/replay.cpp
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+  target_include_directories(tmvs_splitstest PRIVATE src ${imgui_SOURCE_DIR})
+  target_compile_definitions(tmvs_splitstest PRIVATE TMVS_MISC_TOOLS=1)
+  target_link_libraries(tmvs_splitstest PRIVATE tmvs_core)
+  target_compile_options(tmvs_splitstest PRIVATE /EHsc /permissive- /utf-8)
+  set_source_files_properties(tools/splitstest.cpp PROPERTIES COMPILE_OPTIONS /W4)
+endif()
+
 # Intensity test (TMVS 2.0): Extreme is each preset as tuned, High the same without the space skies,
 # Medium and Low only toward neutral (development tool).
 add_executable(tmvs_intensitytest tools/intensitytest.cpp)
@@ -806,7 +820,7 @@ set(TMVS_SANDBOXED_TESTS tmvs_aqtest tmvs_keystest tmvs_inlinehooktest tmvs_init
   tmvs_capwritertest tmvs_castertest tmvs_planereadtest tmvs_mp4test tmvs_gbuftest tmvs_loopbacktest tmvs_modulelogictest tmvs_msaatest
   tmvs_readbacktest tmvs_perfcputest tmvs_shaderpatchtest)
 if(TMVS_MISC_TOOLS)
-  list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest)
+  list(APPEND TMVS_SANDBOXED_TESTS tmvs_topviewtest tmvs_splitstest)
 endif()
 foreach(t ${TMVS_SANDBOXED_TESTS})
   target_sources(${t} PRIVATE tools/testenv.cpp)
@@ -827,7 +841,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest moodpicktest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest moodpicktest splitstest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +58,7 @@ struct Run {
     std::vector<Checkpoint> cps;
     std::vector<SectorSpeed> sectors; // by sector (the checkpoints passed before it)
     int respawnsAtStart = 0, respawns = 0;
+    int skipped = 0; // checkpoints passed before I saw the run (split times switched on in it): its splits are not whole
     bool started = false, finished = false;
 };
 
@@ -205,16 +207,24 @@ void loadBest() {
     if (g.bestSpeeds.size() != g.best.size()) g.bestSpeeds.assign(g.best.size(), -1.0f);
 }
 
+// Into a file beside it that then replaces the old one: a crash or a full disk never leaves half a best run.
 void saveBest() {
-    FILE* f = _wfopen(bestFile(g.uid).c_str(), L"w");
-    if (!f) return;
+    const std::wstring path = bestFile(g.uid), temp = path + L".tmp";
+    FILE* f = _wfopen(temp.c_str(), L"w");
+    if (!f) {
+        TMVS_LOG("misc: split times: your best run can't be saved (error %d)", errno);
+        return;
+    }
     for (size_t i = 0; i < g.best.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.best[i]);
     fprintf(f, "\n");
     for (size_t i = 0; i < g.bestSpeeds.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.bestSpeeds[i] < 0.0f ? -1 : static_cast<int>(g.bestSpeeds[i] * 36.0f + 0.5f));
     fprintf(f, "\n");
     for (size_t i = 0; i < g.bestSectors.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.bestSectors[i]);
     fprintf(f, "\n");
-    fclose(f);
+    const bool written = !ferror(f);
+    if (fclose(f) == 0 && written && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    TMVS_LOG("misc: split times: your best run can't be saved (error %lu)", GetLastError());
+    DeleteFileW(temp.c_str());
 }
 
 void timeText(char* out, size_t size, int ms) {
@@ -478,6 +488,21 @@ const std::vector<int>& bestSectors() {
     return g.bestSectors;
 }
 
+// The checkpoints a run I see for the first time has behind it. With lap times its clock starts again at each lap: the
+// last checkpoint's time is then ahead of the clock, and the lap is whole.
+int passedBefore(const engine::RaceTimes& rt) {
+    const int last = rt.passed > 0 && rt.count > 0 ? rt.times[(rt.passed - 1) % rt.count] : -1;
+    return last > rt.time + 50 ? 0 : rt.passed;
+}
+
+// After a while without me (split times and finish effects off): the race no longer has the time of the last checkpoint
+// I noted, so it was restarted meanwhile, with as many checkpoints passed by now.
+bool anotherRun(const engine::RaceTimes& rt) {
+    if (g.run.cps.empty() || g.run.finished || rt.count <= 0 || g.lastPassed <= 0 || rt.passed < g.lastPassed) return false;
+    const int t = rt.times[(g.lastPassed - 1) % rt.count];
+    return t >= 0 && t != g.run.cps.back().time;
+}
+
 } // namespace
 
 void update() {
@@ -512,15 +537,17 @@ void update() {
     }
     const double clock = now();
     const float dt = g.lastFrameTime > 0.0 ? static_cast<float>(std::min(clock - g.lastFrameTime, 0.2)) : 0.0f;
+    const bool away = g.lastFrameTime > 0.0 && clock - g.lastFrameTime > 1.0;
     g.lastFrameTime = clock;
     g.timesValid = map && engine::raceTimes(g.times);
     if (!g.timesValid) return;
     g.validTick = engine::tickStamp();
     const engine::RaceTimes& rt = g.times;
     // A restart (the clock or the count went back) or another race: a new run.
-    if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime) {
+    if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime || (away && anotherRun(rt))) {
         g.race = rt.race;
         newRun();
+        g.run.skipped = passedBefore(rt);
         g.lastPassed = rt.passed;
     }
     Run& run = g.run;
@@ -566,12 +593,16 @@ void update() {
         }
         std::vector<int> times;
         for (const Checkpoint& cp : run.cps) times.push_back(cp.time);
-        const bool better = g.best.empty() || rt.time < g.best.back();
+        // Without its first checkpoints the run would be a reference with the wrong checkpoint in every row.
+        const bool whole = run.skipped == 0;
+        const bool better = whole && (g.best.empty() || rt.time < g.best.back());
         g.finishedReference = reference();
         g.finishedIsBest = better;
         g.finishes.push_back(rt.time);
-        g.sectorTimes.push_back(sectorsOf(times));
-        mergeSectors(g.sectorTimes.back(), "this run");
+        if (whole) {
+            g.sectorTimes.push_back(sectorsOf(times));
+            mergeSectors(g.sectorTimes.back(), "this run");
+        }
         g.lastFinished = run;
         if (better && !g.uid.empty()) {
             g.best = times;
@@ -584,7 +615,8 @@ void update() {
         g.finishBest = better;
         char t[32];
         timeText(t, sizeof(t), rt.time);
-        TMVS_LOG("misc: split times: finished in %s after %zu checkpoints, %d respawns%s", t, run.cps.size(), run.respawns, better ? " (your best)" : "");
+        TMVS_LOG("misc: split times: finished in %s after %zu checkpoints, %d respawns%s", t, run.cps.size(), run.respawns,
+                 better ? " (your best)" : (whole ? "" : " (seen only from the middle: not saved)"));
     }
     g.lastTime = rt.time;
 }

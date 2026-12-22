@@ -603,6 +603,14 @@ std::string narrow(const std::wstring& text) {
     return out;
 }
 
+// At most `bytes` bytes, never half a character (half of one is no file name and no text).
+std::string cutUtf8(const std::string& text, size_t bytes) {
+    if (text.size() <= bytes) return text;
+    size_t n = bytes;
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) n--;
+    return text.substr(0, n);
+}
+
 // Older settings files stored presets by index.
 std::string presetFromText(const std::wstring& text, const std::string& fallback) {
     if (text.empty()) return fallback;
@@ -693,8 +701,7 @@ std::string sanitizeName(const std::string& name) {
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    if (out.size() > 40) out.resize(40);
-    return out;
+    return cutUtf8(out, 40);
 }
 
 bool isBuiltIn(const std::string& name) {
@@ -1493,10 +1500,24 @@ void Config::deleteUserPreset(const std::string& name) {
     m_pictureVersion++;
     scanUserPresets();
     if (preset == name) preset = kCustomPreset; // keep the current look
+    forgetBase(name);
     for (auto& mp : moodPreset) {
         if (mp == name) mp.clear();
     }
     markDirty();
+}
+
+// The look stays as Custom, but there is nothing to go back to: Vibrant is its base from now on, as after a restart.
+void Config::forgetBase(const std::string& name) {
+    if (m_ownPreset == name) m_ownPreset = kCustomPreset;
+    if (m_ownBasePreset == name) {
+        m_ownBasePreset = presetName(Preset::Vibrant);
+        namedSettings(m_ownBasePreset, m_ownBaseline);
+    }
+    if (m_basePreset == name) {
+        m_basePreset = presetName(Preset::Vibrant);
+        namedSettings(m_basePreset, m_baseline);
+    }
 }
 
 std::string Config::presetDescription(const std::string& name) const {
@@ -1511,7 +1532,7 @@ void Config::setPresetDescription(const std::string& name, const std::string& de
     // One line (the INI file has no line breaks), not longer than the card shows.
     std::string line;
     for (char ch : description) line += (ch == '\r' || ch == '\n' || ch == '\t') ? ' ' : ch;
-    if (line.size() > 140) line.resize(140);
+    line = cutUtf8(line, 140);
     WritePrivateProfileStringW(L"Info", L"Description", line.empty() ? nullptr : widen(line).c_str(), presetFile(name).c_str());
 }
 
@@ -1645,6 +1666,21 @@ std::string Config::mapTag() const {
     return compactTag(index, base, settings);
 }
 
+namespace {
+// Where a "[TMVS:" code ends, `from` being behind the colon: after its ], with the line breaks pasting puts into it.
+// Without one (cut off or edited by hand) only its first piece goes: what follows is the author's text.
+size_t compactTagEnd(const std::string& text, size_t from) {
+    const auto codeEnd = [&](bool spaces) {
+        size_t i = from;
+        while (i < text.size() && (isalnum(static_cast<unsigned char>(text[i])) || text[i] == '-' || text[i] == '_' ||
+                                   (spaces && isspace(static_cast<unsigned char>(text[i]))))) i++;
+        return i;
+    };
+    const size_t closed = codeEnd(true);
+    return closed < text.size() && text[closed] == ']' ? closed + 1 : codeEnd(false);
+}
+} // namespace
+
 std::string Config::withMapTag(const std::string& comments, const std::string& tag) {
     // The author's own text stays; an older tag of ours goes.
     std::string out = comments;
@@ -1652,8 +1688,8 @@ std::string Config::withMapTag(const std::string& comments, const std::string& t
     for (char& ch : lower) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
     size_t at;
     while ((at = lower.find("[tmvs")) != std::string::npos) {
-        size_t end = lower[at + 5] == ':' ? lower.find(']', at) : lower.find_first_of("\r\n", at);
-        end = end == std::string::npos ? lower.size() : end + (lower[at + 5] == ':' ? 1 : 0);
+        size_t end = lower[at + 5] == ':' ? compactTagEnd(lower, at + 6) : lower.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = lower.size();
         out.erase(at, end - at);
         lower.erase(at, end - at);
     }
