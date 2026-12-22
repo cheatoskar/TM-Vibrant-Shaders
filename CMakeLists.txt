@@ -677,6 +677,11 @@ add_executable(tmvs_grassreachtest tools/grassreachtest.cpp)
 target_include_directories(tmvs_grassreachtest PRIVATE src)
 target_compile_options(tmvs_grassreachtest PRIVATE ${TMVS_OPTIONS})
 
+# The end the video export gets for an endless clip ("Keep playing"; src/clipend.h).
+add_executable(tmvs_clipendtest tools/clipendtest.cpp)
+target_include_directories(tmvs_clipendtest PRIVATE src)
+target_compile_options(tmvs_clipendtest PRIVATE ${TMVS_OPTIONS})
+
 # The minimap's rules without a game: block kinds (no waypoint block told apart from its road), block names, and
 # on the older games never on screen while a car is driven (src/misc/minimapblocks.h).
 add_executable(tmvs_minimaptest tools/minimaptest.cpp)
@@ -842,7 +847,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest minimaptest sharetest moodpicktest splitstest initest keystest
+foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()

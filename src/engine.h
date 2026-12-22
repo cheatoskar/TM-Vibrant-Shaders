@@ -534,6 +534,10 @@ bool setVideoSound(bool on);
 // False without the hook or when the game's memory doesn't look as expected.
 bool videoExport(VideoExport& out);
 
+// Whether the last export stopped at once because its clip has no end, and none was found for it (once per
+// export). An endless clip whose blocks do end gets the last one's end instead (src/clipend.h).
+bool takeExportWithoutEnd();
+
 // Environment mods ("resource packs", Skins\<Environment>\Mod\*.zip): which one a map loads
 // with. The game asks CGameCtnChallenge::GetModPackDesc at every map load (the load screen,
 // then the decoration and its textures); the mod answers only there, never writing the map
