@@ -751,6 +751,9 @@ the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
 - **Pictures** (`wgsl-check`, capture 462, Vibrant, `FocusDistance` 12, `BokehSize` 14): outside photo mode 0 pixels
   different from the pack before, in a replay, in the video export and with depth of field off; off in photo mode too.
   Photo mode against the half resolution blur: mean 0.65, 1.4 % of the pixels off by more than 4.
+- **Against TMVS** (`tmvs_preview --photo`, depth of field alone as in `parity.py`, `FocusDistance` 12, `BokehSize` 14,
+  no edge smoothing on either side, captures 462 and 463): mean 0.33 and 0.33, 0.00 % of the pixels off by more than 4.
+  The half resolution blur against TMVS outside photo mode: 0.64 and 0.52.
 - **Loader** (`tmf-shaderpack` of 4f20ce6 with that one term added, in a copy outside its repo): 25 passes, 0 problems,
   3600 look pairs A-then-B equal B, the 12 warnings from before.
 - Not checked: a run in OpenTMF's photo mode.
