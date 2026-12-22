@@ -6,6 +6,9 @@
 # The pictures in the repo come from a capture at the Stadium start gate (A04-Acrobatic, day, car,
 # sky and the sun behind the arch in view; capture_109, 2026-10-17): every preset shows its sky,
 # light and weather there, the night presets their night sky over the day map.
+# Horror is the exception: its picture comes from a night map (C12-Obstacle at the start, capture_467,
+# Extreme, previewer with --carpose 0), over a day map its fog leaves nothing to see. Put it back after a run
+# with a day capture.
 param(
     [Parameter(Mandatory = $true)][string]$Capture,
     [string]$Preview = ''
@@ -27,7 +30,9 @@ $jobs = Join-Path $env:TEMP 'tmvs_thumbnails.txt'
 $lines = foreach ($p in $presets) {
     $file = ($p.ToLower() -replace ' ', '_') + '.jpg'
     # Preset names with spaces are written with underscores in batch files.
-    "$out\$file cap=$capturePath preset=$($p -replace ' ', '_')"
+    # Horror gets its look from the level (config.cpp applyHorrorLevel), the preset alone is only its base.
+    $level = if ($p -eq 'Horror') { ' intensity=3' } else { '' }
+    "$out\$file cap=$capturePath preset=$($p -replace ' ', '_')$level"
 }
 Set-Content -Path $jobs -Value $lines -Encoding ascii
 try {

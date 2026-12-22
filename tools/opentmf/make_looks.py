@@ -70,7 +70,7 @@ def main():
     keys = [k for k in kinds if k not in ("Lut", "LutAmount", "AntiAliasing", "FXAA", "SMAA",
                                           "TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples",
                                           "RoadSheenFix", "TextureFiltering", "Enabled", "DebugView")
-            and k not in make_manifest.SYSTEM_HOST_KEYS]
+            and k not in make_manifest.SYSTEM_HOST_KEYS and not k.startswith("Photo")] # photo mode is no part of a look
     os.makedirs(os.path.join(PACK, "looks"), exist_ok=True)
     for old in os.listdir(os.path.join(PACK, "looks")):
         if old.endswith(".ini"):

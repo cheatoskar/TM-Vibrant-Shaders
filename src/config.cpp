@@ -222,6 +222,38 @@ const char* intensityName(Intensity level) {
     }
 }
 
+// Horror per level, all in one place (picked from pictures of C12 and IslandA2 at night, 2026-12-22): darker and
+// foggier from Low to Extreme, the lamps weaker but never off.
+//  - The haze: at full FogDensity alone hardly thicker than before, so it comes closer (HazeDistance) and stands higher
+//    (FogHeightFalloff). At night it has the sky's colour: under a nearly black sky it only made the distance darker,
+//    a brighter sky (SkyBrightness) shows it as fog.
+//  - Closer haze makes the headlights' beam in it brighter, a white wall ahead: the beam goes down with it.
+//  - The closer haze takes from the lamps too: Floodlights makes up for that.
+// Extreme's values are here and not in applyPreset: a map's [TMVS:...] tag counts from applyPreset, a tag made earlier
+// has to give the same look.
+static void applyHorrorLevel(Settings& s, int level) {
+    struct Level {
+        float floodlights, borderGlow, lampHaze, fogDensity, hazeDistance, fogHeightFalloff, carHeadlights, headlightBeam, skyBrightness, exposure;
+    };
+    static const Level kLevels[4] = {
+        {0.8f, 0.5f, 2.0f, 3.0f, 0.35f, 0.4f, 0.9f, 0.28f, 0.3f, -0.46f},
+        {0.7f, 0.42f, 2.0f, 4.5f, 0.25f, 0.3f, 0.87f, 0.18f, 0.35f, -0.5f},
+        {0.6f, 0.34f, 2.0f, 5.5f, 0.17f, 0.2f, 0.83f, 0.12f, 0.4f, -0.53f},
+        {0.5f, 0.28f, 2.0f, 6.0f, 0.12f, 0.1f, 0.8f, 0.08f, 0.45f, -0.55f},
+    };
+    const Level& v = kLevels[level];
+    s.floodlights = v.floodlights;
+    s.borderGlow = v.borderGlow;
+    s.lampHaze = v.lampHaze;
+    s.fogDensity = v.fogDensity;
+    s.hazeDistance = v.hazeDistance;
+    s.fogHeightFalloff = v.fogHeightFalloff;
+    s.carHeadlights = v.carHeadlights;
+    s.carHeadlightBeam = v.headlightBeam;
+    s.skyBrightness = v.skyBrightness;
+    s.exposure = v.exposure;
+}
+
 void applyIntensity(Settings& s, Preset preset, Intensity level) {
     if (level < Intensity::Low || level >= Intensity::Count || preset < Preset::Vibrant || preset >= Preset::Custom) return;
     const int i = static_cast<int>(level);
@@ -252,6 +284,7 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             s.starAmount = 2.0f;
         }
         if (preset == Preset::Aurora) s.skyEffectSize = 1.3f; // a strong aurora (1 = as up to 1.7)
+        if (preset == Preset::Horror) applyHorrorLevel(s, i);
         return;
     }
 
@@ -446,11 +479,8 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.vignette, 0.12f, 0.2f, 0.25f);
             break;
         case Preset::Horror:
-            // Black night at every level, only the headlights: Low keeps some of the game's lamps and
-            // a thinner fog, Extreme is Horror as it was (every lamp off, thick fog).
-            at(s.floodlights, 0.4f, 0.2f, 0.1f);
-            at(s.borderGlow, 0.3f, 0.15f, 0.05f);
-            at(s.fogDensity, 2.0f, 3.5f, 4.2f);
+            // Black night at every level: the headlights and a little lamp light in the fog.
+            applyHorrorLevel(s, i);
             at(s.skyNight, 0.75f, 0.85f, 0.93f);
             at(s.vignette, 0.3f, 0.4f, 0.48f);
             break;
@@ -2162,7 +2192,8 @@ void applyPreset(Settings& s, Preset preset) {
             // Black night: the game's lamps are taken out (Floodlights 0 removes the light its additive
             // draws add, the lamps' glow and their spill; the neon strips and every glow with them) and
             // what the game baked into the night is darkened by the night itself (Night darkening 1,
-            // GameLight stays off). Only the car's headlights light the road, in thick fog.
+            // GameLight stays off). Only the car's headlights light the road, in thick fog. What a player gets has
+            // some lamp light again and more fog: applyHorrorLevel. This stays the base of the map tags.
             s.skyMode = 2;
             s.starAmount = 0.5f;
             s.skyBrightness = 0.25f;

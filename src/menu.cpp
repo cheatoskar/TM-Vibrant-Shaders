@@ -1460,7 +1460,7 @@ const BuiltInInfo kBuiltIn[] = {
     {"Replay Cinema", "Film look with motion blur and depth of field, for replays.", 3},
     {"Storm", "Low clouds, pouring rain, deep puddles, lightning and thunder.", 3},
     {"Snowstorm", "A blizzard: driving snow and thick haze close around you.", 2},
-    {"Horror", "Black night in thick fog. Only your headlights light the road.", 2},
+    {"Horror", "Black night in thick fog. Your headlights and a little lamp light.", 2},
     {"Night", "A calm starry night to race in. Soft glow, no black hole.", 2},
 };
 
