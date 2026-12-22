@@ -11,6 +11,7 @@
 # is faint over it (capture_029, at night, showed those two better). Those 14 were made before
 # Intensity (2.0), so they show each preset's full look; Night (2.0) is from the same capture at
 # Medium, the level a new installation starts at (-Intensity Medium -Only Night).
+# Horror was made again on 2026-12-22 for its new fog, lamps and headlight beam (-Intensity Extreme -Only Horror).
 param(
     [Parameter(Mandatory = $true)][string]$Capture,
     [string]$Preview = '',
