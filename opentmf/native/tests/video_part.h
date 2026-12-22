@@ -28,20 +28,20 @@ void videoTests() {
     tmvs_test_edit("Quality", 0.0f);
     frame(cb);
     check(g_params["VideoCodec"].v[0] == 2.0f && g_params["VideoAspect"].v[0] == 2.0f && g_params["VideoBitrate"].v[0] == 8.0f, "changes follow");
-    check(g_params["Quality"].v[0] == 2.0f, "in the menus with Best export quality: Quality High for the export");
+    check(g_params["VideoExportBest"].v[0] == 1.0f && g_params["Quality"].v[0] == 0.0f, "in the menus with Best export quality: your own Quality stays");
     g_gameState = OTMF_STATE_SOLO_RACE;
     frame(cb);
     check(g_params["Quality"].v[0] == 0.0f, "in a race: your own Quality");
     g_gameState = OTMF_STATE_MAIN_MENU;
     tmvs_test_edit("VideoExportBest", 0.0f);
     frame(cb);
-    check(g_params["Quality"].v[0] == 0.0f, "Best export quality off: yours in the menus too");
+    check(g_params["VideoExportBest"].v[0] == 0.0f && g_params["Quality"].v[0] == 0.0f, "Best export quality off: the host knows");
     cb.shutdown();
 
     // an OpenTMF without the keys
     g_unknownKeys = kept;
     cb = start(host);
-    check(row(F_VideoCodec) == Support::WaitsHost && row(F_VideoAspect) == Support::WaitsHost && row(F_VideoGrain) == Support::Works, "without the keys: they wait");
+    check(row(F_VideoCodec) == Support::WaitsHost && row(F_VideoAspect) == Support::WaitsHost && row(F_VideoExportBest) == Support::WaitsHost && row(F_VideoGrain) == Support::Works, "without the keys: they wait");
     cb.shutdown();
     g_settings = settings;
     g_gameState = state;

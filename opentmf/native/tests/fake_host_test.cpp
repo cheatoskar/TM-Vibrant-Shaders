@@ -516,7 +516,7 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
 std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
                                           "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
                                           "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
-                                          "VideoOwnFrames",  "VideoShutter",  "VideoAspect"};
+                                          "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 int g_knownCalls = 0;
 int32_t hostKeyKnown(OtmfPluginHandle, const char* key) {
     g_knownCalls++;

@@ -1867,6 +1867,15 @@
         "description": "Host setting (tmvs.VideoAspect). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
+        "name": "VideoExportBest",
+        "type": "bool",
+        "label": "Best export quality",
+        "group": "Cinematic",
+        "default": true,
+        "host": "tmvs.VideoExportBest",
+        "description": "Host setting (tmvs.VideoExportBest). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
         "name": "Enabled",
         "type": "bool",
         "default": true,

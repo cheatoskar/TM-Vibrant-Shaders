@@ -83,10 +83,11 @@ HOST_KEYS = [
     "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
     "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness",
 ]
-# The video export (config.cpp:136-151): OpenTMF starts its exporter with them. Not bound: VideoExportBest (the native part
-# does it), VideoSoundRender (always so in OpenTMF), and VideoLensDof, VideoHdr, VideoHdrPeak, VideoHdrWhite (not in OpenTMF).
+# The video export (config.cpp:136-151): OpenTMF starts its exporter with them. VideoExportBest: OpenTMF raises
+# Quality to 2 in the export's values only. Not bound: VideoSoundRender (always so in OpenTMF), and VideoLensDof, VideoHdr,
+# VideoHdrPeak, VideoHdrWhite (not in OpenTMF).
 VIDEO_HOST_KEYS = ["VideoCodec", "VideoQuality", "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
-                   "VideoShutter", "VideoAspect"]
+                   "VideoShutter", "VideoAspect", "VideoExportBest"]
 HOST_KEYS += VIDEO_HOST_KEYS
 # Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
 SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",

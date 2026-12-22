@@ -736,7 +736,7 @@ const LockedField* lockedField(const FieldDef& f) {
 const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
                                 "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
                                 "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
-                                "VideoOwnFrames",  "VideoShutter",  "VideoAspect"};
+                                "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 bool g_keyMissing[kFieldCount] = {}; // the host key is not in this OpenTMF
 } // namespace
 
@@ -757,7 +757,6 @@ Support support(const FieldDef& f) {
     if (lockedField(f)) return Support::Locked;
     if (g_keyMissing[&f - kFields]) return Support::WaitsHost;
     if (same(f.key, "AutoQuality") || same(f.key, "TargetFPS")) return Support::Works; // autoquality.cpp, no param
-    if (same(f.key, "VideoExportBest")) return Support::Works;                         // opentmf_main.cpp exportQuality, no param
     return f.inPack ? Support::Works : Support::NeedsHost;
 }
 

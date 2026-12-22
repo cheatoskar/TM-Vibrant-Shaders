@@ -368,6 +368,17 @@ void autoQualityTests() {
     frame(cb, 40);
     check(g_timesCalls == 0, "... not in the menus");
     g_gameState = OTMF_STATE_SOLO_RACE;
+    // something off in the race, then the menus
+    g_times = heavy;
+    g_timesCount = 6;
+    fresh();
+    for (int i = 0; i < 40 * 40 && !tmvs_test_reduced(); i++) frame(cb);
+    frame(cb);
+    const int inRace = lower();
+    g_gameState = OTMF_STATE_MAIN_MENU;
+    frame(cb);
+    check(inRace > 0 && tmvs_test_reduced() > 0 && lower() == 0, "in the menus the host has the full values: a video export starts there");
+    g_gameState = OTMF_STATE_SOLO_RACE;
     g_times = kTimes;
     g_timesCount = 10;
     g_frameSeconds = 1.0 / 60.0;

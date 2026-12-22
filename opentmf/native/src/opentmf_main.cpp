@@ -390,14 +390,6 @@ bool pushParam(const char* key, PackType type, const float* v) {
     return true;
 }
 
-// Auto quality lowers only this copy, the settings stay (plugin.cpp:6212). OpenTMF's video export is a program of its own
-// that gets the values the host has when it starts, from the menus. So while no map is drawn they are the full ones, with
-// Best export quality also TMVS' Quality 2 (plugin.cpp:6247).
-void exportQuality(Look& s) {
-    if (race::shaded()) g_autoQuality.apply(s);
-    else if (s.on(F_VideoExportBest)) s[F_Quality] = 2.0f;
-}
-
 void syncHost() {
     if (!g_o || !g_o->shader_set_float || !g_o->shader_set_int || !g_o->shader_set_vec4) return;
     if (!sendLook()) return;
@@ -405,7 +397,9 @@ void syncHost() {
     Look s = g_config.shownLook();
     applyAntiAliasing(s); // settings.h:262: the copy the frame renders with
     if (s.i(F_AntiAliasing) < 1) s[F_MSAASamples] = 0.0f; // plugin.cpp:1962: no MSAA with anti-aliasing off
-    exportQuality(s);
+    // Auto quality lowers only this copy, the settings stay (plugin.cpp:6212). Not in the menus: OpenTMF's video export starts
+    // there with the values the host has, and TMVS exports without auto quality.
+    if (race::shaded()) g_autoQuality.apply(s);
     // Every 120 frames all of it again: cheap, and undoes whatever else changed the host's values.
     if (++g_sync.frames % 120 == 0) invalidateParams();
     for (int i = 0; i < kFieldCount; i++) {
