@@ -20,9 +20,9 @@ enum Compare : int { kCompareRecord = 0, kCompareGhost = 1, kCompareBest = 2, kC
 // Sizes are pixels on a 1440 pixel high screen (scaled with the screen's height).
 struct Settings {
     bool splits = false;
-    bool splitAttached = true;        // top right; off: at splitX, splitY
+    bool splitAttached = true;        // in OpenTMF's layout; off: at splitX, splitY
     float splitX = -1.0f, splitY = -1.0f;
-    float splitWidth = 260.0f;
+    float splitWidth = 420.0f;
     float splitOpacity = 1.0f; // the split and Session panels' background, times the theme's own (0.2 to 1)
     int splitCompare = kCompareBest;
     bool splitBar = true;             // the sector clock
@@ -36,9 +36,12 @@ void settingsChanged(); // into the menu's values, saved a moment later with the
 
 // Sizes: pixels on this screen for a size given at 1440 pixels of height.
 float screenScale();
-// The panels' text and spacing against the menu's (its font is made once for the screen at start and
-// never below 1080p): 1 on most screens, less in a small window, so everything keeps its proportions.
+// The split and Session panels follow OpenTMF's scale instead, as the other plugins' widgets do: their text is the menu's
+// size times the widget's own size in OpenTMF's layout (textScale), their sizes are given at 1440 pixels too (panelScale).
 float textScale();
+float panelScale();
+// The most the attached split times and session take together: half the screen, so they stay below a widget at the top.
+float attachedHeight();
 enum ThemeKind : int { kStadium = 1, kExchange = 2 };
 // The look of the overlay windows (split times, Session panel): OpenTMF's theme, read live. Kind 0 is Classic, the
 // look the windows always had: nothing below is used then and the windows take the ImGui style as it is. Sizes are

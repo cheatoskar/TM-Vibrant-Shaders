@@ -126,8 +126,20 @@ void slotTests(const OtmfPluginCallbacks& cb) {
     check(inWidget(), "both windows are where OpenTMF put it");
     const ImGuiWindow* split = ImGui::FindWindowByName("Split times##tmvs");
     const ImGuiWindow* session = ImGui::FindWindowByName("Session##tmvs");
-    check(std::fabs(g_widgetSize.x - 2.0f * pad.x - split->Size.x) < 1.5f && std::fabs(g_widgetSize.y - 2.0f * pad.y - split->Size.y - session->Size.y) < 1.5f,
-          "it is as large as the two");
+    const ImVec2 whole = g_widgetSize;
+    check(std::fabs(whole.x - 2.0f * pad.x - split->Size.x) < 1.5f && whole.y - 2.0f * pad.y >= split->Size.y + session->Size.y - 1.0f, "it is as wide as the two, and high enough");
+    check(whole.y <= ImGui::GetIO().DisplaySize.y * 0.49f + 2.0f * pad.y + 1.0f, "and takes at most half the screen");
+    for (const OtmfPanelDef& p : g_panels)
+        if (p.flags & OTMF_PANEL_HUD) check(p.default_x < 0.34f, "in the left column, off the game's speed and distance");
+    // OpenTMF's scale and the widget's own size carry over to the text and the width.
+    const float before = split->Size.x, text = split->FontWindowScale;
+    const float hostScale = g_style.scale;
+    g_widgetScale = 1.5f;
+    frame(cb, 3);
+    check(std::fabs(split->Size.x - 1.5f * before) < 2.0f && std::fabs(session->FontWindowScale - text) < 0.01f, "1.5 times as large in OpenTMF's layout: so is the window");
+    g_widgetScale = 1.0f;
+    frame(cb, 40);
+    check(std::fabs(split->Size.x - before) < 1.5f && g_style.scale == hostScale, "and back");
     g_widget = ImVec2(300.0f, 500.0f);
     frame(cb, 2);
     check(inWidget(), "moved in OpenTMF's layout: they follow");
@@ -138,9 +150,9 @@ void slotTests(const OtmfPluginCallbacks& cb) {
     frame(cb, 2);
     check(drawn("Split times##tmvs"), "and back");
     tmvs_test_value("Misc.SplitX", -1.0f);
-    tmvs_test_value("Misc.SplitAttached", 0.0f); // "Top right" off
+    tmvs_test_value("Misc.SplitAttached", 0.0f); // "Automatic place" off
     frame(cb, 2);
-    check(widgets() == 0 && at("Split times##tmvs", 300.0f + pad.x, 500.0f + pad.y), "Top right off: it stays, the widget is gone");
+    check(widgets() == 0 && at("Split times##tmvs", 300.0f + pad.x, 500.0f + pad.y), "Automatic place off: it stays, the widget is gone");
     g_widget = ImVec2(1500.0f, 400.0f);
     frame(cb, 3);
     check(at("Split times##tmvs", 300.0f + pad.x, 500.0f + pad.y), "and nothing in OpenTMF moves it");
@@ -234,6 +246,32 @@ void raceTests() {
     checkField("note", "no record yet", "TMX record: falls back to my best");
     tmvs_test_value("Misc.SplitCompare", 2.0f);
 
+    std::printf("--- a long run: the session grows inside its place\n");
+    loadMap(cb, "LongMap");
+    restart(cb);
+    frame(cb, 10);
+    const ImVec2 place = g_widgetSize;
+    for (int run = 0; run < 3; run++) {
+        restart(cb);
+        for (int i = 1; i <= 14; i++) checkpoint(cb, 1000 * i, 200.0f);
+        finish(cb, 15000 + run, 200.0f, 1);
+        frame(cb, 40);
+    }
+    const ImGuiWindow* longSplit = ImGui::FindWindowByName("Split times##tmvs");
+    const ImGuiWindow* longSession = ImGui::FindWindowByName("Session##tmvs");
+    check(std::fabs(g_widgetSize.y - place.y) < 1.0f, "14 checkpoints, three finishes: the place is as high as before");
+    check(longSplit->Size.y + longSession->Size.y <= place.y, "and the two windows fit into it (" + std::to_string(static_cast<int>(longSplit->Size.y)) + " + " +
+                                                                  std::to_string(static_cast<int>(longSession->Size.y)) + " of " + std::to_string(static_cast<int>(place.y)) + ")");
+    g_widgetScale = 1.45f; // 1600 x 900 on a larger monitor: as large against the window
+    frame(cb, 80);
+    const float most = 0.49f * ImGui::GetIO().DisplaySize.y;
+    check(longSplit->Size.y + longSession->Size.y <= most + 1.0f, "large text: still no higher than that (" + std::to_string(static_cast<int>(longSplit->Size.y)) + " + " +
+                                                                     std::to_string(static_cast<int>(longSession->Size.y)) + " of " + std::to_string(static_cast<int>(most)) + ")");
+    g_widgetScale = 1.0f;
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    checkpoint(cb, 9200, 200.0f);
+
     std::printf("--- drawn in every theme, menu open and closed\n");
     checkpoint(cb, 18800, 200.0f);
     finish(cb, 29500, 210.0f, 3);
@@ -296,7 +334,7 @@ void raceTests() {
     restart(cb);
     frame(cb, 2);
     const ImGuiWindow* own = ImGui::FindWindowByName("Split times##tmvs");
-    check(own && own->Active && std::fabs(own->Pos.x - 1713.0f) < 1.0f && std::fabs(own->Pos.y - 207.0f) < 1.0f, "no panels: at TMVS' place");
+    check(own && own->Active && std::fabs(own->Pos.x - 1593.0f) < 1.0f && std::fabs(own->Pos.y - 207.0f) < 1.0f, "no panels: at TMVS' place");
     g_noPanels = false;
     cb.shutdown();
     cb = start(host);
