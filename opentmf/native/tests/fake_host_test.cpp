@@ -92,6 +92,7 @@ std::vector<OtmfPanelDef> g_panels;
 bool g_noPanels = false;                 // register_panel refuses
 ImVec2 g_widget(1500.0f, 400.0f), g_widgetSize; // where OpenTMF has put a HUD panel, and its size
 bool g_widgetHidden = false;             // hidden in OpenTMF's layout
+float g_widgetScale = 1.0f;              // its size there (panels.cpp drawBody: the style's scale and the font, while it is drawn)
 struct Hotkey {
     std::string action, key;
     OtmfCallback cb;
@@ -596,7 +597,12 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
             if (!(p.flags & OTMF_PANEL_HUD) || g_widgetHidden) continue;
             ImGui::SetNextWindowPos(g_widget);
             ImGui::Begin(p.key, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
+            const float scale = g_style.scale;
+            g_style.scale = scale * g_widgetScale;
+            ImGui::SetWindowFontScale(g_widgetScale);
             p.draw(p.user);
+            g_style.scale = scale;
+            ImGui::SetWindowFontScale(1.0f);
             g_widgetSize = ImGui::GetWindowSize();
             ImGui::End();
         }

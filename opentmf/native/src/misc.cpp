@@ -25,6 +25,9 @@ const HorizonHostApi* g_h = nullptr;
 std::string g_data;
 
 // The settings are the menu's values ("Misc.<Name>" in the plugin's settings), with misc.cpp boot()'s limits.
+// The table's four columns need this much at OpenTMF's text size (TMVS: 260, with smaller text).
+constexpr float kMinWidth = 420.0f;
+
 float valueOf(const char* key, float fallback, float lo, float hi) {
     return std::clamp(g_config->value(key, fallback), lo, hi);
 }
@@ -39,7 +42,7 @@ void readSettings() {
     s.splitAttached = on("Misc.SplitAttached", true);
     s.splitX = valueOf("Misc.SplitX", -1.0f, -1.0f, 16384.0f);
     s.splitY = valueOf("Misc.SplitY", -1.0f, -1.0f, 16384.0f);
-    s.splitWidth = valueOf("Misc.SplitWidth", 260.0f, 160.0f, 800.0f);
+    s.splitWidth = valueOf("Misc.SplitWidth", kMinWidth, kMinWidth, 800.0f);
     s.splitOpacity = valueOf("Misc.SplitOpacity", 1.0f, 0.2f, 1.0f);
     s.splitCompare = static_cast<int>(valueOf("Misc.SplitCompare", static_cast<float>(kCompareBest), 0.0f, 3.0f));
     s.splitBar = on("Misc.SplitBar", true);
@@ -56,10 +59,12 @@ void contentHeightOnly(ImGuiSizeCallbackData* data) {
     if (place->contentHeight > 0.0f) data->DesiredSize.y = place->contentHeight;
 }
 
-// "Top right": TMVS puts the split times at a fixed place (src/misc/splits.cpp:708), where another plugin's widget may
-// be. OpenTMF places widgets itself, below each other: an empty one as large as the split times and the Session panel
-// under them holds their place, and the two windows are drawn over it. Moving it in OpenTMF's layout moves them.
-constexpr char kSlotKey[] = "splits";
+// "Automatic place": TMVS puts the split times at a fixed place at the top right (src/misc/splits.cpp:708), where another
+// plugin's widget may be. OpenTMF places widgets itself, below each other: an empty one as large as the split times and
+// the Session panel can get holds their place, and the two windows are drawn over it. Moving it in OpenTMF's layout moves
+// them. It is in the left column: at the right, under WR Hunter, it covered the game's speed and distance (OpenTMF does
+// not report the game's own displays, get_hud_rects).
+constexpr char kSlotKey[] = "split-times"; // "splits" was at the right for one test build: its saved place is not taken over
 constexpr int kSlotFrames = 4; // OpenTMF knows its size, and so its place, after 3 (horizon-ui-core panels.cpp, slotFrames)
 struct HostSlot {
     bool registered = false, refused = false;
@@ -67,6 +72,7 @@ struct HostSlot {
     bool shown = false; // ... in the frame before this one
     int frames = 0;     // drawn so far
     bool placed = false;
+    float scale = 0.0f; // the menu's scale times the widget's own size in OpenTMF's layout
     ImVec2 pos, size;
 };
 HostSlot g_slot;
@@ -81,6 +87,8 @@ void HORIZON_CALL drawSlot(void*) {
     }
     const ImVec2 at = ImGui::GetCursorScreenPos();
     g_slot.pos = ImVec2(floorf(at.x), floorf(at.y));
+    const HorizonStyle* style = g_h && g_h->style ? g_h->style() : nullptr;
+    if (style) g_slot.scale = style->scale;
     g_slot.seen = true;
     if (g_slot.frames < kSlotFrames) g_slot.frames++;
     g_slot.placed = g_slot.frames >= kSlotFrames;
@@ -101,12 +109,12 @@ void followSlot() {
         d.title = "Split times";
         d.flags = HORIZON_PANEL_HUD | HORIZON_PANEL_NO_BACKGROUND | HORIZON_PANEL_ON_MAP;
         d.draw = &drawSlot;
-        d.default_x = 0.9f; // the slot at the top right
-        d.default_y = 0.05f;
-        // The first place is chosen before the windows were drawn once: about their height with an empty session.
-        const float k = screenScale();
+        d.default_x = 0.05f; // the left column's middle, below what is there
+        d.default_y = 0.5f;
         g_slot = HostSlot();
-        g_slot.size = ImVec2(g_settings.splitWidth * k, (g_settings.session && g_settings.sessionAttached ? 420.0f : 300.0f) * k);
+        // The first place is chosen before the windows were drawn once: about the split times' height without a session.
+        const float k = panelScale();
+        g_slot.size = ImVec2(g_settings.splitWidth * k, g_settings.session && g_settings.sessionAttached ? attachedHeight() : 330.0f * k);
         g_slot.registered = ck::abiAtLeast(g_h, 2) && g_h->register_panel && g_h->register_panel(g_h->plugin, &d) == HORIZON_OK;
         g_slot.refused = !g_slot.registered;
     }
@@ -150,7 +158,7 @@ ImVec2 attachedPlace(float width) {
     if (g_slot.placed) return g_slot.pos;
     // TMVS' place: at the top right, where it sat under the minimap (260 px down at 1440p), below the game's map name
     // and author; right at the top it covered them (my test).
-    const float k = screenScale(), margin = 16.0f * k;
+    const float k = panelScale(), margin = 16.0f * k;
     return ImVec2(ImGui::GetIO().DisplaySize.x - width - margin, margin + 260.0f * k);
 }
 
@@ -163,9 +171,20 @@ float screenScale() {
 }
 
 float textScale() {
-    // The menu's font is 17 px at 1080p and grows with the screen (22.7 px at 1440p).
-    const float font = ImGui::GetFont() ? ImGui::GetFont()->FontSize : 0.0f;
-    return font > 1.0f ? std::clamp(screenScale() * 17.0f * 1440.0f / 1080.0f / font, 0.4f, 2.0f) : 1.0f;
+    // The menu's font has the size of OpenTMF's scale already; only the widget's own size in its layout is left.
+    const HorizonStyle* style = g_h && g_h->style ? g_h->style() : nullptr;
+    if (!g_slot.registered || g_slot.scale <= 0.0f || !style || style->scale <= 0.0f) return 1.0f;
+    return std::clamp(g_slot.scale / style->scale, 0.4f, 2.5f);
+}
+
+float panelScale() {
+    const HorizonStyle* style = g_h && g_h->style ? g_h->style() : nullptr;
+    if (!style || style->scale <= 0.0f) return screenScale();
+    return style->scale * textScale() * 1080.0f / 1440.0f;
+}
+
+float attachedHeight() {
+    return floorf(std::min(620.0f * panelScale() * 1440.0f / 1080.0f, 0.49f * ImGui::GetIO().DisplaySize.y));
 }
 
 // Inside Horizon TMVS takes the host's theme (hostbridge.cpp): here OpenTMF's, from its style. The panels' own numbers are
@@ -176,7 +195,7 @@ OverlayLook overlayLook() {
     const ck::Look t = ck::look(style);
     if (t.legacy) return look; // Classic
     look.kind = t.theme == HORIZON_THEME_EXCHANGE ? kExchange : kStadium;
-    const float k = screenScale();
+    const float k = panelScale();
     const auto colour = [](const HorizonColor& c) { return ImVec4(c.r, c.g, c.b, c.a); };
     look.text = colour(t.text), look.muted = colour(t.muted), look.accent = colour(t.accent);
     look.ahead = ImVec4(0x7a / 255.0f, 0xb8 / 255.0f, 1.0f, 1.0f); // Horizon's split colours (WR Hunter): blue faster, red slower
@@ -213,7 +232,7 @@ OverlayLook overlayLook() {
 PanelStyle::PanelStyle(float opacity) {
     const OverlayLook look = overlayLook();
     if (look.themed()) {
-        const float k = screenScale();
+        const float k = panelScale();
         // The theme's own numbers, not the ImGui style's (that one is whatever the menu last set): compact, like the strips.
         if (look.body) {
             ImGui::PushFont(look.body);
@@ -361,7 +380,7 @@ float windowChrome(const Frame& frame, const char* title, bool resizable) {
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     // Exchange: the game's colour as a line along the top (also with the menu closed; the strip covers it when open).
     if (look.kind == kExchange) {
-        const float thick = std::max(1.0f, floorf(2.0f * screenScale() + 0.5f));
+        const float thick = std::max(1.0f, floorf(2.0f * panelScale() + 0.5f));
         draw->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + thick), ImGui::GetColorU32(look.accent), ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundCornersTop);
     }
     if (!frame.menuOpen) return 0.0f;
@@ -447,7 +466,8 @@ void draw(const Frame& frame) {
     if (splits::wanted() && slotOpen()) {
         ImVec2 size;
         splits::draw(frame, size);
-        if (g_slot.registered) g_slot.size = size;
+        // With the session its height is the most the two may take: the place never changes while the session grows.
+        if (g_slot.registered) g_slot.size = ImVec2(size.x, g_settings.session && g_settings.sessionAttached ? std::max(size.y, attachedHeight()) : size.y);
     }
     confetti::draw(frame);
 }
@@ -468,11 +488,11 @@ void drawSplitsPanel() {
             s.sessionX = s.sessionY = -1.0f;
             changed = true;
         }
-        if (ui::switchRow("Top right", &s.splitAttached, "Off: where you drag it.")) {
+        if (ui::switchRow("Automatic place", &s.splitAttached, "Off: where you drag it.")) {
             s.splitX = s.splitY = -1.0f; // unticked: it stays where it is
             changed = true;
         }
-        changed |= ui::sliderRow("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px", "At 1440p; smaller screens scale it down.");
+        changed |= ui::sliderRow("Width", &s.splitWidth, kMinWidth, 800.0f, "%.0f px", "At 1440p; follows the menu's size.");
         changed |= ui::sliderRow("Opacity", &s.splitOpacity, 0.2f, 1.0f, "%.2f", "The background of the split times and the Session panel.");
         if (!ui::stadium()) ui::rowIndent();
         if (ImGui::Button("Reset position")) {

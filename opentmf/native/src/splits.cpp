@@ -36,8 +36,9 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr int kVisibleRows = 5;    // checkpoint rows in view (the rest scroll)
+constexpr int kFewRows = 3;        // ... with the session under them in a low window
 constexpr size_t kMaxRows = 200;   // rows kept in the table
-constexpr float kFontScale = 0.9f; // the panels' text
+constexpr float kFontScale = 1.0f; // the panels' text: the menu's size
 constexpr float kBigScale = 1.5f;  // the delta
 
 struct ReplayFile {
@@ -607,7 +608,7 @@ bool wanted() {
 namespace {
 
 void setWidth(float pixels) {
-    settings().splitWidth = std::clamp(pixels / screenScale(), 160.0f, 800.0f);
+    settings().splitWidth = std::clamp(pixels / panelScale(), 420.0f, 800.0f);
 }
 
 // A window let go of moved but kept its size: dragged away (it detaches). A changed size is a resize
@@ -631,7 +632,7 @@ void fontEnd(float px) {
 // Stadium's table cells (Horizon's tables): the theme's monospaced font, right-aligned (the digits stand in columns) or
 // left, with letter spacing for the heads. The cell is as high as the panel's own text line, whatever the font, so a
 // row's height never depends on it.
-float g_cellSize = 0.64f, g_headSize = 0.54f; // the digits' and the heads' size against the text line (the split panel has room for more)
+float g_cellSize = 0.8f, g_headSize = 0.68f; // the digits' and the heads' size against the text line (the split panel has room for more)
 
 void cellText(const OverlayLook& look, const char* text, const ImVec4& colour, bool right, float spacing = 0.0f, float size = 0.0f, ImFont* font = nullptr) {
     if (size <= 0.0f) size = g_cellSize;
@@ -698,7 +699,7 @@ ImVec4 darker(const ImVec4& c, float by, float alpha) {
 
 void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     Settings& s = settings();
-    const float k = screenScale();
+    const float k = panelScale();
     const float width = s.splitWidth * k;
     ImVec2 pos = attachedPlace(width);
     if (!s.splitAttached) {
@@ -706,7 +707,8 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
             s.splitX = pos.x;
             s.splitY = pos.y;
         }
-        pos = ImVec2(s.splitX, s.splitY);
+        // Where it was put; only a window that would not fit any more comes in from the right edge.
+        pos = ImVec2(std::min(s.splitX, std::max(0.0f, ImGui::GetIO().DisplaySize.x - width)), s.splitY);
     }
     // A fixed height: the reference line, the delta line, the sector clock and the table's header
     // (their height measured in the frame before, with the menu open and closed), then kVisibleRows
@@ -719,7 +721,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     const PanelStyle panelStyle(opacity);
     const ImGuiStyle& style = ImGui::GetStyle();
     const float r = textScale(), font = ImGui::GetFont()->FontSize * kFontScale * r;
-    const float rowHeight = font + style.CellPadding.y * 2.0f, rowsHeight = kVisibleRows * rowHeight + 1.0f;
+    const float rowHeight = font + style.CellPadding.y * 2.0f;
     const float frameHeight = font + style.FramePadding.y * 2.0f;
     // The top's height kept steady (it shrinks only after 30 frames smaller): a line a pixel taller one frame and
     // shorter the next would make the window and the session panel under it jump (my ESWC test 2026-12-09).
@@ -727,7 +729,13 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     static int s_topShrink[2] = {};
     const int menu = frame.menuOpen ? 1 : 0;
     float& top = s_top[menu];
-    const float height = (top > 0.0f ? top : style.WindowPadding.y + 6.0f * rowHeight) + rowsHeight + style.WindowPadding.y; // a guess at first
+    // Attached with the session: as many rows as leave it a heading and four lines of the height the two may take.
+    const float above = top > 0.0f ? top : style.WindowPadding.y + 6.0f * rowHeight;
+    int visible = kVisibleRows;
+    if (s.splitAttached && s.session && s.sessionAttached)
+        visible = std::clamp(static_cast<int>((attachedHeight() - above - style.WindowPadding.y - 6.5f * rowHeight) / rowHeight), kFewRows, kVisibleRows);
+    const float rowsHeight = static_cast<float>(visible) * rowHeight + 1.0f;
+    const float height = above + rowsHeight + style.WindowPadding.y; // a guess at first
     static WindowPlace s_place;
     s_place.lockHeight = true;
     s_place.before(frame, pos, ImVec2(width, height));
@@ -811,7 +819,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
             deltaText(text, sizeof(text), g.delta);
             tab(text, deltaColour(g.delta));
             if (g.haveSpeedDelta) {
-                snprintf(speedText, sizeof(speedText), "%+.0f km/h", g.speedDelta);
+                snprintf(speedText, sizeof(speedText), "%+.0f km/h", roundf(g.speedDelta) + 0.0f);
                 beside(speedColour(g.speedDelta), speedText);
             }
             snprintf(speedText, sizeof(speedText), "CP %d", g.deltaIndex + 1);
@@ -881,7 +889,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     static const char* const kFinished[] = {"Sector", "Time", "Best", "Ref"};
     static const char* const kFinishedTips[] = {"From one checkpoint to the next", "Your time in this sector, red or blue against the reference",
                                                 "Your best time in this sector ever, blue where it beats the reference", "The reference's time in this sector"};
-    if (look.stadium()) g_cellSize = 0.72f, g_headSize = 0.6f;
+    if (look.stadium()) g_cellSize = 0.88f, g_headSize = 0.72f;
     static const float kWeightsStadium[] = {1.2f, 1.2f, 1.2f, 1.2f}; // monospaced digits are wide: equal columns
     const float* const weights = look.stadium() ? kWeightsStadium : (themed ? kWeightsThemed : kWeights);
     const char* const* names = run.finished ? kFinished : kRunning;
@@ -958,7 +966,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
                 if (cp.speed >= 0.0f) {
                     if (i < ref.speeds.size() && ref.speeds[i] >= 0.0f) {
                         const float d = (cp.speed - ref.speeds[i]) * 3.6f;
-                        snprintf(speedText, sizeof(speedText), "%.0f %+.0f", cp.speed * 3.6f, d);
+                        snprintf(speedText, sizeof(speedText), "%.0f %+.0f", cp.speed * 3.6f, roundf(d) + 0.0f); // + 0: no "-0"
                         put(look, speedText, 2, speedColour(d), true);
                     } else {
                         snprintf(speedText, sizeof(speedText), "%.0f", cp.speed * 3.6f);
@@ -971,7 +979,7 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
         ImGui::EndTable();
     }
     s_rows = std::min(run.cps.size(), kMaxRows);
-    g_cellSize = 0.64f, g_headSize = 0.54f;
+    g_cellSize = 0.8f, g_headSize = 0.68f;
     ImGui::EndChild();
     ImGui::SetWindowFontScale(1.0f);
     shownPos = ImGui::GetWindowPos();
@@ -979,9 +987,10 @@ void drawSplitPanel(const Frame& frame, ImVec2& shownPos, ImVec2& shownSize) {
     ImGui::End();
 }
 
-void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& shownPos, ImVec2& shownSize) {
+// maxHeight: what is left under the attached split times (0: no limit).
+void drawSessionPanel(const Frame& frame, ImVec2 under, float width, float maxHeight, ImVec2& shownPos, ImVec2& shownSize) {
     Settings& s = settings();
-    const float k = screenScale();
+    const float k = panelScale();
     // Attached right under the split times with their width (moving or resizing them takes it
     // along); dragged away, it stays where it was put.
     if (!s.sessionAttached && s.sessionX < 0.0f) {
@@ -1015,7 +1024,15 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
     const float panelPx = ImGui::GetFont()->FontSize * kFontScale * textScale();
     if (look.stadium()) heading(look, "Session", panelPx); // its own name, like the strips' map name
     // Labelled lines: what it is on the left (with a tooltip), the number on the right.
+    // The height left, attached: what does not fit is left out, from the end.
+    const float line = panelPx + 2.0f * ImGui::GetStyle().CellPadding.y;
+    const auto room = [&] {
+        if (maxHeight <= 0.0f) return FLT_MAX;
+        return maxHeight - (ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y);
+    };
+    int lines = maxHeight > 0.0f ? static_cast<int>((room() - ImGui::GetStyle().ItemSpacing.y) / line) : 1000;
     const auto row = [&](const char* label, const char* tip, const char* value, const ImVec4* colour) {
+        if (lines-- <= 0) return;
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", label);
@@ -1088,7 +1105,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
         }
         ImGui::EndTable();
     }
-    if (g.finishes.size() >= 2) {
+    if (g.finishes.size() >= 2 && room() >= 28.0f * k + ImGui::GetStyle().ItemSpacing.y) {
         std::vector<float> values;
         for (int v : g.finishes) values.push_back(static_cast<float>(v));
         const auto [lo, hi] = std::minmax_element(values.begin(), values.end());
@@ -1097,7 +1114,11 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
     }
     // The last finished run, sector by sector.
     const Run& run = g.lastFinished;
-    if (!run.cps.empty()) {
+    // Attached, the last sectors that fit under the heading and the heads (the split times list them all).
+    const float rows = (room() - 1.2f * panelPx - 2.0f * ImGui::GetStyle().ItemSpacing.y) / line - 1.0f;
+    const size_t count = std::min(run.cps.size(), kMaxRows);
+    const size_t fits = rows >= static_cast<float>(count) ? count : static_cast<size_t>(std::max(0.0f, rows));
+    if (count && fits >= std::min<size_t>(count, 2)) {
         if (look.stadium()) heading(look, "Last run, sector by sector", panelPx);
         else ImGui::TextDisabled("Last run, sector by sector");
         if (ImGui::BeginTable("sectors", 5, ImGuiTableFlags_SizingStretchProp)) {
@@ -1118,7 +1139,7 @@ void drawSessionPanel(const Frame& frame, ImVec2 under, float width, ImVec2& sho
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTips[c]);
             }
             if (themed && !look.stadium()) fontEnd(panelPx);
-            for (size_t i = 0; i < run.cps.size() && i < kMaxRows; i++) {
+            for (size_t i = count - fits; i < count; i++) {
                 const int sector = run.cps[i].time - (i ? run.cps[i - 1].time : 0);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -1163,7 +1184,8 @@ bool draw(const Frame& frame, ImVec2& size) {
     drawSplitPanel(frame, pos, size);
     if (!settings().session || (g.attempts == 0 && g.finishes.empty())) return false;
     ImVec2 sessionPos, sessionSize;
-    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x, sessionPos, sessionSize);
+    drawSessionPanel(frame, ImVec2(pos.x, pos.y + size.y), size.x, settings().sessionAttached ? std::max(attachedHeight() - size.y, 1.0f) : 0.0f, sessionPos,
+                     sessionSize);
     if (settings().sessionAttached) size.y += sessionSize.y;
     return true;
 }
