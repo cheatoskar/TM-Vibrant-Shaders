@@ -26,6 +26,14 @@ file(READ ${PACK}/plugin.json MANIFEST)
 string(JSON TMVS_VERSION GET "${MANIFEST}" version)
 message(STATUS "tmvs-look ${TMVS_VERSION}, horizon-host at ${HORIZON_HOST}")
 
+# From 1.0.5 on the adapter tells a plugin that is switched on again about the map it missed. Older ones do not, and a
+# best run would be saved for the map before (tests/review_part.h).
+file(READ ${HORIZON_HOST}/ui-core/VERSION UI_CORE_VERSION)
+string(STRIP "${UI_CORE_VERSION}" UI_CORE_VERSION)
+if(UI_CORE_VERSION VERSION_LESS 1.0.5)
+    message(FATAL_ERROR "${HORIZON_HOST} is horizon-host at ui-core ${UI_CORE_VERSION}; export the tag ui-core-v1.0.5 or newer")
+endif()
+
 set(IMGUI ${HORIZON_HOST}/third_party/imgui)
 add_library(imgui STATIC ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp)
 target_include_directories(imgui SYSTEM PUBLIC ${IMGUI})
@@ -56,7 +64,7 @@ function(tmvs_flags target)
     endif()
 endfunction()
 
-set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
+set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp src/files.cpp)
 # auto quality; the Misc page's tools (split times, finish effects) with the race from the plugin API
 set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp)
 set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})

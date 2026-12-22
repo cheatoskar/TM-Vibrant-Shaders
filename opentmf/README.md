@@ -152,7 +152,9 @@ python tools/opentmf/parity.py <build>/Release/tmvs_preview.exe tmvs-wgsl-check.
 shader section). It is a port of `src/menu.cpp` and `src/config.cpp`. The pages, groups and order are the same, and
 so are the texts, tooltips, ranges, defaults and reset logic. It is built against OpenTMF's ABI 1.1 header
 (`native/third_party/opentmf`, from OpenTMF 80c6be0, MIT, see the LICENSE there) through the Horizon SDK's adapter
-`horizon_on_opentmf.h`.
+`horizon_on_opentmf.h`. The adapter has to be the one of horizon-host's tag `ui-core-v1.0.5` or newer: it tells a plugin
+that is switched on again about the map it missed. CMake stops with an older export
+(`git archive ui-core-v1.0.5 include ui-core sdk third_party/imgui third_party/stb`, unpacked into `HORIZON_HOST`).
 
 - `src/tmvs_model.*`: config.cpp's port: presets, Intensity, presets per map type, manual pick per map, Custom,
   revert to base, your presets (`<data>/plugins/data/tmvs-look/looks/<name>.ini`, the folder the host reads too),
@@ -236,6 +238,9 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
     - the rows' state and the resource packs with OpenTMF's own answers (`shader_host_key_known`, `get_mod_packs`) and
       without the two functions;
+    - what I found reading the code (`tests/review_part.h`): the plugin switched off, another map or another run, on
+      again; split times switched on in a run; the best run's file replaced as a whole; a picture that throws; the
+      Shaders page in its own window with the menu closed; the package's files on Android; an odd name in the LUT folder;
     - the pack's passes and host keys in the generated tables are those of `plugin.json`;
     - the resource packs in a folder and how the choices are saved.
   - `tmvs_host_test <data> --shots <out> <repo> [key=value ...]` draws every page in every theme without a graphics card, one PNG per

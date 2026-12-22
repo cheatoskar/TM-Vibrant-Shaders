@@ -6,6 +6,9 @@
 #include <fstream>
 #include <map>
 #include <string>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #include "tmvs_model.h"
 
@@ -336,6 +339,99 @@ int main(int argc, char** argv) {
             expectSame(std::string(name) + ".ini is UTF-8 now", readText(folder + "/looks/" + name + ".ini"),
                        "[Preset]\nBloom=0.31\n[Info]\nDescription=Gr\xC3\xBC\xC3\x9F" "e \xE2\x82\xAC\n");
         }
+    }
+
+    // Found reading the code on 2026-12-22; each of these failed before its fix.
+    {
+        namespace fs = std::filesystem;
+        MapStore mine;
+        mine.folder = folder;
+        Config p;
+        p.load(mine);
+        // A name is cut between two characters: half of one is no file name on Windows and no setting for the host.
+        CHECK(sanitizeName(std::string(39, 'a') + "\xC3\xBC") == std::string(39, 'a'));
+        CHECK(sanitizeName(std::string(38, 'a') + "\xC3\xBC" "b") == std::string(38, 'a') + "\xC3\xBC");
+        std::string cjk;
+        for (int i = 0; i < 14; i++) cjk += "\xE7\xAB\x8B";
+        CHECK(p.saveUserPreset(cjk));
+        CHECK(p.preset == cjk.substr(0, 39));
+        CHECK(p.isUserPreset(p.preset));
+        p.deleteUserPreset(p.preset);
+
+        // Saved over: the file is replaced as a whole, so its other name still has the old one.
+        CHECK(p.selectPreset("Vibrant"));
+        p.settings[F_Contrast] = 1.11f;
+        CHECK(p.saveUserPreset("Sunny", "My evening"));
+        const std::string file = folder + "/looks/Sunny.ini", link = folder + "/Sunny-link.ini";
+        std::error_code le;
+        fs::create_hard_link(file, link, le);
+        CHECK(!le);
+        const std::string old = readText(link);
+        p.settings[F_Contrast] = 1.22f;
+        CHECK(p.saveUserPreset("Sunny"));
+        CHECK(readText(link) == old && readText(file) != old);
+        CHECK(p.presetDescription("Sunny") == "My evening");
+        CHECK(!fs::exists(file + ".tmp"));
+
+        // Another spelling. The same file (Windows, Android): it goes on under its name, with its line. Else a second one.
+        const bool sameFile = fs::exists(folder + "/looks/SUNNY.ini");
+        p.settings[F_Contrast] = 1.33f;
+        CHECK(p.saveUserPreset("sunny"));
+        CHECK(p.preset == (sameFile ? "Sunny" : "sunny"));
+        CHECK(p.isUserPreset(p.preset));
+        CHECK(p.presetDescription("Sunny") == "My evening");
+        p.save(mine);
+        Config q;
+        q.load(mine);
+        CHECK(q.preset == p.preset && near(q.settings[F_Contrast], 1.33f));
+
+        // The preview reads its file once, not every frame, and anew the next time.
+        std::ofstream(folder + "/looks/Seen.ini", std::ios::binary) << "[Preset]\r\nBloom=0.25\r\n";
+        q.rescanUserPresets();
+        q.previewPreset = "Seen";
+        CHECK(near(q.shownLook()[F_Bloom], 0.25f));
+        std::ofstream(folder + "/looks/Seen.ini", std::ios::binary) << "[Preset]\r\nBloom=0.75\r\n";
+        CHECK(near(q.shownLook()[F_Bloom], 0.25f));
+        q.previewPreset.clear();
+        q.shownLook();
+        q.previewPreset = "Seen";
+        CHECK(near(q.shownLook()[F_Bloom], 0.75f));
+        q.previewPreset.clear();
+
+        // A line for a preset whose file cannot be read: no file without settings in its place.
+        fs::remove(folder + "/looks/Seen.ini");
+        q.setPresetDescription("Seen", "gone");
+        CHECK(!fs::exists(folder + "/looks/Seen.ini"));
+
+        // A description is cut between two characters too, typed or read from a file.
+        std::ofstream(folder + "/looks/Seen.ini", std::ios::binary)
+            << "[Info]\r\nDescription=" << std::string(254, 'b') << "\xC3\xBC\r\n[Preset]\r\nBloom=0.5\r\n";
+        q.rescanUserPresets();
+        CHECK(q.presetDescription("Seen") == std::string(254, 'b'));
+        q.setPresetDescription("Seen", std::string(139, 'c') + "\xC3\xBC");
+        CHECK(q.presetDescription("Seen") == std::string(139, 'c'));
+
+#if !defined(_WIN32)
+        // Saved over a file I may not read: refused, its description would be lost. (root reads everything; Windows
+        // refuses the replacement by itself while another program holds the file.)
+        if (geteuid() != 0) {
+            const std::string locked = readText(folder + "/looks/Seen.ini");
+            fs::permissions(folder + "/looks/Seen.ini", fs::perms::none);
+            CHECK(!q.saveUserPreset("Seen"));
+            fs::permissions(folder + "/looks/Seen.ini", fs::perms::owner_read | fs::perms::owner_write);
+            CHECK(readText(folder + "/looks/Seen.ini") == locked);
+        }
+#endif
+        fs::remove(folder + "/looks/Seen.ini");
+        q.rescanUserPresets();
+
+        // The preset in use deleted: its look stays as Custom, and Discard has something to go back to.
+        const std::string gone = q.preset;
+        q.deleteUserPreset(gone);
+        CHECK(q.preset == kCustomPreset && near(q.settings[F_Contrast], 1.33f));
+        CHECK(q.basePreset() == "Vibrant");
+        CHECK(q.revertToBase());
+        CHECK(q.preset == "Vibrant");
     }
 
     // Saving waits 1.5 s after the first change.

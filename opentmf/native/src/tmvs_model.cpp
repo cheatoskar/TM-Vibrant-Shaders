@@ -1,6 +1,8 @@
 // src/config.cpp and the menu's field rules (src/menu.cpp) for OpenTMF. Line numbers in comments are of those files.
 #include "tmvs_model.h"
 
+#include "files.h"
+
 #include <algorithm>
 #include <cctype>
 #include <climits>
@@ -44,14 +46,6 @@ void copyField(Look& to, const Look& from, int i) {
 
 const char* const kPresetNames[kPresetCount] = {"Vibrant", "Realistic", "Golden Hour", "Dreamy", "Neon", "Horizon", "Aurora", "Competition",
                                                 "Performance", "Rainy", "Replay Cinema", "Storm", "Snowstorm", "Horror", "Night"};
-
-fs::path pathOf(const std::string& utf8) {
-#if defined(_WIN32)
-    return fs::u8path(utf8);
-#else
-    return fs::path(utf8);
-#endif
-}
 
 // applyPreset (config.cpp:1659): the installation's settings stay, the rest is the preset's (no Intensity).
 void applyPreset(Look& s, int preset) {
@@ -573,8 +567,7 @@ std::string sanitizeName(const std::string& name) {
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    if (out.size() > 40) out.resize(40);
-    return out;
+    return cutUtf8(out, 40); // half a character is no file name on Windows and no setting for the host
 }
 
 const char* tipFor(const char* key) {
@@ -824,14 +817,13 @@ bool toUtf8(std::string& s) {
 }
 
 // A preset file copied over from TMVS: OpenTMF can only load it as UTF-8.
-void makeUtf8(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
+void makeUtf8(const std::string& path) {
+    std::ifstream in(pathOf(path), std::ios::binary);
     if (!in) return;
     std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return;
     in.close();
-    if (!toUtf8(all)) return;
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out << all;
+    if (toUtf8(all)) replaceFile(path, all);
 }
 
 } // namespace
@@ -864,15 +856,12 @@ bool IniFile::read(const std::string& path) {
 }
 
 bool IniFile::write(const std::string& path) const {
-    std::error_code ec;
-    fs::create_directories(pathOf(path).parent_path(), ec);
-    std::ofstream out(pathOf(path), std::ios::binary | std::ios::trunc);
-    if (!out) return false;
+    std::string out;
     for (const auto& s : sections) {
-        out << "[" << s.first << "]\r\n";
-        for (const auto& kv : s.second) out << kv.first << "=" << kv.second << "\r\n";
+        out += "[" + s.first + "]\r\n";
+        for (const auto& kv : s.second) out += kv.first + "=" + kv.second + "\r\n";
     }
-    return static_cast<bool>(out);
+    return replaceFile(path, out);
 }
 
 const std::string* IniFile::find(const char* section, const char* key) const {
@@ -939,10 +928,11 @@ void Config::scanUserPresets() {
 #else
         if (lower(p.extension().string()) != ".ini") continue;
 #endif
-        makeUtf8(p);
 #if defined(_WIN32)
+        makeUtf8(p.u8string());
         const std::string name = p.stem().u8string();
 #else
+        makeUtf8(p.string());
         const std::string name = p.stem().string();
 #endif
         if (!name.empty() && !isBuiltIn(name)) m_userPresets.push_back(name);
@@ -1136,13 +1126,27 @@ std::string Config::withMapTag(const std::string& comments, const std::string& t
 }
 
 bool Config::saveUserPreset(const std::string& requested, const std::string& description) {
-    const std::string name = sanitizeName(requested);
+    std::string name = sanitizeName(requested);
     if (name.empty() || isBuiltIn(name)) return false;
+    std::error_code ec;
+    // "sunny" where Windows and Android already have a "Sunny": the same file, so it keeps its name and its line.
+    if (!isUserPreset(name)) {
+        for (const std::string& user : m_userPresets) {
+            if (!fs::equivalent(pathOf(presetFile(user)), pathOf(presetFile(name)), ec) || ec) continue;
+            name = user;
+            break;
+        }
+    }
     // The host's looks folder: a name that is a built-in look's file name would hide it (golden-hour).
     for (int i = 0; i < kPresetCount; i++) {
         if (!icmp(name, kBuiltIn[i].slug)) return false;
     }
-    const std::string keep = description.empty() && isUserPreset(name) ? presetDescription(name) : description;
+    std::string keep = description;
+    if (keep.empty() && isUserPreset(name)) {
+        IniFile old;
+        if (!old.read(presetFile(name)) && fs::exists(pathOf(presetFile(name)), ec)) return false; // its line would be lost
+        if (const std::string* line = old.find("Info", "Description")) keep = *line;
+    }
     IniFile ini;
     for (int i = 0; i < kFieldCount; i++) {
         const FieldDef& f = kFields[i];
@@ -1153,7 +1157,6 @@ bool Config::saveUserPreset(const std::string& requested, const std::string& des
     if (!ini.write(presetFile(name))) return false;
     scanUserPresets();
     // A new preset gets its picture; saving changes keeps the one it has.
-    std::error_code ec;
     if (!fs::exists(pathOf(presetPicture(name)), ec)) requestPicture(name);
     m_mapLook = false;
     preset = name;
@@ -1185,10 +1188,24 @@ void Config::deleteUserPreset(const std::string& name) {
     fs::remove(pathOf(presetPicture(name)), ec);
     scanUserPresets();
     if (preset == name) preset = kCustomPreset;
+    forgetBase(name);
     for (auto& mp : moodPreset) {
         if (mp == name) mp.clear();
     }
     markDirty();
+}
+
+// The look stays as Custom, but there is nothing to go back to: Vibrant is its base from now on, as after a restart.
+void Config::forgetBase(const std::string& name) {
+    if (m_ownPreset == name) m_ownPreset = kCustomPreset;
+    if (m_ownBasePreset == name) {
+        m_ownBasePreset = kPresetNames[0];
+        namedSettings(m_ownBasePreset, m_ownBaseline);
+    }
+    if (m_basePreset == name) {
+        m_basePreset = kPresetNames[0];
+        namedSettings(m_basePreset, m_baseline);
+    }
 }
 
 std::string Config::presetDescription(const std::string& name) const {
@@ -1196,16 +1213,16 @@ std::string Config::presetDescription(const std::string& name) const {
     IniFile ini;
     ini.read(presetFile(name));
     const std::string* d = ini.find("Info", "Description");
-    return d ? d->substr(0, 255) : std::string();
+    return d ? cutUtf8(*d, 255) : std::string();
 }
 
 void Config::setPresetDescription(const std::string& name, const std::string& description) {
     if (!isUserPreset(name)) return;
     std::string line;
     for (char ch : description) line += (ch == '\r' || ch == '\n' || ch == '\t') ? ' ' : ch;
-    if (line.size() > 140) line.resize(140);
+    line = cutUtf8(line, 140);
     IniFile ini;
-    ini.read(presetFile(name));
+    if (!ini.read(presetFile(name))) return; // written now, it would hold this line and no setting
     if (line.empty()) ini.erase("Info", "Description");
     else ini.set("Info", "Description", line);
     ini.write(presetFile(name));
@@ -1256,9 +1273,19 @@ bool Config::applyShareCode(const std::string& text, std::string& message) {
 }
 
 Look Config::shownLook() const {
-    if (previewPreset.empty() || previewPreset == preset) return settings;
+    if (previewPreset.empty() || previewPreset == preset) {
+        m_previewName.clear();
+        return settings;
+    }
     Look l = settings;
-    if (!namedSettings(previewPreset, l)) return settings;
+    if (!isUserPreset(previewPreset)) return namedSettings(previewPreset, l) ? l : settings;
+    // Asked for every frame while the pointer rests on the card: the file is read once.
+    if (m_previewName != previewPreset) {
+        m_previewFile.read(presetFile(previewPreset));
+        m_previewName = previewPreset;
+    }
+    applyPreset(l, 0);
+    readFields(l, m_previewFile, "Preset", false);
     return l;
 }
 

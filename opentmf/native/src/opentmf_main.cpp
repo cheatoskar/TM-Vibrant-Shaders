@@ -47,6 +47,14 @@
 namespace fs = std::filesystem;
 using namespace tmvs;
 
+#ifdef TMVS_TEST_HOOKS
+namespace tmvs { // menu_pages.cpp
+std::string testCardLine(MenuContext& m, const char* name);
+bool testPopup(MenuContext& m, const char* name, const char* line);
+double testCardRead(const char* name);
+} // namespace tmvs
+#endif
+
 namespace {
 
 const OtmfHostApi* g_o = nullptr;
@@ -92,11 +100,11 @@ AutoQuality g_autoQuality;
 GpuPasses g_gpuPasses; // gpu_times for auto quality
 
 // --- the package folder (thumbnails) -----------------------------------------------------------------------------------
-std::string packageFolder() {
+std::string libraryFolder() {
 #if defined(_WIN32)
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&packageFolder), &module))
+                            reinterpret_cast<LPCWSTR>(&libraryFolder), &module))
         return std::string();
     wchar_t path[MAX_PATH * 2] = {};
     const DWORD n = GetModuleFileNameW(module, path, MAX_PATH * 2);
@@ -104,9 +112,23 @@ std::string packageFolder() {
     return fs::path(path).parent_path().u8string();
 #else
     Dl_info info = {};
-    if (!dladdr(reinterpret_cast<void*>(&packageFolder), &info) || !info.dli_fname) return std::string();
+    if (!dladdr(reinterpret_cast<void*>(&libraryFolder), &info) || !info.dli_fname) return std::string();
     return fs::path(info.dli_fname).parent_path().string();
 #endif
+}
+
+// Where the package's files are. On Android the library runs from a copy in the app's private storage that has no other
+// file of the package (PLUGIN-API 6.10): then <data>/plugins/<id>, the only folder OpenTMF takes a package from.
+std::string packageFolder() {
+    const std::string own = libraryFolder();
+    std::error_code ec;
+    if (fs::exists(fs::u8path(own + "/plugin.json"), ec)) return own;
+    const OtmfGameInfo* game = g_o && g_o->game_info ? g_o->game_info() : nullptr;
+    if (game && OTMF_HAS(OtmfGameInfo, game, plugins_folder) && game->plugins_folder && *game->plugins_folder) {
+        const std::string installed = std::string(game->plugins_folder) + "/tmvs-look";
+        if (fs::exists(fs::u8path(installed + "/plugin.json"), ec)) return installed;
+    }
+    return own;
 }
 
 std::string g_packFolder;
@@ -156,17 +178,35 @@ bool canPicture() { return OTMF_HAS(OtmfHostApi, g_o, capture_view) && g_o->capt
 std::string g_pictureName; // the preset whose picture is on its way, "" none
 double g_pictureRetry = 0.0;
 
-void onView(void*, const OtmfViewImage* image) {
+#ifdef TMVS_TEST_HOOKS
+bool g_viewThrows = false;
+#endif
+
+void takeView(const OtmfViewImage* image) {
     const std::string name = g_pictureName;
     g_pictureName.clear();
     if (name.empty() || !image || name != g_config.pictureRequest()) return;
     if (image->result == OTMF_ERR_WRONG_STATE) return; // the map closed meanwhile: with the next one
+#ifdef TMVS_TEST_HOOKS
+    if (g_viewThrows) throw std::bad_alloc();
+#endif
     const bool ok = image->result == OTMF_OK && image->rgba &&
                     thumbs::writeThumbnail(g_config.presetPicture(name), static_cast<const unsigned char*>(image->rgba), static_cast<int>(image->width),
                                            static_cast<int>(image->height), static_cast<int>(image->row_bytes));
     g_config.pictureTaken();
     if (ok) forgetPicture(name);
     logLine(ok ? OTMF_LOG_INFO : OTMF_LOG_WARN, "preset picture " + std::string(ok ? "saved" : "failed") + ": " + name);
+}
+
+// OpenTMF calls this one itself, past the adapter's guard: no exception may leave it (PLUGIN-API 6.6). A picture less.
+void onView(void*, const OtmfViewImage* image) {
+    try {
+        takeView(image);
+    } catch (...) {
+        g_pictureName.clear();
+        g_config.pictureTaken();
+        if (g_o && g_o->log) g_o->log(g_p, OTMF_LOG_WARN, "preset picture failed: out of memory");
+    }
 }
 
 void takePicture() {
@@ -258,7 +298,7 @@ void scanLuts() {
     std::vector<std::string> user;
     std::error_code ec;
     for (fs::directory_iterator it(fs::u8path(g_menu.dataFolder + "/luts"), ec), end; !ec && it != end; it.increment(ec)) {
-        std::string ext = it->path().extension().string();
+        std::string ext = it->path().extension().u8string(); // string() throws on a name outside the code page
         for (char& c : ext) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
         if (ext == ".cube") user.push_back(it->path().filename().u8string());
     }
@@ -740,6 +780,16 @@ HORIZON_EXPORT void tmvs_test_detach(int32_t page) { detachMenuPage(g_menu, page
 HORIZON_EXPORT void tmvs_test_full(int32_t on) { g_config.setValue("General.MenuFull", on ? 1.0f : 0.0f); }
 HORIZON_EXPORT int32_t tmvs_test_save(const char* name) { return g_config.saveUserPreset(name) ? 1 : 0; }
 HORIZON_EXPORT void tmvs_test_request_picture(const char* name) { g_config.requestPicture(name); }
+HORIZON_EXPORT void tmvs_test_view_throws(int32_t on) { g_viewThrows = on != 0; }
+HORIZON_EXPORT bool tmvs_test_has_preset(const char* name) { return g_config.isUserPreset(name); }
+HORIZON_EXPORT size_t tmvs_test_luts(void) { return g_menu.luts.size(); }
+HORIZON_EXPORT const char* tmvs_test_card_line(const char* name) {
+    static std::string s;
+    s = testCardLine(g_menu, name);
+    return s.c_str();
+}
+HORIZON_EXPORT bool tmvs_test_popup(const char* name, const char* line) { return testPopup(g_menu, name, line); }
+HORIZON_EXPORT double tmvs_test_card_read(const char* name) { return testCardRead(name); }
 HORIZON_EXPORT int32_t tmvs_test_picture(const char* name) { return picture(name) ? 1 : 0; }
 HORIZON_EXPORT int32_t tmvs_test_authors_shader(void) { return setAuthorsShader(g_menu) ? 1 : 0; }
 HORIZON_EXPORT void tmvs_test_value(const char* key, float v) { g_config.setValue(key, v); }
