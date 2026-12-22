@@ -99,13 +99,16 @@ int windowFlags(const Frame& frame, bool resizable);
 // strip takes at the top of the content (0 with the menu closed).
 float windowChrome(const Frame& frame, const char* title, bool resizable);
 
+// The attached split times' top left corner: their place in OpenTMF's layout, or TMVS' own without one (misc.cpp).
+ImVec2 attachedPlace(float width);
+
 // Split times and the session (splits.cpp).
 namespace splits {
 void reset(); // the plugin starts
 void stop();  // the plugin ends: waits for the threads that read replays
 // Once a frame (also with the windows hidden): follows the race, notes checkpoints and the finish.
 void update();
-bool draw(const Frame& frame); // true: the session panel was drawn too
+bool draw(const Frame& frame, ImVec2& size); // true: the session panel was drawn too; size: what sits in one piece, attached
 bool wanted();
 bool drawPage(); // what to compare with (ghost, best run, replays) on the Misc page; true: a setting changed
 // The run just finished (once): its time and whether it beat your best (for the finish effect).

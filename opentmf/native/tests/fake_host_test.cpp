@@ -89,6 +89,9 @@ std::vector<std::string> g_log;
 std::map<std::string, std::string> g_settings; // the plugin's settings file: kept over a restart
 std::string g_data;                            // <data>/plugins/data/tmvs-look
 std::vector<OtmfPanelDef> g_panels;
+bool g_noPanels = false;                 // register_panel refuses
+ImVec2 g_widget(1500.0f, 400.0f), g_widgetSize; // where OpenTMF has put a HUD panel, and its size
+bool g_widgetHidden = false;             // hidden in OpenTMF's layout
 struct Hotkey {
     std::string action, key;
     OtmfCallback cb;
@@ -396,8 +399,14 @@ uint64_t createTexture(OtmfPluginHandle, uint32_t w, uint32_t h, const void* rgb
 }
 void releaseTexture(OtmfPluginHandle, uint64_t) {}
 OtmfResult registerPanel(OtmfPluginHandle, const OtmfPanelDef* def) {
+    if (g_noPanels) return OTMF_ERR_NOT_SUPPORTED;
     g_panels.push_back(*def);
     return OTMF_OK;
+}
+void unregisterPanel(OtmfPluginHandle, const char* key) {
+    for (size_t i = g_panels.size(); i-- > 0;) {
+        if (key && !std::strcmp(g_panels[i].key, key)) g_panels.erase(g_panels.begin() + static_cast<std::ptrdiff_t>(i));
+    }
 }
 OtmfResult openPage(OtmfPluginHandle, const char* key) {
     g_opened.push_back(key ? key : "");
@@ -443,6 +452,7 @@ OtmfHostApi makeHost(bool abi11) {
     a.create_texture_rgba = &createTexture;
     a.release_texture = &releaseTexture;
     a.register_panel = &registerPanel;
+    a.unregister_panel = &unregisterPanel;
     a.open_page = &openPage;
     a.notify = &notify;
     a.host_flags = &hostFlags;
@@ -573,12 +583,23 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
         photoPublish();
         ImGui::NewFrame();
         for (const OtmfPanelDef& p : g_panels) {
+            if (p.flags & OTMF_PANEL_HUD) continue;
             ImGui::SetNextWindowSize(ImVec2(1000, 700));
             ImGui::Begin(p.key);
             p.draw(p.user);
             ImGui::End();
         }
         if (cb.draw_overlay) cb.draw_overlay();
+        // The widgets come after the overlays (tmf-plugins lib.rs frame, otmf_ui_frame_end).
+        const std::vector<OtmfPanelDef> widgets = g_panels;
+        for (const OtmfPanelDef& p : widgets) {
+            if (!(p.flags & OTMF_PANEL_HUD) || g_widgetHidden) continue;
+            ImGui::SetNextWindowPos(g_widget);
+            ImGui::Begin(p.key, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
+            p.draw(p.user);
+            g_widgetSize = ImGui::GetWindowSize();
+            ImGui::End();
+        }
         ImGui::Render();
         photoRender();
         OtmfFrameInfo info = {};

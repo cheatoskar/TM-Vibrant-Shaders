@@ -103,6 +103,52 @@ void loadMap(const OtmfPluginCallbacks& cb, const char* uid) {
     frame(cb);
 }
 
+// The place of the attached split times is a widget's in OpenTMF's layout (misc.cpp HostSlot).
+void slotTests(const OtmfPluginCallbacks& cb) {
+    std::printf("--- the split times' place\n");
+    const auto widgets = [] {
+        int n = 0;
+        for (const OtmfPanelDef& p : g_panels) n += (p.flags & OTMF_PANEL_HUD) ? 1 : 0;
+        return n;
+    };
+    const auto at = [](const char* window, float x, float y) {
+        const ImGuiWindow* w = ImGui::FindWindowByName(window);
+        return w && std::fabs(w->Pos.x - x) < 1.0f && std::fabs(w->Pos.y - y) < 1.0f;
+    };
+    const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+    const auto inWidget = [&] {
+        const ImGuiWindow* split = ImGui::FindWindowByName("Split times##tmvs");
+        return at("Split times##tmvs", g_widget.x + pad.x, g_widget.y + pad.y) &&
+               at("Session##tmvs", g_widget.x + pad.x, g_widget.y + pad.y + split->Size.y);
+    };
+    frame(cb, 3);
+    check(widgets() == 1, "one widget holds the place");
+    check(inWidget(), "both windows are where OpenTMF put it");
+    const ImGuiWindow* split = ImGui::FindWindowByName("Split times##tmvs");
+    const ImGuiWindow* session = ImGui::FindWindowByName("Session##tmvs");
+    check(std::fabs(g_widgetSize.x - 2.0f * pad.x - split->Size.x) < 1.5f && std::fabs(g_widgetSize.y - 2.0f * pad.y - split->Size.y - session->Size.y) < 1.5f,
+          "it is as large as the two");
+    g_widget = ImVec2(300.0f, 500.0f);
+    frame(cb, 2);
+    check(inWidget(), "moved in OpenTMF's layout: they follow");
+    g_widgetHidden = true;
+    frame(cb, 2);
+    check(!drawn("Split times##tmvs") && !drawn("Session##tmvs"), "hidden there: hidden");
+    g_widgetHidden = false;
+    frame(cb, 2);
+    check(drawn("Split times##tmvs"), "and back");
+    tmvs_test_value("Misc.SplitX", -1.0f);
+    tmvs_test_value("Misc.SplitAttached", 0.0f); // "Top right" off
+    frame(cb, 2);
+    check(widgets() == 0 && at("Split times##tmvs", 300.0f + pad.x, 500.0f + pad.y), "Top right off: it stays, the widget is gone");
+    g_widget = ImVec2(1500.0f, 400.0f);
+    frame(cb, 3);
+    check(at("Split times##tmvs", 300.0f + pad.x, 500.0f + pad.y), "and nothing in OpenTMF moves it");
+    tmvs_test_value("Misc.SplitAttached", 1.0f);
+    frame(cb, 8);
+    check(widgets() == 1 && inWidget(), "on again: back in OpenTMF's layout");
+}
+
 void raceTests() {
     std::printf("--- a race\n");
     OtmfHostApi host = makeHostKeys(true);
@@ -125,6 +171,7 @@ void raceTests() {
     checkField("speed", "180", "with the car's speed");
     checkField("delta", "-", "no reference yet");
     check(drawn("Split times##tmvs") && drawn("Session##tmvs"), "split times and Session panel drawn");
+    slotTests(cb);
     checkpoint(cb, 20000, 250.0f);
     finish(cb, 30000, 300.0f, 25);
     checkField("cps", "10000,20000,30000", "every checkpoint and the finish, once");
@@ -242,6 +289,20 @@ void raceTests() {
     checkField("best", "9400,19000,28000", "restart of the game: the best run is read again");
     checkField("sectors", "9200,9600,9000", "and the best sectors");
     check(drawn("Split times##tmvs"), "split times are still on");
+    cb.shutdown();
+    g_noPanels = true; // an OpenTMF that takes no panels: TMVS' own place, 276 px down and 16 px from the edge at 1440p
+    cb = start(host);
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    frame(cb, 2);
+    const ImGuiWindow* own = ImGui::FindWindowByName("Split times##tmvs");
+    check(own && own->Active && std::fabs(own->Pos.x - 1713.0f) < 1.0f && std::fabs(own->Pos.y - 207.0f) < 1.0f, "no panels: at TMVS' place");
+    g_noPanels = false;
+    cb.shutdown();
+    cb = start(host);
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    frame(cb, 2);
     // the Misc page with every part open, in each look: drawing it changes nothing
     tmvs_test_value("Misc.Minimap", 1.0f);
     frame(cb, 200);

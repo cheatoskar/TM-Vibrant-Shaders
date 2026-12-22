@@ -1,5 +1,5 @@
 // Tests Intensity (src/config.cpp, TMVS 2.0): Extreme is every day preset exactly as applyPreset makes
-// it, the night presets (Neon, Horizon, Aurora, Night) at Extreme a real night (full night depth, the
+// it (Horror but for its lamps, fog and exposure, see below), the night presets (Neon, Horizon, Aurora, Night) at Extreme a real night (full night depth, the
 // headlights on) with nothing else changed but the few values named below; no space sky (black hole,
 // Ring World, planet) below Extreme; every preset changes from level to level; the weather and the
 // aurora grow with the level. Exit code 0 = all passed.
@@ -55,7 +55,29 @@ int main() {
         applyPreset(tuned, p);
         const Settings levels[4] = {at(p, Intensity::Low), at(p, Intensity::Medium), at(p, Intensity::High), at(p, Intensity::Extreme)};
         // Extreme.
-        if (!nightPreset(p)) {
+        if (p == Preset::Horror) {
+            // Extreme's lamps, fog and exposure come on top of applyPreset (the base of the map tags, which stays).
+            static const char* const kHorrorExtreme[] = {"Floodlights", "BorderGlow", "LampHaze", "FogDensity", "HazeDistance",
+                                                        "FogHeightFalloff", "CarHeadlights", "CarHeadlightBeam", "SkyBrightness", "Exposure"};
+            CHECK(tuned.floodlights == 0.0f && tuned.borderGlow == 0.0f && tuned.lampHaze == 0.0f && tuned.fogDensity == 5.0f &&
+                  tuned.hazeDistance == 0.6f && tuned.fogHeightFalloff == 0.4f && tuned.carHeadlights == 1.0f && tuned.carHeadlightBeam == 0.5f &&
+                  tuned.skyBrightness == 0.25f && tuned.exposure == -0.4f);
+            for (const Field& f : fields()) {
+                bool allowed = false;
+                for (const char* k : kHorrorExtreme) allowed = allowed || !strcmp(k, f.key);
+                if (!allowed && !sameField(levels[3], tuned, f)) {
+                    printf("FAIL %s: Extreme changed %s\n", name, f.key);
+                    g_failed++;
+                }
+            }
+            // Darker and foggier from level to level, the lamps never off.
+            for (int l = 0; l < 3; l++) {
+                CHECK(levels[l].floodlights > levels[l + 1].floodlights && levels[l].borderGlow > levels[l + 1].borderGlow);
+                CHECK(levels[l].fogDensity < levels[l + 1].fogDensity && levels[l].hazeDistance > levels[l + 1].hazeDistance);
+                CHECK(levels[l].exposure > levels[l + 1].exposure && levels[l].skyNight < levels[l + 1].skyNight);
+            }
+            CHECK(levels[3].floodlights > 0.0f && levels[3].borderGlow > 0.0f);
+        } else if (!nightPreset(p)) {
             CHECK(!memcmp(&levels[3], &tuned, sizeof(Settings)));
         } else {
             CHECK(levels[3].nightDepth == 1.0f && levels[3].carHeadlights == 1.0f);
