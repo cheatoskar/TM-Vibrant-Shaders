@@ -361,7 +361,7 @@ void AutoQuality::onFrame(double now, bool gameplay, const PassTimes& pipeline, 
 }
 
 void AutoQuality::apply(Look& s) const {
-    if (!s.on(F_AutoQuality)) return;
+    if (m_photo || !s.on(F_AutoQuality)) return;
     for (int k = 0; k < kKnobs; k++) {
         if (m_reduced[k]) applyKnob(k, s);
     }

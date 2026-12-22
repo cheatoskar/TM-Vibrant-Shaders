@@ -424,6 +424,36 @@ void photoTests() {
     check(photo::state().active && drawn(kSplitMine), "on a map: the split and photo mode");
     cb.shutdown();
     check(!photo::present() && !photo::state().active, "nothing left after the shutdown");
+
+    std::printf("--- photo mode: auto quality\n");
+    resetPhoto();
+    g_timesResult = OTMF_ERR_NOT_SUPPORTED;
+    cb = start(host);
+    loadMap(cb, "PhotoQualityMap");
+    tmvs_test_auto(0);
+    tmvs_test_select("Vibrant");
+    tmvs_test_level(static_cast<int32_t>(Intensity::High));
+    frame(cb, 200);
+    std::map<std::string, float> full;
+    for (auto& p : g_params) full[p.first] = p.second.v[0];
+    const auto lower = [&] {
+        return static_cast<int>(std::count_if(g_params.begin(), g_params.end(), [&](const auto& p) { return p.second.v[0] < full[p.first]; }));
+    };
+    const double seconds = g_frameSeconds;
+    g_frameSeconds = 1.0 / 40.0;
+    frame(cb, 40 * 40);
+    const int cut = tmvs_test_reduced(), lowered = lower();
+    check(cut > 0 && lowered > 0, std::string("40 FPS in the race: off are ") + tmvs_test_summary());
+    photoFlag(OTMF_PHOTO_ACTIVE, true);
+    frame(cb);
+    check(lower() == 0, "photo mode: full quality with its first frame");
+    frame(cb, 40 * 60);
+    check(lower() == 0 && tmvs_test_reduced() == cut, "... and nothing is decided there");
+    photoFlag(OTMF_PHOTO_ACTIVE, false);
+    frame(cb);
+    check(lower() == lowered && tmvs_test_reduced() == cut, "back in the race: the same effects off as before");
+    g_frameSeconds = seconds;
+    cb.shutdown();
     g_settings.erase("Windows.studio");
     g_settings.erase("General.PhotoDof");
     g_settings["Misc.Splits"] = "0";

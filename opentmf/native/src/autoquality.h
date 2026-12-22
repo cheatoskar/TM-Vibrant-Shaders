@@ -36,6 +36,8 @@ public:
     void onFrame(double now, bool gameplay, const PassTimes& pipeline, const Look& settings, bool enabled);
     // Writes the current reductions into a copy of the settings.
     void apply(Look& s) const;
+    // Photo mode: apply() leaves the settings whole, the reductions stay for after it (TMVS does not call it, plugin.cpp:6212).
+    void setPhoto(bool on) { m_photo = on; }
 
     float fps() const { return m_fps; }
     float pipelineMs() const { return m_pipelineMs; }
@@ -53,6 +55,7 @@ private:
     // No decisions until now + seconds (a longer grace already running stays).
     void startGrace(double now, double seconds, const char* reason);
 
+    bool m_photo = false;
     bool m_reduced[kKnobs] = {};
     int m_order[kKnobs] = {};      // knobs in the order they were turned off (a stack)
     int m_reducedCount = 0;

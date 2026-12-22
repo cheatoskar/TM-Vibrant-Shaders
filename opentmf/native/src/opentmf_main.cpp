@@ -709,6 +709,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
     photo::update(g_clock);
+    g_autoQuality.setPhoto(photo::state().active);
     if (g_ui) {
         holdKeyboard();
         g_menu.hideWindows = photo::state().tiles > 0 || videoFrame();

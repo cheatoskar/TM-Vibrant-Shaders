@@ -195,7 +195,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   goes to the host, so nothing of it is saved. `src/gpu_passes.*` gives it OpenTMF's `gpu_times` under TMVS' pass names, so
   it cuts by measured cost and turns nothing off when the game or the CPU holds the frame rate back. It asks only in a
   race with auto quality on. While OpenTMF has no times yet it decides nothing. On a GPU without timestamps
-  (NOT_SUPPORTED) it takes TMVS' path for such drivers: one effect per decision, without that check.
+  (NOT_SUPPORTED) it takes TMVS' path for such drivers: one effect per decision, without that check. In photo mode every
+  effect is back on and nothing is decided; after it the same ones are off again (plugin.cpp:6212, 7844).
 - `src/photo.*`: photo mode's panel (Ctrl+F6) and the compare split's bar, on OpenTMF's own photo mode
   (`photo_get_state`, `photo_set`: PLUGIN-API 8.6a, OpenTMF 703d949, checked with `OTMF_HAS`). OpenTMF has the other keys,
   the photos and the line at the top left. Without the two functions there is no panel, no bar and no Ctrl+F6, and the
