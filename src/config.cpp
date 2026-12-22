@@ -172,7 +172,7 @@ const std::vector<Field>& fields() {
 
         TMVS_FIELD("GameNight", "Real night", "Game integration", Bool, gameNight, 0.0f, 1.0f),
         TMVS_FIELD("EngineMoon", "Game moonlight", "Game integration", Int, engineMoon, 0.0f, 2.0f),
-        TMVS_FIELD("GameSkyClouds", "Game sunset clouds", "Game integration", Bool, gameSkyClouds, 0.0f, 1.0f),
+        TMVS_FIELD("GameSkyClouds", "Game clouds", "Game integration", Bool, gameSkyClouds, 0.0f, 1.0f),
         TMVS_FIELD("GameHdr", "Game HDR", "Game integration", Bool, gameHdr, 0.0f, 1.0f),
         TMVS_FIELD("EngineLights", "Game light sources", "Game integration", Bool, engineLights, 0.0f, 1.0f),
         TMVS_FIELD("CleanHighlights", "Clean highlights", "Game integration", Bool, cleanHighlights, 0.0f, 1.0f),

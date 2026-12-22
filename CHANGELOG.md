@@ -5,6 +5,9 @@
 **Changed (all games)**
 - **Horror, new at every Intensity level**: a darker night with more fog, and lamps that stay on. Your headlights still light the road. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
 
+**Changed (TMNF, TMUF)**
+- **The game's clouds go when the look has its own**: in Stadium the game's clouds drifted through my volumetric clouds (Vibrant from Medium on, Rainy, Storm, Snowstorm) and left their edges over the mod's own skies (Golden Hour and the night presets). Now the game doesn't draw them while the look has its own sky or clouds. Looks that keep the game's sky keep its clouds. *Game clouds* (`GameSkyClouds`, before: *Game sunset clouds*) brings them back; it is still off by default.
+
 **Fixed (all games)**
 - **Split times: a run seen only from the middle is no best run** (Forever, ESWC, Sunrise, Original): with *Split times* switched on in the middle of a run (or off and on again across a restart) the finish was saved as your best run without its first checkpoints, and every later comparison was a row off. Such a run now counts for the session's finish times only. `tmvs.log`: `seen only from the middle: not saved`.
 - **Your best run's file is replaced as a whole**: it was written over, so a crash or a full disk in that moment left half a file. Existing files read as before.

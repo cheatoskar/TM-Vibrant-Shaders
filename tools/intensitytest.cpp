@@ -4,6 +4,7 @@
 // Ring World, planet) below Extreme; every preset changes from level to level; the weather and the
 // aurora grow with the level. Exit code 0 = all passed.
 #include "config.h"
+#include "pipeline.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -145,6 +146,20 @@ int main() {
         m.msaaSamples = 8;
         applyPreset(m, Preset::Realistic);
         CHECK(m.blockDetail == 1 && m.viewDistance == 2 && m.roadSheenFix == 0 && m.msaaSamples == 8);
+    }
+    // The game's cloud sprites go with every look that draws its own sky or clouds, and with no other.
+    for (int p = 0; p < static_cast<int>(Preset::Count); p++) {
+        for (int l = 0; l < static_cast<int>(Intensity::Count); l++) {
+            const Preset preset = static_cast<Preset>(p);
+            const Settings s = at(preset, static_cast<Intensity>(l));
+            const bool own = preset == Preset::GoldenHour || preset == Preset::Horror || nightPreset(preset) || preset == Preset::RainyDay ||
+                             preset == Preset::Storm || preset == Preset::Snowstorm || (preset == Preset::Vibrant && l > 0);
+            if (Pipeline::replacesGameClouds(s) != own) printf("game clouds: preset %d level %d\n", p, l);
+            CHECK(Pipeline::replacesGameClouds(s) == own);
+            Settings kept = s;
+            kept.gameSkyClouds = true;
+            CHECK(!Pipeline::replacesGameClouds(kept));
+        }
     }
     printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;

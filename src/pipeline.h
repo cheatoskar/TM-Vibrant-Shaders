@@ -212,6 +212,10 @@ public:
         return (s.skyMode >= 2 && s.skyMode != 5) || ((s.skyMode == 3 || s.skyMode == 5) && s.skyEffectSize > 0.0f);
     }
 
+    // The look has its own sky (Clear included) or its own clouds: the game's cloud sprites would drift in front of
+    // them (GameSkyClouds keeps them).
+    static bool replacesGameClouds(const Settings& s) { return !s.gameSkyClouds && (s.skyMode >= 1 || s.volumetricClouds > 0.0f); }
+
     // The black hole of the space skies lights the scene instead of the sun; `toward` is the
     // world direction towards it (it turns with the sky).
     static bool blackHoleLights(const Settings& s) { return (s.skyMode == 3 || s.skyMode == 5) && s.skyEffectSize > 0.0f; }

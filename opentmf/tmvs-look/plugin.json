@@ -1769,7 +1769,7 @@
       {
         "name": "GameSkyClouds",
         "type": "bool",
-        "label": "Game sunset clouds",
+        "label": "Game clouds",
         "group": "Game integration",
         "default": false,
         "host": "tmvs.GameSkyClouds",

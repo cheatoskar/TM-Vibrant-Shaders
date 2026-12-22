@@ -566,10 +566,12 @@ void applySplit(IDirect3DDevice9* device, IDirect3DSurface9* original, IDirect3D
 }
 
 std::string splitLightNote() {
-    if (g_splitPreset.empty()) return std::string();
     const Config& config = Config::get();
     const Settings& mine = config.settings;
     if (!mine.enabled) return std::string();
+    // Stadium's cloud sprites are drawn once for both sides (engine::hideGameClouds).
+    const bool cloudsHidden = engine::stadium() && Pipeline::replacesGameClouds(mine);
+    if (g_splitPreset.empty()) return cloudsHidden ? "The game's clouds are hidden for your look: its own image can't show them" : std::string();
     // Asked every frame by the bar at the bottom: your own presets are files, read again only
     // when another one is picked or after a second.
     static std::string s_name;
@@ -597,6 +599,8 @@ std::string splitLightNote() {
         return "The game's sky and sun are hidden for your look: " + g_splitPreset + " can't show them";
     if (!Pipeline::skyReplacesSun(mine) && otherNightSky && mine.gameNight && !ownNight)
         return "Lit by the game's sun for your look: " + g_splitPreset + "'s real night can't show here";
+    if (cloudsHidden && other.skyMode < 1 && other.volumetricClouds <= 0.0f)
+        return "The game's clouds are hidden for your look: " + g_splitPreset + " can't show them";
     return std::string();
 }
 
