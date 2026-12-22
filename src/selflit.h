@@ -68,6 +68,15 @@ inline bool isSceneryGlass(const wchar_t* shaderPath, const wchar_t* textures) {
     return nameHasGlass(fileName(first));
 }
 
+// The game's clouds in Stadium (CSceneMobilClouds: a grid of sprite clusters around the camera): the shader
+// files Clouds.Shader and CloudsPC2.Shader. In the packs of both games only their material uses these two, and
+// only the clouds' own meshes use that; no other shader's name starts so. The dome's painted clouds, the cloud
+// shadows on the ground (textures named Clouds) and the menu's shaders are none of them.
+inline bool isGameClouds(const wchar_t* shaderPath) {
+    const wchar_t* file = fileName(shaderPath);
+    return file && !_wcsnicmp(file, L"Clouds", 6) && wcsstr(file, L".Shader") && !wcsstr(shaderPath, L"\\Menu");
+}
+
 // TMUF's TurboRoulette is not a decal: it is the road surface itself (TDiff_Spec_Nrm TLight CSpecSoft
 // TurboRoulette), drawn without depth writes. Whatever the game draws after it and behind it then still passes
 // the depth test: the stadium's floodlight glows (TAdd and TAdd ZBias, StadiumWarpSpotsGlow, added light) lie on

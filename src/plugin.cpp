@@ -146,6 +146,8 @@ int g_capturesWritten = 0;
 Pipeline g_pipeline;
 AutoQuality g_autoQuality;
 bool g_shadedThisFrame = false;
+bool g_ownSky = false;            // the last shaded frame had the mod's own sky or clouds (Pipeline::replacesGameClouds)
+int g_ownSkyAge = 0;              // frames begun since it
 bool g_gameplayThisFrame = false; // a gameplay camera (not a menu background) was shaded
 bool g_gameplayLastFrame = false; // and in the frame before (at the next frame's start)
 float g_jitterUV[2] = {};         // TAA jitter of this frame (uv shift of the image)
@@ -6343,6 +6345,10 @@ void processSceneOne(IDirect3DDevice9* device) {
                  static_cast<double>(captureEnd.QuadPart - captureStart.QuadPart) * toMs,
                  inputs.driving && !inputs.photo && g_scene.projection[14] > -1.0f); // not a menu background
         g_shadedThisFrame = g_shadedThisFrame || rendered;
+        if (rendered) {
+            g_ownSky = Pipeline::replacesGameClouds(effective);
+            g_ownSkyAge = 0;
+        }
         // The shaded frame before the HUD: a photo or a hi-res tile.
         if (firstCamera) photo::afterRender(device, shaded);
         g_gameplayThisFrame = g_gameplayThisFrame || g_scene.projection[14] > -1.0f; // not a menu background
@@ -6550,6 +6556,15 @@ void onFrameBegin() {
         if (g_gameplayLastFrame && s.enabled) engine::keepNight(true);
     }
     updateVideoExport();
+    {
+        // The game's clouds go only while the mod really draws its own sky or clouds: as the last shaded frame
+        // did (auto quality may have taken the clouds out, the menu may show another preset). Where no frame is
+        // shaded they come back, after 30 frames: a VR mod's frames in between must not make them blink. The video
+        // export draws your settings from its first frame on.
+        const Settings& s = Config::get().settings;
+        if (g_ownSkyAge <= 30) g_ownSkyAge++;
+        engine::hideGameClouds(s.enabled && (g_exporting ? Pipeline::replacesGameClouds(s) : g_ownSky && g_ownSkyAge <= 30));
+    }
     ghostFrame();
     {
         // View distance: off for the video export (photo mode turns it off in the engine itself).

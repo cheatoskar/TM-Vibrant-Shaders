@@ -819,6 +819,7 @@ bool g_hideSunFlare = false;           // a night sky replaces the sun: its halo
 volatile bool g_carDrawNow = false;    // inside a car's own colour draw (a Vehicles shader), Hide car on
 volatile bool g_hideCars = false;      // photo mode's Hide car: the cars' draws are skipped (shader level, like the horizon)
 volatile bool g_hideGameSky = false;   // a night sky replaces the game's: its painted horizon isn't drawn
+volatile bool g_hideGameClouds = false; // the look has its own sky or clouds: the game's cloud sprites aren't drawn
 using LoadSceneFn = void(__fastcall*)(void*, void*);
 LoadSceneFn g_loadScene = nullptr;
 bool (*g_wantNight)(float dayTime) = nullptr; // the plugin: light this map at midnight?
@@ -1861,6 +1862,28 @@ bool isPaintedHorizon(const void* shader) {
     return cache.put(shader, stamp, horizon);
 }
 
+// The game's cloud sprites (selflit::isGameClouds), in every pass: the image, the water's mirror, and the clouds'
+// own light mask (CloudsRenderOcc), which nothing but their shader reads.
+bool isGameClouds(const void* shader) {
+    static StampedCache<bool> cache;
+    if (!shader) return false;
+    const MaterialStamp stamp = materialStamp(shader);
+    if (const bool* known = cache.find(shader, stamp)) return *known;
+    wchar_t path[512] = {};
+    const bool clouds = nodFilePath(shader, path, 512) && selflit::isGameClouds(path);
+    static int s_logged = 0;
+    if (clouds && s_logged < 8) {
+        s_logged++;
+        TMVS_LOG("engine: %ls draws the game's clouds (left out while the look has its own sky or clouds)", path);
+    }
+    return cache.put(shader, stamp, clouds);
+}
+
+// A part of the game's sky the look replaces: its draw is left out.
+bool skipSkyDraw(const void* shader) {
+    return (g_hideGameSky && isPaintedHorizon(shader)) || (g_hideGameClouds && isGameClouds(shader));
+}
+
 void censusShader(const void* shader) {
     static std::unordered_set<const void*> seen;
     if (!shader || seen.size() >= 4096 || !seen.insert(shader).second) return;
@@ -1945,7 +1968,7 @@ void __fastcall drawShaderDetour(void* self, void* edx, void* shader, void* corp
     // The block this draw belongs to gives the device wrapper its depth bias rank (blockorder.h).
     const int previousRank = blockorder::beginDraw(corpus, false);
     const int car = g_hideCars ? skipCarDraw(shader, g_currentItem) : 0;
-    if (!(g_hideGameSky && isPaintedHorizon(shader)) && car != 1) {
+    if (!skipSkyDraw(shader) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawShader(self, edx, shader, corpus, tree, visual);
         g_carDrawNow = false;
@@ -1963,7 +1986,7 @@ void __fastcall drawPassDetour(void* self, void* edx, void* delayed) {
     if (g_shaderCensus) censusShader(g_currentShader);
     const int previousRank = blockorder::beginDraw(delayed, true);
     const int car = g_hideCars ? skipCarDraw(g_currentShader, g_currentItem) : 0;
-    if (!(g_hideGameSky && isPaintedHorizon(g_currentShader)) && car != 1) {
+    if (!skipSkyDraw(g_currentShader) && car != 1) {
         g_carDrawNow = car == 2;
         g_drawPass(self, edx, delayed);
         g_carDrawNow = false;
@@ -6556,6 +6579,10 @@ void hostTyping() {
 
 void hideGameSky(bool hide) {
     g_hideGameSky = hide;
+}
+
+void hideGameClouds(bool hide) {
+    g_hideGameClouds = hide;
 }
 
 void hideSunFlare(bool hide) {
