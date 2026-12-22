@@ -3,7 +3,7 @@
 OpenTMF (the Rust rebuild of TrackMania Nations/United Forever, wgpu) takes shader packs in WGSL instead of a
 Direct3D 9 proxy (OpenTMF `docs/PLUGIN-API.md`, section 8, draft rev. 2). This folder is my port of the TMVS screen
 passes to that format: the same look, the same setting names, the same presets at the same Intensity levels.
-Nothing here is published, and the D3D9 mod is not touched by it.
+The D3D9 mod is not touched by it. The ZIPs go out with the mod's releases ([docs/release.md](../docs/release.md)).
 
 ## What is in the pack
 
@@ -246,7 +246,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     needs glibc 2.38; both tests run there too)
   - `libtmvs-look.so` (Android arm64, NDK 28, `c++_static`, stripped, `--exclude-libs,ALL`, `-Bsymbolic`)
   - All three export only `otmf_plugin_info` and `otmf_plugin_init`.
-- `tools/opentmf/package.py` writes one ZIP per platform:
+- `tools/opentmf/package.py` writes one ZIP per platform (`--build <BUILD_ROOT>`; a missing library is an error, `--allow-missing`
+  leaves its platform out) and checks it with `check_package.py`. For a release GitHub does it: [docs/release.md](../docs/release.md).
   - `tmvs-look-<version>-windows-x64.zip`, `-linux-x64.zip` and `-android-arm64.zip`: the hybrid, with
     permissions `ui`, `read-game`, `game-control` (only for "Set as Author's Shader") and `shader`, and the preset pictures in `thumbnails/`.
   - The index entry has only these three, kind `native`, plus `SHA256SUMS.txt`.

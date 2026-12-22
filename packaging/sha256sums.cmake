@@ -12,6 +12,11 @@ endif()
 # OpenAL Soft's source archive (beside the soft_oal.dll the zips carry).
 file(GLOB openal_sources RELATIVE "${DIR}" "${DIR}/openal-soft-*.tar.bz2")
 list(APPEND files ${openal_sources})
+# The packages for OpenTMF (tools/opentmf/package.py), once the CI has put them there. TM Horizon's hub takes only a ZIP
+# this list names.
+file(GLOB opentmf_zips RELATIVE "${DIR}" "${DIR}/tmvs-look-*-windows-x64.zip" "${DIR}/tmvs-look-*-linux-x64.zip" "${DIR}/tmvs-look-*-android-arm64.zip")
+list(SORT opentmf_zips)
+list(APPEND files ${opentmf_zips})
 set(out "")
 foreach(file ${files})
   file(SHA256 "${DIR}/${file}" hash)
