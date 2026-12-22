@@ -570,7 +570,7 @@ std::string splitLightNote() {
     const Settings& mine = config.settings;
     if (!mine.enabled) return std::string();
     // Stadium's cloud sprites are drawn once for both sides (engine::hideGameClouds).
-    const bool cloudsHidden = engine::stadium() && Pipeline::replacesGameClouds(mine);
+    const bool cloudsHidden = !engine::legacy() && engine::stadium() && Pipeline::replacesGameClouds(mine);
     if (g_splitPreset.empty()) return cloudsHidden ? "The game's clouds are hidden for your look: its own image can't show them" : std::string();
     // Asked every frame by the bar at the bottom: your own presets are files, read again only
     // when another one is picked or after a second.
