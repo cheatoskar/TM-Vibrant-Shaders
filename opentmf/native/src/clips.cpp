@@ -8,6 +8,7 @@
 #include <ctime>
 #include <map>
 
+#include "files.h"         // replaceFile
 #include "misc_internal.h" // openFile
 #include "plugin_log.h"
 #include "race.h"
@@ -38,6 +39,7 @@ bool g_bestsRead = false;
 size_t g_passed = 0;
 double g_crossedAt = -1.0;
 int g_checkpointTime = -1; // the last checkpoint event: times up to it are no finish
+bool g_missed = false;     // the plugin was off: checkpoints passed before the next update count as confirmed
 
 void showToast(const std::string& text, bool ok) {
     g_toast.text = text;
@@ -89,11 +91,9 @@ void setBestTime(const std::string& map, int ms) {
     if (map.empty()) return;
     readBests();
     g_bests[map] = ms;
-    std::FILE* f = misc::openFile(bestsPath(), "wb");
-    if (!f) return;
-    std::fputs("[Bests]\n", f);
-    for (const auto& b : g_bests) std::fprintf(f, "%s=%d\n", b.first.c_str(), b.second);
-    std::fclose(f);
+    std::string out = "[Bests]\n";
+    for (const auto& b : g_bests) out += b.first + "=" + std::to_string(b.second) + "\n";
+    if (!replaceFile(bestsPath(), out)) pluginLog("clips: the best times could not be saved");
 }
 
 // --- saving --------------------------------------------------------------------------------------------------------------
@@ -230,18 +230,23 @@ void shutdown() {
     g_bridge = Bridge();
     g_support = Support::Missing;
     g_state = State();
-    g_tracker = RunTracker();
     g_runs = RunLog();
-    g_checkpoints = CheckpointTracker();
     g_toast = Toast();
     g_bestsRead = false;
+    forget();
+    g_missed = false;
+}
+
+void forget() {
+    g_open.clear();
+    // The run may be another one, on another map, when it is on again.
+    g_tracker = RunTracker();
+    g_checkpoints = CheckpointTracker();
     g_passed = 0;
     g_crossedAt = -1.0;
     g_checkpointTime = -1;
-    forget();
+    g_missed = true;
 }
-
-void forget() { g_open.clear(); }
 
 void update() {
     if (!g_config || !g_bridge.state) return;
@@ -267,6 +272,8 @@ void update() {
         if (t.times.size() > g_passed) g_crossedAt = g_state.now;
         if (t.times.size() < g_passed || t.times.empty()) g_checkpointTime = -1; // restarted
         g_passed = t.times.size();
+        if (g_missed && !t.times.empty()) g_checkpointTime = t.times.back();
+        g_missed = false;
     }
     RunEvent e = g_tracker.update(g_state.now, s);
     if (e.kind == RunEvent::Start) g_crossedAt = -1.0;

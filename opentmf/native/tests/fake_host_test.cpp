@@ -62,6 +62,12 @@ extern "C" const char* tmvs_test_summary(void);
 extern "C" int32_t tmvs_test_save(const char* name);
 extern "C" void tmvs_test_request_picture(const char* name);
 extern "C" int32_t tmvs_test_picture(const char* name);
+extern "C" void tmvs_test_view_throws(int32_t on);
+extern "C" bool tmvs_test_has_preset(const char* name);
+extern "C" size_t tmvs_test_luts(void);
+extern "C" const char* tmvs_test_card_line(const char* name);
+extern "C" bool tmvs_test_popup(const char* name, const char* line);
+extern "C" double tmvs_test_card_read(const char* name);
 extern "C" int32_t tmvs_test_authors_shader(void);
 extern "C" void tmvs_test_value(const char* key, float v);
 extern "C" void tmvs_test_text(const char* key, const char* v);
@@ -722,6 +728,7 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
 #include "photo_part.h"
 #include "video_part.h"
 #include "together_part.h"
+#include "review_part.h"
 
 // ---- --shots <out> <repo>: every page in every theme as a picture (shots.h), with the fonts and colours TMVS has
 // (menu.cpp ownTheme, loadFonts). OpenTMF's own are close to them.
@@ -1452,9 +1459,11 @@ int main(int argc, char** argv) {
     videoTests();
     clipsTests();
     togetherTests();
+    switchedOffClipsTests();
     raceTests();
     photoTests();
     autoQualityTests();
+    reviewTests(exeDir);
     check(g_wrongType.empty(), "still every param with its type");
 
     ImGui::DestroyContext();

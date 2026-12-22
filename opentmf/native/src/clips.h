@@ -48,7 +48,7 @@ struct Settings {
 
 void boot(Config& config, const Bridge& bridge); // after Config::load
 void shutdown();
-void forget(); // the plugin was switched off: OpenTMF calls back no save that is still open
+void forget(); // the plugin was switched off or on: OpenTMF calls back no save that is still open, the run starts over
 
 void update();                     // once a frame, before the menu is drawn
 void onCheckpoint(int timeMs);     // OpenTMF's event: a checkpoint, never the finish

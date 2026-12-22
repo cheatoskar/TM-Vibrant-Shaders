@@ -11,6 +11,7 @@
 #include <mutex>
 #include <thread>
 
+#include "files.h"
 #include "misc_internal.h"
 #include "plugin_log.h"
 #include "race.h"
@@ -65,6 +66,7 @@ struct Run {
     std::vector<Checkpoint> cps;
     std::vector<SectorSpeed> sectors; // by sector (the checkpoints passed before it)
     int respawnsAtStart = 0, respawns = 0;
+    int skipped = 0; // checkpoints passed before I saw the run (split times switched on in it): its splits are not whole
     bool started = false, finished = false;
 };
 
@@ -229,15 +231,14 @@ void loadBest() {
 }
 
 void saveBest() {
-    FILE* f = openFile(bestFile(g.uid), "w");
-    if (!f) return;
-    for (size_t i = 0; i < g.best.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.best[i]);
-    fprintf(f, "\n");
-    for (size_t i = 0; i < g.bestSpeeds.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.bestSpeeds[i] < 0.0f ? -1 : static_cast<int>(g.bestSpeeds[i] * 36.0f + 0.5f));
-    fprintf(f, "\n");
-    for (size_t i = 0; i < g.bestSectors.size(); i++) fprintf(f, "%s%d", i ? " " : "", g.bestSectors[i]);
-    fprintf(f, "\n");
-    fclose(f);
+    std::string out;
+    for (size_t i = 0; i < g.best.size(); i++) out += (i ? " " : "") + std::to_string(g.best[i]);
+    out += "\n";
+    for (size_t i = 0; i < g.bestSpeeds.size(); i++) out += (i ? " " : "") + std::to_string(g.bestSpeeds[i] < 0.0f ? -1 : static_cast<int>(g.bestSpeeds[i] * 36.0f + 0.5f));
+    out += "\n";
+    for (size_t i = 0; i < g.bestSectors.size(); i++) out += (i ? " " : "") + std::to_string(g.bestSectors[i]);
+    out += "\n";
+    if (!replaceFile(bestFile(g.uid), out)) pluginLog("misc: split times: the best run could not be saved");
 }
 
 void timeText(char* out, size_t size, int ms) {
@@ -456,6 +457,13 @@ const std::vector<int>& bestSectors() {
     return g.bestSectors;
 }
 
+// The host's list no longer has the last checkpoint I noted: restarted while I did not look (the plugin was off), with
+// as many checkpoints passed by now.
+bool anotherRun(const race::Times& rt) {
+    const size_t seen = static_cast<size_t>(g.run.skipped) + g.run.cps.size();
+    return !g.run.cps.empty() && seen <= rt.times.size() && rt.times[seen - 1] != g.run.cps.back().time;
+}
+
 } // namespace
 
 void reset() {
@@ -505,9 +513,10 @@ void update() {
     // to the finish's time is no restart.
     if (rt.finished && !g.run.finished && rt.passed >= g.lastPassed) g.lastTime = std::min(g.lastTime, rt.time);
     // A restart (the clock or the count went back) or another race: a new run.
-    if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime) {
+    if (rt.race != g.race || rt.passed < g.lastPassed || rt.time + 500 < g.lastTime || anotherRun(rt)) {
         g.race = rt.race;
         newRun();
+        g.run.skipped = rt.passed;
         g.lastPassed = rt.passed;
     }
     Run& run = g.run;
@@ -554,12 +563,16 @@ void update() {
         }
         std::vector<int> times;
         for (const Checkpoint& cp : run.cps) times.push_back(cp.time);
-        const bool better = g.best.empty() || rt.time < g.best.back();
+        // Without its first checkpoints the run would be a reference with the wrong checkpoint in every row.
+        const bool whole = run.skipped == 0;
+        const bool better = whole && (g.best.empty() || rt.time < g.best.back());
         g.finishedReference = reference();
         g.finishedIsBest = better;
         g.finishes.push_back(rt.time);
-        g.sectorTimes.push_back(sectorsOf(times));
-        mergeSectors(g.sectorTimes.back(), "this run");
+        if (whole) {
+            g.sectorTimes.push_back(sectorsOf(times));
+            mergeSectors(g.sectorTimes.back(), "this run");
+        }
         g.lastFinished = run;
         if (better && !g.uid.empty()) {
             g.best = times;

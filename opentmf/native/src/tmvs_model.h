@@ -156,6 +156,7 @@ public:
 
 private:
     bool applyNamed(const std::string& name);
+    void forgetBase(const std::string& name);
     void notePick();
     void leaveMapLook();
     void scanUserPresets();
@@ -173,6 +174,8 @@ private:
     Look m_ownSettings, m_ownBaseline;
     std::string m_ownPreset, m_ownBasePreset;
     std::string m_mapComments;
+    mutable std::string m_previewName; // your preset under the pointer and its file, read once
+    mutable IniFile m_previewFile;
     bool m_dirty = false;
     double m_dirtySince = 0.0, m_now = 0.0;
     mutable std::vector<std::pair<std::string, std::string>> m_texts;

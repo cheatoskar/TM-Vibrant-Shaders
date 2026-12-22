@@ -91,3 +91,111 @@ void togetherTests() {
     g_unknownKeys = unknown;
     g_settings = settings;
 }
+
+// The plugin off and on again (Mods page) with clips on, and with photo mode open: OpenTMF sends it nothing meanwhile.
+void switchedOffClipsTests() {
+    std::printf("--- switched off and on with clips and photo mode\n");
+    const std::map<std::string, std::string> settings = g_settings;
+    g_settings.clear();
+    g_settings["Clips.Enabled"] = "1";
+    g_settings["Clips.SaveOnFinish"] = "2";
+    g_settings["Clips.CheckpointClips"] = "1";
+    resetPhoto();
+    g_clipsFake = 2;
+    g_clipSaves.clear();
+    const auto bests = [] { return readFile(g_data + "/clip-bests.ini"); };
+    const auto off = [](const OtmfPluginCallbacks& cb) {
+        cb.set_enabled(0);
+        g_t += 100.0;
+    };
+    OtmfHostApi host = makeHostPhoto();
+    addRace(host);
+    OtmfPluginCallbacks cb = start(host);
+
+    loadMap(cb, "ClipsA");
+    restart(cb);
+    checkpoint(cb, 10000, 200.0f);
+    finish(cb, 30000, 200.0f, 0);
+    check(bests().find("ClipsA=30000\n") != std::string::npos, "map A's best");
+    // off in a run on map A, on in one on map B
+    restart(cb);
+    checkpoint(cb, 9000, 200.0f);
+    off(cb);
+    g_clipSaves.clear();
+    setMap("ClipsB", "Day");
+    g_cps = {4000, 8000};
+    g_car.race_time_ms = 8500;
+    cb.set_enabled(1);
+    frame(cb, 2);
+    check(g_clipSaves.empty(), "on again on map B: no clip of sectors it did not see");
+    const double started = g_t - 8.5;
+    checkpoint(cb, 12000, 200.0f);
+    check(g_clipSaves.size() == 1 && std::fabs(g_clipSaves[0].to - g_clipSaves[0].from - 5.0) < 0.3, "the next sector is its own, not the run from the start");
+    g_clipSaves.clear();
+    finish(cb, 15000, 200.0f, 0);
+    check(g_clipSaves.size() == 1 && std::fabs(g_clipSaves[0].from - (started - 3.0)) < 0.5, "the clip starts with this run, not with the one before");
+    check(!g_clipSaves.empty() && g_clipSaves[0].name.rfind("ClipsB_", 0) == 0, "named after map B");
+    check(bests().find("ClipsA=30000\n") != std::string::npos && bests().find("ClipsB=15000\n") != std::string::npos, "map A keeps its best, map B has its own");
+    check(!fs::exists(fs::u8path(g_data) / "clip-bests.ini.tmp"), "no temp file left");
+
+    // another run on the same map while it was off
+    restart(cb);
+    checkpoint(cb, 5000, 200.0f);
+    off(cb);
+    g_cps = {4000, 8000};
+    g_car.race_time_ms = 9000;
+    cb.set_enabled(1);
+    frame(cb);
+    const double again = g_t - 9.0;
+    g_clipSaves.clear();
+    finish(cb, 14000, 200.0f, 0);
+    check(g_clipSaves.size() == 1 && std::fabs(g_clipSaves[0].from - (again - 3.0)) < 0.5, "another run on the same map: from its own start");
+
+    // photo mode open, off, another map without photo mode, on
+    tmvs_test_value("Misc.Splits", 1.0f);
+    photoFlag(OTMF_PHOTO_ACTIVE | OTMF_PHOTO_SPLIT, true);
+    photo::setOther("Neon");
+    frame(cb, 3);
+    check(drawn(kPhotoPanel) && drawn(kSplitOther), "photo mode with the compare split");
+    off(cb);
+    setMap("ClipsC", "Day");
+    g_cps.clear();
+    photoFlag(OTMF_PHOTO_ACTIVE | OTMF_PHOTO_SPLIT, false);
+    g_photo.split_look[0] = 0;
+    cb.set_enabled(1);
+    restart(cb);
+    frame(cb, 3);
+    check(!drawn(kPhotoPanel) && !drawn(kSplitOther) && !drawn(kSplitMine), "on again on another map: no panel and no bar left");
+    check(drawn("Split times##tmvs"), "... and the split times are back");
+    checkpoint(cb, 5000, 200.0f);
+    finish(cb, 11000, 200.0f, 0);
+    check(bests().find("ClipsC=11000\n") != std::string::npos && bests().find("ClipsB=14000\n") != std::string::npos, "each map its own best");
+    // photo mode opened while it was off
+    off(cb);
+    photoFlag(OTMF_PHOTO_ACTIVE | OTMF_PHOTO_SPLIT, true);
+    cb.set_enabled(1);
+    frame(cb, 3);
+    check(drawn(kPhotoPanel) && drawn(kSplitOther), "photo mode opened while it was off: the panel and the bar are there");
+
+    // the split's other side is my own preset: a change of its file shows within a second or so, the card preview's cache aside
+    tmvs_test_select("Neon");
+    tmvs_test_save("Split mine");
+    photo::setOther("Split mine");
+    frame(cb, 3);
+    const auto sentContrast = [] {
+        const PhotoCall* c = lastPhotoCall(OTMF_PHOTO_SET_SPLIT_LOOK);
+        return c ? lookValue(c->text, "Contrast") : std::string();
+    };
+    const std::string first = sentContrast();
+    tmvs_test_edit("Contrast", 1.45f);
+    tmvs_test_save("Split mine");
+    frame(cb, 90);
+    check(!first.empty() && sentContrast() != first && sentContrast().rfind("1.45", 0) == 0, "my preset saved again: the split follows (" + first + " to " + sentContrast() + ")");
+    cb.shutdown();
+    resetPhoto();
+    g_clipsFake = 0;
+    g_clipSaves.clear();
+    std::error_code ec;
+    fs::remove(fs::u8path(g_data) / "looks" / "Split mine.ini", ec);
+    g_settings = settings;
+}

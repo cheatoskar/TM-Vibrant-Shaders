@@ -339,6 +339,12 @@ void openButton(MenuContext& m, const char* label, const std::string& target, co
 // --- confirm and save dialogs (menu.cpp:1384 confirm, 1629 savePresetPopup) -----------------------------------------
 std::map<std::string, std::string> g_descriptions; // your presets' lines, read when the card is drawn
 
+bool saveFromPopup(MenuContext& m, const char* name, const char* description) {
+    if (!m.config->saveUserPreset(name, description)) return false;
+    g_descriptions.erase(m.config->preset); // the name it got
+    return true;
+}
+
 void savePresetPopup(MenuContext& m) {
     static char name[48] = "";
     static char description[160] = "";
@@ -353,8 +359,7 @@ void savePresetPopup(MenuContext& m) {
         if (m.canPicture) ImGui::TextDisabled("The current game view becomes its picture.");
         else ImGui::TextDisabled("No picture: not in OpenTMF yet."); // an OpenTMF without capture_view
         if (ImGui::Button("Save") || enter) {
-            if (m.config->saveUserPreset(name, description)) {
-                g_descriptions.erase(sanitizeName(name));
+            if (saveFromPopup(m, name, description)) {
                 name[0] = '\0';
                 description[0] = '\0';
                 s_error.clear();
@@ -405,7 +410,7 @@ const LookInfo& lookInfo(MenuContext& m, const std::string& name) {
     Config& config = *m.config;
     auto it = g_looks.find(name);
     const bool own = config.isUserPreset(name);
-    if (it != g_looks.end() && (!own || ImGui::GetTime() - it->second.second < 3.0)) return it->second.first;
+    if (it != g_looks.end() && (!own || !m.showOverlay || ImGui::GetTime() - it->second.second < 3.0)) return it->second.first;
     Look s = config.settings;
     config.namedSettings(name, s);
     LookInfo info = describeLook(s);
@@ -791,7 +796,8 @@ void endMenuFrame(MenuContext& m) {
 void drawShadersPage(MenuContext& m) {
     Config& config = *m.config;
     static double s_scanned = -10.0;
-    if (ImGui::GetTime() - s_scanned > 2.0) {
+    // Only with the menu open: the page's own window may stay while you drive, and this reads every preset file.
+    if (m.showOverlay && ImGui::GetTime() - s_scanned > 2.0) {
         s_scanned = ImGui::GetTime();
         config.rescanUserPresets();
     }
@@ -2079,5 +2085,14 @@ void drawModsPage(MenuContext& m) {
         config.markDirty();
     }
 }
+
+#ifdef TMVS_TEST_HOOKS
+std::string testCardLine(MenuContext& m, const char* name) { return description(m, name); }
+bool testPopup(MenuContext& m, const char* name, const char* line) { return saveFromPopup(m, name, line); }
+double testCardRead(const char* name) { // when the card's look was last read, -1 never
+    const auto it = g_looks.find(name);
+    return it == g_looks.end() ? -1.0 : it->second.second;
+}
+#endif
 
 } // namespace tmvs
