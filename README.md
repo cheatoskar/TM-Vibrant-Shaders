@@ -76,7 +76,7 @@ The [TM Horizon](https://github.com/cheatoskar/tm-horizon) launcher installs and
 
 ### As Horizon modules
 
-With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.3.0-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
+With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.4.0-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
 
 ---
 
@@ -195,7 +195,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 
 ## Compatibility
 
-| Game | Standalone (2.2.0) | Horizon modules (2.3.0) |
+| Game | Standalone (2.3.0) | Horizon modules (2.4.0) |
 |---|---|---|
 | TrackMania Nations Forever | Yes, ModLoader product or `d3d9.dll` | Yes (Horizon Client through TMLoader) |
 | TrackMania United Forever | Yes (the mod detects the game build and the map's environment) | Yes (Horizon Client through TMLoader) |
