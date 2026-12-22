@@ -5,10 +5,10 @@
 //!       parsed and validated with naga 31 (the version OpenTMF uses), entry point present, nothing the host refuses
 //!       (storage buffers, storage textures, atomics).
 //!   tmvs-wgsl-check run <pack dir> <input dir> <out.png> [--look <file.ini>] [--set Key=Value ...] [--mood 0..3]
-//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--frame-mode 0..4] [--dump <target> <file.png>]
+//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--frame-mode 0..4] [--focus m] [--dump <target> <file.png>]
 //!       runs the pack's passes as the host would (hdr slot, the host's step 3 as clamp only, after-scene slot) on
 //!       <input dir>/color.png (the game's image), depth.r32 (reversed Z, 0 = sky) and frame.json
-//!       (tools/opentmf/tmcap.py export), headless with wgpu 31, and writes the finished frame.
+//!       (tools/opentmf/tmcap.py export), --focus as the host's `focus` input (0: the pack measures), headless with wgpu 31, and writes the finished frame.
 //!   tmvs-wgsl-check compare <a> <b> [--diff out.png] [--crop x,y,w,h]
 //!       mean absolute difference (0..255), RMSE, PSNR, 99th percentile and share of pixels off by more than
 //!       4 and 16 steps, over RGB.
@@ -216,11 +216,14 @@ fn validate(dir: &Path) -> Result<(), String> {
         }
         for k in sampled {
             if let Some(n) = input_names.get(k as usize) {
-                let unfiltered = n == "depth" || target_format(n).as_deref() == Some("r32float");
+                let unfiltered = n == "depth" || n == "focus" || target_format(n).as_deref() == Some("r32float");
                 if unfiltered {
                     problems.push(format!("input {k} ({n}) is r32float/depth, bound unfiltered, but the shader samples it (use textureLoad)"));
                 }
             }
+        }
+        if target_format("focus").is_some() {
+            problems.push("a target is called focus, which is the host's input".into());
         }
         // A persistent target: only r32float, and read at most as 1x1 (textureLoad at 0,0).
         for t in pack.manifest["shader"]["targets"].as_array().cloned().unwrap_or_default() {
@@ -531,6 +534,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut lut_override: Option<PathBuf> = None;
     let mut input_scale = 1.0f32;
     let mut frame_mode = 0.0f32;
+    let mut focus_m = 0.0f32;
     let mut i = 3;
     while i < args.len() {
         match args[i].as_str() {
@@ -558,6 +562,10 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--frame-mode" => {
                 frame_mode = args[i + 1].parse().map_err(|_| "--frame-mode 0..4")?;
+                i += 1;
+            }
+            "--focus" => {
+                focus_m = args[i + 1].parse().map_err(|_| "--focus m")?;
                 i += 1;
             }
             "--input-scale" => {
@@ -662,6 +670,15 @@ fn run(args: &[String]) -> Result<(), String> {
         &depth_raw,
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+
+    // The host's focus distance (PLUGIN-API 8.3), metres.
+    let focus = make_tex(&g, "focus", 1, 1, wgpu::TextureFormat::R32Float);
+    g.queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &focus.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &focus_m.to_le_bytes(),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
     );
 
     // Pass machinery.
@@ -793,6 +810,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     views.push((&scene.view, d2, true));
                 } else if inp == "depth" {
                     views.push((&depth.view, d2, false));
+                } else if inp == "focus" {
+                    views.push((&focus.view, d2, false));
                 } else if inp == "lamps" {
                     // The host's lamp pyramid (1/8 size, rgba16float, linear): black here, as when the chain does not run.
                     views.push((&lamps.view, d2, true));
