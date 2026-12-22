@@ -158,7 +158,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Exposure: manual EV and part auto exposure towards middle grey (night stays dark).
     let avg_log = textureLoad(adapted_tex, vec2<i32>(0, 0), 0).r - STORED_OFFSET;
-    let auto_amount = params.AutoExposure * select(1.0, 0.3, frame.mood.x > 2.5);
+    // TMVS: nightSky || mapNight (src/pipeline.cpp:698); nightSky = SkyMode >= 2 without the ring world, 5 (:627-628).
+    let night_sky = params.SkyMode >= 2 && params.SkyMode != 5;
+    let auto_amount = params.AutoExposure * select(1.0, 0.3, night_sky || frame.mood.x > 2.5);
     let auto_ev = clamp(log2(0.2) - avg_log, -1.5, 0.15) * auto_amount;
     c *= exp2(params.Exposure) * exp2(auto_ev);
     c = grade(c);
