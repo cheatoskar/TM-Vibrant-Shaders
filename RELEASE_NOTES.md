@@ -13,6 +13,7 @@ A new look for Horror, fixes for night maps, best runs and presets, no more blac
 **Nations/United Forever**
 - **Clouds**: Stadium's own clouds no longer drift through my clouds and skies (Vibrant from Medium on, Rainy, Storm, Snowstorm, Golden Hour, Horror and all night looks). *Game clouds* brings them back.
 - **Video export**: a clip with *Keep playing* on a track (a camera shake, for example) no longer stops after one frame. That is a bug of the game, I work around it: the video ends with your last block.
+- **After a video export** the game's wind sound no longer keeps running in the menu.
 - **Booster pads at night**: the fog over them was far too bright. It now matches the fog around it.
 - **Discard and Reset preset** no longer switch off the presets per map type.
 - **A preset you pick by hand** holds on that map only. The next map gets the preset of its type again.
