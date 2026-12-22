@@ -814,7 +814,9 @@ float4 PS_BilateralBlur(float2 uv : TEXCOORD0) : COLOR0 {
         // The normals' weight eases off with distance (to none at 120 m): far away the normals rebuilt
         // from the depth waver from pixel to pixel, every neighbour counted as another surface and the
         // shadows' dither stayed as speckles on distant grass and walls (my screens 225, 226, 235).
-        w *= pow(saturate(dot(nd.xyz, centerND.xyz)), 4.0 * saturate(1.0 - centerND.w / 120.0)) + 0.001;
+        // Never pow(0, 0): Direct3D 9 makes it 1, but D3D9On12 (the VR mod) computes exp2(0 * log2(0)) by
+        // IEEE rules, a NaN, and every surface past 120 m next to one facing away came out black.
+        w *= pow(max(saturate(dot(nd.xyz, centerND.xyz)), 1e-4), 4.0 * saturate(1.0 - centerND.w / 120.0)) + 0.001;
         sum += tex2Dlod(s0, float4(suv, 0, 0)).rgb * w;
         wsum += w;
     }
