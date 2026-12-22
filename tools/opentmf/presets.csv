@@ -9261,7 +9261,7 @@ Horror,0,AOStrength,1.39999998
 Horror,0,NeonLight,0
 Horror,0,CarHeadlights,0.899999976
 Horror,0,CarHeadlightRange,90
-Horror,0,CarHeadlightBeam,0.280000001
+Horror,0,CarHeadlightBeam,0.189999998
 Horror,0,GlobalIllumination,0
 Horror,0,SunLight,0.263999999
 Horror,0,AmbientTint,0.179999977
@@ -9439,7 +9439,7 @@ Horror,1,AOStrength,1.39999998
 Horror,1,NeonLight,0
 Horror,1,CarHeadlights,0.870000005
 Horror,1,CarHeadlightRange,90
-Horror,1,CarHeadlightBeam,0.180000007
+Horror,1,CarHeadlightBeam,0.119999997
 Horror,1,GlobalIllumination,0
 Horror,1,SunLight,0.390000015
 Horror,1,AmbientTint,0.449999988
@@ -9617,7 +9617,7 @@ Horror,2,AOStrength,1.39999998
 Horror,2,NeonLight,0
 Horror,2,CarHeadlights,0.829999983
 Horror,2,CarHeadlightRange,90
-Horror,2,CarHeadlightBeam,0.119999997
+Horror,2,CarHeadlightBeam,0.0799999982
 Horror,2,GlobalIllumination,0
 Horror,2,SunLight,0.507600009
 Horror,2,AmbientTint,0.701999962
@@ -9795,7 +9795,7 @@ Horror,3,AOStrength,1.39999998
 Horror,3,NeonLight,0
 Horror,3,CarHeadlights,0.800000012
 Horror,3,CarHeadlightRange,90
-Horror,3,CarHeadlightBeam,0.0799999982
+Horror,3,CarHeadlightBeam,0.0549999997
 Horror,3,GlobalIllumination,0
 Horror,3,SunLight,0.600000024
 Horror,3,AmbientTint,0.899999976

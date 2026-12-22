@@ -227,7 +227,8 @@ const char* intensityName(Intensity level) {
 //  - The haze: at full FogDensity alone hardly thicker than before, so it comes closer (HazeDistance) and stands higher
 //    (FogHeightFalloff). At night it has the sky's colour: under a nearly black sky it only made the distance darker,
 //    a brighter sky (SkyBrightness) shows it as fog.
-//  - Closer haze makes the headlights' beam in it brighter, a white wall ahead: the beam goes down with it.
+//  - Closer haze makes the headlights' beam in it brighter, a white wall ahead: the beam goes down with it. About as
+//    strong at every level (it is multiplied by the haze), a third weaker than first picked after driving with it.
 //  - The closer haze takes from the lamps too: Floodlights makes up for that.
 // Extreme's values are here and not in applyPreset: a map's [TMVS:...] tag counts from applyPreset, a tag made earlier
 // has to give the same look.
@@ -236,10 +237,10 @@ static void applyHorrorLevel(Settings& s, int level) {
         float floodlights, borderGlow, lampHaze, fogDensity, hazeDistance, fogHeightFalloff, carHeadlights, headlightBeam, skyBrightness, exposure;
     };
     static const Level kLevels[4] = {
-        {0.8f, 0.5f, 2.0f, 3.0f, 0.35f, 0.4f, 0.9f, 0.28f, 0.3f, -0.46f},
-        {0.7f, 0.42f, 2.0f, 4.5f, 0.25f, 0.3f, 0.87f, 0.18f, 0.35f, -0.5f},
-        {0.6f, 0.34f, 2.0f, 5.5f, 0.17f, 0.2f, 0.83f, 0.12f, 0.4f, -0.53f},
-        {0.5f, 0.28f, 2.0f, 6.0f, 0.12f, 0.1f, 0.8f, 0.08f, 0.45f, -0.55f},
+        {0.8f, 0.5f, 2.0f, 3.0f, 0.35f, 0.4f, 0.9f, 0.19f, 0.3f, -0.46f},
+        {0.7f, 0.42f, 2.0f, 4.5f, 0.25f, 0.3f, 0.87f, 0.12f, 0.35f, -0.5f},
+        {0.6f, 0.34f, 2.0f, 5.5f, 0.17f, 0.2f, 0.83f, 0.08f, 0.4f, -0.53f},
+        {0.5f, 0.28f, 2.0f, 6.0f, 0.12f, 0.1f, 0.8f, 0.055f, 0.45f, -0.55f},
     };
     const Level& v = kLevels[level];
     s.floodlights = v.floodlights;
