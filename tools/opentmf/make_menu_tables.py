@@ -58,6 +58,14 @@ def main():
     menu = read("src/menu.cpp")
     tips_block = menu[menu.index("} kTips[] = {"):menu.index("for (const auto& t : kTips)")]
     tips = dict(re.findall(r'\{"(\w+)", ("(?:[^"\\]|\\.)*")\}', tips_block))
+    # Texts that are wrong in OpenTMF. It has no TMVS folder, and its graphics card encoders run through ffmpeg too.
+    old = "needs ffmpeg.exe in your TMVS folder or on PATH and can slow the export."
+    assert old in tips["VideoEncoder"]
+    tips["VideoEncoder"] = tips["VideoEncoder"].replace(old, "can slow the export. Both need ffmpeg: its path is set in the launcher.")
+    # It blends finished 8-bit pictures, and there is no HDR10.
+    assert "HDR" in tips["VideoHdr"] and "HDR" in tips["VideoOwnFrames"]
+    tips["VideoHdr"] = '"SDR (blended): mixes several pictures into one video frame, which looks softer.\\nSDR (classic): mixes them as the game does."'
+    tips["VideoOwnFrames"] = '"Mixes several pictures into one video frame, which looks softer. Off: mixes them as the game does."'
     builtin_block = menu[menu.index("const BuiltInInfo kBuiltIn[] = {"):menu.index("const BuiltInInfo* builtInInfo")]
     builtin = re.findall(r'\{"([^"]+)", ("(?:[^"\\]|\\.)*"), (\d)\}', builtin_block)
     assert len(builtin) == 15, builtin
@@ -134,7 +142,7 @@ def main():
         ptype = {None: "kPackNone", "float": "kPackFloat", "bool": "kPackInt", "int": "kPackInt", "enum": "kPackInt",
                  "color": "kPackVec4", "vec4": "kPackVec4"}[ptype]
         out.append('    {"%s", "%s", "%s", %s, %s, %s, {%s}, %s, %s, %s, %s, %s, %d},' % (
-            f["key"], f["label"], f["cat"], kinds[f["kind"]], c_float(f["min"]), c_float(f["max"]),
+            f["key"], pack.get(f["key"], f)["label"] if f["key"] == "VideoOwnFrames" else f["label"], f["cat"], kinds[f["kind"]], c_float(f["min"]), c_float(f["max"]),
             ", ".join(c_float(x) for x in d), tips.get(f["key"], "nullptr"), "true" if f["key"] in pack else "false",
             ptype, "true" if pack.get(f["key"], {}).get("host") == "tmvs." + f["key"] else "false",
             "true" if f["key"] in kept else "false", f["line"]))

@@ -820,6 +820,16 @@
         "description": "Bound to the host's TMVS passes (tmvs.GameHdr): the host draws the game's float image with it. The tone shoulder is 3.0 wide with it, else 1.7 (shaders/tmvs.hlsl:4708, src/pipeline.cpp:3292)."
       },
       {
+        "name": "VideoGrain",
+        "type": "float",
+        "label": "Video grain",
+        "group": "Cinematic",
+        "default": 0.5,
+        "min": 0.0,
+        "max": 1.0,
+        "description": "The film grain in a video, times FilmGrain (src/plugin.cpp:6294). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
         "name": "ShadowStrength",
         "type": "float",
         "label": "Sun shadows",
@@ -1806,6 +1816,110 @@
         "max": 1.0,
         "host": "tmvs.FsrSharpness",
         "description": "Host setting (tmvs.FsrSharpness). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoCodec",
+        "type": "int",
+        "label": "Video format",
+        "group": "Cinematic",
+        "default": 1,
+        "min": 0,
+        "max": 3,
+        "host": "tmvs.VideoCodec",
+        "description": "Host setting (tmvs.VideoCodec). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoQuality",
+        "type": "int",
+        "label": "Video quality",
+        "group": "Cinematic",
+        "default": 80,
+        "min": 0,
+        "max": 100,
+        "host": "tmvs.VideoQuality",
+        "description": "Host setting (tmvs.VideoQuality). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "Video10Bit",
+        "type": "bool",
+        "label": "10-bit video",
+        "group": "Cinematic",
+        "default": false,
+        "host": "tmvs.Video10Bit",
+        "description": "Host setting (tmvs.Video10Bit). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoBitrate",
+        "type": "float",
+        "label": "Video bitrate (Mbit/s)",
+        "group": "Cinematic",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 200.0,
+        "host": "tmvs.VideoBitrate",
+        "description": "Host setting (tmvs.VideoBitrate). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoEncoder",
+        "type": "int",
+        "label": "Video encoder",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "host": "tmvs.VideoEncoder",
+        "description": "Host setting (tmvs.VideoEncoder). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoFfmpegPreset",
+        "type": "int",
+        "label": "ffmpeg preset",
+        "group": "Cinematic",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.VideoFfmpegPreset",
+        "description": "Host setting (tmvs.VideoFfmpegPreset). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoOwnFrames",
+        "type": "bool",
+        "label": "Blend samples",
+        "group": "Cinematic",
+        "default": true,
+        "host": "tmvs.VideoOwnFrames",
+        "description": "Host setting (tmvs.VideoOwnFrames). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoShutter",
+        "type": "float",
+        "label": "Shutter angle",
+        "group": "Cinematic",
+        "default": 360.0,
+        "min": 45.0,
+        "max": 360.0,
+        "host": "tmvs.VideoShutter",
+        "description": "Host setting (tmvs.VideoShutter). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoAspect",
+        "type": "int",
+        "label": "Video crop",
+        "group": "Cinematic",
+        "default": 0,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.VideoAspect",
+        "description": "Host setting (tmvs.VideoAspect). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "VideoExportBest",
+        "type": "bool",
+        "label": "Best export quality",
+        "group": "Cinematic",
+        "default": true,
+        "host": "tmvs.VideoExportBest",
+        "description": "Host setting (tmvs.VideoExportBest). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
         "name": "Enabled",

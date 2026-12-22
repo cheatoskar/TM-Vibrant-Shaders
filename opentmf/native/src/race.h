@@ -29,6 +29,8 @@ int respawns(); // counted since the plugin started
 
 unsigned currentMap(); // a new number for each map loaded, 0: none
 std::string currentMapUid();
+std::string currentMapName(); // without its colour codes, "": none
+int currentMapAuthorTime();   // ms, -1: none
 bool shaded(); // a map is drawn (race, replay, editor), not the menus or a load
 std::vector<std::string> replayFolders(); // your replays: TrackMania's folder and OpenTMF's own
 

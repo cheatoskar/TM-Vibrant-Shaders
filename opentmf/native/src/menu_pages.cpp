@@ -60,7 +60,7 @@ const char* const kDistances[] = {"Full", "1500 m", "1000 m", "700 m", "500 m"};
 const char* const kDetails[] = {"Game", "1.5x, roads 3x", "2x, roads 4x", "4x, roads 8x", "Max"};
 const char* const kReaches[] = {"Game", "1.5x", "2x", "3x"};
 const char* const kQualities[] = {"Low (fast)", "Medium", "High"};
-const char* const kCodecs[] = {"Game's AVI", "MP4 (H.264)", "MP4 (HEVC)", "MP4 (AV1)"};
+const char* const kCodecs[] = {"MP4 (H.264)", "MP4 (HEVC)", "MP4 (AV1)"}; // TMVS' 1 to 3; OpenTMF has no "Game's AVI" (0)
 const char* const kEncoders[] = {"Graphics card", "ffmpeg (software)"};
 const char* const kSpeeds[] = {"Fast", "Balanced", "Best (slow)"};
 const char* const kAspects[] = {"As shot", "2:1", "2.39:1 (cinema)"};
@@ -68,13 +68,13 @@ const char* const kFocusModes[] = {"Middle", "Car"};
 const char* const kMoons[] = {"Game's", "Black hole", "Off"};
 const char* const kLongQualities[] = {"Stepped", "Every cell"};
 const char* const kShadowFilters[] = {"Old", "New"};
-const char* const kRanges[] = {"SDR (classic)", "SDR (HDR blend)", "HDR10"};
+const char* const kRanges[] = {"SDR (classic)", "SDR (blended)", "HDR10"}; // TMVS: "SDR (HDR blend)"
 
 // The dropdowns whose stored value is the choice's index.
 const Choice kChoices[] = {
     {"AntiAliasing", kOffOn, 2},      {"RoadSheenFix", kOffOn, 2},       {"ViewDistance", kDistances, 5},
     {"BlockDetail", kDetails, 5},     {"GrassReach", kReaches, 4},       {"Quality", kQualities, 3},
-    {"VideoCodec", kCodecs, 4},       {"VideoEncoder", kEncoders, 2},    {"VideoFfmpegPreset", kSpeeds, 3},
+    {"VideoEncoder", kEncoders, 2},   {"VideoFfmpegPreset", kSpeeds, 3},
     {"VideoAspect", kAspects, 3},     {"DofAutofocus", kFocusModes, 2},  {"EngineMoon", kMoons, 3},
     {"LongShadowQuality", kLongQualities, 2}, {"ShadowFilter", kShadowFilters, 2},
 };
@@ -83,8 +83,13 @@ float& s_scale = ui::g_scale;
 
 bool confirm(const char* title, const std::string& question, const char* yes) { return ui::confirm(title, question.c_str(), yes); }
 
+// HDR10 video: OpenTMF's exporter has none yet, so it is not among the choices. A pack that binds VideoHdr brings it back.
+bool canHdr10() { return support(kFields[F_VideoHdr]) == Support::Works; }
+
 // A row's status: the hint OpenTMF needs, a locked state's note.
 const char* statusOf(const FieldDef& f) {
+    // Dynamic range is one row for two settings; without HDR10 it is VideoOwnFrames alone.
+    if (same(f.key, "VideoHdr") && !canHdr10()) return statusOf(kFields[F_VideoOwnFrames]);
     switch (support(f)) {
         case Support::NeedsHost:
         case Support::WaitsHost: return kNeedsHost;
@@ -176,14 +181,21 @@ bool drawFieldRow(MenuContext& m, const FieldDef& f, const char* label, bool ena
         changed |= ImGui::ColorEdit3(row ? "##colour" : label, shown.v[fi],
                                      row ? ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel : ImGuiColorEditFlags_NoInputs);
     } else if (same(f.key, "VideoHdr")) {
-        int pick = !s.on(F_VideoOwnFrames) ? 0 : (s.on(F_VideoHdr) && s.i(F_VideoCodec) >= 2 && s.on(F_Video10Bit)) ? 2 : 1;
-        if (ui::pick(label, &pick, kRanges, 3)) {
+        const bool hdr10 = canHdr10();
+        int pick = !s.on(F_VideoOwnFrames) ? 0 : (hdr10 && s.on(F_VideoHdr) && s.i(F_VideoCodec) >= 2 && s.on(F_Video10Bit)) ? 2 : 1;
+        if (ui::pick(label, &pick, kRanges, hdr10 ? 3 : 2)) {
             s[F_VideoOwnFrames] = pick > 0 ? 1.0f : 0.0f;
             s[F_VideoHdr] = pick == 2 ? 1.0f : 0.0f;
             if (pick == 2) {
                 if (s.i(F_VideoCodec) < 2) s[F_VideoCodec] = 2.0f; // HDR10 needs HEVC or AV1
                 s[F_Video10Bit] = 1.0f;
             }
+            changed = true;
+        }
+    } else if (same(f.key, "VideoCodec")) {
+        int pick = std::clamp(v, 1, 3) - 1;
+        if (ui::pick(label, &pick, kCodecs, 3)) {
+            s[id] = static_cast<float>(pick + 1);
             changed = true;
         }
     } else if (same(f.key, "MSAASamples")) {
@@ -290,7 +302,7 @@ void edited(MenuContext& m, bool look) {
     if (look) m.config->lookEdited();
 }
 
-// A value of the Misc and Clips pages, plain widgets as there: saved under its key, needs OpenTMF.
+// A value of the Misc page, plain widgets as there: saved under its key, needs OpenTMF.
 struct Greyed {
     Greyed() { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); }
     ~Greyed() { ImGui::PopStyleColor(); }
@@ -300,63 +312,6 @@ void hostTip(const char* tip) {
     ui::noteAfter(kNeedsHost, "Not yet", true);
     if (hovered) ui::showTip((tip ? std::string(tip) + "\n\n" + kNeedsHost : std::string(kNeedsHost)).c_str());
 }
-bool hostSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
-    bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f, changed;
-    {
-        Greyed grey;
-        changed = ImGui::Checkbox(label, &v);
-    }
-    if (changed) m.config->setValue(key, v ? 1.0f : 0.0f);
-    hostTip(tip);
-    return v;
-}
-
-void hostSlider(MenuContext& m, const char* key, const char* label, float fallback, float lo, float hi, const char* format, const char* tip) {
-    float v = m.config->value(key, fallback);
-    bool changed;
-    {
-        Greyed grey;
-        changed = ImGui::SliderFloat(label, &v, lo, hi, format);
-    }
-    if (changed) m.config->setValue(key, v);
-    hostTip(tip);
-}
-
-void hostSliderInt(MenuContext& m, const char* key, const char* label, int fallback, int lo, int hi, const char* format, const char* tip) {
-    int v = static_cast<int>(m.config->value(key, static_cast<float>(fallback)));
-    bool changed;
-    {
-        Greyed grey;
-        changed = ImGui::SliderInt(label, &v, lo, hi, format);
-    }
-    if (changed) m.config->setValue(key, static_cast<float>(std::clamp(v, lo, hi)));
-    hostTip(tip);
-}
-
-void hostCombo(MenuContext& m, const char* key, const char* label, int fallback, const char* const* items, int n, const char* tip) {
-    int v = std::clamp(static_cast<int>(m.config->value(key, static_cast<float>(fallback))), 0, n - 1);
-    bool changed;
-    {
-        Greyed grey;
-        changed = ImGui::Combo(label, &v, items, n);
-    }
-    if (changed) m.config->setValue(key, static_cast<float>(v));
-    hostTip(tip);
-}
-// A list whose stored value is not the choice's index (seconds, pixels, frames per second).
-void hostValues(MenuContext& m, const char* key, const char* label, int fallback, const char* const* items, const int* values, int n, const char* tip) {
-    const int stored = static_cast<int>(m.config->value(key, static_cast<float>(fallback)));
-    int v = n - 1;
-    while (v > 0 && values[v - 1] >= stored) v--;
-    bool changed;
-    {
-        Greyed grey;
-        changed = ImGui::Combo(label, &v, items, n);
-    }
-    if (changed) m.config->setValue(key, static_cast<float>(values[v]));
-    hostTip(tip);
-}
-
 // The same as a setting's row (the photo mode panel).
 bool photoSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip, const char* note = kNeedsHost) {
     bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f;
@@ -721,7 +676,7 @@ const VideoPreset kVideoLooks[] = {
          s[F_VideoAspect] = 0.0f;
      },
      [](const Look& s) { return s[F_VideoShutter] >= 359.0f && s.i(F_VideoAspect) == 0; }},
-    {"Cinema", "Film shutter (180), lens depth of field and a 2.39:1 picture. Raise Depth of field in Customize for the blur.",
+    {"Cinema", "Film shutter (180) and a 2.39:1 picture.",
      [](Look& s) {
          s[F_VideoOwnFrames] = 1.0f;
          s[F_VideoShutter] = 180.0f;
@@ -733,11 +688,14 @@ const VideoPreset kVideoLooks[] = {
 void videoPresetRow(MenuContext& m, const VideoPreset* presets, size_t count) {
     for (size_t i = 0; i < count; i++) {
         if (i) ImGui::SameLine();
-        if (chip(m, presets[i].name, presets[i].matches(m.config->settings))) {
+        const bool off = same(presets[i].name, "HDR10") && !canHdr10();
+        ImGui::BeginDisabled(off);
+        if (chip(m, presets[i].name, !off && presets[i].matches(m.config->settings))) {
             presets[i].apply(m.config->settings);
             m.config->markDirty();
         }
-        if (ImGui::IsItemHovered()) ui::showTip(presets[i].tip);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::showTip(off ? kNeedsHost : presets[i].tip);
     }
 }
 
@@ -764,6 +722,10 @@ const LockedField kLocked[] = {
     // OpenTMF keeps the TMVS default (settings.h:36); NightSurfaces only works without it (pipeline.cpp:4327).
     {"EngineLights", 1.0f, "Always on in OpenTMF."},
     {"NightSurfaces", -1.0f, "Works only without Game light sources."}, // -1: shows the look's value
+    {"VideoSoundRender", 1.0f, "Always on in OpenTMF."},  // its exporter mixes the sound itself
+    {"VideoLensDof", 0.0f, kNeedsHost},                   // the pack's own depth of field is in the video
+    {"VideoHdrPeak", -1.0f, kNeedsHost},
+    {"VideoHdrWhite", -1.0f, kNeedsHost},
 };
 const LockedField* lockedField(const FieldDef& f) {
     for (const LockedField& l : kLocked) {
@@ -773,7 +735,9 @@ const LockedField* lockedField(const FieldDef& f) {
 }
 // Bound in plugin.json to keys an OpenTMF without shader_host_key_known does not have. A newer one is asked instead.
 const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness"};
+                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
+                                "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
+                                "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 bool g_keyMissing[kFieldCount] = {}; // the host key is not in this OpenTMF
 } // namespace
 
@@ -1296,7 +1260,7 @@ void drawPerformancePage(MenuContext& m) {
 
 // --- Video export (menu.cpp:2729) ----------------------------------------------------------------------------------------
 void drawVideoPage(MenuContext& m) {
-    ui::pageTitle("Video export", "Settings for Shoot video in the replay editor.");
+    ui::pageTitle("Video export", "Settings for Shoot video in the replay list.");
     Panels panels;
     panels.push_back({"For", 4.0f, [&m] {
                           videoPresetRow(m, kVideoPresets, sizeof(kVideoPresets) / sizeof(kVideoPresets[0]));
@@ -1489,91 +1453,6 @@ void drawMiscPage(MenuContext& m) {
                           return false;
                       }});
     ui::panelColumns(panels, 420.0f);
-}
-
-// --- Clips (src/clips/clips.cpp:1072, defaults src/clips/settings.h:10) ----------------------------------------------------
-void drawClipsPage(MenuContext& m) {
-    ui::pageTitle("Clips", "Your runs saved as MP4 videos, right after the finish or on a key.");
-    Panels panels;
-    panels.push_back({"Saving", 18.0f, [&m] {
-        Config& c = *m.config;
-        const bool on = hostSwitch(m, "Clips.Enabled", "Instant replay", false, "Keeps the last seconds in memory, so runs can be saved. Off: nothing is recorded.");
-        ImGui::BeginDisabled(!on);
-        const int onFinish = static_cast<int>(c.value("Clips.SaveOnFinish", 1.0f));
-        const float before = c.value("Clips.Before", 3.0f), after = c.value("Clips.After", 3.0f);
-        bool best = onFinish > 0, every = onFinish == 2;
-        {
-            Greyed grey;
-            if (ImGui::Checkbox("Save best runs", &best)) c.setValue("Clips.SaveOnFinish", best ? 1.0f : 0.0f);
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A personal best is saved from %.0f s before the start to %.0f s after the finish.", before, after);
-        if (onFinish > 0) {
-            ImGui::SameLine();
-            Greyed grey;
-            if (ImGui::Checkbox("Every finish", &every)) c.setValue("Clips.SaveOnFinish", every ? 2.0f : 1.0f);
-        }
-        hostSlider(m, "Clips.Before", "Before start", 3.0f, 0.0f, 10.0f, "%.1f s", nullptr);
-        hostSlider(m, "Clips.After", "After finish", 3.0f, 0.0f, 10.0f, "%.1f s", nullptr);
-        hostSwitch(m, "Clips.CheckpointClips", "Checkpoint clips", false,
-                   "Saves each sector as its own clip when you pass a checkpoint (from the checkpoint before, to 1 s after).");
-        ImGui::Spacing();
-        ImGui::TextDisabled("Save last run: Ctrl+F4");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also after a restart, while the run is in the buffer.");
-        ImGui::TextDisabled("Save run so far: Ctrl+Shift+F4");
-        ImGui::TextDisabled("Save last seconds: F4");
-        static const char* const kSeconds[] = {"30 s", "60 s", "90 s"};
-        static const int kSecondValues[] = {30, 60, 90};
-        hostValues(m, "Clips.KeySeconds", "Last seconds", 30, kSeconds, kSecondValues, 3, nullptr);
-        ImGui::EndDisabled();
-        ImGui::Spacing();
-        ImGui::BeginDisabled(); // nothing recorded without OpenTMF
-        ImGui::Button("Last run");
-        ImGui::SameLine();
-        ImGui::Button("Run so far");
-        ImGui::SameLine();
-        char last[32];
-        std::snprintf(last, sizeof(last), "Last %d s", static_cast<int>(c.value("Clips.KeySeconds", 30.0f)));
-        ImGui::Button(last);
-        ImGui::SameLine();
-        ImGui::Button("Open folder");
-        ImGui::EndDisabled();
-        return false;
-    }});
-    panels.push_back({"Recording", 15.0f, [&m] {
-        Config& c = *m.config;
-        const bool on = c.value("Clips.Enabled", 0.0f) != 0.0f;
-        ImGui::TextDisabled("%s", on ? kNeedsHost : "Off");
-        ImGui::BeginDisabled(!on);
-        if (!hostSwitch(m, "Clips.AdaptiveBuffer", "Adaptive buffer", true, "Author time x 1.5 + 10 s, at least 60 s."))
-            hostSliderInt(m, "Clips.BufferSeconds", "Buffer", 60, 10, 300, "%d s", nullptr);
-        static const char* const kHeights[] = {"Game size", "720p", "1080p", "1440p"};
-        static const int kHeightValues[] = {0, 720, 1080, 1440};
-        hostValues(m, "Clips.Height", "Size", 1080, kHeights, kHeightValues, 4, nullptr);
-        static const char* const kFps[] = {"30 fps", "60 fps"};
-        static const int kFpsValues[] = {30, 60};
-        hostValues(m, "Clips.Fps", "Frame rate", 60, kFps, kFpsValues, 2, nullptr);
-        hostSliderInt(m, "Clips.Bitrate", "Bitrate", 12, 4, 50, "%d Mbit/s", nullptr);
-        static const char* const kClipEncoders[] = {"Auto", "NVIDIA", "Media Foundation"};
-        hostCombo(m, "Clips.Encoder", "Encoder", 0, kClipEncoders, 3, "Auto: NVIDIA's encoder, else the graphics card's through Windows.");
-        // One list for two values, as in TMVS: Sound on or off and its source.
-        static const char* const kSound[] = {"Off", "Game", "Game + mic", "All sound"};
-        int sound = c.value("Clips.Sound", 1.0f) != 0.0f ? std::clamp(static_cast<int>(c.value("Clips.SoundSource", 0.0f)), 0, 2) + 1 : 0;
-        bool changed;
-        {
-            Greyed grey;
-            changed = ImGui::Combo("Sound", &sound, kSound, 4);
-        }
-        if (changed) {
-            c.setValue("Clips.Sound", sound > 0 ? 1.0f : 0.0f);
-            if (sound > 0) c.setValue("Clips.SoundSource", static_cast<float>(sound - 1));
-        }
-        hostTip("Game + mic: your default microphone too. All sound: everything the PC plays.");
-        hostSwitch(m, "Clips.WithoutHud", "Without HUD", false, nullptr);
-        hostSwitch(m, "Clips.SavedMessage", "Saved message", true, nullptr);
-        ImGui::EndDisabled();
-        return false;
-    }});
-    ui::panelColumns(panels, 380.0f);
 }
 
 // --- Settings (menu.cpp:2881) --------------------------------------------------------------------------------------------
