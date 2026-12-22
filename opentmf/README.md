@@ -314,6 +314,9 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   - No line above the bar's list about light the preset cannot show (photo.cpp:568): it is about real night and the moon.
   - A split photo names my side "Your look" when the menu says "Custom" or the name of my own preset: OpenTMF writes the
     labels and knows built-in looks only (photo.cpp:114 takes the menu's name).
+  - With the effects off, and on the split's "game's image" side, OpenTMF (c4da9fb) draws no depth of field. TMVS keeps the
+    lens there (src/pipeline.cpp:3406, src/plugin.cpp:985).
+  - "Hide car" leaves the brake lights' glow in the picture (OpenTMF c4da9fb).
   - With the pointer on the panel or the bar, Esc does not end photo mode (the plugin holds the keyboard then, or OpenTMF
     would show no pointer).
 - The side bar does not name F12 (frame capture).
@@ -808,9 +811,9 @@ the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
   The half resolution blur against TMVS outside photo mode: 0.64 and 0.52.
 - **Loader** (`tmf-shaderpack` of c480f97, built outside its repo): 25 passes, 0 problems, 3600 look pairs A-then-B
   equal B, 7 warnings for host keys OpenTMF does not have yet (12 before the neon trail).
-- **In OpenTMF** (my own copy of the client built 2026-12-22, 11:13; replay of C15-Speed at 1600x900, its own test script
-  for keys, wheel and clicks): F6, the panel and Ctrl+F6, the wheel's aperture (kept after a restart), zoom, vignette,
-  Clear focus, a clicked focus, Hide car, F7, the compare split with the game's image and with Neon, a photo and a hi-res
+- **In OpenTMF** (my own copy of the client c4da9fb; C15-Speed at 1600x900, a replay and a race driven from its inputs,
+  the client's test script for keys, wheel and clicks): F6, the panel and Ctrl+F6, the wheel's aperture (kept after a restart), zoom, exposure,
+  vignette, film grain, Hide HUD, Clear focus, a clicked focus, Hide car, F7, the compare split with the game's image and with Neon, a photo and a hi-res
   photo of 2 x 2 tiles without seams and without anything of the menu in them.
 
 **Video export:** TMVS takes the same blur there (`best = in.photo || in.video`, src/pipeline.cpp:4114; `in.video` is
