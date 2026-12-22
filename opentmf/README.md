@@ -741,7 +741,7 @@ targets are gone and `FocusDistance` is bound to `tmvs.FocusDistance`.
 
 ### Photo mode's depth of field (2026-12-22)
 
-Needs a host whose `skip_if` knows `frame.mode.w`: OpenTMF 4f20ce6 refuses the pack ("unknown term").
+Needs a host whose `skip_if` knows `frame.mode.w`: OpenTMF 31c9a2c or later (4f20ce6 refuses the pack, "unknown term").
 
 `dof-photo-blur` and `dof-photo-smooth` are TMVS' "best" blur (src/pipeline.cpp:4111-4141): full resolution and full
 depth, 64 and 32 samples, no per-pixel turn. The host skips both outside photo mode; there the half resolution passes
@@ -754,6 +754,13 @@ the host creates every target: 8 bytes a pixel, 28 MB at 2560x1440.
 - **Against TMVS** (`tmvs_preview --photo`, depth of field alone as in `parity.py`, `FocusDistance` 12, `BokehSize` 14,
   no edge smoothing on either side, captures 462 and 463): mean 0.33 and 0.33, 0.00 % of the pixels off by more than 4.
   The half resolution blur against TMVS outside photo mode: 0.64 and 0.52.
-- **Loader** (`tmf-shaderpack` of 4f20ce6 with that one term added, in a copy outside its repo): 25 passes, 0 problems,
+- **Loader** (`tmf-shaderpack` of 31c9a2c, built outside its repo): 25 passes, 0 problems,
   3600 look pairs A-then-B equal B, the 12 warnings from before.
 - Not checked: a run in OpenTMF's photo mode.
+
+**Video export:** TMVS takes the same blur there (`best = in.photo || in.video`, src/pipeline.cpp:4114; `in.video` is
+`g_exporting`, src/plugin.cpp:5998), unless its lens depth of field runs (`VideoLensDof` and `VideoOwnFrames`, both on by
+default, with 16 samples a frame or more, src/plugin.cpp:607): then the screen blur is off (pipeline.cpp:4129), which
+OpenTMF has no counterpart for. The pack needs no change for it: with `frame.mode.x` 3 and `frame.mode.w` 1 it already
+does this. The host has to set both while it exports; until then the export stays at half resolution.
+Measured as above against `tmvs_preview --video` (462, 463): 0.33 and 0.33, today's half resolution 0.46 and 0.39.
