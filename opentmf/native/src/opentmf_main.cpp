@@ -27,6 +27,7 @@
 #include "gpu_passes.h"
 #include "menu_pages.h"
 #include "misc.h"
+#include "photo.h"
 #include "plugin_log.h"
 #include "race.h"
 #include "thumbs.h"
@@ -284,7 +285,7 @@ struct Sync {
     float lutAmount = -1.0f;
     int enabled = -1;
     int debugView = -1;
-    float photo[5] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+    float photo[7] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
     int frames = 0;
     std::string seenLook, seenLevel; // shader_get_look last frame
     int seenAuto = -1;
@@ -432,14 +433,21 @@ void syncHost() {
         const char* key;
         float fallback;
         PackType type;
-    } photo[] = {{"PhotoAuto", "General.PhotoAuto", 0.0f, kPackInt},       {"PhotoHideHud", "General.PhotoHideHud", 1.0f, kPackInt},
+    } settings[] = {{"PhotoAuto", "General.PhotoAuto", 0.0f, kPackInt},       {"PhotoHideHud", "General.PhotoHideHud", 1.0f, kPackInt},
                  {"PhotoHideCar", "General.PhotoHideCar", 0.0f, kPackInt}, {"PhotoTiles", "General.PhotoTiles", 2.0f, kPackInt},
+                 {"SplitPhotoLabels", "General.SplitPhotoLabels", 1.0f, kPackInt},
+                 {"MapFileNames", "General.MapFileNames", 1.0f, kPackInt},
                  {"PhotoDof", "General.PhotoDof", 0.5f, kPackFloat}};
-    for (int i = 0; i < 5; i++) {
-        const float v = g_config.value(photo[i].key, photo[i].fallback);
+    for (int i = 0; i < 7; i++) {
+        const bool aperture = i == 6;
+        // While the mode is on, the panel and the wheel change OpenTMF's own aperture (photo.cpp). The param a frame
+        // later would take a step of the wheel back.
+        if (aperture && photo::holdsAperture()) continue;
+        const float v = g_config.value(settings[i].key, settings[i].fallback);
         if (v == g_sync.photo[i]) continue;
-        if (!pushParam(photo[i].param, photo[i].type, &v)) return;
+        if (!pushParam(settings[i].param, settings[i].type, &v)) return;
         g_sync.photo[i] = v;
+        if (aperture) photo::apertureSent();
     }
     if (g_menu.debugView != g_sync.debugView) {
         if (g_o->shader_set_int(g_p, "DebugView", g_menu.debugView) == OTMF_ERR_NOT_SUPPORTED) return;
@@ -485,10 +493,10 @@ void watchEditor() {
 // capture_keyboard (ABI 1.1, PLUGIN-API 5.2): every key goes to ImGui, Esc never to the game, and OpenTMF shows ImGui's
 // pointer in a race (it does not count windows from draw_overlay for that). Held while the menu window is open. A page's
 // own window that stays with the menu closed holds it only while the pointer is over it, as TMVS shows its pointer there
-// (overlay.cpp:1043): held all the time, the game would never get Esc.
+// (overlay.cpp:1043): held all the time, the game would never get Esc. Photo mode's panel and bar the same.
 bool g_captured = false;
 void holdKeyboard() {
-    const bool on = g_running && g_ui && (g_menu.showOverlay || (g_menu.windowsKept && ImGui::GetIO().WantCaptureMouse));
+    const bool on = g_running && g_ui && (g_menu.showOverlay || ((g_menu.windowsKept || photo::drawn()) && ImGui::GetIO().WantCaptureMouse));
     if (on != g_captured && OTMF_HAS(OtmfHostApi, g_o, capture_keyboard) && g_o->capture_keyboard) {
         if (g_o->capture_keyboard(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
     }
@@ -505,7 +513,7 @@ void HORIZON_CALL drawModsEntry(void*) {
     drawModsPage(g_menu);
 }
 
-int32_t g_effectsKey = -1, g_menuKey = -1;
+int32_t g_effectsKey = -1, g_menuKey = -1, g_panelKey = -1;
 
 void onEffectsKey(void*) {
     if (!g_running) return;
@@ -518,6 +526,11 @@ void onMenuKey(void*) {
     if (g_running) g_menu.showOverlay = !g_menu.showOverlay;
 }
 
+// Ctrl+F6: photo mode's panel (keys.cpp:33). OpenTMF has the mode's other keys.
+void onPanelKey(void*) {
+    if (g_running) photo::togglePanel();
+}
+
 void keyTexts() {
     if (!g_o || !g_o->hotkey_text) return;
     if (g_effectsKey >= 0) {
@@ -528,6 +541,10 @@ void keyTexts() {
         const char* t = g_o->hotkey_text(g_p, g_menuKey);
         if (t) g_menu.menuKey = *t ? t : "-";
     }
+    if (g_panelKey >= 0) {
+        const char* t = g_o->hotkey_text(g_p, g_panelKey);
+        if (t) g_menu.panelKey = *t ? t : "-";
+    }
 }
 
 
@@ -535,10 +552,14 @@ void logSink(const char* text) {
     if (g_o && g_o->log) g_o->log(g_p, OTMF_LOG_INFO, text);
 }
 
-// Photo mode, a screenshot, a frame of a video: no windows of ours, and no auto quality decision.
+bool videoFrame() { return g_o && g_o->video_frame && g_o->video_frame(); }
+
+// Photo mode (OpenTMF's own sets no host flag), a screenshot, a frame of a video: no windows of the Misc page, and no
+// auto quality decision.
 bool capturing() {
+    if (photo::state().active) return true;
     if (g_o && g_o->host_flags && (g_o->host_flags() & (OTMF_HOST_FLAG_CAPTURE | OTMF_HOST_FLAG_PHOTO))) return true;
-    return g_o && g_o->video_frame && g_o->video_frame();
+    return videoFrame();
 }
 
 } // namespace
@@ -617,6 +638,7 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     setLogSink(&logSink);
     g_autoQuality = AutoQuality();
     race::attach(g_o, g_p);
+    photo::attach(g_o, g_p, &g_config);
     misc::boot(g_config, h);
     g_running = true;
     scanLuts();
@@ -636,10 +658,11 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
         h->register_panel(h->plugin, &d);
     }
     // F7 and F8 as in TMVS (src/keys.cpp:26 and the menu key). OpenTMF: plugin hotkeys come last in its input chain, in
-    // the menu and in the race. The other TMVS keys (photo mode, capture) wait for host functions.
+    // the menu and in the race. Photo mode's keys are OpenTMF's own, but for the panel's: only where there is one.
     if (g_o && g_o->register_hotkey) {
         g_effectsKey = g_o->register_hotkey(g_p, "effects", "Effects on/off", "F7", &onEffectsKey, nullptr);
         g_menuKey = g_o->register_hotkey(g_p, "menu", "TMVS menu", "F8", &onMenuKey, nullptr);
+        g_panelKey = photo::present() ? g_o->register_hotkey(g_p, "photo_panel", "Photo mode: panel on/off", "Ctrl+F6", &onPanelKey, nullptr) : -1;
     }
     keyTexts();
     readMap();
@@ -651,6 +674,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
     if (g_running) holdKeyboard();
     forgetKeyboard();
     misc::shutdown();
+    photo::attach(nullptr, nullptr, nullptr);
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
     race::attach(nullptr, nullptr);
@@ -684,9 +708,12 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
+    photo::update(g_clock);
     if (g_ui) {
         holdKeyboard();
+        g_menu.hideWindows = photo::state().tiles > 0 || videoFrame();
         drawMenuWindow(g_menu);
+        photo::draw(g_menu.h, g_menu.panelKey);
         holdKeyboard();
         endMenuFrame(g_menu);
         misc::Frame f;

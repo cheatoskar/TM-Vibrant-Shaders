@@ -59,7 +59,8 @@ endfunction()
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
 # auto quality; the Misc page's tools (split times, finish effects) with the race from the plugin API
 set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})
+# photo.cpp: photo mode's panel and the compare split's bar
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/photo.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.

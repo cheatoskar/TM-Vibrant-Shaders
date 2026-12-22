@@ -19,7 +19,7 @@ struct MenuContext {
     std::string hostLook, hostLevel;   // shader_get_look (ABI 1.1)
     bool hostAuto = false, hostLookKnown = false;
     std::vector<std::string> luts;     // the LUT choices in the host's order: the pack's, then <data>/luts/*.cube
-    std::string menuKey = "F8", effectsKey = "F7";
+    std::string menuKey = "F8", effectsKey = "F7", panelKey = "Ctrl+F6";
     ImTextureID (*picture)(const std::string& preset) = nullptr; // a preset's picture, 0: none
     bool canPicture = false;           // the host takes pictures of the game (capture_view)
     ImTextureID (*icon)(int size) = nullptr;                     // the mod's icon for the header, size pixels
@@ -35,6 +35,7 @@ struct MenuContext {
     bool keyboardCaptured = false;     // capture_keyboard holds the keys for the window: Esc closes it
     const char* autoQualityReduced = nullptr; // the effects auto quality turned off, nullptr none
     bool windowsKept = false;          // a page's own window stays on screen with the menu closed
+    bool hideWindows = false;          // a hi-res photo's tiles, a video frame: no page window (overlay.cpp:1023)
     int debugView = 0;                 // Studio's Debug view (tmvs.DebugView), not saved (TMVS: settings.debugView)
 };
 

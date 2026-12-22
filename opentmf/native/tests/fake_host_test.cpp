@@ -35,6 +35,7 @@
 #include "plugin_log.h"
 #include "menu_pages.h"
 #include "packs.h"
+#include "photo.h"
 #include "shots.h"
 #include "thumbs.h"
 #include "tmvs_model.h"
@@ -530,10 +531,10 @@ int32_t getModPacks(OtmfPluginHandle, OtmfModPack* out, int32_t capacity) {
     for (int32_t i = 0; i < capacity && i < static_cast<int32_t>(kept.size()); i++) out[i] = {kept[i][0].c_str(), kept[i][1].c_str(), kept[i][2].c_str()};
     return static_cast<int32_t>(kept.size());
 }
-// capture false: an OpenTMF whose table ends before it.
+// The table ends before photo_get_state (OpenTMF 0a79c9a); capture false: already before capture_keyboard.
 OtmfHostApi makeHostKeys(bool capture) {
     OtmfHostApi a = makeHost(true);
-    a.size = capture ? sizeof(a) : static_cast<uint32_t>(offsetof(OtmfHostApi, capture_keyboard));
+    a.size = static_cast<uint32_t>(capture ? offsetof(OtmfHostApi, photo_get_state) : offsetof(OtmfHostApi, capture_keyboard));
     a.capture_keyboard = &captureKeyboard;
     a.capture_view = &captureView;
     a.gpu_times = &gpuTimes;
@@ -542,6 +543,9 @@ OtmfHostApi makeHostKeys(bool capture) {
     a.get_mod_packs = &getModPacks;
     return a;
 }
+
+void photoPublish(); // photo_part.h
+void photoRender();
 
 // One frame as OpenTMF draws it: the plugin's menu pages (each MENU_PAGE panel in the page window), then draw_overlay.
 void frame(const OtmfPluginCallbacks& cb, int count = 1) {
@@ -554,6 +558,7 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
             io.AddKeyEvent(ImGuiKey_Escape, g_escape == 2);
             g_escape = g_escape == 2 ? 1 : 0;
         }
+        photoPublish();
         ImGui::NewFrame();
         for (const OtmfPanelDef& p : g_panels) {
             ImGui::SetNextWindowSize(ImVec2(1000, 700));
@@ -563,6 +568,7 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
         }
         if (cb.draw_overlay) cb.draw_overlay();
         ImGui::Render();
+        photoRender();
         OtmfFrameInfo info = {};
         info.size = sizeof(info);
         info.flags = g_frameFlags;
@@ -707,6 +713,7 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
 }
 
 #include "race_part.h"
+#include "photo_part.h"
 
 // ---- --shots <out> <repo>: every page in every theme as a picture (shots.h), with the fonts and colours TMVS has
 // (menu.cpp ownTheme, loadFonts). OpenTMF's own are close to them.
@@ -1409,6 +1416,7 @@ int main(int argc, char** argv) {
 
     hostListTests();
     raceTests();
+    photoTests();
     autoQualityTests();
     check(g_wrongType.empty(), "still every param with its type");
 

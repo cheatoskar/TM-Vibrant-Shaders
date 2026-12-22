@@ -14,6 +14,7 @@
 #include "horizon_ui/ckui.h"
 #include "misc.h"
 #include "packs.h"
+#include "photo.h"
 #include "tmvs_ui.h"
 
 namespace tmvs {
@@ -1577,13 +1578,13 @@ void drawClipsPage(MenuContext& m) {
 
 // --- Settings (menu.cpp:2881) --------------------------------------------------------------------------------------------
 namespace {
-// photo.cpp:225: the f-number for the aperture slider, f/16 at 0, f/1.4 at 1.
-float photoFNumber(float dof) { return 1.4f * std::pow(16.0f / 1.4f, 1.0f - dof); }
-
-// The Photo mode panel (menu.cpp:2810 photoModePanel).
+// The Photo mode panel (menu.cpp:2810 photoModePanel). The rows with `note` need OpenTMF's photo_get_state and photo_set.
 ui::PanelDef photoModePanel(MenuContext& m) {
     return {"Photo mode", 15.0f, [&m] {
                 Config& config = *m.config;
+                const bool host = photo::present();
+                const char* const note = host ? nullptr : kNeedsHost;
+                const photo::State& mode = photo::state();
                 photoSwitch(m, "General.PhotoAuto", "Auto photo mode", false, "Starts with the free camera (cam 7), offline only.\nF6 toggles it anywhere.", nullptr);
                 photoSwitch(m, "General.PhotoHideHud", "Hide HUD", true, "Off: the HUD stays visible in photo mode. Photos never include it.", nullptr);
                 photoSwitch(m, "General.PhotoHideEditor", "Hide editor", false,
@@ -1594,45 +1595,59 @@ ui::PanelDef photoModePanel(MenuContext& m) {
                 char factor[48];
                 std::snprintf(factor, sizeof(factor), "%d x %d tiles = %.1fx", tiles, tiles, static_cast<double>(tiles) * 0.84);
                 if (ui::sliderRowInt("Hi-res photo", &tiles, 2, 4, factor,
-                                     "Shift+F12 takes a photo this many times the screen size. Pause the replay while it renders.", kNeedsHost))
+                                     "Shift+F12 takes a photo this many times the screen size. Pause the replay while it renders.", note))
                     config.setValue("General.PhotoTiles", static_cast<float>(tiles));
                 float dof = std::clamp(config.value("General.PhotoDof", 0.5f), 0.0f, 1.0f);
                 char aperture[32];
-                std::snprintf(aperture, sizeof(aperture), "f/%.1f", static_cast<double>(photoFNumber(dof)));
+                std::snprintf(aperture, sizeof(aperture), "f/%.1f", static_cast<double>(photo::fNumber(dof)));
                 if (ui::sliderRow("Aperture", &dof, 0.0f, 1.0f, aperture,
                                   "f/1.4 blurs most around the focus point, f/16 keeps everything sharp. Ctrl+wheel in the game."))
-                    config.setValue("General.PhotoDof", dof);
-                photoSwitch(m, "General.MapFileNames", "Map names", true, tipFor("MapFileNames"));
-                // Not saved, as in TMVS (photo mode's own state).
-                static bool s_split = false, s_swapped = false;
-                static float s_line = 0.5f;
-                static std::string s_other;
-                ui::switchRow("Compare split", &s_split,
-                              "The game's image (or another preset) on one side of a line, your look on the other (Shift+F6).\n"
-                              "Also in photos, hi-res ones too. The aperture applies to both sides. Game bloom off and real night apply to both sides.",
-                              kNeedsHost);
-                ImGui::BeginDisabled(!s_split);
+                    photo::setAperture(dof);
+                photoSwitch(m, "General.MapFileNames", "Map names", true, tipFor("MapFileNames"), note);
+                // Photo mode's own state, not saved (as in TMVS). It brings the mode on, so it needs a map.
+                bool split = mode.split;
+                const bool can = split || mode.active || mode.available;
+                ImGui::BeginDisabled(host && !can);
+                if (ui::switchRow("Compare split", &split,
+                                  "The game's image (or another preset) on one side of a line, your look on the other (Shift+F6).\n"
+                                  "Also in photos, hi-res ones too. The aperture applies to both sides. Game bloom off and real night apply to both sides.",
+                                  host && !can ? "Only on a map" : note))
+                    photo::setSplit(split);
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(!mode.split);
                 const std::vector<std::string> names = config.presetNames();
                 std::vector<const char*> sides = {"The game's image"};
                 int side = 0;
                 for (size_t i = 0; i < names.size(); i++) {
                     sides.push_back(names[i].c_str());
-                    if (names[i] == s_other) side = static_cast<int>(i) + 1;
+                    if (names[i] == photo::other()) side = static_cast<int>(i) + 1;
                 }
                 ui::rowIndent();
-                {
-                    Greyed grey;
+                const auto otherSide = [&] {
                     if (ImGui::Combo("Other side", &side, sides.data(), static_cast<int>(sides.size())))
-                        s_other = side > 0 ? names[static_cast<size_t>(side) - 1] : std::string();
+                        photo::setOther(side > 0 ? names[static_cast<size_t>(side) - 1] : std::string());
+                };
+                const char* const otherTip = "The game's image or a preset on the other side.\nA preset runs the effects twice (photo mode only).";
+                if (host) {
+                    otherSide();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::showTip(otherTip);
+                } else {
+                    {
+                        Greyed grey;
+                        otherSide();
+                    }
+                    hostTip(otherTip);
                 }
-                hostTip("The game's image or a preset on the other side.\nA preset runs the effects twice (photo mode only).");
-                photoSwitch(m, "General.SplitPhotoLabels", "Photo labels", true, tipFor("SplitPhotoLabels"));
-                ui::sliderRow("Line", &s_line, 0.0f, 1.0f, "%.2f", "Line position from the left. Ctrl+Shift+wheel in the game.", kNeedsHost);
-                ui::switchRow("Swap sides", &s_swapped, "Shows the game's image on the right.", kNeedsHost);
+                photoSwitch(m, "General.SplitPhotoLabels", "Photo labels", true, tipFor("SplitPhotoLabels"), note);
+                float line = mode.splitAt;
+                if (ui::sliderRow("Line", &line, 0.0f, 1.0f, "%.2f", "Line position from the left. Ctrl+Shift+wheel in the game.", note)) photo::setSplitAt(line);
+                bool swapped = mode.swapped;
+                if (ui::switchRow("Swap sides", &swapped, "Shows the game's image on the right.", note)) photo::setSwapped(swapped);
                 ImGui::EndDisabled();
                 ImGui::TextDisabled("F12 photo  |  Shift+F12 hi-res  |  middle click: focus");
                 ImGui::TextDisabled("Ctrl+middle click: no focus  |  Ctrl+wheel: aperture  |  Shift+wheel: zoom  |  F6: on/off");
                 ImGui::TextDisabled("Shift+F6: compare split  |  Ctrl+Shift+wheel: move its line");
+                if (host) ImGui::TextDisabled("%s: panel on/off", m.panelKey.c_str());
                 return false;
             }};
 }
@@ -1640,14 +1655,15 @@ ui::PanelDef photoModePanel(MenuContext& m) {
 // menu.cpp:1234 drawHotkeys: OpenTMF owns the keys, so they are shown here and changed there.
 void drawHotkeys(MenuContext& m) {
     ImGui::TextDisabled("Set in OpenTMF's hotkey settings.");
+    const bool photoKeys = photo::present();
     const struct {
         const char* label;
         const char* key;
         bool works;
     } keys[] = {
         {"Menu", m.menuKey.c_str(), true},       {"Effects on / off", m.effectsKey.c_str(), true},
-        {"Photo mode", "F6", true},              {"Photo mode: compare split", "Shift+F6", false},
-        {"Frame capture / photo", "F12", false}, {"Photo mode: panel on / off", "Ctrl+F6", false},
+        {"Photo mode", "F6", true},              {"Photo mode: compare split", "Shift+F6", photoKeys},
+        {"Frame capture / photo", "F12", photoKeys}, {"Photo mode: panel on / off", m.panelKey.c_str(), photoKeys},
     };
     if (ImGui::BeginTable("hotkeys", 2, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch, 3.0f);
@@ -2133,12 +2149,15 @@ bool drawMenuWindow(MenuContext& m) {
         const PageWindow w = windowOf(config, page);
         kept |= w.detached && w.keepOpen;
     }
+    kept &= !m.hideWindows;
     m.windowsKept = kept;
     if (!m.showOverlay && !kept) return false;
     const ui::Frame style(m.h, true); // TMVS' style for our windows, the host's back at the end
     const float sc = s_scale;
     if (m.showOverlay) drawMainWindow(m, sc);
-    for (const WindowPage& page : kWindowPages) drawDetachedWindow(page, m, m.showOverlay);
+    for (const WindowPage& page : kWindowPages) {
+        if (!m.hideWindows) drawDetachedWindow(page, m, m.showOverlay);
+    }
     return m.showOverlay;
 }
 

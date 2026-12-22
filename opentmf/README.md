@@ -196,6 +196,18 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
   it cuts by measured cost and turns nothing off when the game or the CPU holds the frame rate back. It asks only in a
   race with auto quality on. While OpenTMF has no times yet it decides nothing. On a GPU without timestamps
   (NOT_SUPPORTED) it takes TMVS' path for such drivers: one effect per decision, without that check.
+- `src/photo.*`: photo mode's panel (Ctrl+F6) and the compare split's bar, on OpenTMF's own photo mode
+  (`photo_get_state`, `photo_set`: PLUGIN-API 8.6a, OpenTMF 703d949, checked with `OTMF_HAS`). OpenTMF has the other keys,
+  the photos and the line at the top left. Without the two functions there is no panel, no bar and no Ctrl+F6, and the
+  rows that need them say "Not in OpenTMF yet".
+  - Panel as in overlay.cpp:337, hidden while a photo is taken. Bar as in menu.cpp:4265, hidden during a hi-res photo's
+    tiles. The Misc page's windows are hidden all through photo mode, a page's own window only during the tiles.
+  - The aperture is `General.PhotoDof`. While the mode is on, OpenTMF's own value is the current one: the wheel's steps are
+    saved, and the param waits until the mode is off.
+  - The split's other side goes to OpenTMF as the text of a look file with `[Info] Name=`, built-in presets too: at the
+    menu's Intensity and under the name the menu shows. The camera's settings (`DepthOfField`, `FocusDistance`,
+    `DofAutofocus`, `BokehSize`) and the machine's are not in it, so both sides share them. My own preset's file is read
+    again once a second.
 - `src/misc.*`, `src/splits.cpp`, `src/confetti.cpp`, `src/replay.*`: the split times, the Session panel and the finish
   effects of `src/misc/`, drawn in `draw_overlay` in OpenTMF's theme.
   - `src/race.*` gives them the race: `get_car_state`, `get_checkpoint_times`, the ghosts' times and the events.
@@ -234,6 +246,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
     - whole races: checkpoints, a late finish event, restarts, a respawn, a new best, ghosts, photo mode, watching a
       replay, another map, the menus, a restart of the game;
     - auto quality with made-up frame and GPU times: what the host gets, and that none of it is saved;
+    - photo mode with the two functions and without them: panel, bar, what hides when, the wheel's aperture, the texts for
+      the split's other side (their size too), a look OpenTMF refuses or drops;
     - the rows' state and the resource packs with OpenTMF's own answers (`shader_host_key_known`, `get_mod_packs`) and
       without the two functions;
     - the pack's passes and host keys in the generated tables are those of `plugin.json`;
@@ -291,8 +305,13 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - Resource packs: the list comes from OpenTMF (`get_mod_packs`), once each time the page opens and with "Refresh". An
   OpenTMF without it: my own search in the player's `Skins`. The choices are read by OpenTMF when a map loads. No "Apply now", no "Last map" line, no picture from
   inside the ZIP.
-- Photo mode is OpenTMF's own (F6); its settings are the keys `tmvs.Photo*`. Hi-res photos, the compare split and the
-  photo keys wait for OpenTMF.
+- Photo mode is OpenTMF's own (F6); its settings are the keys `tmvs.Photo*`, `SplitPhotoLabels` and `MapFileNames`.
+  - "Hide editor" stays greyed out: OpenTMF has nothing for it.
+  - Compare split needs a map (a race or replay on screen). In TMVS it can be switched on in the menus too and waits.
+  - No message when Ctrl+F6 hides the panel: OpenTMF writes the line at the top left.
+  - No line above the bar's list about light the preset cannot show (photo.cpp:568): it is about real night and the moon.
+  - With the pointer on the panel or the bar, Esc does not end photo mode (the plugin holds the keyboard then, or OpenTMF
+    would show no pointer).
 - The side bar does not name F12 (frame capture).
 - Theme (menu.cpp:2915): the pages follow OpenTMF's style.
 - Stadium's window has the blurred game behind it in TMVS (menu.cpp:4112 `glass`): `OtmfStyle.menu_blur`.
@@ -325,7 +344,7 @@ OpenTMF 0a79c9a does not know these; without the function they are the fixed lis
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 
 - real night, moon
-- video export, clips, photo mode's hi-res photos and compare split
+- video export, clips, photo mode's "Hide editor"
 - minimap (replays and video export only)
 
 ## How close it is
