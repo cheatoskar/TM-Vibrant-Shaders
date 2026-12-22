@@ -18,16 +18,19 @@ namespace fs = std::filesystem;
 namespace tmvs {
 namespace {
 
-// Plain widgets on a saved value. An OpenTMF without the recorder: grey, with a note, the choice is kept for later.
+// Plain widgets on a saved value. An OpenTMF without the recorder: locked, with a note. OpenTMF reads Clips.Enabled itself:
+// a click saved today would make a later one record without being asked.
 bool works() { return clips::support() == clips::Support::Works; }
 
 struct Grey {
     bool on = !works();
     Grey() {
+        ImGui::BeginDisabled(on);
         if (on) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
     ~Grey() {
         if (on) ImGui::PopStyleColor();
+        ImGui::EndDisabled();
     }
     Grey(const Grey&) = delete;
     Grey& operator=(const Grey&) = delete;

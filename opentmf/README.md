@@ -267,6 +267,8 @@ that is switched on again about the map it missed. CMake stops with an older exp
       message in photo mode but in no picture;
     - the rows' state and the resource packs with OpenTMF's own answers (`shader_host_key_known`, `get_mod_packs`) and
       without the two functions;
+    - the mouse on everything the Video, Clips, Misc, Performance and Settings pages show, in every theme (`tests/lock_part.h`):
+      no value of a row with a note changes, and with an OpenTMF that has it all they do;
     - what I found reading the code (`tests/review_part.h`): the plugin switched off, another map or another run, on
       again; split times switched on in a run; the best run's file replaced as a whole; a picture that throws; the
       Shaders page in its own window with the menu closed; the package's files on Android; an odd name in the LUT folder;
@@ -300,7 +302,7 @@ that is switched on again about the map it missed. CMake stops with an older exp
 Video: OpenTMF exports in a program of its own, started from its replay browser. It gets the values the host has at that
 moment. Ten settings go there as `tmvs.<Key>`: `VideoCodec`, `VideoQuality`, `Video10Bit`, `VideoBitrate`,
 `VideoEncoder`, `VideoFfmpegPreset`, `VideoOwnFrames`, `VideoShutter`, `VideoAspect`, `VideoExportBest`. The row of a key
-OpenTMF does not know is grey. `VideoGrain` is in `passes/display.wgsl`: it scales the film grain in a video when samples are blended
+OpenTMF does not know is locked, and so are the chips (YouTube, Cinema, ...) while it knows none of theirs. `VideoGrain` is in `passes/display.wgsl`: it scales the film grain in a video when samples are blended
 (plugin.cpp:6294). With `VideoExportBest` OpenTMF raises `Quality` to High in the export's values only (plugin.cpp:6247);
 the menus keep the Quality you picked. Auto quality lowers nothing while no map is drawn, so an export from the menus is
 not reduced by it.
@@ -322,6 +324,7 @@ Not as in TMVS:
 - The clips' keys (F4, Ctrl+F4, Ctrl+Shift+F4) are changed in OpenTMF's settings, not on the page.
 - Best times are in `<data>/plugins/data/tmvs-look/clip-bests.ini`, not in TMClips/bests.ini.
 - Clips are in OpenTMF's folder. The page shows the one OpenTMF names. Where OpenTMF cannot record, the page is one line that says so.
+  Without the two functions its rows are locked and nothing is saved: OpenTMF reads `Clips.Enabled` itself, and a later one would record because of a click today.
 - Sound sources OpenTMF cannot record yet are in the list but not to pick.
 - OpenTMF sends the finish event up to 30 frames late, on purpose: it waits for `is_pb`. The finish time is there at once, and
   the clip's end counts from that frame.
@@ -335,7 +338,7 @@ Not as in TMVS:
 - The 100 Hz replay copy (menu.cpp:2766-2777, src/smoothcopy.h): the tool behind it is not in TMVS' release
   either.
 - Reload Ctrl+F9 and Trace F11 (keys.cpp:30-31), frame capture F12 (keys.cpp:29): developer tools.
-- Check for updates (menu.cpp:2920, 3048): OpenTMF's plugin list does that.
+- Check for updates (menu.cpp:2920, 3048): OpenTMF's plugin list does that, the row is locked.
 
 ### Not as in TMVS
 
@@ -400,7 +403,7 @@ Not as in TMVS:
 
 ### Waits for OpenTMF
 
-A row OpenTMF has no function or host key for shows "Not in OpenTMF yet" and is greyed out. For the settings the pack
+A row OpenTMF has no function or host key for shows "Not in OpenTMF yet", is greyed out and takes no click. For the settings the pack
 binds to a host key (`tmvs.<Key>`), the menu asks OpenTMF once at the start with `shader_host_key_known`: a key it knows
 frees the row, without a new build; without it the row is locked. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
 OpenTMF 0.4.0 lacks two of them: `OverlapFix` (it has no build order of the blocks, PLUGIN-API 8.6) and `TrailKeepRuns` (left out
