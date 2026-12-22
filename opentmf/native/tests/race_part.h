@@ -53,10 +53,6 @@ void checkField(const char* key, const std::string& want, const std::string& wha
     const std::string got = splitField(key);
     check(got == want, what + " (" + key + " " + got + (got == want ? "" : ", not " + want) + ")");
 }
-bool drawn(const char* window) {
-    const ImGuiWindow* w = ImGui::FindWindowByName(window);
-    return w && w->Active;
-}
 
 // The car drives until the race clock shows ms, at kmh, 60 frames a second.
 void drive(const OtmfPluginCallbacks& cb, int ms, float kmh) {
@@ -109,9 +105,9 @@ void loadMap(const OtmfPluginCallbacks& cb, const char* uid) {
 
 void raceTests() {
     std::printf("--- a race\n");
-    HostNext next = makeHostNext(true);
-    addRace(next.base);
-    OtmfPluginCallbacks cb = start(next.base);
+    OtmfHostApi host = makeHostKeys(true);
+    addRace(host);
+    OtmfPluginCallbacks cb = start(host);
     for (uint32_t e : {OTMF_EVENT_MAP_LOADED, OTMF_EVENT_RACE_START, OTMF_EVENT_RESPAWN, OTMF_EVENT_FINISH})
         check((g_subscribed & (1u << e)) != 0, "subscribed to event " + std::to_string(e));
     loadMap(cb, "RaceMap");
@@ -211,13 +207,13 @@ void raceTests() {
 
     std::printf("--- a replay is watched\n");
     const std::string before = splitField("finishes") + "/" + splitField("attempts");
-    g_state = OTMF_STATE_REPLAY;
+    g_gameState = OTMF_STATE_REPLAY;
     g_car.flags = OTMF_CAR_VALID | OTMF_CAR_REPLAY;
     g_cps = {1000, 2000};
     g_car.race_time_ms = 2500;
     frame(cb, 70);
     check(splitField("finishes") + "/" + splitField("attempts") == before, "a replay is no run of mine");
-    g_state = OTMF_STATE_SOLO_RACE;
+    g_gameState = OTMF_STATE_SOLO_RACE;
 
     std::printf("--- another map, the menus, back, restart of the game\n");
     g_car.flags = OTMF_CAR_VALID;
@@ -232,14 +228,14 @@ void raceTests() {
     g_inMap = false;
     g_car = OtmfCarState{};
     g_cps.clear();
-    g_state = OTMF_STATE_MAIN_MENU;
+    g_gameState = OTMF_STATE_MAIN_MENU;
     event(cb, OTMF_EVENT_MENU_ENTERED);
     frame(cb, 2);
     checkField("uid", "", "the menus: no map");
     check(!drawn("Split times##tmvs"), "the menus: no split times");
-    g_state = OTMF_STATE_SOLO_RACE;
+    g_gameState = OTMF_STATE_SOLO_RACE;
     cb.shutdown();
-    cb = start(next.base);
+    cb = start(host);
     loadMap(cb, "RaceMap");
     restart(cb);
     frame(cb, 2);
@@ -251,9 +247,10 @@ void raceTests() {
 
 void autoQualityTests() {
     std::printf("--- auto quality\n");
-    HostNext next = makeHostNext(true);
-    addRace(next.base);
-    OtmfPluginCallbacks cb = start(next.base);
+    g_timesResult = OTMF_ERR_NOT_SUPPORTED; // first a GPU without timestamps
+    OtmfHostApi host = makeHostKeys(true);
+    addRace(host);
+    OtmfPluginCallbacks cb = start(host);
     loadMap(cb, "QualityMap");
     tmvs_test_auto(0);
     tmvs_test_select("Vibrant");
@@ -292,16 +289,64 @@ void autoQualityTests() {
     frame(cb, 40 * 60);
     check(tmvs_test_reduced() == 0, "target 30: 40 FPS is enough");
     tmvs_test_edit("TargetFPS", 60.0f);
-    g_state = OTMF_STATE_MAIN_MENU;
+    g_gameState = OTMF_STATE_MAIN_MENU;
     frame(cb, 40 * 60);
     check(tmvs_test_reduced() == 0, "the menus are not measured");
-    g_state = OTMF_STATE_SOLO_RACE;
+    g_gameState = OTMF_STATE_SOLO_RACE;
     g_frameFlags = OTMF_FRAME_BACKGROUND;
     frame(cb, 40 * 60);
     check(tmvs_test_reduced() == 0, "nor frames without focus");
     g_frameFlags = 0;
     frame(cb, 40 * 18);
     check(tmvs_test_reduced() == 0, "and 20 s of waiting after them");
+
+    // ---- with GPU times
+    static const OtmfGpuPassTime heavy[] = {{"scene/opaque", 6.0f}, {"tmvs/OcclusionShadow", 4.0f}, {"tmvs/GI", 3.0f}, {"tmvs/Reflect", 5.0f},
+                                            {"tmvs/LinearDepth", 1.0f}, {"pack/tmvs-look/final", 1.0f}};
+    static const OtmfGpuPassTime light[] = {{"scene/opaque", 6.0f}, {"tmvs/OcclusionShadow", 0.5f}, {"tmvs/GI", 0.5f}, {"tmvs/Reflect", 0.5f}};
+    const auto fresh = [&] { // nothing off, no waiting time but the map start's
+        tmvs_test_edit("AutoQuality", 0.0f);
+        frame(cb, 2);
+        tmvs_test_edit("AutoQuality", 1.0f);
+        loadMap(cb, "QualityMap");
+        g_frameSeconds = 1.0 / 40.0;
+    };
+    g_timesResult = OTMF_OK;
+    g_times = heavy;
+    g_timesCount = 0;
+    fresh();
+    frame(cb, 40 * 60);
+    check(tmvs_test_reduced() == 0, "GPU times not there yet: nothing decided");
+    g_timesCount = 6;
+    fresh();
+    for (int i = 0; i < 40 * 40 && !tmvs_test_reduced(); i++) frame(cb);
+    check(tmvs_test_reduced() == 3 && !std::strcmp(tmvs_test_summary(), "GI, fewer samples, reflections, grass detail, water"), std::string("GPU-bound, 8.8 ms missing: just enough of the measured cost off at once: ") + tmvs_test_summary());
+    frame(cb, 40 * 6);
+    check(tmvs_test_reduced() == 0, "it won nothing: the effects are back");
+    frame(cb, 40 * 60);
+    check(tmvs_test_reduced() == 0, "... and stay on");
+    g_times = light;
+    g_timesCount = 4;
+    fresh();
+    frame(cb, 40 * 180);
+    check(tmvs_test_reduced() == 0, "the CPU holds 40 FPS (effects 1.5 of 25 ms): nothing turned off in three minutes");
+    g_timesCalls = 0;
+    frame(cb, 40);
+    check(g_timesCalls >= 39, "GPU times are asked for each frame in a race");
+    tmvs_test_edit("AutoQuality", 0.0f);
+    frame(cb);
+    g_timesCalls = 0;
+    frame(cb, 40);
+    check(g_timesCalls == 0, "... not with auto quality off");
+    tmvs_test_edit("AutoQuality", 1.0f);
+    g_gameState = OTMF_STATE_MAIN_MENU;
+    frame(cb);
+    g_timesCalls = 0;
+    frame(cb, 40);
+    check(g_timesCalls == 0, "... not in the menus");
+    g_gameState = OTMF_STATE_SOLO_RACE;
+    g_times = kTimes;
+    g_timesCount = 10;
     g_frameSeconds = 1.0 / 60.0;
     cb.shutdown();
 }

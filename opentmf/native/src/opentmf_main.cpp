@@ -24,15 +24,18 @@
 #include "autoquality.h"
 #include "horizon_imgui.h"
 #include "horizon_ui/ckui.h"
+#include "gpu_passes.h"
 #include "menu_pages.h"
 #include "misc.h"
 #include "plugin_log.h"
 #include "race.h"
 #include "thumbs.h"
 #include "tmvs_model.h"
+#include "tmvs_ui.h"
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -80,11 +83,13 @@ struct HostStore : Store {
     }
 };
 
+double g_clock = 0.0;
+void logLine(int32_t level, const std::string& text);
 HostStore g_store;
 Config g_config;
 MenuContext g_menu;
 AutoQuality g_autoQuality;
-PassTimes g_passTimes; // empty: OpenTMF gives plugins no GPU time per pass
+GpuPasses g_gpuPasses; // gpu_times for auto quality
 
 // --- the package folder (thumbnails) -----------------------------------------------------------------------------------
 std::string packageFolder() {
@@ -135,6 +140,100 @@ ImTextureID picture(const std::string& preset) {
     return static_cast<ImTextureID>(p.texture);
 }
 
+// A preset's picture changed (taken again, deleted): read it anew when it is drawn next. The host lets the texture go at
+// the end of the frame.
+void forgetPicture(const std::string& preset) {
+    const auto it = g_pictures.find(preset);
+    if (it == g_pictures.end()) return;
+    if (it->second.texture && g_o && g_o->release_texture) g_o->release_texture(g_p, it->second.texture);
+    g_pictures.erase(it);
+}
+
+// "Update picture" and a new preset's picture (capture_view, ABI 1.1): the game's view without HUD and menus, twice the
+// size and averaged down, as TMVS does (thumbnails.cpp:191).
+bool canPicture() { return OTMF_HAS(OtmfHostApi, g_o, capture_view) && g_o->capture_view; }
+
+std::string g_pictureName; // the preset whose picture is on its way, "" none
+double g_pictureRetry = 0.0;
+
+void onView(void*, const OtmfViewImage* image) {
+    const std::string name = g_pictureName;
+    g_pictureName.clear();
+    if (name.empty() || !image || name != g_config.pictureRequest()) return;
+    if (image->result == OTMF_ERR_WRONG_STATE) return; // the map closed meanwhile: with the next one
+    const bool ok = image->result == OTMF_OK && image->rgba &&
+                    thumbs::writeThumbnail(g_config.presetPicture(name), static_cast<const unsigned char*>(image->rgba), static_cast<int>(image->width),
+                                           static_cast<int>(image->height), static_cast<int>(image->row_bytes));
+    g_config.pictureTaken();
+    if (ok) forgetPicture(name);
+    logLine(ok ? OTMF_LOG_INFO : OTMF_LOG_WARN, "preset picture " + std::string(ok ? "saved" : "failed") + ": " + name);
+}
+
+void takePicture() {
+    if (!canPicture() || !g_pictureName.empty() || !g_config.pictureDue() || g_clock < g_pictureRetry) return;
+    g_pictureName = g_config.pictureRequest();
+    const OtmfResult r = g_o->capture_view(g_p, thumbs::kThumbWidth * 2, thumbs::kThumbHeight * 2, &onView, nullptr);
+    if (r == OTMF_OK) return;
+    g_pictureName.clear();
+    g_pictureRetry = g_clock + 0.5; // no map open yet (WRONG_STATE) or another one under way (BUSY): it waits, as in TMVS
+    if (r != OTMF_ERR_WRONG_STATE && r != OTMF_ERR_BUSY) {
+        g_config.pictureTaken();
+        logLine(OTMF_LOG_WARN, "preset picture not taken (" + std::to_string(static_cast<int>(r)) + ")");
+    }
+}
+
+// The GPU time of each effect (gpu_times, ABI 1.1). Asking switches the measurement on, so only a page or the help panel
+// that shows it asks, once a frame.
+const cost::Times* gpuTimes() {
+    static cost::Times s_times;
+    static int s_frame = -1;
+    static bool s_ok = false;
+    if (!OTMF_HAS(OtmfHostApi, g_o, gpu_times) || !g_o->gpu_times) return nullptr;
+    if (s_frame != ImGui::GetFrameCount()) {
+        s_frame = ImGui::GetFrameCount();
+        s_times = cost::Times();
+        OtmfGpuTimes t = {};
+        t.size = sizeof(t);
+        s_ok = g_o->gpu_times(g_p, &t) == OTMF_OK;
+        for (uint32_t i = 0; s_ok && t.passes && i < t.count; i++) cost::add(s_times, t.passes[i].name, t.passes[i].ms);
+    }
+    return s_ok ? &s_times : nullptr;
+}
+
+// "Set as Author's Shader" (engine.cpp:6276 currentMapComments, :6283 setCurrentMapComments).
+bool mapComments(std::string& comments) {
+    const OtmfMapInfo* map = g_o && g_o->current_map ? g_o->current_map(g_p) : nullptr;
+    if (!map) return false;
+    comments = OTMF_HAS(OtmfMapInfo, map, comments) && map->comments ? map->comments : "";
+    return true;
+}
+bool setMapComments(const std::string& comments) { return g_o->set_map_comments(g_p, comments.c_str()) == OTMF_OK; }
+
+// The mod's icon (icon.png in the package): shrunk close to size once, the GPU does the rest.
+ImTextureID headerIcon(int size) {
+    Picture& p = g_pictures["\x01icon"];
+    if (!p.tried) {
+        p.tried = true;
+        int w = 0, h = 0;
+        std::vector<unsigned char> rgba;
+        if (g_o && g_o->create_texture_rgba && thumbs::decodeFile(g_packFolder + "/icon.png", size * 3 / 2, rgba, w, h))
+            p.texture = g_o->create_texture_rgba(g_p, static_cast<uint32_t>(w), static_cast<uint32_t>(h), rgba.data());
+    }
+    return static_cast<ImTextureID>(p.texture);
+}
+
+#if defined(_WIN32) && !defined(TMVS_TEST_HOOKS)
+// TMVS' folder and link buttons (menu.cpp openLink). Only our own folders and our project's pages come here.
+bool openTarget(const std::string& target) {
+    if (target.rfind("https://", 0) != 0) {
+        std::error_code ec;
+        fs::create_directories(fs::u8path(target), ec);
+    }
+    const std::wstring wide = fs::u8path(target).wstring();
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+#endif
+
 // --- the LUT list in the host's order (crates/tmf-plugins shader.rs: the pack's, then <data>/luts/*.cube sorted) ---------
 void scanLuts() {
     g_menu.luts.assign(kPackLuts, kPackLuts + kPackLutCount);
@@ -167,6 +266,7 @@ struct Sync {
     float lutAmount = -1.0f;
     int enabled = -1;
     int debugView = -1;
+    float photo[5] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
     int frames = 0;
     std::string seenLook, seenLevel; // shader_get_look last frame
     int seenAuto = -1;
@@ -179,6 +279,7 @@ void invalidateParams() {
     g_sync.lutAmount = -1.0f;
     g_sync.enabled = -1;
     g_sync.debugView = -1;
+    for (float& v : g_sync.photo) v = -1.0f;
 }
 
 // The look the host loads: "" = its own pick per mood (plugin.json looks.per_mood: vibrant, golden-hour, night) while ours
@@ -276,6 +377,7 @@ void syncHost() {
     watchHostLook();
     Look s = g_config.shownLook();
     applyAntiAliasing(s); // settings.h:262: the copy the frame renders with
+    if (s.i(F_AntiAliasing) < 1) s[F_MSAASamples] = 0.0f; // plugin.cpp:1962: no MSAA with anti-aliasing off
     g_autoQuality.apply(s); // only in this copy, the settings stay (plugin.cpp:6212)
     // Every 120 frames all of it again: cheap, and undoes whatever else changed the host's values.
     if (++g_sync.frames % 120 == 0) invalidateParams();
@@ -306,6 +408,21 @@ void syncHost() {
         }
         g_sync.enabled = enabled;
     }
+    // Photo mode (config.h:139-145): OpenTMF runs it itself (F6), these are its settings.
+    const struct {
+        const char* param;
+        const char* key;
+        float fallback;
+        PackType type;
+    } photo[] = {{"PhotoAuto", "General.PhotoAuto", 0.0f, kPackInt},       {"PhotoHideHud", "General.PhotoHideHud", 1.0f, kPackInt},
+                 {"PhotoHideCar", "General.PhotoHideCar", 0.0f, kPackInt}, {"PhotoTiles", "General.PhotoTiles", 2.0f, kPackInt},
+                 {"PhotoDof", "General.PhotoDof", 0.5f, kPackFloat}};
+    for (int i = 0; i < 5; i++) {
+        const float v = g_config.value(photo[i].key, photo[i].fallback);
+        if (v == g_sync.photo[i]) continue;
+        if (!pushParam(photo[i].param, photo[i].type, &v)) return;
+        g_sync.photo[i] = v;
+    }
     if (g_menu.debugView != g_sync.debugView) {
         if (g_o->shader_set_int(g_p, "DebugView", g_menu.debugView) == OTMF_ERR_NOT_SUPPORTED) return;
         g_sync.debugView = g_menu.debugView;
@@ -327,27 +444,42 @@ void readMap() {
     g_config.onMoodDetected(moodFromHost(OTMF_HAS(OtmfMapInfo, map, mood) ? map->mood : nullptr));
 }
 
-// --- the window, the entry under Mods, hotkeys --------------------------------------------------------------------------
-// OpenTMF ABI 1.1 addition (announced 21.12.2026, not in the c230475 header yet): the plugin holds the keyboard while its
-// window is open; every key then goes to ImGui, Esc never to the game. Read past the end of OtmfHostApi only when the
-// host's table says it is that long (the size rule), as OTMF_HAS does.
-struct OtmfHostApiNext {
-    OtmfHostApi base;
-    OtmfResult (*capture_keyboard)(OtmfPluginHandle plugin, int32_t on);
-};
-static_assert(offsetof(OtmfHostApiNext, capture_keyboard) == sizeof(OtmfHostApi), "capture_keyboard follows OtmfHostApi");
-
-OtmfResult (*captureKeyboardFn())(OtmfPluginHandle, int32_t) {
-    if (!g_o || g_o->size < offsetof(OtmfHostApiNext, capture_keyboard) + sizeof(void*)) return nullptr;
-    return reinterpret_cast<const OtmfHostApiNext*>(g_o)->capture_keyboard;
+// plugin.cpp:7955: back in the menus an Author's Shader ends with its map, your own look is back.
+void closeMap() {
+    g_mapUid.clear();
+    g_config.onMapOpen(std::string());
+    g_config.onMapComments(std::string());
 }
 
+// The track editor sends no MAP_LOADED: a map opened there counts as a loaded one too (TMVS: engine::mapLoads), so its
+// Author's Shader and the preset for its mood are on. Later changes of its comments are not read, as in TMVS.
+bool g_editorMap = false;
+void watchEditor() {
+    if (!g_o || !g_o->get_game_state || !g_o->current_map) return;
+    const bool map = g_o->get_game_state() == OTMF_STATE_EDITOR && g_o->current_map(g_p) != nullptr;
+    if (map == g_editorMap) return;
+    g_editorMap = map;
+    if (map) readMap();
+    else if (!g_o->current_map(g_p)) closeMap();
+}
+
+// --- the window, the entry under Mods, hotkeys --------------------------------------------------------------------------
+// capture_keyboard (ABI 1.1, PLUGIN-API 5.2): every key goes to ImGui, Esc never to the game, and OpenTMF shows ImGui's
+// pointer in a race (it does not count windows from draw_overlay for that). Held while the menu window is open. A page's
+// own window that stays with the menu closed holds it only while the pointer is over it, as TMVS shows its pointer there
+// (overlay.cpp:1043): held all the time, the game would never get Esc.
 bool g_captured = false;
-void holdKeyboard(bool on) {
-    auto fn = captureKeyboardFn();
-    if (!fn || on == g_captured) return;
-    if (fn(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
+void holdKeyboard() {
+    const bool on = g_running && g_ui && (g_menu.showOverlay || (g_menu.windowsKept && ImGui::GetIO().WantCaptureMouse));
+    if (on != g_captured && OTMF_HAS(OtmfHostApi, g_o, capture_keyboard) && g_o->capture_keyboard) {
+        if (g_o->capture_keyboard(g_p, on ? 1 : 0) == OTMF_OK || !on) g_captured = on;
+    }
     g_menu.keyboardCaptured = g_captured;
+}
+// OpenTMF frees it itself when the plugin is switched off, disabled or stopped: what we think we hold starts over.
+void forgetKeyboard() {
+    g_captured = false;
+    g_menu.keyboardCaptured = false;
 }
 
 void HORIZON_CALL drawModsEntry(void*) {
@@ -380,7 +512,6 @@ void keyTexts() {
     }
 }
 
-double g_clock = 0.0;
 
 void logSink(const char* text) {
     if (g_o && g_o->log) g_o->log(g_p, OTMF_LOG_INFO, text);
@@ -399,7 +530,21 @@ bool capturing() {
 void hzot_on_frame(const OtmfFrameInfo* frame) {
     if (!g_running || !frame) return;
     if ((frame->flags & (OTMF_FRAME_BACKGROUND | OTMF_FRAME_LOADING)) || capturing()) return;
-    g_autoQuality.onFrame(seconds(), race::shaded(), g_passTimes, g_config.settings, g_config.enabled);
+    const bool gameplay = race::shaded();
+    g_gpuPasses.clear();
+    // Asking switches OpenTMF's measurement on: only while auto quality works.
+    if (g_config.settings.on(F_AutoQuality) && g_config.enabled && gameplay && OTMF_HAS(OtmfHostApi, g_o, gpu_times) && g_o->gpu_times) {
+        OtmfGpuTimes t = {};
+        t.size = sizeof(t);
+        const OtmfResult r = g_o->gpu_times(g_p, &t);
+        // NOT_SUPPORTED: a GPU without timestamps, TMVS' own path for it (one effect per decision, no check for the CPU).
+        if (r != OTMF_ERR_NOT_SUPPORTED) {
+            for (uint32_t i = 0; r == OTMF_OK && t.passes && i < t.count; i++) g_gpuPasses.add(t.passes[i].name, t.passes[i].ms);
+            // It has timestamps but no times yet (measuring begins, the pack does not run): nothing to decide on.
+            if (g_gpuPasses.times().totalTime() <= 0.0f) return;
+        }
+    }
+    g_autoQuality.onFrame(seconds(), gameplay, g_gpuPasses.times(), g_config.settings, g_config.enabled);
     g_menu.autoQualityReduced = g_autoQuality.reducedCount() ? g_autoQuality.summary() : nullptr;
 }
 
@@ -433,6 +578,20 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
     g_menu.h = h;
     g_menu.config = &g_config;
     g_menu.picture = &picture;
+    g_menu.icon = &headerIcon;
+    g_menu.canPicture = canPicture();
+    g_pictureName.clear();
+    g_editorMap = false;
+    if (OTMF_HAS(OtmfHostApi, g_o, set_map_comments) && g_o->set_map_comments) {
+        g_menu.mapComments = &mapComments;
+        g_menu.setMapComments = &setMapComments;
+    }
+    if (const OtmfGameInfo* game = g_o && g_o->game_info ? g_o->game_info() : nullptr) g_menu.userFolder = game->user_folder ? game->user_folder : "";
+    ui::g_gpuTimes = &gpuTimes;
+#if defined(_WIN32) && !defined(TMVS_TEST_HOOKS)
+    g_menu.open = &openTarget;
+#endif
+    forgetKeyboard();
     g_menu.dataFolder = g_store.dataFolder();
     g_menu.version = TMVS_VERSION;
     setLogSink(&logSink);
@@ -468,7 +627,9 @@ HORIZON_EXPORT int32_t HORIZON_CALL HorizonPlugin_Init(const HorizonHostApi* h) 
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
-    holdKeyboard(false);
+    g_menu.showOverlay = g_menu.windowsKept = false;
+    if (g_running) holdKeyboard();
+    forgetKeyboard();
     misc::shutdown();
     if (g_running && g_config.dirty()) g_config.save(g_store);
     g_running = false;
@@ -483,10 +644,9 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_Shutdown(void) {
 }
 
 HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_SetEnabled(int32_t enabled) {
-    if (!enabled) {
-        g_menu.showOverlay = false;
-        holdKeyboard(false);
-    }
+    if (!enabled) g_menu.showOverlay = false;
+    forgetKeyboard();
+    g_pictureName.clear(); // the host does not call back a plugin that is off
     if (!enabled && g_running && g_config.dirty()) g_config.save(g_store);
 }
 
@@ -496,8 +656,7 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_OnEvent(const HorizonEvent* e) {
     if (e->type == HORIZON_EVENT_MAP_LOADED) {
         readMap();
     } else if (e->type == HORIZON_EVENT_MENU_ENTERED) {
-        g_mapUid.clear();
-        g_config.onMapOpen(std::string()); // config.cpp onMapOpen(""): the menus, a manual pick ends with the map
+        closeMap();
     }
 }
 
@@ -506,18 +665,20 @@ HORIZON_EXPORT void HORIZON_CALL HorizonPlugin_DrawOverlay(void) {
     if (!g_running) return;
     g_clock = g_ui ? ImGui::GetTime() : g_clock + 1.0 / 60.0;
     if (g_ui) {
-        holdKeyboard(g_menu.showOverlay);
+        holdKeyboard();
         drawMenuWindow(g_menu);
-        holdKeyboard(g_menu.showOverlay);
+        holdKeyboard();
         endMenuFrame(g_menu);
         misc::Frame f;
         f.menuOpen = g_menu.showOverlay;
         f.hide = capturing();
         misc::draw(f);
     }
+    watchEditor();
     syncHost();
     keyTexts();
     g_config.tick(g_store, g_clock);
+    takePicture();
 }
 
 #ifdef TMVS_TEST_HOOKS
@@ -547,7 +708,21 @@ HORIZON_EXPORT void tmvs_test_auto(int32_t on) {
 HORIZON_EXPORT void tmvs_test_effects_key(void) { onEffectsKey(nullptr); }
 HORIZON_EXPORT int32_t tmvs_test_window_open(void) { return g_menu.showOverlay ? 1 : 0; }
 HORIZON_EXPORT void tmvs_test_page(int32_t page) { g_config.setValue("General.MenuPage", static_cast<float>(page)); }
+HORIZON_EXPORT const char* tmvs_test_share(void) {
+    static std::string s;
+    s = g_config.shareCode() + " " + g_config.mapTag();
+    for (int i = 0; i < kFieldCount; i++) s += "," + formatValue(kFields[i], g_config.settings.v[i]);
+    return s.c_str();
+}
+HORIZON_EXPORT int32_t tmvs_test_menu_page(void) { return static_cast<int32_t>(g_config.value("General.MenuPage", 0.0f)); }
+HORIZON_EXPORT void tmvs_test_detach(int32_t page) { detachMenuPage(g_menu, page); }
 HORIZON_EXPORT void tmvs_test_full(int32_t on) { g_config.setValue("General.MenuFull", on ? 1.0f : 0.0f); }
+HORIZON_EXPORT int32_t tmvs_test_save(const char* name) { return g_config.saveUserPreset(name) ? 1 : 0; }
+HORIZON_EXPORT void tmvs_test_request_picture(const char* name) { g_config.requestPicture(name); }
+HORIZON_EXPORT int32_t tmvs_test_picture(const char* name) { return picture(name) ? 1 : 0; }
+HORIZON_EXPORT int32_t tmvs_test_authors_shader(void) { return setAuthorsShader(g_menu) ? 1 : 0; }
+HORIZON_EXPORT void tmvs_test_value(const char* key, float v) { g_config.setValue(key, v); }
+HORIZON_EXPORT void tmvs_test_text(const char* key, const char* v) { g_config.setText(key, v); }
 // The picture of every built-in preset from the package folder: the number that loaded.
 HORIZON_EXPORT int32_t tmvs_test_pictures(void) {
     int32_t n = 0;
@@ -559,7 +734,6 @@ HORIZON_EXPORT void tmvs_test_frame(double seconds) {
     syncHost();
     g_config.tick(g_store, g_clock);
 }
-HORIZON_EXPORT void tmvs_test_value(const char* key, float value) { g_config.setValue(key, value); }
 HORIZON_EXPORT int32_t tmvs_test_reduced(void) { return g_autoQuality.reducedCount(); }
 HORIZON_EXPORT const char* tmvs_test_summary(void) { return g_autoQuality.summary(); }
 #endif // TMVS_TEST_HOOKS

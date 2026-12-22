@@ -16,7 +16,7 @@ struct Frame {
 void boot(Config& config, const HorizonHostApi* h); // after Config::load
 void shutdown();
 void draw(const Frame& frame);          // once a frame, in draw_overlay
-void drawPage(const HorizonHostApi* h); // the page's sections "Split times" and "Finish effects"
+void drawPage();                        // the page's sections "Split times" and "Finish effects"
 
 } // namespace misc
 } // namespace tmvs

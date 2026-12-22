@@ -3,9 +3,9 @@
 
 namespace tmvs {
 
-// The GPU time of each pass of the last frame, by TMVS' pass names (src/pipeline.h passCount, passName, passTime,
-// totalTime). OpenTMF measures none for plugins (OtmfFrameInfo.gpu_frame_ms is the whole frame, and -1 today): empty, and
-// auto quality then works as in TMVS on a driver without GPU timestamps, one effect per decision.
+// The GPU time of each pass, by TMVS' pass names (src/pipeline.h passCount, passName, passTime, totalTime), from
+// OpenTMF's gpu_times (gpu_passes.h). All 0 on a GPU without timestamps: auto quality then turns off one effect per
+// decision, as TMVS does there.
 struct PassTimes {
     int count = 0;
     const char* const* names = nullptr;

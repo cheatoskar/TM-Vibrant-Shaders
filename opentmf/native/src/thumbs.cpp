@@ -10,6 +10,9 @@
 #pragma warning(push, 0)
 #endif
 #include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STBI_WRITE_NO_STDIO
+#include "stb_image_write.h"
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -42,6 +45,40 @@ bool readAll(const std::string& path, std::vector<unsigned char>& out) {
 }
 
 } // namespace
+
+bool writeThumbnail(const std::string& path, const unsigned char* rgba, int w, int h, int rowBytes) {
+    if (!rgba || w < kThumbWidth || h < kThumbHeight || rowBytes < w * 4) return false;
+    std::vector<unsigned char> rgb(static_cast<size_t>(kThumbWidth) * kThumbHeight * 3);
+    for (int y = 0; y < kThumbHeight; y++) {
+        const int ya = y * h / kThumbHeight, yb = (y + 1) * h / kThumbHeight;
+        for (int x = 0; x < kThumbWidth; x++) {
+            const int xa = x * w / kThumbWidth, xb = (x + 1) * w / kThumbWidth;
+            unsigned sum[3] = {}, count = 0;
+            for (int py = ya; py < yb; py++) {
+                for (int px = xa; px < xb; px++, count++) {
+                    const unsigned char* p = rgba + static_cast<size_t>(py) * static_cast<size_t>(rowBytes) + static_cast<size_t>(px) * 4;
+                    for (int c = 0; c < 3; c++) sum[c] += p[c];
+                }
+            }
+            unsigned char* out = &rgb[(static_cast<size_t>(y) * kThumbWidth + static_cast<size_t>(x)) * 3];
+            for (int c = 0; c < 3; c++) out[c] = static_cast<unsigned char>(count ? sum[c] / count : 0);
+        }
+    }
+    std::vector<unsigned char> jpeg;
+    auto append = [](void* to, void* data, int n) {
+        const unsigned char* p = static_cast<const unsigned char*>(data);
+        static_cast<std::vector<unsigned char>*>(to)->insert(static_cast<std::vector<unsigned char>*>(to)->end(), p, p + n);
+    };
+    if (!stbi_write_jpg_to_func(append, &jpeg, kThumbWidth, kThumbHeight, 3, rgb.data(), 88)) return false;
+#if defined(_WIN32)
+    FILE* f = _wfopen(std::filesystem::u8path(path).c_str(), L"wb");
+#else
+    FILE* f = std::fopen(path.c_str(), "wb");
+#endif
+    if (!f) return false;
+    const bool ok = std::fwrite(jpeg.data(), 1, jpeg.size(), f) == jpeg.size();
+    return std::fclose(f) == 0 && ok;
+}
 
 bool decodeFile(const std::string& path, int maxWidth, std::vector<unsigned char>& rgba, int& w, int& h) {
     std::vector<unsigned char> file;

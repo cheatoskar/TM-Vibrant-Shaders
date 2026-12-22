@@ -11,9 +11,7 @@
 #include <mutex>
 #include <thread>
 
-#include "misc_internal.h" // with imgui.h, before the next one
-#include "horizon_imgui.h"
-#include "horizon_ui/ckui.h"
+#include "misc_internal.h"
 #include "plugin_log.h"
 #include "race.h"
 
@@ -1143,22 +1141,26 @@ bool draw(const Frame& frame) {
     return true;
 }
 
-bool drawPage(const HorizonHostApi* h) {
+bool drawPage() {
     Settings& s = settings();
+    bool changed = false;
     static const char* const kCompare[] = {"Record (TMX, auto)", "Ghost in the race", "My best", "Replay file"};
-    // The record needs the package's network permission and the TMX download (src/misc/tmx.cpp): compared with your best.
-    const char* const status = s.splitCompare == kCompareRecord ? "Not in OpenTMF yet: your best" : nullptr;
-    const bool changed = ck::comboRow(h, "Compare with", &s.splitCompare, kCompare, 4, "Ghost: the fastest ghost you race against.\nWithout one: your best.", status);
+    changed |= ImGui::Combo("Compare with", &s.splitCompare, kCompare, 4);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ghost: the fastest ghost you race against.\nWithout one: your best.");
+    // The record needs the package's network permission and the TMX download (src/misc/tmx.cpp).
+    if (s.splitCompare == kCompareRecord) ImGui::TextDisabled("Record: not in OpenTMF yet, compared with your best");
     if (g.uid.empty()) {
-        ck::note(h, "Open a map.");
+        ImGui::TextDisabled("Open a map.");
         return changed;
     }
     char text[64];
     if (g.best.empty()) {
-        ck::valueRow(h, "My best", "none yet");
+        ImGui::TextDisabled("My best: none yet");
     } else {
         timeText(text, sizeof(text), g.best.back());
-        if (ck::buttonRow(h, "My best", "Delete", nullptr, text)) {
+        ImGui::TextDisabled("My best: %s", text);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) {
             g.best.clear();
             g.bestSpeeds.clear();
             std::error_code ec;
@@ -1166,7 +1168,7 @@ bool drawPage(const HorizonHostApi* h) {
         }
     }
     if (s.splitCompare == kCompareReplay) {
-        if (!g.fileNote.empty()) ck::valueRow(h, "Replay", g.fileNote.c_str());
+        if (!g.fileNote.empty()) ImGui::TextDisabled("Replay: %s", g.fileNote.c_str());
         // Your replays of this map.
         if (!g_scanned) startScan();
         std::vector<ReplayFile> mine;
@@ -1177,15 +1179,15 @@ bool drawPage(const HorizonHostApi* h) {
             }
         }
         std::sort(mine.begin(), mine.end(), [](const ReplayFile& a, const ReplayFile& b) { return a.time < b.time; });
-        const bool scanning = g_scanning;
-        if (scanning) snprintf(text, sizeof(text), "Searching...");
-        else snprintf(text, sizeof(text), "%zu of this map", mine.size());
-        if (ck::buttonRow(h, "Replays", "Reload", nullptr, text, !scanning)) {
+        if (g_scanning) ImGui::TextDisabled("Searching...");
+        else ImGui::TextDisabled("%zu replays of this map", mine.size());
+        ImGui::SameLine();
+        if (!g_scanning && ImGui::SmallButton("Reload")) {
             g_scanned = false;
             g_jobUid.clear(); // your replays' sectors are read again too
             startScan();
         }
-        if (!mine.empty() && ImGui::BeginListBox("##replays", ImVec2(-1.0f, std::min(static_cast<float>(mine.size()), 6.0f) *
+        if (!mine.empty() && ImGui::BeginListBox("##replays", ImVec2(-1.0f, std::min<float>(static_cast<float>(mine.size()), 6.0f) *
                                                                               ImGui::GetTextLineHeightWithSpacing() + 6.0f))) {
             for (const ReplayFile& f : mine) {
                 timeText(text, sizeof(text), f.time);

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 
@@ -33,6 +34,115 @@ struct MapStore : Store {
 };
 
 static bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+
+// tmvs_codes.txt: what the mod itself writes (tools/presetdump.cpp --codes, from src/config.cpp). The menu has to write
+// the same share codes, map codes and preset files, and read the mod's.
+struct ModCase {
+    std::string name, code, tag, again, message, ini;
+    std::vector<std::pair<std::string, std::string>> set;
+};
+
+static std::vector<ModCase> readCases(const char* path) {
+    std::vector<ModCase> cases;
+    std::ifstream file(path, std::ios::binary);
+    std::string line;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t bar = line.find('|');
+        if (bar == std::string::npos) continue;
+        const std::string kind = line.substr(0, bar), rest = line.substr(bar + 1);
+        if (kind == "case") {
+            cases.push_back({});
+            cases.back().name = rest;
+        }
+        if (cases.empty()) continue;
+        ModCase& c = cases.back();
+        if (kind == "code") c.code = rest;
+        if (kind == "tag") c.tag = rest;
+        if (kind == "again") c.again = rest;
+        if (kind == "message") c.message = rest;
+        if (kind == "ini") c.ini += rest + "\n";
+        if (kind == "set") c.set.emplace_back(rest.substr(0, rest.find('|')), rest.substr(rest.find('|') + 1));
+    }
+    return cases;
+}
+
+static std::string readText(const std::string& path) {
+    std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
+    std::string all((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::string out;
+    for (char ch : all) {
+        if (ch != '\r') out += ch;
+    }
+    return out;
+}
+
+static void expectSame(const std::string& what, const std::string& got, const std::string& want) {
+    if (got == want) return;
+    size_t at = 0;
+    while (at < got.size() && at < want.size() && got[at] == want[at]) at++;
+    const size_t from = at > 40 ? at - 40 : 0;
+    std::printf("FAIL %s differs at %zu:\n  menu %s\n  mod  %s\n", what.c_str(), at, got.substr(from, 100).c_str(), want.substr(from, 100).c_str());
+    g_failed++;
+}
+
+static void checkAgainstTheMod(const std::string& folder) {
+    const std::vector<ModCase> cases = readCases(TMVS_CODES);
+    CHECK(cases.size() == static_cast<size_t>(kPresetCount) * 4 + 12);
+    int number = 0;
+    for (const ModCase& mod : cases) {
+        MapStore store;
+        store.folder = folder;
+        Config c;
+        c.load(store);
+        const std::string preset = mod.name.substr(0, mod.name.find('|')), level = mod.name.substr(mod.name.find('|') + 1);
+        const int b = builtInIndex(preset);
+        CHECK(b >= 0);
+        if (b < 0) continue;
+        if (level != "edited") {
+            c.setIntensity(static_cast<Intensity>(std::atoi(level.c_str())));
+            c.selectPreset(preset);
+            expectSame(mod.name + ": share code", c.shareCode(), mod.code);
+            expectSame(mod.name + ": map code", c.mapTag(), mod.tag);
+            continue;
+        }
+        c.settings = defaultLook();
+        for (int i = 0; i < kFieldCount; i++) { // applyPreset, no Intensity
+            for (int k = 0; k < 3 && !kFields[i].kept; k++) c.settings.v[i][k] = kPresetRaw[b][i][k];
+        }
+        for (const auto& s : mod.set) {
+            const int i = fieldIndex(s.first.c_str());
+            if (i < 0) continue; // a setting of TrackMania 2 or VR only
+            float* v = c.settings.v[i];
+            if (std::sscanf(s.second.c_str(), "%f;%f;%f", &v[0], &v[1], &v[2]) < 1) CHECK(false);
+        }
+        const Look look = c.settings;
+        c.lookEdited();
+        expectSame(mod.name + ": share code", c.shareCode(), mod.code);
+        expectSame(mod.name + ": map code", c.mapTag(), mod.tag);
+        // the mod's code read here and written again, as the mod does
+        Config other;
+        other.load(store);
+        std::string message;
+        CHECK(other.applyShareCode(mod.code, message));
+        expectSame(mod.name + ": code read and written again", other.shareCode(), mod.again);
+        expectSame(mod.name + ": message", message, mod.message);
+        // the preset file: written the same, and the mod's read back to the same look
+        const std::string name = "Case " + std::to_string(number);
+        c.settings = look;
+        CHECK(c.saveUserPreset(name, "Line " + std::to_string(number)));
+        expectSame(mod.name + ": preset file", readText(folder + "/looks/" + name + ".ini"), mod.ini);
+        {
+            std::ofstream file(std::filesystem::u8path(folder + "/looks/From the mod.ini"), std::ios::binary);
+            file << mod.ini;
+        }
+        c.rescanUserPresets();
+        CHECK(c.selectPreset("From the mod"));
+        CHECK(c.saveUserPreset("Again", "Line " + std::to_string(number)));
+        expectSame(mod.name + ": the mod's preset file read and written again", readText(folder + "/looks/Again.ini"), mod.ini);
+        number++;
+    }
+}
 
 int main(int argc, char** argv) {
     const std::string folder = (argc > 1 ? std::string(argv[1]) : std::string("model_test_data"));
@@ -160,6 +270,73 @@ int main(int argc, char** argv) {
     h.load(store);
     CHECK(near(h.value("Clips.Seconds", 30.0f), 20.0f));
     CHECK(near(h.value("Clips.Fps", 60.0f), 60.0f));
+
+    // Texts of the menu (a page's own window) are kept too.
+    g.setText("Windows.studio", "1,0,1,10,20,300,400,80");
+    g.save(store);
+    Config w;
+    w.load(store);
+    CHECK(w.text("Windows.studio") == "1,0,1,10,20,300,400,80");
+    CHECK(w.text("Windows.maps").empty());
+    CHECK(!w.dirty());
+
+    // The installation's settings are held to their range, as config.cpp does.
+    {
+        MapStore wild;
+        wild.folder = folder;
+        wild.values = {{"Settings.VideoCodec", "9"}, {"Settings.AntiAliasing", "2"}, {"Settings.MSAASamples", "64"}, {"Settings.TextureFiltering", "-3"},
+                       {"Settings.VideoShutter", "10"}, {"Settings.RenderScale", "0.1"}, {"Settings.EngineMoon", "7"}};
+        Config held;
+        held.load(wild);
+        CHECK(held.settings.i(F_VideoCodec) == 1);
+        CHECK(held.settings.i(F_AntiAliasing) == 1);
+        CHECK(held.settings.i(F_MSAASamples) == 8);
+        CHECK(held.settings.i(F_TextureFiltering) == 0);
+        CHECK(near(held.settings[F_VideoShutter], 45.0f));
+        CHECK(near(held.settings[F_RenderScale], 0.5f));
+        CHECK(held.settings.i(F_EngineMoon) == 1);
+        // from before the one anti-aliasing choice, and the ghost's colour from before its switch
+        wild.values = {{"Settings.TAA", "0"}, {"Settings.FXAA", "0"}, {"Settings.GhostColor", "1,0.2,0.2"}, {"Settings.GhostVisibility", "0.5"}};
+        Config old;
+        old.load(wild);
+        CHECK(old.settings.i(F_AntiAliasing) == 0);
+        CHECK(old.settings.on(F_GhostTint));
+        wild.values = {{"Settings.TAA", "1"}, {"Settings.GhostColor", "1,1,1"}, {"Settings.GhostVisibility", "0.5"}};
+        Config white;
+        white.load(wild);
+        CHECK(white.settings.i(F_AntiAliasing) == 1);
+        CHECK(!white.settings.on(F_GhostTint));
+        // a Custom look from before SMAA keeps its FXAA
+        wild.values = {{"General.Preset", kCustomPreset}, {"Settings.FXAA", "1"}};
+        Config fxaa;
+        fxaa.load(wild);
+        CHECK(!fxaa.settings.on(F_SMAA));
+    }
+
+    checkAgainstTheMod(folder);
+
+    // Preset files as the mod writes them: Windows' code page, or UTF-16. OpenTMF needs UTF-8.
+    {
+        const std::string ini = "[Preset]\r\nBloom=0.31\r\n[Info]\r\nDescription=Gr\xFC\xDF" "e \x80\r\n";
+        std::ofstream(std::filesystem::u8path(folder + "/looks/Ansi.ini"), std::ios::binary) << ini;
+        std::string wide = "\xFF\xFE";
+        for (char ch : ini) {
+            wide += ch == '\x80' ? '\xAC' : ch;
+            wide += ch == '\x80' ? '\x20' : '\0';
+        }
+        std::ofstream(std::filesystem::u8path(folder + "/looks/Wide.ini"), std::ios::binary) << wide;
+        MapStore other;
+        other.folder = folder;
+        Config u;
+        u.load(other);
+        for (const char* name : {"Ansi", "Wide"}) {
+            CHECK(u.presetDescription(name) == "Gr\xC3\xBC\xC3\x9F" "e \xE2\x82\xAC");
+            CHECK(u.selectPreset(name));
+            CHECK(near(u.settings[F_Bloom], 0.31f));
+            expectSame(std::string(name) + ".ini is UTF-8 now", readText(folder + "/looks/" + name + ".ini"),
+                       "[Preset]\nBloom=0.31\n[Info]\nDescription=Gr\xC3\xBC\xC3\x9F" "e \xE2\x82\xAC\n");
+        }
+    }
 
     // Saving waits 1.5 s after the first change.
     MapStore quiet;

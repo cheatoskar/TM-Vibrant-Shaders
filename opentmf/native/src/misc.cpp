@@ -376,40 +376,51 @@ void draw(const Frame& frame) {
     confetti::draw(frame);
 }
 
-// misc.cpp drawPage from "Split times" on, with Horizon's ck rows as the menu's other pages.
-void drawPage(const HorizonHostApi* h) {
+// misc.cpp:466 drawPage from "Split times" on.
+void drawPage() {
     if (!g_config) return;
     readSettings();
     Settings& s = g_settings;
     bool changed = false;
-    ck::sectionHeading(h, "Split times");
-    changed |= ck::switchRow(h, "Split times", &s.splits, "Your time at each checkpoint against a reference, and each sector after the finish.");
+    ImGui::SeparatorText("Split times");
+    changed |= ImGui::Checkbox("Split times", &s.splits);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your time at each checkpoint against a reference, and each sector after the finish.");
     if (s.splits) {
-        changed |= ck::sliderFloatRow(h, "Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px");
-        changed |= ck::sliderFloatRow(h, "Opacity", &s.splitOpacity, 0.2f, 1.0f, "%.2f", "The background of the split times and the Session panel.");
-        changed |= ck::switchRow(h, "Sector clock", &s.splitBar, "Time in the current sector against the reference's sector time.");
-        if (ck::switchRow(h, "Top right", &s.splitAttached, "Off: where you drag it.")) {
+        changed |= ImGui::SliderFloat("Width", &s.splitWidth, 160.0f, 800.0f, "%.0f px");
+        changed |= ImGui::SliderFloat("Opacity##splits", &s.splitOpacity, 0.2f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The background of the split times and the Session panel.");
+        changed |= ImGui::Checkbox("Sector clock", &s.splitBar);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Time in the current sector against the reference's sector time.");
+        if (ImGui::Checkbox("Top right", &s.splitAttached)) {
             s.splitX = s.splitY = -1.0f; // unticked: it stays where it is
             changed = true;
         }
-        changed |= ck::switchRow(h, "Session panel", &s.session, "Attempts, best, median and last times, theoretical best, sector speeds.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: where you drag it.");
+        changed |= ImGui::Checkbox("Session panel", &s.session);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attempts, best, median and last times, theoretical best, sector speeds.");
         if (s.session) {
-            if (ck::switchRow(h, "Attach to split times", &s.sessionAttached, "Sits under the split times and moves with them.")) {
+            if (ImGui::Checkbox("Attach to split times", &s.sessionAttached)) {
                 s.sessionX = s.sessionY = -1.0f;
                 changed = true;
             }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sits under the split times and moves with them.");
         }
-        if (ck::buttonRow(h, "Reset position", "Reset")) {
+        if (ImGui::Button("Reset position##splits")) {
             s.splitAttached = s.sessionAttached = true;
             s.splitX = s.splitY = s.sessionX = s.sessionY = -1.0f;
             changed = true;
         }
-        changed |= splits::drawPage(h);
+        changed |= splits::drawPage();
     }
-    ck::sectionHeading(h, "Finish effects");
+
+    ImGui::SeparatorText("Finish effects");
     static const char* const kEffects[] = {"Off", "Subtle", "Big"};
-    changed |= ck::comboRow(h, "Finish effect", &s.finishEffect, kEffects, 3, "Confetti at the finish, fireworks for a new best. Never in photos or videos.");
-    if (s.finishEffect > 0 && ck::buttonRow(h, "Try it", "Test")) confetti::start(s.finishEffect == 2, true);
+    changed |= ImGui::Combo("Finish effect", &s.finishEffect, kEffects, 3);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Confetti at the finish, fireworks for a new best. Never in photos or videos.");
+    if (s.finishEffect > 0) {
+        ImGui::SameLine();
+        if (ImGui::Button("Test")) confetti::start(s.finishEffect == 2, true);
+    }
     if (changed) settingsChanged();
 }
 

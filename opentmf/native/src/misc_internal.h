@@ -107,7 +107,7 @@ void stop();  // the plugin ends: waits for the threads that read replays
 void update();
 bool draw(const Frame& frame); // true: the session panel was drawn too
 bool wanted();
-bool drawPage(const HorizonHostApi* h); // what to compare with (ghost, best run, replays) on the Misc page; true: a setting changed
+bool drawPage(); // what to compare with (ghost, best run, replays) on the Misc page; true: a setting changed
 // The run just finished (once): its time and whether it beat your best (for the finish effect).
 bool takeFinish(int& time, bool& best);
 std::string describe(); // the state in one line (the tests)

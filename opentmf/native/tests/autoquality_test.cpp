@@ -1,9 +1,9 @@
 // tools/aqtest.cpp for the port, and the order, the waits and the paths with GPU times.
 // Tests auto quality's grace (src/autoquality.cpp) on synthetic frame sequences: a map's slow
 // first seconds, a hitch and a pause decide no cut; a lasting slow frame rate still does.
-// Without GPU timings (as OpenTMF, which gives plugins none): one
-// effect per decision. Exit code 0 = all passed.
+// Without GPU timings (a GPU without timestamps): one effect per decision. Exit code 0 = all passed.
 #include "autoquality.h"
+#include "gpu_passes.h"
 #include "plugin_log.h"
 
 #include <cstdio>
@@ -192,6 +192,37 @@ int main() {
         q.s = r.s;
         q.frames(40.0, 60.0);
         CHECK(q.firstCut < 0.0);
+    }
+    // OpenTMF's pass names.
+    {
+        GpuPasses g;
+        g.add("scene/opaque", 9.0f);
+        g.add("tmvs/GI", 1.0f);
+        g.add("tmvs/GITemporal", 0.5f);
+        g.add("tmvs/LinearDepth", 0.25f);
+        g.add("host/casters-near", 0.5f);
+        g.add("host/casters-far", 0.25f);
+        g.add("host/depth copy", 0.125f);
+        g.add("pack/tmvs-look/fxaa", 0.5f);
+        g.add("pack/tmvs-look/dof-focus-store", 0.125f);
+        g.add("pack/tmvs-look/dof-blur", 1.0f);
+        g.add("pack/tmvs-look/dof-composite", 0.25f);
+        g.add("pack/tmvs-look/smaa-weights", 0.5f);
+        g.add("pack/tmvs-look/final", 0.5f);
+        g.add("else", 1.0f);
+        g.add(nullptr, 1.0f);
+        const PassTimes p = g.times();
+        const auto ms = [&](const char* name) {
+            for (int i = 0; i < p.passCount(); i++) {
+                if (!strcmp(p.passName(i), name)) return p.passTime(i);
+            }
+            return -1.0f;
+        };
+        CHECK(ms("GI") == 1.0f && ms("GITemporal") == 0.5f && ms("Casters") == 0.75f && ms("FXAA") == 0.5f);
+        CHECK(ms("Focus") == 0.125f && ms("DofBlur") == 1.25f && ms("SmaaWeights") == 0.5f && ms("Reflect") == 0.0f);
+        CHECK(p.totalTime() == 5.5f); // without the game's scene
+        g.clear();
+        CHECK(g.times().totalTime() == 0.0f);
     }
     printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;

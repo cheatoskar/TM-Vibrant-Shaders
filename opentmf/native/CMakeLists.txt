@@ -32,7 +32,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${IMGUI})
 
 # stb_image (vendored, not ours) without our warning flags
 add_library(tmvs_thumbs STATIC src/thumbs.cpp)
-target_include_directories(tmvs_thumbs PRIVATE ${HORIZON_HOST}/third_party/stb)
+target_include_directories(tmvs_thumbs PRIVATE ${HORIZON_HOST}/third_party/stb ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
 
 if(ANDROID OR NOT CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
     set(TMVS_RUN_TESTS OFF)
@@ -42,7 +42,7 @@ endif()
 enable_testing()
 
 function(tmvs_flags target)
-    # OpenTMF's header first (ABI 1.1, c15ad2d); the SDK's copy under sdk/opentmf/tests is older.
+    # OpenTMF's header first (ABI 1.1, ca9ba34); the SDK's copy under sdk/opentmf/tests is older.
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opentmf ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${HORIZON_HOST}/sdk/opentmf ${HORIZON_HOST}/include ${HORIZON_HOST}/ui-core/include)
     target_compile_definitions(${target} PRIVATE HORIZON_EXPORT= OTMF_PLUGIN_BUILD HZ_OPENTMF TMVS_VERSION="${TMVS_VERSION}")
@@ -59,7 +59,7 @@ endfunction()
 set(MODEL src/tmvs_model.cpp src/tmvs_tables.cpp)
 # auto quality; the Misc page's tools (split times, finish effects) with the race from the plugin API
 set(FEATURES src/autoquality.cpp src/plugin_log.cpp src/race.cpp src/misc.cpp src/splits.cpp src/confetti.cpp src/replay.cpp)
-set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp ${FEATURES} ${MODEL})
+set(PLUGIN src/opentmf_main.cpp src/menu_pages.cpp src/tmvs_ui.cpp src/cost.cpp src/packs.cpp src/gpu_passes.cpp ${FEATURES} ${MODEL})
 
 # The library OpenTMF loads: only otmf_plugin_info and otmf_plugin_init exported; on ELF OpenTMF's rules
 # (opentmf_imgui.h): hidden symbols, ImGui and libc++ kept inside, -Bsymbolic, stripped.
@@ -86,6 +86,7 @@ endif()
 # The menu's model (config.cpp's port) alone.
 add_executable(tmvs_model_test tests/model_test.cpp ${MODEL})
 tmvs_flags(tmvs_model_test)
+target_compile_definitions(tmvs_model_test PRIVATE TMVS_CODES="${CMAKE_CURRENT_SOURCE_DIR}/tests/tmvs_codes.txt")
 
 # The plugin with a fake OpenTMF host that has the shader API (set_look/get_look emulated as PLUGIN-API 8.4 says).
 add_executable(tmvs_host_test tests/fake_host_test.cpp ${PLUGIN})
@@ -94,7 +95,7 @@ target_link_libraries(tmvs_host_test PRIVATE imgui tmvs_thumbs)
 target_compile_definitions(tmvs_host_test PRIVATE TMVS_TEST_HOOKS TMVS_PACK="${PACK}" TMVS_TEST_THUMBS="${CMAKE_CURRENT_SOURCE_DIR}/../../thumbnails")
 
 # Auto quality on made-up frame sequences; the replay reader (files or folders as arguments: real replays too).
-add_executable(tmvs_autoquality_test tests/autoquality_test.cpp src/autoquality.cpp src/plugin_log.cpp ${MODEL})
+add_executable(tmvs_autoquality_test tests/autoquality_test.cpp src/autoquality.cpp src/gpu_passes.cpp src/cost.cpp src/plugin_log.cpp ${MODEL})
 tmvs_flags(tmvs_autoquality_test)
 add_executable(tmvs_replay_test tests/replay_test.cpp ${FEATURES} ${MODEL})
 tmvs_flags(tmvs_replay_test)

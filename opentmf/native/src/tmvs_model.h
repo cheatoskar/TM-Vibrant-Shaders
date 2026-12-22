@@ -121,6 +121,12 @@ public:
     void setUseMapLooks(bool use);
     bool saveUserPreset(const std::string& name, const std::string& description = std::string());
     void deleteUserPreset(const std::string& name);
+    // Its picture is taken from the game (config.cpp:1492): asked for here, taken by opentmf_main.cpp once the look has
+    // been on for a moment.
+    void requestPicture(const std::string& name);
+    const std::string& pictureRequest() const { return m_pictureRequest; }
+    bool pictureDue() const;
+    void pictureTaken() { m_pictureRequest.clear(); }
     std::string presetDescription(const std::string& name) const;
     void setPresetDescription(const std::string& name, const std::string& description);
     void lookEdited(); // menu.cpp:3539: a setting of the look changed by hand
@@ -142,6 +148,8 @@ public:
 
     // The machine settings of the other pages (photo mode, clips, misc, resource packs), saved under their key.
     float value(const char* key, float fallback) const;
+    std::string text(const char* key) const; // the same for a text ("": none)
+    void setText(const char* key, const std::string& v);
     void setValue(const char* key, float v);
 
     std::string folder() const { return m_folder; }
@@ -157,6 +165,8 @@ private:
     Look m_baseline;
     std::string m_basePreset = "Vibrant";
     std::string m_pickMap, m_openMap;
+    std::string m_pictureRequest;
+    double m_pictureAt = 0.0;
     bool m_moodRecheck = false;
     bool m_mapLook = false;
     std::string m_mapBase;
@@ -165,6 +175,7 @@ private:
     std::string m_mapComments;
     bool m_dirty = false;
     double m_dirtySince = 0.0, m_now = 0.0;
+    mutable std::vector<std::pair<std::string, std::string>> m_texts;
     mutable std::vector<std::pair<std::string, float>> m_values; // read from the store when first asked
     Store* m_store = nullptr;
     std::vector<std::pair<std::string, std::string>> m_written; // what save() wrote last

@@ -70,11 +70,21 @@ HOST_KEYS = [
     "GrassDetail", "MowingStripes", "MotionBlur", "CinematicOnlyInReplays", "TAA", "TAAJitter", "TAASharpen", "TAACrisp",
     "TAARawSamples", "Quality", "SkyColorDrop", "RoadSheenFix", "TextureFiltering",
 ] + [
-    # ViewDistance: OpenTMF e6251b1. The others are bound before the host has them (OpenTMF builds them from 22.12.2026;
-    # until then the loader logs "host effect unknown, only the uniform is set" for each). NightSurfaces is not bound:
-    # OpenTMF keeps EngineLights on, and TMVS uses NightSurfaces only without it (src/pipeline.cpp:4327).
-    "ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility",
+    # ViewDistance and WaterFarReflections: OpenTMF has them. NightSurfaces is not bound: OpenTMF keeps EngineLights on,
+    # and TMVS uses NightSurfaces only without it (src/pipeline.cpp:4327).
+    "ViewDistance", "WaterFarReflections",
+] + [
+    # Ghost*, DofAutofocus and CarHeadlight*: OpenTMF 97c8c9f has them. The rest is bound before the host has it (the
+    # loader logs "host effect unknown, only the uniform is set" for each); the menu shows those as "Waits for OpenTMF":
+    # kWaiting in opentmf/native/src/menu_pages.cpp.
+    "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
+    "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
+    "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness",
 ]
+# Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
+SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",
+                    "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds",
+                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness"]
 # Host keys that are no TMVS setting: Effects on/off (F7, settings.enabled) and Studio's Debug view (settings.debugView).
 EXTRA_HOST_PARAMS = [
     {"name": "Enabled", "type": "bool", "default": True, "group": "Game integration", "label": "Effects",
@@ -83,6 +93,14 @@ EXTRA_HOST_PARAMS = [
     {"name": "DebugView", "type": "int", "default": 0, "min": 0, "max": 8, "group": "Game integration", "label": "Debug view",
      "host": "tmvs.DebugView",
      "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."},
+] + [
+    # Photo mode (OpenTMF 97c8c9f runs it, F6): settings.ini [General] in TMVS (config.h:139-145), so not part of the looks.
+    {"name": n, "type": t, "default": d, **({"min": lo, "max": hi} if t != "bool" else {}), "group": "Photo mode", "label": l,
+     "host": "tmvs." + n, "description": "Photo mode (src/config.h:139). Not part of the looks."}
+    for n, t, d, lo, hi, l in (
+        ("PhotoAuto", "bool", False, 0, 1, "Auto photo mode"), ("PhotoHideHud", "bool", True, 0, 1, "Hide HUD"),
+        ("PhotoHideCar", "bool", False, 0, 1, "Hide car"), ("PhotoTiles", "int", 2, 2, 4, "Hi-res photo"),
+        ("PhotoDof", "float", 0.5, 0.0, 1.0, "Aperture"))
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
@@ -132,8 +150,12 @@ def main():
             p["description"] = "Host TAA step (tmvs.TAA ...). In TMVS 2.2 the game keeps TAA off (applyAntiAliasing, settings.h:267-273); TAAJitter, TAASharpen, TAACrisp, TAARawSamples are installation settings (config.cpp isSystemField). Not part of the looks."
         if key == "ViewDistance":
             p["description"] = "Host switch (tmvs.ViewDistance, OpenTMF e6251b1): Full, 1500, 1000, 700, 500 m. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
-        if key in ("WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility"):
-            p["description"] = "Host switch (tmvs.%s), bound before OpenTMF has it. An installation setting in TMVS (config.cpp isSystemField), so not part of the looks." % key
+        elif key in SYSTEM_HOST_KEYS:
+            p["description"] = "Host setting (tmvs.%s). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks." % key
+        if key == "MSAASamples":
+            # The menu offers 2, 4 and 8; 0 is AntiAliasing off (plugin.cpp:1962-1963: no MSAA then), which the host cannot see.
+            p["min"] = 0
+            p["description"] += " 0: anti-aliasing is off."
         if key in ("RoadSheenFix", "TextureFiltering"):
             p["description"] = "Host engine switch (tmvs.%s, OpenTMF 9debca8). An installation setting in TMVS (config.cpp isSystemField, kept by applyPreset), so not part of the looks." % key
         if key == "AntiAliasing":

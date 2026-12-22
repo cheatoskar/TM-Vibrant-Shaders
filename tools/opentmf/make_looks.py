@@ -69,8 +69,8 @@ def main():
     # config.cpp:1643-1646); FXAA, SMAA and TAA are set from AntiAliasing in the game (settings.h:262-276 applyAntiAliasing).
     keys = [k for k in kinds if k not in ("Lut", "LutAmount", "AntiAliasing", "FXAA", "SMAA",
                                           "TAA", "TAAJitter", "TAASharpen", "TAACrisp", "TAARawSamples",
-                                          "RoadSheenFix", "TextureFiltering", "ViewDistance", "WaterFarReflections",
-                                          "GhostTint", "GhostColor", "GhostVisibility", "Enabled", "DebugView")]
+                                          "RoadSheenFix", "TextureFiltering", "Enabled", "DebugView")
+            and k not in make_manifest.SYSTEM_HOST_KEYS]
     os.makedirs(os.path.join(PACK, "looks"), exist_ok=True)
     for old in os.listdir(os.path.join(PACK, "looks")):
         if old.endswith(".ini"):
