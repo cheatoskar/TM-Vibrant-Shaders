@@ -1818,6 +1818,26 @@
         "description": "Host setting (tmvs.FsrSharpness). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
       },
       {
+        "name": "GameNight",
+        "type": "bool",
+        "label": "Real night",
+        "group": "Game integration",
+        "default": true,
+        "host": "tmvs.GameNight",
+        "description": "Host setting (tmvs.GameNight). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
+        "name": "EngineMoon",
+        "type": "int",
+        "label": "Game moonlight",
+        "group": "Game integration",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "host": "tmvs.EngineMoon",
+        "description": "Host setting (tmvs.EngineMoon). An installation setting in TMVS (config.cpp isSystemField), so not part of the looks."
+      },
+      {
         "name": "VideoCodec",
         "type": "int",
         "label": "Video format",

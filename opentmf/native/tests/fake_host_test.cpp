@@ -532,7 +532,7 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
 }
 // shader_host_key_known, get_mod_packs (OpenTMF 0a79c9a, ABI 1.1): the keys OpenTMF lacks there.
 std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
+                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon",
                                           "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
                                           "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 int g_knownCalls = 0;
@@ -973,6 +973,27 @@ static void hostListTests() {
     cb = start(host);
     check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "OpenTMF 0a79c9a: the same rows as the fixed list");
     cb.shutdown();
+    // ---- OpenTMF 0.4.0: real night and the game's moon act there, last placed block on top does not
+    g_unknownKeys = {"OverlapFix", "TrailKeepRuns"};
+    cb = start(host);
+    check(works("GameNight") && works("EngineMoon") && works("CasterAlphaTest") && works("GameSkyClouds"), "OpenTMF 0.4.0: real night, moonlight, fence shadows, sunset clouds are free");
+    for (const FieldDef& f : kFields) {
+        if (!std::strcmp(f.key, "OverlapFix")) check(support(f) == Support::WaitsHost, "last placed block on top is not");
+        if (!std::strcmp(f.key, "EngineMoon")) check(f.tip && !std::strstr(f.tip, "next map"), "moonlight changes at once: nothing about the next map");
+        if (!std::strcmp(f.key, "GameNight") || !std::strcmp(f.key, "EngineMoon")) check(isSystemField(f) && f.kept && f.hostKey, std::string(f.key) + ": no part of a preset or a code");
+    }
+    frame(cb, 3);
+    check(g_params["GameNight"].v[0] == 1.0f && g_params["EngineMoon"].v[0] == 1.0f, "both reach OpenTMF at TMVS' default");
+    tmvs_test_edit("GameNight", 0.0f);
+    tmvs_test_edit("EngineMoon", 2.0f);
+    tmvs_test_select("Horror");
+    frame(cb, 3);
+    check(g_params["GameNight"].v[0] == 0.0f && g_params["EngineMoon"].v[0] == 2.0f, "changed, and kept with another preset");
+    tmvs_test_edit("GameNight", 1.0f);
+    tmvs_test_edit("EngineMoon", 1.0f);
+    frame(cb, 3);
+    cb.shutdown();
+    g_unknownKeys = today;
 }
 
 // --exit <library> [shutdown]: the plugin as OpenTMF loads it, with split times on and their threads used, and then the

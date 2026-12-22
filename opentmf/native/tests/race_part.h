@@ -411,7 +411,7 @@ void autoQualityTests() {
     frame(cb, 40 * 60);
     check(tmvs_test_reduced() == 0, "target 30: 40 FPS is enough");
     g_gameState = OTMF_STATE_MAIN_MENU;
-    frame(cb, 40 * 10); // the window begun in the race still counts, if more than half of it was there: with target 30
+    frame(cb, 40 * 10); // as in TMVS a window counts if more than half of it was in the race: let the last one end with target 30
     tmvs_test_edit("TargetFPS", 60.0f);
     frame(cb, 40 * 60);
     check(tmvs_test_reduced() == 0, "the menus are not measured");

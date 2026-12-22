@@ -45,8 +45,9 @@ TMVS settings the pack does not have as a param (config.cpp line of the field in
 `tmvs.` key for them and no pack pass draws them: `CarHeadlights`, `CarHeadlightRange`, `CarHeadlightBeam` (27-29); `NightSurfaces` (99) and
 `ToneCurve` (100); the neon trail `NeonTrail` ... `TrailKeepRuns` (123-128); of the video export
 `VideoSoundRender`, `VideoLensDof`, `VideoHdr`, `VideoHdrPeak`, `VideoHdrWhite` (136-151, see "Video export and clips"); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
-`RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches `GameNight` ... `GameLight` (173-208, e.g.
-`EngineLights`, `GameMaterials`, VR, Legacy*), which are about the game's own renderer. `GodRays`, `GodRayDecay` and
+`RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches up to `GameLight` (173-208, e.g.
+`EngineLights`, VR, Legacy*), which are about the game's own renderer (some of them are bound: `GameNight`, `EngineMoon`, `GameSkyClouds`,
+`CasterAlphaTest`, `OverlapFix`, `GameMaterials`). `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 `RoadSheenFix` (default 1) and `TextureFiltering` (0-16, default 0) are params bound to the host's engine switches
 `tmvs.RoadSheenFix` and `tmvs.TextureFiltering` (OpenTMF 9debca8); like `AntiAliasing` they are installation settings
@@ -385,6 +386,10 @@ Not as in TMVS:
   the widget goes. Their text has the menu's size, as the other widgets'. Attached, the two take at most half the screen's
   height: a low window shows three checkpoint rows instead of five, and the session leaves out what does not fit.
 - Split times: the speed at a checkpoint is the car's in the frame that reports it. A ghost has times but no speeds.
+- Real night (`GameNight`) and Game moonlight (`EngineMoon`): OpenTMF does not bake the map's lightmap again, TMVS does. The
+  light baked for the map's own time of day, the moon's too, stays. Lamps that burn only at night and the mood folder's
+  textures follow the map's own time of day. The moon changes at once, in TMVS with the next map, so "(next map)" is
+  gone from its tooltip (PLUGIN-API 8.6).
 - Auto quality on a GPU without timestamps cannot see that the CPU or a frame limit holds the frame rate back.
 - Auto quality: OpenTMF's GPU times are averages over a quarter second. TMVS' passes the host has no own pass for
   (ClearWater) count as 0 ms, so auto quality leaves them on.
@@ -397,16 +402,17 @@ Not as in TMVS:
 
 A row OpenTMF has no function or host key for shows "Not in OpenTMF yet" and is greyed out. For the settings the pack
 binds to a host key (`tmvs.<Key>`), the menu asks OpenTMF once at the start with `shader_host_key_known`: a key it knows
-frees the row, without a new build. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
+frees the row, without a new build; without it the row is locked. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
+OpenTMF 0.4.0 lacks two of them: `OverlapFix` (it has no build order of the blocks, PLUGIN-API 8.6) and `TrailKeepRuns` (left out
+on purpose: earlier runs' trails are a driving line).
 OpenTMF 0a79c9a does not know these; without the function they are the fixed list `kWaiting` in menu_pages.cpp:
 
 - NeonTrail, TrailColor, TrailWidth, TrailTyres, TrailDuration, TrailKeepRuns
-- CasterAlphaTest, GameSkyClouds, OverlapFix
+- CasterAlphaTest, GameSkyClouds, OverlapFix, GameNight, EngineMoon
 - MSAASamples (0 while Anti-aliasing is off), RenderScale, FsrSharpness
 
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:
 
-- real night, moon
 - video export: HDR10 (`VideoHdr`, `VideoHdrPeak`, `VideoHdrWhite`), lens depth of field; the ten keys above and the clips'
   two functions need an OpenTMF that has them
 - photo mode's "Hide editor"

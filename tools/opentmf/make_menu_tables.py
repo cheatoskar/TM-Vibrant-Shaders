@@ -66,6 +66,9 @@ def main():
     assert "HDR" in tips["VideoHdr"] and "HDR" in tips["VideoOwnFrames"]
     tips["VideoHdr"] = '"SDR (blended): mixes several pictures into one video frame, which looks softer.\\nSDR (classic): mixes them as the game does."'
     tips["VideoOwnFrames"] = '"Mixes several pictures into one video frame, which looks softer. Off: mixes them as the game does."'
+    # The moon changes at once there, not with the next map.
+    assert tips["EngineMoon"].endswith(' (next map)"')
+    tips["EngineMoon"] = tips["EngineMoon"].replace(" (next map)", "")
     builtin_block = menu[menu.index("const BuiltInInfo kBuiltIn[] = {"):menu.index("const BuiltInInfo* builtInInfo")]
     builtin = re.findall(r'\{"([^"]+)", ("(?:[^"\\]|\\.)*"), (\d)\}', builtin_block)
     assert len(builtin) == 15, builtin

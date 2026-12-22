@@ -113,6 +113,7 @@ bool drawFieldRow(MenuContext& m, const FieldDef& f, const char* label, bool ena
         if (lockedValue(f) >= 0.0f) fixed.v[fi][0] = lockedValue(f); // < 0: the look's own value
         enabled = false;
     }
+    if (support(f) == Support::WaitsHost) enabled = false; // this OpenTMF does nothing with it
     Look& shown = locked ? fixed : s;
     const bool differs = !locked && !isMachineSetting(f) && differsFromBase(f, s, config.baseline());
     const std::string base = config.basePreset();
@@ -740,7 +741,7 @@ const LockedField* lockedField(const FieldDef& f) {
 }
 // Bound in plugin.json to keys an OpenTMF without shader_host_key_known does not have. A newer one is asked instead.
 const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness",
+                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon",
                                 "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
                                 "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 bool g_keyMissing[kFieldCount] = {}; // the host key is not in this OpenTMF
