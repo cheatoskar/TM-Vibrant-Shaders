@@ -179,6 +179,19 @@ it faster: the OpenAL mixer plays at the sound card's rate and the clip follows 
 - The game pulls the capture once a second (`CaptureDoCapture` takes samples only when 44100 or more
   are there, at most 44100; at the end everything left).
 
+### The wind after the export (`stopExportWind`, read in the code 2026-12-22)
+
+- The wind of a fast camera is sound 12 of `CGameInterface` (+0xd0, made once in `CGameCtnApp::Start`), a loop.
+  `UpdateListener` (TMNF 0x005013a0, TMUF 0x00500f40) sets its volume from the listener's speed, (v / 20.8 m/s)^2 - 1
+  held to 0..1, and is the only one that calls `CAudioSound::Play` and `Stop` on it.
+- During an export it runs from `CGameCtnMediaClipViewer::UpdateCams`. `Viewer::Stop` takes that command away: at
+  once after the frames, and again after the sound pass. Neither `Viewer::Stop` nor `ExitChallenge` stops the
+  sound, and `CAudioPort::Update` only drops sounds that belong to the map (the car's). So with the car driving at the
+  end the loop goes on in the menu. By the code this is the same with the game's sound pass and without the mod; I
+  have not tried it there.
+- The mod calls `CAudioSound::Stop` on it when DoShoot is done and sets the volume to 0. The next `UpdateListener`
+  starts it again when it is needed. The log has the number of sounds and loops playing at the end and 2 s later.
+
 ### The mod's capture device (src/soundcapture.cpp, src/loopback.cpp)
 
 The exe imports the capture functions from OpenAL32.dll (TMNF IAT 00b28384..00b28400, TMUF the
