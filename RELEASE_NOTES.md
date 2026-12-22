@@ -1,6 +1,6 @@
 ## TM Vibrant Shaders 2.3.0 and Horizon modules 2.4.0
 
-A new look for Horror, fixes for night maps, best runs and presets, and the first version for OpenTMF.
+A new look for Horror, fixes for night maps, best runs and presets, no more black edges in VR, and a plugin for OpenTMF (needs OpenTMF 0.4.0).
 
 **All games**
 - **Horror** has a new look: a darker night with more fog, and lamps that stay on. Your headlights still light the road. If it is too much to race in, set *Intensity* to Low.
@@ -14,9 +14,10 @@ A new look for Horror, fixes for night maps, best runs and presets, and the firs
 - **Booster pads at night**: the fog over them was far too bright. It now matches the fog around it.
 - **Discard and Reset preset** no longer switch off the presets per map type.
 - **A preset you pick by hand** holds on that map only. The next map gets the preset of its type again.
+- **VR** (TrackMania Forever OpenXR with *Effects in VR*): no more black edges on distant surfaces. Thanks to [jiink](https://github.com/jiink), who found and fixed it.
 - **From a night look to a day look during a map**: the menu now says that the map's shadows fit after you load the map again.
 
-**OpenTMF 0.4.0 (new)**
+**OpenTMF (new, needs OpenTMF 0.4.0)**
 - TMVS as a plugin for Windows, Linux and Android: the menu (`F8`), the presets with their Intensity levels, your own presets, and share codes that work in the mod and in OpenTMF.
 - **Photo mode** (`F6`) with the compare split, the **video export** settings, and the **split times** with the Session panel.
 - Not in it yet: clips, HDR10 video, lens depth of field in the video export, the fix for overlapping blocks, and the minimap.
@@ -31,7 +32,7 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
 | Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.4.0-horizon.zip` (four modules for Horizon's plugins folder) |
-| OpenTMF | `tmvs-look-2.3.0-windows-x64.zip`, `-linux-x64.zip` or `-android-arm64.zip` |
+| OpenTMF (needs 0.4.0 or newer) | `tmvs-look-2.3.0-windows-x64.zip`, `-linux-x64.zip` or `-android-arm64.zip` |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
 
@@ -49,7 +50,7 @@ Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own
 
 **With the setup:** download `TM-Vibrant-Shaders.zip`, extract it and run `TM-Vibrant-Shaders-Setup.exe`. It also installs into TrackMania 2, Nations ESWC, Sunrise and Original (*Install into another game folder*).
 
-**In OpenTMF (0.4.0 or newer):** open *Mods* in OpenTMF's launcher and install *TM Vibrant Shaders: Look*. Updates come the same way.
+**In OpenTMF (needs 0.4.0 or newer, older versions have no *Mods* page):** open *Mods* in OpenTMF's launcher and install *TM Vibrant Shaders: Look*. Updates come the same way.
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 
