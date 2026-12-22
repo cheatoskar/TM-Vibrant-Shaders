@@ -39,6 +39,16 @@ k = n n in the sub-frame mode, else 1. In the same call it goes on as every late
    the video codec"), ends the export when the previous frame's time reached the clip's end, and
    otherwise repeats 1-2.
 
+**An endless clip ends at once (confirmed, a bug of the game).** State 0 turns the clip's end
+(`CGameCtnMediaClip::StopTimeGet`, s) into ms with `CMwTimer::SecondsToMwTime`: `fistp` to 64 bits, the low
+half kept. A track with *Keep playing* makes the clip's end FLT_MAX once Play was pressed or the clip opened
+again; that doesn't fit and gives 0, so step 3 ends the export in the second call, with one frame written. In my
+tests the video stopped the same way with and without the mod. Without Play on a new clip the end is the
+editor's own time track, 1000 s: the video goes on long after the last block. The mod (`exportBegan` in
+src/engine.cpp, the rule in src/clipend.h) looks after the first call, before that comparison: when the end is
+not after the start, it writes the end of the last block of the player's own tracks to shooter +0x38. The sound
+pass compares with the same field, so it has the same length.
+
 The render that follows (confirmed):
 
 - `CSceneFxSuperSample::FxRender` sets on the CHmsCamera +0x180 = 1 (on), +0x18c / +0x190 = n, n, and

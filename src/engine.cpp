@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <intrin.h>
 #include "blockdetail.h"
+#include "clipend.h"
 #include "grassreach.h"
 #include "misc/minimapblocks.h"
 
@@ -448,6 +449,20 @@ constexpr size_t kShooterNoVideo = 0x14;
 constexpr size_t kShooterClipStart = 0x30;
 constexpr size_t kShooterClipStop = 0x38;
 constexpr size_t kShooterParams = 0x4c;
+// The clip it shoots: +0x20 the CGameCtnMediaClipViewer, its +0x2c the CGameCtnMediaClip (tracks +0x14, a
+// CFastBuffer: count, data; start +0x3c and end +0x40 in s, floats). In the replay editor that clip is a copy
+// (CGameCtnMediaTracker::PreviewClipCreate) with the editor's own tracks added (the car's ghost, a time track from
+// -1000 to 1000 s, a camera when the clip has none). The player's clip itself is the tracker's +0xac, the tracker's
+// shooter +0x408. A CGameCtnMediaTrack has its blocks at +0x1c (a CFastBuffer too).
+// A block's StartGet and EndGet (s) are virtual. Read in the disassembly of both builds.
+constexpr size_t kShooterViewer = 0x20;
+constexpr size_t kViewerClip = 0x2c;
+constexpr size_t kClipTracksBuffer = 0x14, kClipStopTime = 0x40;
+constexpr size_t kTrackBlocks = 0x1c;
+constexpr size_t kTrackerClip = 0xac, kTrackerShooter = 0x408;
+constexpr size_t kBlockStartGet = 0x98, kBlockEndGet = 0xa4; // vtable offsets
+// DoShoot's fiber context (+0x04 its state): this one means it took a step of the video and goes on next frame.
+constexpr int kShootStepped = 0x13e;
 constexpr size_t kVideoParamsSize = 0x3c;
 // CMwCmdBufferCore::EnableFixedTickTime(enable, ms, fraction): while +0x38 or +0x3c is set,
 // each Run() advances the game's clock by +0x38 ms plus +0x3c / 2^31 ms instead of the real
@@ -1293,12 +1308,30 @@ void __fastcall updateCamsDetour(void* self, void* edx) {
     g_updateCams(self, edx);
 }
 
+// Whether DoShoot's fiber stands between two steps of the video (not its dialog, the sound pass or the end).
+bool shootStepped(const void* fiber) {
+    __try {
+        if (!fiber || !readable(fiber, sizeof(void*))) return false;
+        const BYTE* context = *static_cast<const BYTE* const*>(fiber);
+        if (!context || reinterpret_cast<intptr_t>(context) == -1 || !readable(context, 8)) return false; // not begun, finished
+        return *reinterpret_cast<const int*>(context + 4) == kShootStepped;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void exportBegan(void* shooter); // logs the clip's start and end, gives an endless clip its end (below, by raceKind)
+
 // Runs once per frame while the export shoots (a fiber that is resumed every frame).
 void __fastcall doShootDetour(void* self, void* edx, void* fiber) {
     markCinematic(4);
     g_shooter = self;
     g_shootFrame = g_engineFrames;
+    const bool stepping = shootStepped(fiber);
     g_doShoot(self, edx, fiber);
+    // The call that took the video's first step also set the clip's start and end. The end is first compared in
+    // the next call (also with sub-frames, where a step is one sample), and by the sound pass after the frames.
+    if (!stepping && shootStepped(fiber)) exportBegan(self);
 }
 
 // --- The video export's file ------------------------------------------------
@@ -6245,6 +6278,123 @@ RaceKind kindOfRace(const void* race) {
     if (!isRace) return RaceKind::Unknown; // not a race at all: the field is not where expected
     return race1 ? RaceKind::Solo : RaceKind::Other;
 }
+
+// --- The video export of an endless clip (src/clipend.h) ----------------------
+
+// The object is of this class (or, with `derived`, of one that derives from it).
+bool isOfClass(const void* nod, const char* name, bool derived = false) {
+    const BYTE* info = classInfoOf(nod);
+    for (int depth = 0; info && depth < 32; depth++) {
+        const char* n = classInfoName(info);
+        if (!n) return false;
+        if (!strcmp(n, name)) return true;
+        if (!derived || !readable(info + kClassInfoParent, sizeof(void*))) return false;
+        info = *reinterpret_cast<const BYTE* const*>(info + kClassInfoParent);
+    }
+    return false;
+}
+
+// A virtual function of a media block that returns a time (s). Null when it is not the game's own code.
+using BlockTimeFn = float(__fastcall*)(const void*, void*);
+BlockTimeFn blockTimeFn(const void* block, size_t offset) {
+    const BYTE* table = *static_cast<const BYTE* const*>(block);
+    if (!readable(table + offset, sizeof(void*))) return nullptr;
+    BYTE* fn = *reinterpret_cast<BYTE* const*>(table + offset);
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!fn || !VirtualQuery(fn, &mbi, sizeof(mbi)) || mbi.AllocationBase != GetModuleHandleW(nullptr)) return nullptr;
+    return reinterpret_cast<BlockTimeFn>(fn);
+}
+
+// The objects of a CFastBuffer of references. False: not such a buffer.
+bool fastBuffer(const BYTE* at, DWORD most, const BYTE* const*& items, DWORD& count) {
+    count = *reinterpret_cast<const DWORD*>(at);
+    items = *reinterpret_cast<const BYTE* const* const*>(at + 4);
+    if (!count) return true;
+    return count <= most && items && readable(items, count * sizeof(void*));
+}
+
+// Adds up the clip's blocks (inside __try). False: something is not the class expected, nothing is to be changed.
+bool clipBlocks(const BYTE* clip, clipend::Pick& pick) {
+    if (!isOfClass(clip, "CGameCtnMediaClip") || !readable(clip, kClipStopTime + sizeof(float))) return false;
+    const BYTE* const* tracks = nullptr;
+    DWORD trackCount = 0;
+    if (!fastBuffer(clip + kClipTracksBuffer, 4096, tracks, trackCount)) return false;
+    for (DWORD t = 0; t < trackCount; t++) {
+        const BYTE* track = tracks[t];
+        if (!track) continue;
+        if (!isOfClass(track, "CGameCtnMediaTrack") || !readable(track, kTrackBlocks + 8)) return false;
+        const BYTE* const* blocks = nullptr;
+        DWORD blockCount = 0;
+        if (!fastBuffer(track + kTrackBlocks, 65536, blocks, blockCount)) return false;
+        for (DWORD i = 0; i < blockCount; i++) {
+            const BYTE* block = blocks[i];
+            if (!block) continue;
+            if (!isOfClass(block, "CGameCtnMediaBlock", true)) return false;
+            const BlockTimeFn endGet = blockTimeFn(block, kBlockEndGet);
+            if (!endGet) return false;
+            clipend::Block b;
+            b.end = endGet(block, nullptr);
+            b.time = isOfClass(block, "CGameCtnMediaBlockTime");
+            if (b.time) {
+                const BlockTimeFn startGet = blockTimeFn(block, kBlockStartGet);
+                if (!startGet) return false;
+                b.start = startGet(block, nullptr);
+            }
+            pick.add(b);
+        }
+    }
+    return true;
+}
+
+bool g_exportWithoutEnd = false; // the last export ended at once and got no end (takeExportWithoutEnd)
+
+void exportBegan(void* self) {
+    g_exportWithoutEnd = false;
+    if (!g_build) return; // hooked in Nations and United Forever only
+    BYTE* shooter = static_cast<BYTE*>(self);
+    __try {
+        if (!readable(shooter, kShooterParams + sizeof(void*))) return;
+        const DWORD start = *reinterpret_cast<const DWORD*>(shooter + kShooterClipStart);
+        DWORD& stop = *reinterpret_cast<DWORD*>(shooter + kShooterClipStop);
+        const BYTE* viewer = *reinterpret_cast<const BYTE* const*>(shooter + kShooterViewer);
+        const BYTE* clip = nullptr;
+        if (isOfClass(viewer, "CGameCtnMediaClipViewer") && readable(viewer, kViewerClip + sizeof(void*)))
+            clip = *reinterpret_cast<const BYTE* const*>(viewer + kViewerClip);
+        if (!isOfClass(clip, "CGameCtnMediaClip") || !readable(clip, kClipStopTime + sizeof(float))) clip = nullptr;
+        char raw[48] = "not found";
+        if (clip) snprintf(raw, sizeof(raw), "%g s", *reinterpret_cast<const float*>(clip + kClipStopTime));
+        TMVS_LOG("engine: video export: the clip runs from %lu to %lu ms (its own end: %s)", start, stop, raw);
+        if (!clipend::endsAtOnce(start, stop)) return;
+
+        // The game would end the export after one step. In the replay editor: the player's own clip, without the
+        // tracks the editor adds to the copy it shoots. A replay exported from the menu has no such tracks.
+        const BYTE* own = clip;
+        const BYTE* tracker = static_cast<const BYTE*>(currentMediaTracker());
+        if (tracker && readable(tracker, kTrackerShooter + sizeof(void*)) &&
+            *reinterpret_cast<const BYTE* const*>(tracker + kTrackerShooter) == shooter)
+            own = *reinterpret_cast<const BYTE* const*>(tracker + kTrackerClip);
+        clipend::Pick pick;
+        if (!own || !clipBlocks(own, pick)) {
+            TMVS_LOG("engine: video export: the clip's end is not after its start and its tracks can't be read: left as it is");
+            g_exportWithoutEnd = true;
+            return;
+        }
+        const DWORD end = clipend::stopFor(start, stop, pick);
+        if (end == stop) {
+            TMVS_LOG("engine: video export: the clip has no end (%d blocks, %d of them endless, %d the editor's), so the game stops at once. "
+                     "Turn off Keep playing on its tracks and press Play once, then export again",
+                     pick.blocks, pick.endless, pick.helpers);
+            g_exportWithoutEnd = true;
+            return;
+        }
+        stop = end;
+        TMVS_LOG("engine: video export: the clip is endless (Keep playing), the game would stop at once: it ends with its last block now, at "
+                 "%lu ms (%d blocks, %d of them endless, %d the editor's)",
+                 end, pick.blocks, pick.endless, pick.helpers);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        TMVS_LOG("engine: video export: the clip can't be read, its end stays as it is");
+    }
+}
 } // namespace
 
 RaceKind raceKind() {
@@ -7511,6 +7661,12 @@ bool setVideoSound(bool on) {
         return false;
     }
     return true;
+}
+
+bool takeExportWithoutEnd() {
+    const bool was = g_exportWithoutEnd;
+    g_exportWithoutEnd = false;
+    return was;
 }
 
 bool videoFileHooked() {

@@ -6372,6 +6372,8 @@ void updateVideoExport() {
         videofile::steppedFrame(v.step);
     } else if (!running) {
         videofile::noExport();
+        // Shown after the export: never in its frames.
+        if (engine::takeExportWithoutEnd()) photo::notify("This clip has no end. Turn off Keep playing, press Play once, then export again.", 12);
     }
     const bool on = Config::get().settings.videoExportBest && running;
     ExportStats& stats = g_exportStats;
