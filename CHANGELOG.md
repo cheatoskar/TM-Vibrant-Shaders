@@ -3,7 +3,7 @@
 ## 2.3.0 and modules 2.4.0 (unreleased)
 
 **Changed (all games)**
-- **Horror, new at every Intensity level**: a darker night with more fog, and lamps that stay on. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
+- **Horror, new at every Intensity level**: a darker night with more fog, and lamps that stay on. Your headlights still light the road. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
 
 **Fixed (all games)**
 - **Split times: a run seen only from the middle is no best run** (Forever, ESWC, Sunrise, Original): with *Split times* switched on in the middle of a run (or off and on again across a restart) the finish was saved as your best run without its first checkpoints, and every later comparison was a row off. Such a run now counts for the session's finish times only. `tmvs.log`: `seen only from the middle: not saved`.

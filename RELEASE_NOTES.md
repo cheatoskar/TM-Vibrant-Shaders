@@ -1,9 +1,9 @@
 ## TM Vibrant Shaders 2.3.0 and Horizon modules 2.4.0
 
-A new Horror preset, fixes for night maps, best runs and presets, and the first version for OpenTMF.
+A new look for Horror, fixes for night maps, best runs and presets, and the first version for OpenTMF.
 
 **All games**
-- **Horror** is new: a darker night with more fog, and lamps that stay on. If it is too much to race in, set *Intensity* to Low.
+- **Horror** has a new look: a darker night with more fog, and lamps that stay on. Your headlights still light the road. If it is too much to race in, set *Intensity* to Low.
 - **Your presets**: *Discard* and *Reset preset* work again after you deleted the preset in use. Long names with special characters no longer break.
 - **Set as Author's Shader** no longer removes your own text from the map's comments when an old code in them is damaged.
 
