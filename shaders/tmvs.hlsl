@@ -3905,9 +3905,10 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
     if (u_SunView.w > 0.5) fogColor += sunScatter(rd, u_Atmo.z * 0.6) * daylight * volume.a;
     // At night under our sky the haze is our sky's colour at the horizon (before the night's
     // darkening below, hence the division): the far sea ran into the sky without a grey stripe.
+    // Booster pads (selfLit) skip that darkening, so their haze is not divided either.
     if (!gameLight && u_Sky.y > 0.0 && u_Sky.x > 0.5) {
         float4 haze = nightHaze(float3(rd.x, 0.0, rd.z), daylight, skyAvg);
-        fogColor = lerp(fogColor, haze.rgb / lerp(1.0, 0.16, u_Sky.y), u_Sky.y);
+        fogColor = lerp(fogColor, haze.rgb / lerp(lerp(1.0, 0.16, u_Sky.y), 1.0, selfLit), u_Sky.y);
         fogAmount = max(fogAmount, 0.6 * horizonGlow(rd.y) * smoothstep(300.0, 1500.0, dist) * u_Sky.y);
     }
     c = lerp(c, fogColor, saturate(fogAmount));
