@@ -1877,6 +1877,24 @@
         "description": "Photo mode (src/config.h:139). Not part of the looks."
       },
       {
+        "name": "SplitPhotoLabels",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Photo labels",
+        "host": "tmvs.SplitPhotoLabels",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
+        "name": "MapFileNames",
+        "type": "bool",
+        "default": true,
+        "group": "Photo mode",
+        "label": "Map names",
+        "host": "tmvs.MapFileNames",
+        "description": "Photo mode (src/config.h:139). Not part of the looks."
+      },
+      {
         "name": "Lut",
         "type": "lut",
         "default": -1,

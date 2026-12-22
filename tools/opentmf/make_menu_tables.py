@@ -83,7 +83,7 @@ def main():
     assert len(raw) == 15 and kept, "run tools/presetdump.cpp with --raw and --kept first"
     keys = {f["key"] for f in every}
     for name in pack:
-        assert name in keys or name in ("Lut", "LutAmount", "Enabled", "DebugView") or name.startswith("Photo"), "pack param without a TMVS field: " + name
+        assert name in keys or name in ("Lut", "LutAmount", "Enabled", "DebugView", "SplitPhotoLabels", "MapFileNames") or name.startswith("Photo"), "pack param without a TMVS field: " + name
     passes = [q["name"] for q in manifest["shader"]["passes"] if "name" in q]
     luts = [l["name"] for l in manifest["shader"]["luts"]]
 

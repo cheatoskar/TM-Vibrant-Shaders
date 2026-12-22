@@ -512,6 +512,35 @@ typedef struct OtmfModPack {
     const char* path;        /* full path of the ZIP */
 } OtmfModPack;
 
+#define OTMF_PHOTO_AVAILABLE 1u  /* photo mode can come on now (a race or replay on screen, no split screen) */
+#define OTMF_PHOTO_ACTIVE    2u  /* photo mode is on */
+#define OTMF_PHOTO_BUSY      4u  /* a photo is being taken: hide windows, photo_set answers BUSY */
+#define OTMF_PHOTO_FOCUS_SET 8u  /* focus on a clicked point, else automatic */
+#define OTMF_PHOTO_SPLIT     16u /* compare split on (kept while photo mode is off) */
+#define OTMF_PHOTO_SWAP      32u /* the other side is on the right */
+
+/* TMVS photo mode for its panel (fill rule 2; out->size set by the plugin), docs/PLUGIN-API.md 8.6a. */
+typedef struct OtmfPhotoState {
+    uint32_t size;
+    uint32_t flags;       /* OTMF_PHOTO_* */
+    float zoom;           /* 1..8 */
+    float aperture;       /* 0..1 as PhotoDof; f-number = 1.4 * (16 / 1.4)^(1 - aperture) */
+    float split_at;       /* the line, 0..1 of the 3D view from its left */
+    float view_x, view_y, view_w, view_h; /* the 3D view in the window, 0..1; now always 0, 0, 1, 1 */
+    uint32_t tile, tiles; /* large photo: tiles done and in all, else 0 */
+    char split_look[64];  /* the other side's look, "" = the game's image; cut like get_string */
+} OtmfPhotoState;
+
+/* photo_set: what */
+#define OTMF_PHOTO_SET_ZOOM        1u /* value 1..8; photo mode on */
+#define OTMF_PHOTO_SET_APERTURE    2u /* value 0..1, until the package's PhotoDof changes */
+#define OTMF_PHOTO_SET_CLEAR_FOCUS 3u /* back to the automatic focus; photo mode on */
+#define OTMF_PHOTO_SET_SPLIT       4u /* value 0 or 1; 1 also brings photo mode on */
+#define OTMF_PHOTO_SET_SPLIT_AT    5u /* value 0..1 */
+#define OTMF_PHOTO_SET_SPLIT_SWAP  6u /* value 0 or 1 */
+#define OTMF_PHOTO_SET_SPLIT_LOOK  7u /* text: NULL or "" the game's image, a look of the package, or a look file's text */
+#define OTMF_PHOTO_LOOK_TEXT_MAX   65536u /* bytes of such a text */
+
 typedef struct OtmfHostApi {
     uint32_t size;
     uint32_t abi;
@@ -680,6 +709,17 @@ typedef struct OtmfHostApi {
      * every call: call it when a page opens, not every frame. 0 without "shader" (with OTMF_CAP_SHADER) and off
      * the main thread. */
     int32_t (*get_mod_packs)(OtmfPluginHandle plugin, OtmfModPack* out, int32_t capacity);
+    /* TMVS photo mode (shader), docs/PLUGIN-API.md 8.6a: its state for a panel, and what the panel switches. Settings
+     * TMVS keeps in its ini (PhotoAuto, PhotoTiles, SplitPhotoLabels ...) stay params with a "tmvs." host key. The keys
+     * (F6, F12, wheel) and the messages are the host's. Main thread.
+     * photo_set works from the next frame, photo_get_state shows it at once. value is used by the entries that name it,
+     * text by SPLIT_LOOK only. A look as text is a file of looks/ (Key=Value) with the name shown in photos under
+     * [Info] Name=. INVALID_ARG: unknown `what`, a value that is not finite, an unknown look, a text without a name,
+     * over OTMF_PHOTO_LOOK_TEXT_MAX, with a line or value that cannot be read, or without any param of the package;
+     * nothing changes then. WRONG_STATE when photo mode is off or cannot come on, BUSY while a photo is taken,
+     * NOT_SUPPORTED for SPLIT_LOOK without a shader section, PERMISSION, WRONG_THREAD. */
+    OtmfResult (*photo_get_state)(OtmfPluginHandle plugin, OtmfPhotoState* out);
+    OtmfResult (*photo_set)(OtmfPluginHandle plugin, uint32_t what, float value, const char* text);
 } OtmfHostApi;
 
 /* ------------------------------------------------------------------ plugin side -------------------- */

@@ -95,12 +95,14 @@ EXTRA_HOST_PARAMS = [
      "description": "Studio's Debug view (src/menu.cpp:55 kDebugViews, 0 = final image). Not part of the looks."},
 ] + [
     # Photo mode (OpenTMF 97c8c9f runs it, F6): settings.ini [General] in TMVS (config.h:139-145), so not part of the looks.
+    # SplitPhotoLabels and MapFileNames: names in and of the photos.
     {"name": n, "type": t, "default": d, **({"min": lo, "max": hi} if t != "bool" else {}), "group": "Photo mode", "label": l,
      "host": "tmvs." + n, "description": "Photo mode (src/config.h:139). Not part of the looks."}
     for n, t, d, lo, hi, l in (
         ("PhotoAuto", "bool", False, 0, 1, "Auto photo mode"), ("PhotoHideHud", "bool", True, 0, 1, "Hide HUD"),
         ("PhotoHideCar", "bool", False, 0, 1, "Hide car"), ("PhotoTiles", "int", 2, 2, 4, "Hi-res photo"),
-        ("PhotoDof", "float", 0.5, 0.0, 1.0, "Aperture"))
+        ("PhotoDof", "float", 0.5, 0.0, 1.0, "Aperture"), ("SplitPhotoLabels", "bool", True, 0, 1, "Photo labels"),
+        ("MapFileNames", "bool", True, 0, 1, "Map names"))
 ]
 SCREEN_KEYS = {k for k, _, _ in PARAMS}
 WORLD_KEYS = [k for k in HOST_KEYS if k not in SCREEN_KEYS]
