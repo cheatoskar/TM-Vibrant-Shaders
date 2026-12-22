@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 and modules 2.4.0 (unreleased)
+
+**Added (OpenTMF)**
+- **TMVS for OpenTMF 0.4.0**, the open rebuild of TrackMania Nations/United Forever, on Windows, Linux and Android: a plugin with the F8 menu (presets with pictures, Intensity, presets per map type, Customize and Studio, your own presets, share codes) and my passes and looks as a shader pack. The presets and their levels have the same values as in the mod, and share codes work in both. It carries the mod's version number from now on. Files: `tmvs-look-2.3.0-<platform>.zip`. What it does not have: [opentmf/README.md](opentmf/README.md).
+
+**Changed**
+- **Horror**: darker, and the fog is thicker and starts close to the car. The lamps are weaker but no longer off at Extreme, and the headlights' beam is dimmer, so the fog in front of the car is no white wall. Every Intensity level has its own values, from Low to Extreme. Looks stored in a map (`[TMVS:...]`) and your own presets stay as they are.
 
 **Fixed (TMNF, TMUF)**
+- **Booster pads in the night fog**: under the mod's night sky the fog over a booster pad came out up to 6 times too bright, a pale patch with a hard edge, worst in thick fog (Horror on Island's turbo road). It now has the same colour as the fog around it; the pads keep their glow.
 - **Discard and Reset preset keep the presets per map type**: *Discard* (Shaders and Customize pages) and *Reset preset* (Studio) counted as picking the preset by hand, and a hand pick held on every map until the *Use map type presets* button on the Maps page: on a night map no Night look came. They now only undo your changes; the presets per map type stay as set on the Maps page.
 - **A preset picked by hand holds on that map only**: also when the map is loaded again (restart, its replays, the video export). The next map with another UID gets its map type's preset again (a pick in the menu with no map open holds on the next map). `tmvs.log`: `config: another map: the pick ... ends`.
 - **Night look to day look during a map**: the map's shadows (its lightmap) are baked at load with the light of that moment, at a forced midnight with the moon's (or the black hole's) direction, so after switching to a day look the sun fell on the night's shadows: parts of the map without sun until it was loaded again (my test 2026-12-20, IslandA1, Neon/Black hole -> Realistic). The sky, sun and fog still switch at once; the *Shaders* and *Maps* pages now say that the shadows fit after the next load of the map, and the log says so too (`engine: the lightmap stays as baked at load ...`). A bake at a forced midnight is no longer saved to the game's lightmap cache, where it would have come back on later day loads of the map.

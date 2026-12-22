@@ -1,14 +1,18 @@
-## TM Vibrant Shaders 2.2.0 and Horizon modules 2.3.0
+## TM Vibrant Shaders 2.3.0 and Horizon modules 2.4.0
 
-The video export renders the game's sound with the frames, and the hotkeys work next to RivaTuner.
+A darker Horror, fixes for night maps and presets, and the first version for OpenTMF.
+
+**All games**
+- **Horror** is darker, and the fog is thicker and starts close to the car. The lamps stay on, weaker the higher the Intensity. If it is too much to race in, set *Intensity* to Low or Medium.
 
 **Nations/United Forever**
-- **Rendered sound** (*Video* page, *Render sound*, on by default): the game's sound is mixed while the video's frames render, in step at any render speed, with no sound pass after the frames. The mod's rain and thunder are in it too.
-- For this the game's sound plays through OpenAL Soft (`soft_oal.dll`, comes with the setup, the ModLoader and the Horizon modules). You may hear the game's reverb, which Windows' default sound device never played. It takes effect at the next game start; switch it off for the game's own sound output.
+- **Booster pads at night**: the fog over them was far too bright, a pale patch with a hard edge. It now matches the fog around it.
+- **Discard and Reset preset** only undo your changes. They no longer switch off the presets per map type.
+- **A preset you pick by hand** holds on that map only. The next map gets the preset of its type again.
+- **From a night look to a day look during a map**: the menu now says that the map's shadows fit after you load the map again.
 
-**All Direct3D 9 games (Forever, ESWC, Sunrise, Original)**
-- **Hotkeys with RivaTuner / MSI Afterburner**: F8, F7 and the other keys work while RivaTuner's overlay runs.
-- **No drop-outs next to RivaTuner and Horizon Host**: the menu and the keys no longer stop a few seconds after the start, and the video export no longer hangs.
+**OpenTMF 0.4.0 (new)**
+- TMVS as a plugin for Windows, Linux and Android: the menu, the presets with their Intensity levels, your own presets and share codes, which also work between the mod and OpenTMF. It does not have everything the mod has yet: [what is missing](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/opentmf/README.md).
 
 Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.log`, Sunrise `tmvs-sunrise.log`, Original `tmvs-original.log`, TrackMania 2 `Documents\ManiaPlanet\TMVS\tmvs-mp.log`).
 
@@ -19,7 +23,8 @@ Tell me what breaks (with `Documents\TrackMania\TMVS\tmvs.log`; ESWC `tmvs-eswc.
 | You play | Download |
 |---|---|
 | Nations/United Forever, Nations ESWC, Sunrise, Original, TrackMania 2, without Horizon Client | `TM-Vibrant-Shaders.zip` (setup), or `TMVibrantShaders.dll` alone |
-| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.3.0-horizon.zip` (four modules for Horizon's plugins folder) |
+| Nations/United Forever, Nations ESWC, Sunrise, Original, with Horizon Client | `TMVS-2.4.0-horizon.zip` (four modules for Horizon's plugins folder) |
+| OpenTMF | `tmvs-look-2.3.0-windows-x64.zip`, `-linux-x64.zip` or `-android-arm64.zip` |
 
 Not both in the same game: with the standalone mod and the modules installed, only one runs.
 
@@ -39,4 +44,4 @@ Then tick *TM Vibrant Shaders* in your profile. New versions arrive on their own
 
 In the game `F8` opens the menu and `F7` turns the effects on and off. Step by step: [installation guide](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/install.md) ([Deutsch](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/docs/INSTALL_DE.md)).
 
-What 2.1 brought: [2.1.0](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.0) and [2.1.1](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.1.1). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
+What 2.2 brought: [2.2.0](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/tag/v2.2.0). All changes: [changelog](https://github.com/cheatoskar/TM-Vibrant-Shaders/blob/{{TAG}}/CHANGELOG.md).
