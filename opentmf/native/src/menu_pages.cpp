@@ -86,10 +86,11 @@ bool confirm(const char* title, const std::string& question, const char* yes) { 
 // HDR10 video: OpenTMF's exporter has none yet, so it is not among the choices. A pack that binds VideoHdr brings it back.
 bool canHdr10() { return support(kFields[F_VideoHdr]) == Support::Works; }
 
+// The setting that decides what a row can do. Dynamic range is one row for two settings; without HDR10 it is VideoOwnFrames alone.
+const FieldDef& askedField(const FieldDef& f) { return same(f.key, "VideoHdr") && !canHdr10() ? kFields[F_VideoOwnFrames] : f; }
+
 // A row's status: the hint OpenTMF needs, a locked state's note.
 const char* statusOf(const FieldDef& f) {
-    // Dynamic range is one row for two settings; without HDR10 it is VideoOwnFrames alone.
-    if (same(f.key, "VideoHdr") && !canHdr10()) return statusOf(kFields[F_VideoOwnFrames]);
     switch (support(f)) {
         case Support::NeedsHost:
         case Support::WaitsHost: return kNeedsHost;
@@ -106,16 +107,18 @@ bool drawFieldRow(MenuContext& m, const FieldDef& f, const char* label, bool ena
     if (!label) label = f.label;
     const int fi = indexOf(f);
     const FieldId id = static_cast<FieldId>(fi);
-    const char* note = statusOf(f);
-    const bool locked = support(f) == Support::Locked;
+    const FieldDef& asked = askedField(f);
+    const Support can = support(asked);
+    const char* note = statusOf(asked);
+    const bool locked = can == Support::Locked;
     Look fixed = s; // a locked setting shows OpenTMF's one state; the look (and its share code) keeps its own value
     if (locked) {
         if (lockedValue(f) >= 0.0f) fixed.v[fi][0] = lockedValue(f); // < 0: the look's own value
         enabled = false;
     }
-    if (support(f) == Support::WaitsHost) enabled = false; // this OpenTMF does nothing with it
+    if (can != Support::Works) enabled = false; // this OpenTMF does nothing with it
     Look& shown = locked ? fixed : s;
-    const bool differs = !locked && !isMachineSetting(f) && differsFromBase(f, s, config.baseline());
+    const bool differs = can == Support::Works && !isMachineSetting(f) && differsFromBase(f, s, config.baseline());
     const std::string base = config.basePreset();
     bool changed = false, hovered = false;
     ui::g_pickHovered = false;
@@ -303,10 +306,16 @@ void edited(MenuContext& m, bool look) {
     if (look) m.config->lookEdited();
 }
 
-// A value of the Misc page, plain widgets as there: saved under its key, needs OpenTMF.
+// A plain widget that needs OpenTMF: grey and locked.
 struct Greyed {
-    Greyed() { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); }
-    ~Greyed() { ImGui::PopStyleColor(); }
+    Greyed() {
+        ImGui::BeginDisabled();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
+    ~Greyed() {
+        ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+    }
 };
 void hostTip(const char* tip) {
     const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
@@ -691,10 +700,24 @@ const VideoPreset kVideoLooks[] = {
      },
      [](const Look& s) { return s[F_VideoShutter] > 179.0f && s[F_VideoShutter] < 181.0f && s.i(F_VideoAspect) == 2 && s.on(F_VideoLensDof); }},
 };
+// Whether OpenTMF knows a host key the preset sets. Video grain has none: it is in the pack, and does nothing without the export.
+bool presetWorks(const VideoPreset& p) {
+    Look a, b;
+    for (int i = 0; i < kFieldCount; i++) {
+        a.v[i][0] = -1.0f;
+        b.v[i][0] = -2.0f;
+    }
+    p.apply(a);
+    p.apply(b);
+    for (int i = 0; i < kFieldCount; i++) {
+        if (a.v[i][0] == b.v[i][0] && kFields[i].hostKey && support(kFields[i]) == Support::Works) return true;
+    }
+    return false;
+}
 void videoPresetRow(MenuContext& m, const VideoPreset* presets, size_t count) {
     for (size_t i = 0; i < count; i++) {
         if (i) ImGui::SameLine();
-        const bool off = same(presets[i].name, "HDR10") && !canHdr10();
+        const bool off = !presetWorks(presets[i]) || (same(presets[i].name, "HDR10") && !canHdr10());
         ImGui::BeginDisabled(off);
         if (chip(m, presets[i].name, !off && presets[i].matches(m.config->settings))) {
             presets[i].apply(m.config->settings);
@@ -1425,7 +1448,7 @@ void drawPacksPage(MenuContext& m) {
 }
 
 // --- Misc (src/misc/misc.cpp:432) ----------------------------------------------------------------------------------------
-// A value of the minimap: saved under its key, needs OpenTMF.
+// A value of the minimap: needs OpenTMF, so the row shows it and is locked (its note does that).
 bool waitingSwitch(MenuContext& m, const char* key, const char* label, bool fallback, const char* tip) {
     bool v = m.config->value(key, fallback ? 1.0f : 0.0f) != 0.0f;
     if (ui::switchRow(label, &v, tip, kNeedsHost)) m.config->setValue(key, v ? 1.0f : 0.0f);

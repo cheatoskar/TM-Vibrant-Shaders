@@ -729,14 +729,18 @@ bool switchRow(const char* label, bool* value, const char* tip, const char* note
         rowBegin(r, label, note);
         rowControl(r);
         int v = *value ? 1 : 0;
+        ImGui::BeginDisabled(note != nullptr);
         flipped = cycler("##on", &v, kOffOn, 2, ImVec2(r.controlW, ImGui::GetFrameHeight()));
+        ImGui::EndDisabled();
         if (flipped) *value = v != 0;
         if (rowEnd(r, ImGui::IsItemFocused())) explain(nullptr, label, tip, note);
         ImGui::PopID();
         return flipped;
     }
     resetButton(false, ""); // the reset column of the settings' rows (empty): the switches line up
+    ImGui::BeginDisabled(note != nullptr);
     flipped = toggle("switch", value);
+    ImGui::EndDisabled();
     bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
@@ -756,13 +760,17 @@ bool choiceRow(const char* label, int* value, const char* const* items, int coun
         Row r;
         rowBegin(r, label, note);
         rowControl(r);
+        ImGui::BeginDisabled(note != nullptr);
         changed = cycler("##choice", value, items, count, ImVec2(r.controlW, ImGui::GetFrameHeight()));
+        ImGui::EndDisabled();
         if (rowEnd(r, ImGui::IsItemFocused())) explain(nullptr, label, tip, note);
     } else {
         rowIndent();
         g_pickHovered = false;
         if (note) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::BeginDisabled(note != nullptr);
         changed = pick(label, value, items, count);
+        ImGui::EndDisabled();
         if (note) ImGui::PopStyleColor();
         const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || g_pickHovered;
         noteAfter(note);
@@ -780,7 +788,9 @@ bool anySlider(const char* label, void* value, bool isInt, float mn, float mx, c
         Row r;
         rowBegin(r, label, note);
         rowControl(r);
+        ImGui::BeginDisabled(note != nullptr);
         changed = themeSlider("##v", value, isInt, mn, mx, format, r.controlW);
+        ImGui::EndDisabled();
         if (rowEnd(r, ImGui::IsItemFocused() || ImGui::IsItemActive())) explain(nullptr, label, tip, note);
     } else {
         rowIndent();
@@ -788,14 +798,19 @@ bool anySlider(const char* label, void* value, bool isInt, float mn, float mx, c
         if (exchange()) {
             const float w = ImGui::CalcItemWidth();
             ImGui::GetCurrentContext()->NextItemData.ClearFlags();
+            ImGui::BeginDisabled(note != nullptr);
             changed = themeSlider("##v", value, isInt, mn, mx, format, w);
+            ImGui::EndDisabled();
+            g_pickHovered |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
             if (note) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             labelAfter(label);
             if (note) ImGui::PopStyleColor();
         } else {
             if (note) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::BeginDisabled(note != nullptr);
             changed = isInt ? ImGui::SliderInt(label, static_cast<int*>(value), static_cast<int>(mn), static_cast<int>(mx), format)
                             : ImGui::SliderFloat(label, static_cast<float*>(value), mn, mx, format);
+            ImGui::EndDisabled();
             if (note) ImGui::PopStyleColor();
         }
         const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || g_pickHovered;
@@ -859,9 +874,11 @@ bool stadiumSection(const PanelDef& def) {
         if (open) draw->AddTriangleFilled(ImVec2(m.x - a, m.y - a * 0.5f), ImVec2(m.x + a, m.y - a * 0.5f), ImVec2(m.x, m.y + a * 0.6f), c);
         else draw->AddTriangleFilled(ImVec2(m.x - a * 0.5f, m.y - a), ImVec2(m.x - a * 0.5f, m.y + a), ImVec2(m.x + a * 0.6f, m.y), c);
     }
-    ImGui::PopID();
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
-    return open && def.body();
+    // Inside the section's id: the split times and the minimap both have an "Opacity", and one moved the other.
+    const bool changed = open && def.body();
+    ImGui::PopID();
+    return changed;
 }
 
 bool panel(const PanelDef& def) {

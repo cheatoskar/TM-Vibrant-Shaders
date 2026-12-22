@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -772,6 +773,7 @@ OtmfPluginCallbacks start(OtmfHostApi& host) {
 #include "race_part.h"
 #include "photo_part.h"
 #include "video_part.h"
+#include "lock_part.h"
 #include "together_part.h"
 #include "review_part.h"
 
@@ -1524,6 +1526,7 @@ int main(int argc, char** argv) {
     hostListTests();
     videoTests();
     clipsTests();
+    lockTests();
     togetherTests();
     switchedOffClipsTests();
     raceTests();
