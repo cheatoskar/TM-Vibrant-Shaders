@@ -146,9 +146,25 @@ void slotTests(const OtmfPluginCallbacks& cb) {
     g_widgetHidden = true;
     frame(cb, 2);
     check(!drawn("Split times##tmvs") && !drawn("Session##tmvs"), "hidden there: hidden");
+    // OpenTMF draws a hidden widget as a tab: a line of text there, and the place on the screen stays as it was.
+    const ImVec2 line = ImGui::CalcTextSize("Options: F8, Misc.");
+    for (int tab : {1, 2}) {
+        g_widgetTab = tab;
+        g_widgetTabText = ImVec2();
+        g_metrics.page_w = 900.0f;
+        g_metrics.page_h = 600.0f;
+        frame(cb, 3);
+        const std::string where = tab == 1 ? "its tab in the Mods menu" : "its tab in the free window";
+        check(std::fabs(g_widgetTabText.x - line.x) < 1.0f && std::fabs(g_widgetTabText.y - line.y) < 1.0f, where + ": the line where the options are");
+        check(!drawn("Split times##tmvs") && !drawn("Session##tmvs"), where + ": the windows stay hidden");
+    }
+    g_widgetTab = 0;
+    // page_w keeps the last page's width after the menu is closed (otmf_host.cpp:655): it says nothing about this draw call.
     g_widgetHidden = false;
     frame(cb, 2);
-    check(drawn("Split times##tmvs"), "and back");
+    check(drawn("Split times##tmvs") && drawn("Session##tmvs") && inWidget(), "back on the screen after a page was drawn in the Mods menu");
+    frame(cb, 60);
+    check(drawn("Split times##tmvs") && inWidget() && g_widgetSize.y > split->Size.y, "and it stays");
     tmvs_test_value("Misc.SplitX", -1.0f);
     tmvs_test_value("Misc.SplitAttached", 0.0f); // "Automatic place" off
     frame(cb, 2);

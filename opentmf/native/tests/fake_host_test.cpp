@@ -92,6 +92,8 @@ std::vector<OtmfPanelDef> g_panels;
 bool g_noPanels = false;                 // register_panel refuses
 ImVec2 g_widget(1500.0f, 400.0f), g_widgetSize; // where OpenTMF has put a HUD panel, and its size
 bool g_widgetHidden = false;             // hidden in OpenTMF's layout
+int g_widgetTab = 0;                     // hidden, its tab is open: 1 in the Mods menu (ui_menu.cpp drawPluginBody), 2 in the plugin's free window (drawWindowBody)
+ImVec2 g_widgetTabText;                  // the size of what it drew there last
 float g_widgetScale = 1.0f;              // its size there (panels.cpp drawBody: the style's scale and the font, while it is drawn)
 struct Hotkey {
     std::string action, key;
@@ -593,6 +595,22 @@ void frame(const OtmfPluginCallbacks& cb, int count = 1) {
         if (cb.draw_overlay) cb.draw_overlay();
         // The widgets come after the overlays (tmf-plugins lib.rs frame, otmf_ui_frame_end).
         const std::vector<OtmfPanelDef> widgets = g_panels;
+        for (const OtmfPanelDef& p : widgets) {
+            if (!(p.flags & OTMF_PANEL_HUD) || !g_widgetHidden || !g_widgetTab) continue;
+            ImGui::SetNextWindowSize(ImVec2(1000, 700));
+            ImGui::Begin("menu or free window");
+            if (g_widgetTab == 1) ImGui::BeginChild("##plugin_page");
+            if (ImGui::BeginTabBar("##panels")) {
+                if (ImGui::BeginTabItem(p.title)) {
+                    p.draw(p.user);
+                    g_widgetTabText = ImGui::GetItemRectSize();
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
+            }
+            if (g_widgetTab == 1) ImGui::EndChild();
+            ImGui::End();
+        }
         for (const OtmfPanelDef& p : widgets) {
             if (!(p.flags & OTMF_PANEL_HUD) || g_widgetHidden) continue;
             ImGui::SetNextWindowPos(g_widget);

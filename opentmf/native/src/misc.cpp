@@ -79,9 +79,9 @@ HostSlot g_slot;
 
 void HORIZON_CALL drawSlot(void*) {
     if (!g_config) return;
-    // Hidden, OpenTMF draws it as a tab of our page instead: there it has a page's room, on the screen none.
-    const HorizonUiMetrics* m = ck::abiAtLeast(g_h, 4) && g_h->ui_metrics ? g_h->ui_metrics() : nullptr;
-    if (m && m->page_w > 0.0f) {
+    // Hidden, OpenTMF draws it as a tab instead, in its Mods menu or the plugin's free window. Its page_w does not tell the
+    // two apart: it keeps the last page's width after the menu is closed, and the split times were gone from then on.
+    if (ImGui::GetCurrentContext()->CurrentTabBar) {
         ImGui::TextDisabled("Options: F8, Misc.");
         return;
     }
