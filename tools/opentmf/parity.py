@@ -41,6 +41,8 @@ EFFECTS = [
     ("neutral", ""),
     ("exposure", "Exposure=0.6"),
     ("auto-exposure", "AutoExposure=1"),
+    ("auto-exposure-night-sky", "AutoExposure=1 SkyMode=2"),
+    ("auto-exposure-ring-world", "AutoExposure=1 SkyMode=5 SkyEffectSize=1"),
     ("contrast", "Contrast=1.3"),
     ("saturation", "Saturation=1.5"),
     ("vibrance", "Vibrance=0.8"),
