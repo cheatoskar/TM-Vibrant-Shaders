@@ -36,7 +36,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Film grain and a dither of one step (hides the banding of an 8-bit output).
     let grain = hash12(in.pos.xy + fract(frame.time.x) * 1000.0) - 0.5;
     let l = luma(srgb);
-    // Video grain (src/plugin.cpp:6294): in a video whose frames TMVS makes itself (Blend samples in HDR), mode 3.
+    // Video grain (src/plugin.cpp:6294): in a video whose frames TMVS makes itself (VideoOwnFrames), mode 3.
     var film = params.FilmGrain;
     if (frame.mode.x > 2.5 && frame.mode.x < 3.5 && params.VideoOwnFrames != 0) {
         film *= params.VideoGrain;

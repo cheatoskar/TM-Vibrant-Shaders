@@ -89,6 +89,7 @@ HOST_KEYS = [
 VIDEO_HOST_KEYS = ["VideoCodec", "VideoQuality", "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset", "VideoOwnFrames",
                    "VideoShutter", "VideoAspect", "VideoExportBest"]
 HOST_KEYS += VIDEO_HOST_KEYS
+LABELS = {"VideoOwnFrames": "Blend samples"}  # TMVS: "Blend samples in HDR"; OpenTMF blends finished 8-bit pictures
 # Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
 SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",
                     "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds",
@@ -134,7 +135,7 @@ def main():
         if key in HOST_KEYS:
             host = "tmvs." + key
         fd = fields[key]
-        p = {"name": key, "type": kind, "label": fd["label"], "group": GROUPS.get(fd["category"], fd["category"])}
+        p = {"name": key, "type": kind, "label": LABELS.get(key, fd["label"]), "group": GROUPS.get(fd["category"], fd["category"])}
         v = defaults[key]
         if kind == "color":
             p["default"] = [round(float(x), 4) for x in v.split(";")] + [1.0]

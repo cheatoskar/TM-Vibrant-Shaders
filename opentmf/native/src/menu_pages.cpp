@@ -67,7 +67,7 @@ const char* const kFocusModes[] = {"Middle", "Car"};
 const char* const kMoons[] = {"Game's", "Black hole", "Off"};
 const char* const kLongQualities[] = {"Stepped", "Every cell"};
 const char* const kShadowFilters[] = {"Old", "New"};
-const char* const kRanges[] = {"SDR (classic)", "SDR (HDR blend)", "HDR10"};
+const char* const kRanges[] = {"SDR (classic)", "SDR (blended)", "HDR10"}; // TMVS: "SDR (HDR blend)"
 
 // The dropdowns whose stored value is the choice's index.
 const Choice kChoices[] = {
@@ -87,7 +87,7 @@ bool canHdr10() { return support(kFields[F_VideoHdr]) == Support::Works; }
 
 // A row's status: the hint OpenTMF needs, a locked state's note.
 const char* statusOf(const FieldDef& f) {
-    // Dynamic range is one row for two settings; without HDR10 it is Blend samples in HDR alone.
+    // Dynamic range is one row for two settings; without HDR10 it is VideoOwnFrames alone.
     if (same(f.key, "VideoHdr") && !canHdr10()) return statusOf(kFields[F_VideoOwnFrames]);
     switch (support(f)) {
         case Support::NeedsHost:
@@ -675,7 +675,7 @@ const VideoPreset kVideoLooks[] = {
          s[F_VideoAspect] = 0.0f;
      },
      [](const Look& s) { return s[F_VideoShutter] >= 359.0f && s.i(F_VideoAspect) == 0; }},
-    {"Cinema", "Film shutter (180), lens depth of field and a 2.39:1 picture. Raise Depth of field in Customize for the blur.",
+    {"Cinema", "Film shutter (180) and a 2.39:1 picture.",
      [](Look& s) {
          s[F_VideoOwnFrames] = 1.0f;
          s[F_VideoShutter] = 180.0f;

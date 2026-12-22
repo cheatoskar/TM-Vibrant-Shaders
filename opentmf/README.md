@@ -283,8 +283,9 @@ Not as in TMVS:
 - No "Game's AVI" among the formats; a saved one becomes MP4 (H.264).
 - No HDR10, so "Dynamic range" has two choices and the HDR10 chip is off. No lens depth of field. Sound render is always on.
 - The tooltip of Video encoder: both encoders run through ffmpeg, whose path is set in OpenTMF's launcher.
-- OpenTMF 0.4.0 blends a video frame's samples from finished 8-bit pictures, not in HDR. "Blend samples in HDR" blends them in
-  linear light, but lights are no brighter than white.
+- OpenTMF 0.4.0 blends a video frame's samples from finished 8-bit pictures, not in HDR. `VideoOwnFrames`
+  blends them in linear light, but lights are no brighter than white. So the choice is called "SDR (blended)", not "SDR (HDR
+  blend)", and its tooltip and the one of the Cinema look promise no HDR and no lens depth of field. Keys and values are TMVS'.
 - An export started while a map is drawn gets what auto quality has lowered.
 - The clips' keys (F4, Ctrl+F4, Ctrl+Shift+F4) are changed in OpenTMF's settings, not on the page.
 - Best times are in `<data>/plugins/data/tmvs-look/clip-bests.ini`, not in TMClips/bests.ini.

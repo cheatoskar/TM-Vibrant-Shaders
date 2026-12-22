@@ -1838,7 +1838,7 @@
       {
         "name": "VideoOwnFrames",
         "type": "bool",
-        "label": "Blend samples in HDR",
+        "label": "Blend samples",
         "group": "Cinematic",
         "default": true,
         "host": "tmvs.VideoOwnFrames",
