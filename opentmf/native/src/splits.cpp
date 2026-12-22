@@ -114,7 +114,6 @@ std::mutex g_listLock;
 std::vector<ReplayFile> g_list;
 std::atomic<bool> g_scanning{false};
 std::atomic<bool> g_stop{false}; // the plugin ends
-std::thread g_scanThread, g_jobThread;
 bool g_scanned = false;
 
 // Your replays of the map loaded: their sectors, read on a thread once per map after the scan.
@@ -128,6 +127,22 @@ std::mutex g_jobLock;
 SectorsJob g_job;
 std::atomic<bool> g_jobRunning{false};
 std::string g_jobUid; // the map the job ran (or runs) for
+
+// A game that ends without shutdown (OpenTMF's test script did) still destroys these, and a std::thread nobody joined,
+// even one long done, ends the process with abort (0xC0000409). Behind everything the threads use: destroyed first.
+struct Worker {
+    std::thread thread;
+    ~Worker() {
+        if (!thread.joinable()) return;
+#if defined(_WIN32)
+        thread.detach(); // Windows has already ended the other threads when it unloads the library
+#else
+        g_stop = true;
+        thread.join();
+#endif
+    }
+};
+Worker g_scan, g_sectors;
 
 bool isReplayName(const std::string& name) {
     static const char kEnd[] = ".replay.gbx";
@@ -168,8 +183,8 @@ void scanFolder(const fs::path& folder, int depth, std::vector<ReplayFile>& out)
 void startScan() {
     if (g_scanning.exchange(true)) return;
     g_scanned = true;
-    if (g_scanThread.joinable()) g_scanThread.join(); // the one before is done
-    g_scanThread = std::thread([folders = race::replayFolders()] {
+    if (g_scan.thread.joinable()) g_scan.thread.join(); // the one before is done
+    g_scan.thread = std::thread([folders = race::replayFolders()] {
         std::vector<ReplayFile> found;
         try {
             for (const std::string& folder : folders) scanFolder(fs::u8path(folder), 3, found);
@@ -374,8 +389,8 @@ void startSectorsJob() {
     }
     if (paths.empty()) return;
     g_jobRunning = true;
-    if (g_jobThread.joinable()) g_jobThread.join(); // the one before is done
-    g_jobThread = std::thread([paths, uid = g.uid] {
+    if (g_sectors.thread.joinable()) g_sectors.thread.join(); // the one before is done
+    g_sectors.thread = std::thread([paths, uid = g.uid] {
         std::vector<std::vector<int>> all;
         for (const std::string& path : paths) {
             if (g_stop) break;
@@ -455,8 +470,8 @@ void reset() {
 
 void stop() {
     g_stop = true;
-    if (g_scanThread.joinable()) g_scanThread.join();
-    if (g_jobThread.joinable()) g_jobThread.join();
+    if (g_scan.thread.joinable()) g_scan.thread.join();
+    if (g_sectors.thread.joinable()) g_sectors.thread.join();
 }
 
 void update() {

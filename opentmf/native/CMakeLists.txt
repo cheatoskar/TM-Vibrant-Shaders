@@ -106,4 +106,7 @@ if(TMVS_RUN_TESTS)
     add_test(NAME tmvs_replay_test COMMAND tmvs_replay_test)
     add_test(NAME tmvs_model_test COMMAND tmvs_model_test ${CMAKE_BINARY_DIR}/model_test_data)
     add_test(NAME tmvs_host_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/host_test_data)
+    # the process ends with the library loaded and split times on: exit code 0
+    add_test(NAME tmvs_exit_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/exit_test_data --exit $<TARGET_FILE:tmvs_look>)
+    add_test(NAME tmvs_exit_shutdown_test COMMAND tmvs_host_test ${CMAKE_BINARY_DIR}/exit_shutdown_test_data --exit $<TARGET_FILE:tmvs_look> shutdown)
 endif()

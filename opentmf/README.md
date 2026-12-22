@@ -206,6 +206,8 @@ so are the texts, tooltips, ranges, defaults and reset logic. It is built agains
 - Tests (`native/build.cmd`):
   - `tmvs_autoquality_test`: `tools/aqtest.cpp`, plus order, waits, blocking the path with GPU times and the pass names.
   - `tmvs_replay_test`: `tools/replaytest.cpp`; with files or folders as arguments it reads real replays.
+  - `tmvs_exit_test`, `tmvs_exit_shutdown_test`: a process that loads the built library, uses split times and ends,
+    without and with `shutdown`. The exit code has to be 0 (a thread nobody joined ended the game with 0xC0000409).
   - `tmvs_model_test` covers the model. It also holds share codes, map codes and preset files to `tests/tmvs_codes.txt`,
     which the mod's own code wrote (`tmvs_presetdump --codes`): every built-in preset at every Intensity, and twelve
     looks with most settings moved.

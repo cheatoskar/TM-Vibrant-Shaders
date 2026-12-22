@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,7 +17,16 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#undef near
+#undef far
+#else
+#include <dlfcn.h>
+#endif
 
 #include "misc_internal.h"
 #include "opentmf_imgui.h"
@@ -686,12 +696,13 @@ void checkKeys() {
     widgetFrame(w);
 }
 
+decltype(&otmf_plugin_init) g_init = &otmf_plugin_init; // --exit: the one of the library itself
 OtmfPluginCallbacks start(OtmfHostApi& host) {
     g_panels.clear();
     g_hotkeys.clear();
     OtmfPluginCallbacks cb = {};
     cb.size = sizeof(cb);
-    check(otmf_plugin_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
+    check(g_init(&host, &cb) == 0, "otmf_plugin_init returns 0");
     return cb;
 }
 
@@ -895,6 +906,36 @@ static void hostListTests() {
     cb.shutdown();
 }
 
+// --exit <library> [shutdown]: the plugin as OpenTMF loads it, with split times on and their threads used, and then the
+// process ends, with or without shutdown. ctest looks at the exit code.
+static int exitTest(const char* library, bool shutdown) {
+#if defined(_WIN32)
+    HMODULE lib = LoadLibraryW(fs::u8path(library).c_str());
+    void* init = lib ? reinterpret_cast<void*>(GetProcAddress(lib, "otmf_plugin_init")) : nullptr;
+#else
+    void* lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    void* init = lib ? dlsym(lib, "otmf_plugin_init") : nullptr;
+#endif
+    check(init != nullptr, std::string("loaded: ") + library);
+    if (!init) return 1;
+    g_init = reinterpret_cast<decltype(g_init)>(init);
+    g_settings["Misc.Splits"] = "1";
+    static OtmfHostApi host = makeHostKeys(true);
+    addRace(host);
+    OtmfPluginCallbacks cb = start(host);
+    g_attached = true;
+    loadMap(cb, "RaceMap");
+    restart(cb);
+    checkpoint(cb, 2000, 100.0f);
+    frame(cb, 30);
+    check(drawn("Split times##tmvs"), "split times drawn: their thread has been started");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // it is done, but nobody joined it
+    if (shutdown) cb.shutdown();
+    std::printf("%s, the process ends %s shutdown\n", g_failures ? "FAILED" : "passed", shutdown ? "after" : "without");
+    std::fflush(stdout);
+    return g_failures ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     g_data = argc > 1 ? argv[1] : "host_test_data";
     std::error_code ec;
@@ -938,6 +979,8 @@ int main(int argc, char** argv) {
         std::fclose(std::fopen((userFolder + file).c_str(), "wb"));
     g_game.user_folder = userFolder.c_str();
     g_game.install_folder = "";
+
+    if (argc > 3 && !std::strcmp(argv[2], "--exit")) return exitTest(argv[3], argc > 4);
 
     const OtmfPluginInfo* info = otmf_plugin_info();
     check(info && std::strcmp(info->id, "tmvs-look") == 0, "plugin info: tmvs-look");
