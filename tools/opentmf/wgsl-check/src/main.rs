@@ -5,10 +5,10 @@
 //!       parsed and validated with naga 31 (the version OpenTMF uses), entry point present, nothing the host refuses
 //!       (storage buffers, storage textures, atomics).
 //!   tmvs-wgsl-check run <pack dir> <input dir> <out.png> [--look <file.ini>] [--set Key=Value ...] [--mood 0..3]
-//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--frame-mode 0..4] [--focus m] [--dump <target> <file.png>]
+//!       [--tmvs-linear] [--input-scale k] [--lut file.cube] [--frame-mode 0..4] [--focus m] [--photo] [--dump <target> <file.png>]
 //!       runs the pack's passes as the host would (hdr slot, the host's step 3 as clamp only, after-scene slot) on
 //!       <input dir>/color.png (the game's image), depth.r32 (reversed Z, 0 = sky) and frame.json
-//!       (tools/opentmf/tmcap.py export), --focus as the host's `focus` input (0: the pack measures), headless with wgpu 31, and writes the finished frame.
+//!       (tools/opentmf/tmcap.py export), --focus as the host's `focus` input (0: the pack measures), --photo as frame.mode.w 1, headless with wgpu 31, and writes the finished frame.
 //!   tmvs-wgsl-check compare <a> <b> [--diff out.png] [--crop x,y,w,h]
 //!       mean absolute difference (0..255), RMSE, PSNR, 99th percentile and share of pixels off by more than
 //!       4 and 16 steps, over RGB.
@@ -535,6 +535,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut input_scale = 1.0f32;
     let mut frame_mode = 0.0f32;
     let mut focus_m = 0.0f32;
+    let mut photo = 0.0f32;
     let mut i = 3;
     while i < args.len() {
         match args[i].as_str() {
@@ -564,6 +565,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 frame_mode = args[i + 1].parse().map_err(|_| "--frame-mode 0..4")?;
                 i += 1;
             }
+            "--photo" => photo = 1.0,
             "--focus" => {
                 focus_m = args[i + 1].parse().map_err(|_| "--focus m")?;
                 i += 1;
@@ -601,7 +603,7 @@ fn run(args: &[String]) -> Result<(), String> {
             0.6, 0.65, 0.7, 0.0, // fog
             mood, night, sunset, 0.0, // mood
             1.0, 0.8, slot, 1.0, // exposure (w: a pack owns the tone curve)
-            frame_mode, 1.0, 1.0, 0.0, // mode: x as --frame-mode, y MSAA samples of the main pass (1 = off), z samples per video frame
+            frame_mode, 1.0, 1.0, photo, // mode: x as --frame-mode, y MSAA samples of the main pass (1 = off), z samples per video frame
         ];
         v.iter().flat_map(|x| x.to_le_bytes()).collect()
     };
@@ -803,10 +805,16 @@ fn run(args: &[String]) -> Result<(), String> {
             let file = p["shader"].as_str().ok_or("pass without shader")?;
             let entry = p["entry"].as_str().unwrap_or("fs_main");
             let src = module_source(&pack, file)?;
+            let skipped = |p: &Value| photo == 0.0 && p["skip_if"].as_array().is_some_and(|l| l.iter().any(|t| t == "frame.mode.w==0"));
+            if skipped(p) {
+                continue;
+            }
             let mut views: Vec<(&wgpu::TextureView, wgpu::TextureViewDimension, bool)> = Vec::new();
             for inp in p["inputs"].as_array().cloned().unwrap_or_default() {
                 let inp = inp.as_str().unwrap_or("");
                 if inp == "scene" {
+                    views.push((&scene.view, d2, true));
+                } else if all.iter().any(|q| skipped(q) && q["output"] == inp) && !all.iter().any(|q| !skipped(q) && q["output"] == inp) {
                     views.push((&scene.view, d2, true));
                 } else if inp == "depth" {
                     views.push((&depth.view, d2, false));
