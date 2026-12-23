@@ -9,11 +9,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -28,6 +26,13 @@
 //   A vertex's place in the atlas (ComputeUv01ToLM): u = (first + 1 + uv1.u * (size - 2) / cells) / width, v the same
 //     without cells. The DDS is turned upside down when it is loaded (CPlugFileImg::DDS_InvertY), so the texture in
 //     memory has row 0 where the grid has it.
+//   The meshes come from the models' own data, not from Direct3D: a block the game packs with others into one mesh
+//   has no buffers of its own (A01: 91 of the 126 platform blocks; the first version found nothing there, my test
+//   2026-12-23). CPlugVisualIndexedTriangles (class 0x0901e000): +0x5c its texture coordinate sets {count, data} of
+//   {flags, float2*}, +0x78 its vertices {count, data} of 40 bytes (position, normal, colour), +0x98 its
+//   CPlugIndexBuffer, that +0x1c its 16 bit indices {count, data}.
+//   Which set is the lightmap's: the material's sampler of the lightmap (CPlugShaderApply +0x94 {count, data} of
+//   CPlugBitmapApply*, +0x1c the bitmap: the one of the CHmsPackLightMap) says so in its +0x30, bits 15 to 19.
 namespace tmshaders {
 namespace blocklight {
 namespace {
@@ -38,6 +43,10 @@ using misc::meshread::rd;
 constexpr size_t kAlloc = 0x34, kBlocks = 0x3c, kBitmap = 0x90;
 constexpr size_t kBlockSize = 0x30, kBlockColumn = 0x0, kBlockRow = 0x4, kBlockCells = 0x8, kBlockCorpus = 0xc, kBlockTree = 0x10, kBlockShell = 0x2c;
 constexpr size_t kAllocWidth = 0x20, kAllocHeight = 0x24, kAllocColumnAt = 0x44, kAllocRowAt = 0x50, kAllocColumnSize = 0x5c, kAllocRowSize = 0x68;
+constexpr size_t kVisualSets = 0x5c, kVisualVertices = 0x78, kVisualIndices = 0x98, kIndicesData = 0x1c, kVertexSize = 40;
+constexpr int kClassIdSlot = 3;
+constexpr uint32_t kIndexedTriangles = 0x0901e000;
+constexpr size_t kShaderSamplers = 0x94, kSamplerBitmap = 0x1c, kSamplerAddress = 0x30;
 constexpr size_t kCorpusLocation = 0x18, kBitmapKeeper = 0x14, kKeeperTexture = 0xc;
 constexpr float kMargin = 1.0f; // texels around a cell
 
@@ -74,6 +83,15 @@ uintptr_t textureOf(uintptr_t map, uintptr_t vtable) {
         const uintptr_t bitmap = rd(map + kBitmap);
         const uintptr_t keeper = bitmap ? rd(bitmap + kBitmapKeeper) : 0;
         return keeper ? rd(keeper + kKeeperTexture) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The lightmap's CPlugBitmap, as the materials name it.
+uintptr_t bitmapOf(uintptr_t map) {
+    __try {
+        return rd(map + kBitmap);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -139,36 +157,47 @@ bool walk(misc::meshread::Reader& r, const Block& b) {
     }
 }
 
-// A mesh in its own space: corners three by three, with uv1.
+// A model in its own space: corners three by three, with their place in the block's cell of the lightmap.
 struct Corner { float p[3], uv[2]; };
 
-float half(uint16_t h) {
-    const int e = h >> 10 & 31, m = h & 1023;
-    const float v = e ? ldexpf(1.0f + m / 1024.0f, e - 15) : ldexpf(m / 1024.0f, -14);
-    return h >> 15 ? -v : v;
+// The coordinate set a material takes from the lightmap `bitmap`; -1: it doesn't use it.
+int lightSet(uintptr_t shader, uintptr_t bitmap) {
+    __try {
+        const uint32_t count = rd(shader + kShaderSamplers), data = rd(shader + kShaderSamplers + 4);
+        if (!bitmap || !data || count > 16) return -1;
+        for (uint32_t i = 0; i < count; i++) {
+            const uintptr_t sampler = rd(data + 4 * i);
+            if (sampler && rd(sampler + kSamplerBitmap) == bitmap) return evenlight::coordinateSet(rd(sampler + kSamplerAddress));
+        }
+        return -1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
 }
 
-bool copyCorners(const uint8_t* v, const uint8_t* index, bool wide, const misc::meshread::Mesh& m, UINT position, UINT uv, bool halves, std::vector<Corner>& out) {
+// The size of a model's data; false: another kind of visual, or without that set.
+bool modelSize(uintptr_t visual, int set, uint32_t& vertices, uint32_t& indices) {
     __try {
-        const bool strip = m.type == misc::meshread::kTriangleStrip;
-        const auto at = [&](uint32_t i) { return wide ? reinterpret_cast<const uint32_t*>(index)[i] : reinterpret_cast<const uint16_t*>(index)[i]; };
-        size_t n = 0;
-        for (uint32_t t = 0; t < m.count; t++) {
-            for (uint32_t k = 0; k < 3; k++) {
-                const uint32_t i = at(strip ? t + k : 3 * t + k);
-                if (i < m.minIndex || i - m.minIndex >= m.vertices) return false;
-                const uint8_t* s = v + static_cast<size_t>(i - m.minIndex) * m.stride;
-                Corner& c = out[n++];
-                memcpy(c.p, s + position, 12);
-                if (halves) {
-                    uint16_t h[2];
-                    memcpy(h, s + uv, 4);
-                    c.uv[0] = half(h[0]);
-                    c.uv[1] = half(h[1]);
-                } else {
-                    memcpy(c.uv, s + uv, 8);
-                }
-            }
+        const uintptr_t buffer = rd(visual + kVisualIndices);
+        if (misc::meshread::classId(visual, kClassIdSlot) != kIndexedTriangles || !buffer || static_cast<uint32_t>(set) >= rd(visual + kVisualSets)) return false;
+        vertices = rd(visual + kVisualVertices);
+        indices = rd(buffer + kIndicesData);
+        return vertices > 0 && vertices <= 0x10000 && indices >= 3 && indices <= 3u << 20 && indices % 3 == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool copyModel(uintptr_t visual, int set, uint32_t vertices, uint32_t indices, Corner* out) {
+    __try {
+        const uintptr_t at = rd(visual + kVisualVertices + 4), uv = rd(rd(visual + kVisualSets + 4) + 8 * set + 4);
+        const uintptr_t index = rd(rd(visual + kVisualIndices) + kIndicesData + 4);
+        if (!at || !uv || !index) return false;
+        for (uint32_t i = 0; i < indices; i++) {
+            const uint32_t v = misc::meshread::rd16(index + 2 * i);
+            if (v >= vertices) return false;
+            memcpy(out[i].p, reinterpret_cast<const void*>(at + kVertexSize * v), 12);
+            memcpy(out[i].uv, reinterpret_cast<const void*>(uv + 8 * v), 8);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -176,43 +205,14 @@ bool copyCorners(const uint8_t* v, const uint8_t* index, bool wide, const misc::
     }
 }
 
-// The mesh's triangles from the game's buffers (managed: read from system memory). False: no uv1, or not readable.
-bool readMesh(const misc::meshread::Mesh& m, std::vector<Corner>& out) {
-    if (m.vb2 || m.count == 0 || m.count > (1u << 20)) return false;
-    D3DVERTEXELEMENT9 e[MAXD3DDECLLENGTH + 1];
-    UINT n = 0;
-    if (FAILED(reinterpret_cast<IDirect3DVertexDeclaration9*>(m.decl)->GetDeclaration(e, &n))) return false;
-    int position = -1, uv = -1;
-    bool halves = false;
-    for (UINT i = 0; i < n && e[i].Stream != 0xff; i++) {
-        if (e[i].Stream) continue;
-        if (e[i].Usage == D3DDECLUSAGE_POSITION && e[i].UsageIndex == 0 && e[i].Type == D3DDECLTYPE_FLOAT3) position = e[i].Offset;
-        if (e[i].Usage == D3DDECLUSAGE_TEXCOORD && e[i].UsageIndex == 1 && (e[i].Type == D3DDECLTYPE_FLOAT2 || e[i].Type == D3DDECLTYPE_FLOAT16_2)) {
-            uv = e[i].Offset;
-            halves = e[i].Type == D3DDECLTYPE_FLOAT16_2;
-        }
-    }
-    if (position < 0 || uv < 0 || position + 12u > m.stride || uv + (halves ? 4u : 8u) > m.stride) return false;
-    auto* vb = reinterpret_cast<IDirect3DVertexBuffer9*>(m.vb);
-    auto* ib = reinterpret_cast<IDirect3DIndexBuffer9*>(m.ib);
-    D3DVERTEXBUFFER_DESC vd{};
-    D3DINDEXBUFFER_DESC id{};
-    if (FAILED(vb->GetDesc(&vd)) || FAILED(ib->GetDesc(&id)) || vd.Pool == D3DPOOL_DEFAULT || id.Pool == D3DPOOL_DEFAULT) return false;
-    const bool wide = id.Format == D3DFMT_INDEX32;
-    const UINT indexSize = wide ? 4 : 2, indices = m.type == misc::meshread::kTriangleStrip ? m.count + 2 : 3 * m.count;
-    const long long first = static_cast<long long>(m.base) + m.minIndex;
-    if (first < 0 || (first + m.vertices) * m.stride > vd.Size || (static_cast<unsigned long long>(m.start) + indices) * indexSize > id.Size) return false;
-    void *v = nullptr, *i = nullptr;
-    if (FAILED(vb->Lock(static_cast<UINT>(first) * m.stride, m.vertices * m.stride, &v, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK)) || !v) return false;
-    bool ok = SUCCEEDED(ib->Lock(m.start * indexSize, indices * indexSize, &i, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK)) && i;
-    if (ok) {
-        out.resize(static_cast<size_t>(m.count) * 3);
-        ok = copyCorners(static_cast<const uint8_t*>(v), static_cast<const uint8_t*>(i), wide, m, position, uv, halves, out);
-        ib->Unlock();
-    }
-    vb->Unlock();
-    if (!ok) out.clear();
-    return ok;
+// A model's triangles, from the game's own data. False: not readable.
+bool readModel(uintptr_t visual, int set, std::vector<Corner>& out) {
+    uint32_t vertices = 0, indices = 0;
+    if (!modelSize(visual, set, vertices, indices)) return false;
+    out.resize(indices);
+    if (copyModel(visual, set, vertices, indices, out.data())) return true;
+    out.clear();
+    return false;
 }
 
 // The texture's levels, packed. False: not a BC1 texture that can be read (the game still bakes into it).
@@ -304,20 +304,23 @@ Outcome compute(IDirect3DTexture9* texture) {
     std::vector<bool> platform;
     std::map<std::wstring, uint32_t> names;                                   // the materials' files, lower case
     std::unordered_map<uintptr_t, uint32_t> materials;                        // shader -> material
-    std::map<std::tuple<uintptr_t, int32_t, uint32_t, uint32_t, uint32_t>, std::vector<Corner>> meshes; // each read once
+    std::unordered_map<uint32_t, int> sets;                                   // material -> its lightmap coordinates, -1 none
+    std::map<std::pair<uintptr_t, int>, std::vector<Corner>> meshes;          // each read once
+    const uintptr_t lightMap = bitmapOf(g.map);
     const auto materialOf = [&](uintptr_t shader) {
         const auto known = materials.find(shader);
         if (known != materials.end()) return known->second;
-        wchar_t file[512] = {};
-        engine::materialFile(reinterpret_cast<const void*>(shader), file, 512);
+        // By its textures: the file is only the shared shader's ("TDiff_Spec_Nrm TLight ..."), the same for many materials.
+        wchar_t file[2048] = {};
+        if (!engine::materialTextures(reinterpret_cast<const void*>(shader), file, 2048)) engine::materialFile(reinterpret_cast<const void*>(shader), file, 2048);
         std::wstring name = file;
         for (wchar_t& c : name) c = static_cast<wchar_t>(towlower(c));
         const uint32_t id = names.emplace(name, static_cast<uint32_t>(names.size())).first->second;
         if (id >= platform.size()) platform.push_back(evenlight::isPlatform(name.c_str()));
         materials[shader] = id;
+        sets.emplace(id, lightSet(shader, lightMap));
         return id;
     };
-    misc::meshread::Counts counts;
     unsigned blocks = 0, unread = 0;
     const uint32_t count = blockCount(g.map);
     for (uint32_t i = 0; i < count; i++) {
@@ -329,9 +332,9 @@ Outcome compute(IDirect3DTexture9* texture) {
         r.max = kMaxMeshes;
         r.stack = stack.data();
         r.allLevels = true;
+        r.visuals = true;
         if (!walk(r, b)) continue;
         blocks++;
-        counts.add(r.counts);
         // What evenOut needs: everything of a block with several levels of a platform, else its finest platforms.
         bool levels = false;
         for (int k = 0; k < r.n; k++) levels = levels || (found[k].level > 0 && platform[materialOf(found[k].shader)]);
@@ -339,11 +342,12 @@ Outcome compute(IDirect3DTexture9* texture) {
             const misc::meshread::Mesh& m = found[k];
             const uint32_t material = materialOf(m.shader);
             if (!levels && (m.level > 0 || !platform[material])) continue;
-            const auto key = std::make_tuple(m.vb, m.base, m.start, m.count, m.minIndex);
-            auto mesh = meshes.find(key);
+            const int set = sets[material];
+            if (set < 0) continue; // not lit by it
+            auto mesh = meshes.find({m.vb, set});
             if (mesh == meshes.end()) {
-                mesh = meshes.emplace(key, std::vector<Corner>()).first;
-                if (!readMesh(m, mesh->second)) unread++;
+                mesh = meshes.emplace(std::make_pair(m.vb, set), std::vector<Corner>()).first;
+                if (!readModel(m.vb, set, mesh->second)) unread++;
             }
             const std::vector<Corner>& c = mesh->second;
             for (size_t t = 0; t + 2 < c.size(); t += 3) {
@@ -378,10 +382,10 @@ Outcome compute(IDirect3DTexture9* texture) {
     if (g.shown) write(texture, false);
     g.changes = std::move(changes);
     TMVS_LOG("block light: %d of %d platform floors with several levels of detail had their light twice, evened out (%u texture blocks of %dx%d); %u of %u map "
-             "blocks and %u triangles read, %u meshes not loaded by the game yet, %u not readable; %.1f ms reading, %.1f ms computing",
+             "blocks and %u triangles of %u models read, %u not readable; %.1f ms reading, %.1f ms computing",
              result.evened, result.floors, static_cast<unsigned>(g.changes.size()), atlas.width, atlas.height, blocks, count, static_cast<unsigned>(tris.size()),
-             counts.notLoaded + counts.noDecl, unread, t1 - t0, now() - t1);
-    return counts.notLoaded + counts.noDecl == 0 ? Outcome::Done : Outcome::MeshesMissing;
+             static_cast<unsigned>(meshes.size()), unread, t1 - t0, now() - t1);
+    return tris.empty() || unread ? Outcome::MeshesMissing : Outcome::Done;
 }
 
 } // namespace

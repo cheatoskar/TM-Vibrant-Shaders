@@ -195,7 +195,7 @@ Vec3 from565(uint16_t c) {
 bool isPlatform(const wchar_t* path) {
     if (!path) return false;
     const wchar_t* file = path;
-    for (const wchar_t* c = path; *c; c++) {
+    for (const wchar_t* c = path; *c && *c != L';'; c++) { // of a list the first: the colour map
         if (*c == L'\\' || *c == L'/') file = c + 1;
     }
     return !_wcsnicmp(file, L"StadiumPlatform", 15);

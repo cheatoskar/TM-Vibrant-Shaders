@@ -38,6 +38,8 @@ struct Result {
 // Only platforms: the jumps of dirt and inflatables just move to the next block, and most roads with one are brighter
 // than one neighbour and darker than another. `path`: the material's file, any case.
 bool isPlatform(const wchar_t* path);
+// The texture coordinates a sampler of the game reads (its CPlugBitmapAddress' flags); -1: none (generated ones).
+inline int coordinateSet(uint32_t flags) { const int set = flags >> 15 & 31; return set == 31 ? -1 : set; }
 
 // `platform[m]`: material m is one. Needed in `tris`: all triangles of the blocks with several levels of a platform, and
 // the level 0 platform triangles of the others.

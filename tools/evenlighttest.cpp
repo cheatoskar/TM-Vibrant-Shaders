@@ -139,6 +139,11 @@ int main() {
     // Only platforms; and an atlas that is cut short stays as it is.
     CHECK(evened(scene({{0, 1}, {32, 2}}), atlasOf({140, 220}), nullptr, false).mips == atlasOf({140, 220}).mips);
     CHECK(isPlatform(L"Stadium\\Media\\Material\\StadiumPlatform.Material.Gbx") && isPlatform(L"stadiumplatformborder.Material.Gbx"));
+    // As the game names a material: its textures, the colour map first (my A01 test 2026-12-23: the shader's file is shared by many materials).
+    CHECK(isPlatform(L"<virtual>C:\\Game\\Stadium\\Media\\Texture\\StadiumPlatformD.Texture.gbx; <virtual>C:\\Game\\Stadium\\Media\\Texture\\StadiumRoadL2.Texture.Gbx"));
+    CHECK(!isPlatform(L"<virtual>C:\\Game\\Stadium\\Media\\Texture\\StadiumRoadD.Texture.gbx; <virtual>C:\\Game\\Stadium\\Media\\Texture\\StadiumPlatformS.Texture.gbx"));
+    CHECK(!isPlatform(L"<virtual>C:\\Game\\Techno2\\Media\\Shader\\TDiff_Spec_Nrm TLight CSpecSoft PC3.Shader.Gbx?140"));
+    CHECK(coordinateSet(0x10000) == 2 && coordinateSet(0x8000) == 1 && coordinateSet(0) == 0 && coordinateSet(0xf8007) == -1);
     CHECK(!isPlatform(L"Stadium\\Media\\Material\\StadiumRoad.Material.Gbx") && !isPlatform(L"StadiumPlatform\\StadiumDirt.Material.Gbx") && !isPlatform(nullptr));
     {
         Atlas cut = atlasOf({140, 220});

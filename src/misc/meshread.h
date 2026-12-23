@@ -308,6 +308,7 @@ struct Reader {
     Mesh* out = nullptr;
     int max = 0, n = 0;
     Node* stack = nullptr; // kMaxNodes
+    bool visuals = false;   // each visual shown as a Mesh with only its address (vb), shader, level and place (blocklight.cpp reads the model's own data)
     bool allLevels = false; // every level of detail, not only the finest loaded (blocklight.cpp)
     int stage = kStageBlock;
     // The block's cell (its grid coordinates times the map's cell size, m; cellSize 0: not known), for placeByTree.
@@ -558,7 +559,19 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
             world = compose(node.world, local);
         }
         const uintptr_t visual = rd(tree + a.treeVisual), shader = rd(tree + a.treeShader);
-        if (visual && shader) {
+        if (visual && shader && r.visuals) {
+            if (r.n < r.max) {
+                Mesh m;
+                m.vb = visual;
+                m.shader = shader;
+                m.level = node.level;
+                for (int k = 0; k < 3; k++) {
+                    for (int i = 0; i < 3; i++) m.world[i][k] = world.m[3 * k + i];
+                    m.world[3][k] = world.t[k];
+                }
+                r.out[r.n++] = m;
+            }
+        } else if (visual && shader) {
             takeVisual(r, tree, visual, shader, world, node.mip, node.level);
             r.stage = kStageTree;
         }
