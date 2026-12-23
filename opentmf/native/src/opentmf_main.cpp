@@ -43,7 +43,7 @@
 #endif
 
 #ifndef TMVS_VERSION
-#define TMVS_VERSION "2.3.0"
+#define TMVS_VERSION "2.3.1"
 #endif
 
 namespace fs = std::filesystem;

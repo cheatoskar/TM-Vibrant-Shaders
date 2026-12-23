@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tm_vibrant_shaders VERSION 2.3.0 LANGUAGES CXX RC)
+project(tm_vibrant_shaders VERSION 2.3.1 LANGUAGES CXX RC)
 
 # 2.3.0-dev until a release sets it (CI: -DTM_SHADERS_VERSION=<version>). maniaplanet/ and the OpenTMF plugin
 # (tools/opentmf/make_manifest.py) carry the same number: tools/check_versions.py.
@@ -9,7 +9,7 @@ if(NOT DEFINED TM_SHADERS_VERSION)
 endif()
 # The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development, 2.2 with TMVS 2.1, 2.3 with TMVS 2.2, 2.4 with TMVS 2.3); they carry the same
 # core as the standalone of TM_SHADERS_VERSION. A version's suffix (-rc.1, -dev) goes to both.
-set(TMVS_MODULES_BASE_VERSION "2.4.0")
+set(TMVS_MODULES_BASE_VERSION "2.4.1")
 if(NOT DEFINED TMVS_MODULES_VERSION)
   set(TMVS_MODULES_VERSION "${TMVS_MODULES_BASE_VERSION}")
   string(FIND "${TM_SHADERS_VERSION}" "-" TMVS_SUFFIX_AT)

@@ -181,6 +181,8 @@ enum FieldId {
     F_WaterFarReflections,
     F_SharpWaterMirror,
     F_OverlapFix,
+    F_RealisticClouds,
+    F_EvenBlockLight,
     F_GhostTint,
     F_GhostColor,
     F_GhostVisibility,
@@ -208,7 +210,7 @@ enum FieldId {
     F_SkyColorDrop,
 };
 
-constexpr int kFieldCount = 178;
+constexpr int kFieldCount = 180;
 constexpr int kPresetCount = 15;
 constexpr int kPassCount = 25;
 constexpr int kPackLutCount = 1;

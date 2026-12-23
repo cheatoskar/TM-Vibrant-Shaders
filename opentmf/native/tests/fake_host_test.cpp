@@ -544,7 +544,7 @@ OtmfResult setMapComments(OtmfPluginHandle, const char* comments) {
 }
 // shader_host_key_known, get_mod_packs (OpenTMF 0a79c9a, ABI 1.1): the keys OpenTMF lacks there.
 std::vector<std::string> g_unknownKeys = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon",
+                                          "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon", "EvenBlockLight", "RealisticClouds",
                                           "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
                                           "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 int g_knownCalls = 0;
@@ -1004,11 +1004,13 @@ static void hostListTests() {
     check(!works("NeonTrail") && !works("RenderScale") && works("NeonLight"), "OpenTMF 0a79c9a: the same rows as the fixed list");
     cb.shutdown();
     // ---- OpenTMF 0.4.0: real night and the game's moon act there, last placed block on top does not
-    g_unknownKeys = {"OverlapFix", "TrailKeepRuns"};
+    g_unknownKeys = {"OverlapFix", "TrailKeepRuns", "EvenBlockLight", "RealisticClouds"};
     cb = start(host);
     check(works("GameNight") && works("EngineMoon") && works("CasterAlphaTest") && works("GameSkyClouds"), "OpenTMF 0.4.0: real night, moonlight, fence shadows, sunset clouds are free");
     for (const FieldDef& f : kFields) {
         if (!std::strcmp(f.key, "OverlapFix")) check(support(f) == Support::WaitsHost, "last placed block on top is not");
+        if (!std::strcmp(f.key, "EvenBlockLight") || !std::strcmp(f.key, "RealisticClouds"))
+            check(support(f) == Support::WaitsHost && isSystemField(f) && isMachineSetting(f) && f.kept && f.hostKey, std::string(f.key) + ": waits for OpenTMF, no part of a preset or a code");
         if (!std::strcmp(f.key, "EngineMoon")) check(f.tip && !std::strstr(f.tip, "next map"), "moonlight changes at once: nothing about the next map");
         if (!std::strcmp(f.key, "GameNight") || !std::strcmp(f.key, "EngineMoon")) check(isSystemField(f) && f.kept && f.hostKey, std::string(f.key) + ": no part of a preset or a code");
     }

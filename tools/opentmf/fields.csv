@@ -152,6 +152,8 @@ CleanWater,"Clean water",Game integration,bool,0,1
 WaterFarReflections,"Far water reflections",Game integration,bool,0,1
 SharpWaterMirror,"Sharp mirror",Game integration,bool,0,1
 OverlapFix,"Overlapping blocks: last placed on top",Game integration,bool,0,1
+RealisticClouds,"Realistic clouds",Game integration,bool,0,1
+EvenBlockLight,"Even light on platforms",Game integration,bool,0,1
 GhostTint,"Ghost colour",Game integration,bool,0,1
 GhostColor,"Colour",Game integration,color,0,1
 GhostVisibility,"Ghost visibility",Game integration,float,0,1
