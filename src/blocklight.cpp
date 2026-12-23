@@ -282,20 +282,21 @@ uint32_t blockCount(uintptr_t map) {
     }
 }
 
-// Reads the map's blocks and works out what changes in the texture. True: nothing left to wait for.
-bool compute(IDirect3DTexture9* texture) {
+// Reads the map's blocks and works out what changes in the texture.
+enum class Outcome { Done, MeshesMissing, StillBaking };
+Outcome compute(IDirect3DTexture9* texture) {
     misc::meshread::Layout layout;
     evenlight::Atlas atlas;
-    if (!engine::meshLayout(layout)) return true;
+    if (!engine::meshLayout(layout)) return Outcome::Done;
     const double t0 = now();
-    if (!readTexture(texture, atlas)) return false;
+    if (!readTexture(texture, atlas)) return Outcome::StillBaking; // a map without a saved lightmap: minutes, maybe
     // Computed from the game's own light, also when an earlier try is in the texture.
     if (g.shown) {
         for (const Change& c : g.changes) memcpy(&atlas.mips[c.mip][c.at], c.game, 8);
     }
     if (evenlight::isOcclusion(atlas)) {
         TMVS_LOG("block light: this map's lightmap holds only shading (day or sunrise), nothing to even out");
-        return true;
+        return Outcome::Done;
     }
     std::vector<misc::meshread::Mesh> found(kMaxMeshes);
     std::vector<misc::meshread::Node> stack(misc::meshread::kMaxNodes);
@@ -380,7 +381,7 @@ bool compute(IDirect3DTexture9* texture) {
              "blocks and %u triangles read, %u meshes not loaded by the game yet, %u not readable; %.1f ms reading, %.1f ms computing",
              result.evened, result.floors, static_cast<unsigned>(g.changes.size()), atlas.width, atlas.height, blocks, count, static_cast<unsigned>(tris.size()),
              counts.notLoaded + counts.noDecl, unread, t1 - t0, now() - t1);
-    return counts.notLoaded + counts.noDecl == 0;
+    return counts.notLoaded + counts.noDecl == 0 ? Outcome::Done : Outcome::MeshesMissing;
 }
 
 } // namespace
@@ -419,7 +420,8 @@ void frame(IDirect3DDevice9* device, bool on) {
     }
     g.fresh = false;
     if (on && !g.done && static_cast<LONG>(tick - g.nextTry) >= 0) {
-        g.done = compute(texture) || ++g.tries >= kTries;
+        const Outcome outcome = compute(texture);
+        g.done = outcome == Outcome::Done || (outcome == Outcome::MeshesMissing && ++g.tries >= kTries);
         g.nextTry = tick + kAgainMs;
     }
     if (g.shown != on && !g.changes.empty()) write(texture, on);
