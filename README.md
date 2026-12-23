@@ -104,7 +104,7 @@ With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, d
 | Preset | Look |
 |---|---|
 | **Vibrant** | The default. Warm sun, rich colours, glowing borders, light shafts. |
-| **Realistic** | TrackMania's own colours and sky. Only the light is new: shadows, ambient occlusion, bounce light, a little haze. |
+| **Realistic** | TrackMania's own colours and sky, with realistic clouds in Stadium. Only the light is new: shadows, ambient occlusion, bounce light, a little haze. |
 | **Golden Hour** | Clear sky, low warm sun, long light shafts. |
 | **Dreamy** | Soft pastel bloom, pink and teal. |
 | **Neon** | Starry night, bright neon that lights up the whole track. |

@@ -163,6 +163,8 @@ public:
         // The 2006 engine (ESWC, Sunrise, Original): what the game drew white keeps its colour through
         // the grade (snow stays white; the final pass reads the game's image for it).
         bool legacy = false;
+        // The game's sky is painted, clouds and all (every environment but Stadium): no realistic clouds over it.
+        bool paintedSky = false;
         // CasterShadows: draws the game's static meshes into depth maps seen from this light
         // (towards it, world space; camera: world position), inside the pipeline's state save;
         // false while no map is complete. Null: no such maps (the previewer replays no draw calls).
@@ -484,6 +486,8 @@ private:
         kLightSurfaceEngine,
         kLightSurfaceGameLight,
         kUnderwater,
+        kCloudsReal,
+        kCloudsKeep,
         kPassCount
     };
     // GPU time measured like a pass's: the CasterShadows maps drawn inside render() (in game).
@@ -624,6 +628,9 @@ private:
     gfx::Target m_depthCopy;    // capture helper (R32F)
     gfx::Target m_clouds;       // half: volumetric clouds (in-scatter, transmittance), a view without history
     gfx::Target m_cloudHistory[2]; // half: the clouds over frames (PS_Clouds), what the lighting uses
+    gfx::Target m_cloudMarch[2];   // quarter: the realistic clouds' marched pixels, their distance (PS_CloudsReal)
+    unsigned m_cloudStep = 0;      // which pixel of each 2 x 2 is marched next, per view
+    float m_cloudWind = 0.0f;      // the wind's time in the last frame's clouds, per view
     int m_cloudIndex = 0;
     bool m_cloudValid = false;
     gfx::Target m_reflect;      // half: screen-space reflections
@@ -851,6 +858,8 @@ private:
         gfx::Target cloudHistory[2];
         int cloudIndex = 0;
         bool cloudValid = false;
+        unsigned cloudStep = 0;
+        float cloudWind = 0.0f;
         gfx::Target neonHistory[2];
         int neonIndex = 0;
         bool neonValid = false;

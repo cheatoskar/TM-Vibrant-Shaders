@@ -390,6 +390,9 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.shadowStrength, 0.8f, 0.9f, 0.97f);
             at(s.longShadows, 0.6f, 0.7f, 0.8f);
             at(s.volumetricLight, 0.0f, 0.15f, 0.28f);
+#ifndef TMVS_MANIAPLANET // no realistic clouds there
+            at(s.volumetricClouds, 0.0f, 0.2f, 0.35f);
+#endif
             at(s.fogDensity, 0.05f, 0.1f, 0.15f);
             at(s.godRays, 0.0f, 0.5f, 0.85f); // High was 1.0: a touch less (my test 2026-11-27)
             at(s.sunGlow, 0.2f, 0.3f, 0.35f);
@@ -1863,7 +1866,7 @@ void applyPreset(Settings& s, Preset preset) {
             s.reflections = 0.65f;
             break;
         case Preset::Realistic:
-            // TrackMania's own colours and sky, only the light is new: shadows, contact
+            // TrackMania's own colours, only the light and the clouds are new: shadows, contact
             // shadows, bounce light and a little haze, in the colour of the game's sun.
             s.saturation = 0.93f;
             s.vibrance = 0.0f;
@@ -1881,6 +1884,9 @@ void applyPreset(Settings& s, Preset preset) {
             s.shadowStrength = 1.0f;
             s.globalIllumination = 0.7f;
             s.volumetricLight = 0.4f;
+#ifndef TMVS_MANIAPLANET
+            s.volumetricClouds = 0.5f; // the realistic ones (realclouds.h)
+#endif
             s.skyEnhance = 0.0f;
             s.sunGlow = 0.4f;
             s.fogDensity = 0.2f;

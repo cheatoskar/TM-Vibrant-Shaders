@@ -237,7 +237,7 @@ Range is the slider range. Key is the name in `settings.ini` and in preset files
 | Planet size | `PlanetSize` | 0 – 2.5 | Size of the planet (starry night, black hole, Ring World). 0 = none. |
 | Ring world view | `PlanetView` | 0 – 2 | *Distant*: a ringed planet in the sky. *Next to the rings*: the rings cross the sky in front of the planet. *On the rings*: you float just above them. |
 | Planet direction / Planet height | `PlanetAzimuth`, `PlanetElevation` | 0 – 360, −10 – 60 | Where the planet is in the sky. |
-| Volumetric clouds | `VolumetricClouds` | 0 – 1 | 3D clouds over any sky, lit by the sun. 0 = off. |
+| Volumetric clouds | `VolumetricClouds` | 0 – 1 | 3D clouds, lit by the sun. 0 = off. In fair weather under the game's own sky (Vibrant and Realistic from Medium on) they are realistic cumulus clouds of different sizes with thin high streaks above them, solid from about 0.4 on, and the light in the air dims where they stand before the sun. Only in Stadium: the other environments have clouds painted on their sky. Rain, storm, snow and the mod's own skies have the plain cloud layer. TrackMania 2 always has the plain layer. |
 | Cloud coverage | `CloudCoverage` | 0.05 – 1 | How much of the sky they cover. |
 | Cloud height (m) | `CloudHeight` | 300 – 4000 | Height of the cloud base. |
 

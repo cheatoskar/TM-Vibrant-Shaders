@@ -140,7 +140,7 @@ set(TMVS_ENTRIES
   PS_Accumulate PS_AccumResolve PS_ExportLuma PS_ExportChroma
   PS_ClearWater PS_WaterSplash PS_Headlights PS_AOTemporal PS_ReflectFilter
   PS_LightSurface PS_LightSurfaceEngine PS_LightSurfaceGameLight
-  PS_Underwater)
+  PS_Underwater PS_CloudsReal PS_CloudsKeep)
 
 file(GLOB TMVS_SDK_BINS LIST_DIRECTORIES true "C:/Program Files (x86)/Windows Kits/10/bin/10.*")
 list(SORT TMVS_SDK_BINS ORDER DESCENDING)
@@ -195,6 +195,7 @@ add_library(tmvs_core STATIC
   src/perfcpu.cpp
   src/gfx.cpp
   src/noise.cpp
+  src/evenlight.cpp
   src/framecap.cpp
   src/capwriter.cpp
   src/config.cpp
@@ -718,6 +719,11 @@ add_executable(tmvs_intensitytest tools/intensitytest.cpp)
 target_link_libraries(tmvs_intensitytest PRIVATE tmvs_core)
 target_compile_options(tmvs_intensitytest PRIVATE ${TMVS_OPTIONS})
 
+# Even block light: the rule on made-up lightmaps, and the realistic clouds' share of the sun (development tool).
+add_executable(tmvs_evenlighttest tools/evenlighttest.cpp)
+target_link_libraries(tmvs_evenlighttest PRIVATE tmvs_core)
+target_compile_options(tmvs_evenlighttest PRIVATE ${TMVS_OPTIONS})
+
 # Preset dump: every built-in preset at every Intensity level as CSV, for the OpenTMF shader pack's looks
 # (tools/opentmf/make_looks.py; development tool).
 add_executable(tmvs_presetdump tools/presetdump.cpp)
@@ -847,7 +853,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
+foreach(t selflittest evenlighttest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()

@@ -153,7 +153,7 @@ int main() {
             const Preset preset = static_cast<Preset>(p);
             const Settings s = at(preset, static_cast<Intensity>(l));
             const bool own = preset == Preset::GoldenHour || preset == Preset::Horror || nightPreset(preset) || preset == Preset::RainyDay ||
-                             preset == Preset::Storm || preset == Preset::Snowstorm || (preset == Preset::Vibrant && l > 0);
+                             preset == Preset::Storm || preset == Preset::Snowstorm || ((preset == Preset::Vibrant || preset == Preset::Realistic) && l > 0);
             if (Pipeline::replacesGameClouds(s) != own) printf("game clouds: preset %d level %d\n", p, l);
             CHECK(Pipeline::replacesGameClouds(s) == own);
             Settings kept = s;

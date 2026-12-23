@@ -3,6 +3,7 @@
 #include "log.h"
 #include "config.h"
 #include "noise.h"
+#include "realclouds.h"
 #include "waterfx.h"
 #include "tmvs_bytecode.h"
 #include "smaa/AreaTex.h"
@@ -32,7 +33,7 @@ const char* const kEntryPoints[] = {
     "PS_Accumulate", "PS_AccumResolve", "PS_ExportLuma", "PS_ExportChroma",
     "PS_ClearWater", "PS_WaterSplash", "PS_Headlights", "PS_AOTemporal", "PS_ReflectFilter",
     "PS_LightSurface", "PS_LightSurfaceEngine", "PS_LightSurfaceGameLight",
-    "PS_Underwater",
+    "PS_Underwater", "PS_CloudsReal", "PS_CloudsKeep",
 };
 
 bool readFile(const std::wstring& path, std::string& out) {
@@ -366,6 +367,8 @@ void Pipeline::selectEye(IDirect3DDevice9* device, int eye) {
     std::swap(m_spillValid, o.spillValid);
     std::swap(m_cloudIndex, o.cloudIndex);
     std::swap(m_cloudValid, o.cloudValid);
+    std::swap(m_cloudStep, o.cloudStep);
+    std::swap(m_cloudWind, o.cloudWind);
     std::swap(m_neonIndex, o.neonIndex);
     std::swap(m_neonValid, o.neonValid);
     std::swap(m_taaIndex, o.taaIndex);
@@ -443,6 +446,7 @@ void Pipeline::destroyTargets(bool keepWorld) {
     m_depthCopy.destroy();
     m_clouds.destroy();
     for (auto& t : m_cloudHistory) t.destroy();
+    for (auto& t : m_cloudMarch) t.destroy();
     m_cloudValid = false;
     m_reflect.destroy();
     m_reflectSoft.destroy();
@@ -762,6 +766,18 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[26][1] = s.cloudCoverage;
     c[26][2] = s.cloudHeight;
     c[26][3] = fminf(fmaxf(s.cloudHeight * 0.6f, 400.0f), 1500.0f);
+    float real[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // u_RealClouds
+    if (realclouds::wanted(s)) {
+        const realclouds::Layer l = realclouds::layerOf(s, m_sunKnown, m_sunWorld[1], in.time);
+        c[26][0] = in.paintedSky ? 0.0f : realclouds::strength(s.volumetricClouds);
+        c[26][1] = l.coverage;
+        c[26][2] = l.base;
+        c[26][3] = l.thickness;
+        real[0] = in.paintedSky ? 0.0f : 1.0f;
+        real[1] = l.wind;
+        real[2] = l.gap;
+    }
+    device->SetPixelShaderConstantF(62, real, 1);
     c[27][0] = static_cast<float>(s.planetType);
     c[27][1] = static_cast<float>(s.planetView);
     c[27][2] = s.planetAzimuth * 3.14159265f / 180.0f;
@@ -3590,7 +3606,13 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
     const bool gi = s.globalIllumination > 0.0f;
     const float lensDrops = s.lensDrops ? fminf(s.rain, 1.0f) : 0.0f;
     const float lensSnow = s.lensDrops ? fminf(s.snow, 1.5f) : 0.0f;
-    const float volumeConstants[4] = {volume ? s.volumetricLight : 0.0f, 150.0f, gi ? s.globalIllumination : 0.0f, lensDrops};
+    // The light in the air comes through the realistic clouds, too.
+    const bool realClouds = realclouds::wanted(s) && !in.paintedSky;
+    float throughClouds = 1.0f;
+    if (volume && realClouds) {
+        throughClouds = 0.35f + 0.65f * realclouds::sunThrough(realclouds::layerOf(s, m_sunKnown, m_sunWorld[1], in.time), camera, m_sunWorld);
+    }
+    const float volumeConstants[4] = {volume ? s.volumetricLight * throughClouds : 0.0f, 150.0f, gi ? s.globalIllumination : 0.0f, lensDrops};
     device->SetPixelShaderConstantF(37, volumeConstants, 1);
     if (volume) {
         static const float kVolumeSteps[3] = {8.0f, 12.0f, 16.0f};
@@ -3693,12 +3715,14 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         bind(device, 1, m_nd.texture, false);
         bind(device, 2, m_sky.texture, false);
         bind(device, 3, m_skyAverage[previous].texture, false);
+        // Last frame's realistic clouds: the look hides the game's own, which this pass averaged before.
+        if (realClouds) bind(device, 6, m_cloudValid ? m_cloudHistory[m_cloudIndex].texture : nullptr, true);
         passConstants(device, 1.0f - expf(-dt / 0.4f), (m_skyValid && m_stepContinued) ? 0.0f : 1.0f);
         runPass(device, kSkyAverage, m_skyAverage[m_skyIndex]);
         m_skyValid = true;
     }
     const gfx::Target& skyAverage = m_skyAverage[m_skyIndex];
-    const bool clouds = s.volumetricClouds > 0.0f && ensureCloudNoise(device);
+    const bool clouds = s.volumetricClouds > 0.0f && (realClouds || !realclouds::wanted(s)) && ensureCloudNoise(device);
     IDirect3DTexture9* cloudsOut = m_clouds.texture;
     if (clouds) {
         bind(device, 4, skyAverage.texture, false);
@@ -3718,7 +3742,56 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         const float cloudFrame = static_cast<float>(m_frame % 64);
         const bool cloudHistory = m_cloudHistory[0].create(device, hw, hh, D3DFMT_A16B16G16R16F) &&
                                   m_cloudHistory[1].create(device, hw, hh, D3DFMT_A16B16G16R16F);
-        if (cloudHistory && step) {
+        // The realistic clouds. Each step of the game's picture marches one pixel of every 2 x 2 of the half
+        // resolution image, the other three follow last frame's clouds (all of them cost four times as much).
+        // The first picture after a cut, a tile of a large photo and a view without steps of its own march every pixel.
+        const float cloudTexel[2] = {1.0f / hw, 1.0f / hh};
+        const float wind = realclouds::layerOf(s, m_sunKnown, m_sunWorld[1], in.time).wind;
+        const float blown = wind - m_cloudWind;
+        const auto marchClouds = [&](gfx::Target& color, gfx::Target* hit, float share, float frame, float x, float y, float cell) {
+            const float where[4] = {x, y, cell, blown};
+            device->SetPixelShaderConstantF(33, where, 1);
+            passConstants(device, share, frame, cloudTexel[0], cloudTexel[1]);
+            device->SetRenderTarget(0, color.surface);
+            if (hit) device->SetRenderTarget(1, hit->surface);
+            runPass(device, kCloudsReal, color);
+            if (hit) device->SetRenderTarget(1, nullptr);
+        };
+        if (realClouds) {
+            const UINT qw = (hw + 1) / 2, qh = (hh + 1) / 2;
+            // The Wind slider moves the wind's time by minutes: nothing to follow.
+            const bool history = cloudHistory && m_cloudValid && m_temporalValid && fabsf(blown) < 5.0f;
+            if (cloudHistory && step && (!history || in.freeze)) {
+                const int previous = m_cloudIndex;
+                m_cloudIndex ^= 1;
+                if (history) bind(device, 5, m_cloudHistory[previous].texture, true);
+                marchClouds(m_cloudHistory[m_cloudIndex], nullptr, history ? 0.1f : 1.0f, cloudFrame, 0.0f, 0.0f, 1.0f);
+                m_cloudValid = true;
+                cloudsOut = m_cloudHistory[m_cloudIndex].texture;
+            } else if (cloudHistory && step && m_cloudMarch[0].create(device, qw, qh, D3DFMT_A16B16G16R16F) &&
+                m_cloudMarch[1].create(device, qw, qh, D3DFMT_A16B16G16R16F)) {
+                static const float kOrder[4][2] = {{0.0f, 0.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
+                const float* cell = kOrder[m_cloudStep % 4];
+                marchClouds(m_cloudMarch[0], &m_cloudMarch[1], 1.0f, static_cast<float>(m_cloudStep / 4 % 64), cell[0], cell[1], 2.0f);
+                m_cloudStep++;
+                const int previous = m_cloudIndex;
+                m_cloudIndex ^= 1;
+                bind(device, 0, m_cloudMarch[0].texture, true);
+                bind(device, 1, m_cloudMarch[1].texture, false);
+                bind(device, 5, m_cloudHistory[previous].texture, true);
+                const float where[4] = {cell[0], cell[1], 0.0f, blown};
+                device->SetPixelShaderConstantF(33, where, 1);
+                passConstants(device, 0.25f, 0.0f, 1.0f / qw, 1.0f / qh);
+                runPass(device, kCloudsKeep, m_cloudHistory[m_cloudIndex]);
+                m_cloudValid = true;
+                cloudsOut = m_cloudHistory[m_cloudIndex].texture;
+            } else {
+                if (history) bind(device, 5, m_cloudHistory[m_cloudIndex].texture, true);
+                marchClouds(m_clouds, nullptr, history ? 0.1f : 1.0f, cloudFrame, 0.0f, 0.0f, 1.0f);
+                cloudsOut = m_clouds.texture;
+            }
+            if (step) m_cloudWind = wind;
+        } else if (cloudHistory && step) {
             const int previous = m_cloudIndex;
             m_cloudIndex ^= 1;
             bind(device, 5, m_cloudHistory[previous].texture, true);

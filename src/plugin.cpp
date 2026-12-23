@@ -6176,6 +6176,7 @@ void processSceneOne(IDirect3DDevice9* device) {
     // The 2006 engine's ground materials also lose the wet sheen (u_Neon.y).
     inputs.legacyMaterials = inputs.materials && engine::legacy();
     inputs.legacy = engine::legacy();
+    inputs.paintedSky = !engine::stadium();
     g_casterSunSet = false;
     if (g_castersOn) inputs.casterMap = castersSideA;
     g_frameWidth = width;
