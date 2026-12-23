@@ -766,6 +766,7 @@ void Pipeline::setFrameConstants(IDirect3DDevice9* device, const Inputs& in, con
     c[26][1] = s.cloudCoverage;
     c[26][2] = s.cloudHeight;
     c[26][3] = fminf(fmaxf(s.cloudHeight * 0.6f, 400.0f), 1500.0f);
+    if (in.paintedSky && realclouds::fairWeather(s)) c[26][0] = 0.0f; // no second kind over painted clouds
     float real[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // u_RealClouds
     if (realclouds::wanted(s)) {
         const realclouds::Layer l = realclouds::layerOf(s, m_sunKnown, m_sunWorld[1], in.time);
@@ -3726,7 +3727,7 @@ bool Pipeline::render(IDirect3DDevice9* device, const Inputs& in, const Settings
         m_skyValid = true;
     }
     const gfx::Target& skyAverage = m_skyAverage[m_skyIndex];
-    const bool clouds = s.volumetricClouds > 0.0f && (realClouds || !realclouds::wanted(s)) && ensureCloudNoise(device);
+    const bool clouds = s.volumetricClouds > 0.0f && !(in.paintedSky && realclouds::fairWeather(s)) && ensureCloudNoise(device);
     IDirect3DTexture9* cloudsOut = m_clouds.texture;
     if (clouds) {
         bind(device, 4, skyAverage.texture, false);

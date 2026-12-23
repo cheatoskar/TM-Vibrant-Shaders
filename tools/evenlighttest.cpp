@@ -157,6 +157,9 @@ int main() {
             w.*weather = 0.2f;
             CHECK(!realclouds::wanted(w));
         }
+        s.realisticClouds = false; // the plain layer in fair weather
+        CHECK(!realclouds::wanted(s) && realclouds::fairWeather(s));
+        s.realisticClouds = true;
         s.skyMode = 1;
         CHECK(!realclouds::wanted(s));
         CHECK(realclouds::strength(0.0f) == 0.0f && realclouds::strength(0.2f) > 0.7f && realclouds::strength(0.5f) > 0.98f);

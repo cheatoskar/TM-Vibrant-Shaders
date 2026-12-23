@@ -83,7 +83,7 @@ def regions(w, h, box):
 
 SKIP = ("Video", "Vr", "Trail", "Planet", "BlackHole", "Aurora", "Photo", "Minimap", "Split", "TAA", "Legacy", "Lens", "Weather", "Cinematic",
         "NeonTrail", "Dof", "Bokeh", "Focus", "DepthOfField", "MotionBlur", "Star", "SkyRotation", "SkyEffect", "TargetFPS", "Fsr", "RenderScale",
-        "OverlapFix", "EvenBlockLight", "WaterSplash", "AntiAliasing", "AutoQuality", "LampSkyHalos", "SkyEnhance", "Spray", "Lightning", "Wind")
+        "OverlapFix", "EvenBlockLight", "RealisticClouds", "WaterSplash", "AntiAliasing", "AutoQuality", "LampSkyHalos", "SkyEnhance", "Spray", "Lightning", "Wind")
 
 
 def iniSettings(path):

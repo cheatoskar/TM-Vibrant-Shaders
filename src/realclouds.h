@@ -20,9 +20,11 @@ inline float smooth(float a, float b, float x) {
 
 // A look with clouds under the game's or no sky of its own, and no weather. Rain, storm and snow keep PS_Clouds: a
 // closed, dark layer. 0 is off, whoever sets it (the look, the player, auto quality).
-inline bool wanted(const Settings& s) {
+inline bool fairWeather(const Settings& s) {
     return s.volumetricClouds > 0.0f && s.skyMode < 1 && s.rain <= 0.0f && s.snow <= 0.0f && s.snowCover <= 0.0f && s.lightning <= 0.0f;
 }
+// RealisticClouds off: the plain layer there too, for slower graphics cards.
+inline bool wanted(const Settings& s) { return s.realisticClouds && fairWeather(s); }
 
 // Solid from the middle of the slider on: at the presets' 0.2 to 0.5 a plain blend left a pale veil.
 inline float strength(float slider) { return 1.0f - powf(1.0f - clamp01(slider), 6.0f); }

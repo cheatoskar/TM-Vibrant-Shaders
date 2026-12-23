@@ -52,6 +52,7 @@ struct Settings {
     float ghostColor[3] = {1.0f, 0.25f, 0.2f};
     float ghostVisibility = 0.5f;  // with ghostTint: 0 faint .. 1 strong (0.5 about the game's brightness)
     bool overlapFix = true;        // TMUnlimiter maps: of blocks overlapping at the same height the one placed last wins (a depth bias in plugin.cpp), no flickering stripes
+    bool realisticClouds = true;   // fair weather: the realistic clouds (realclouds.h); off: the plain layer, about 0.9 ms cheaper at 1440p on an RTX 2080 Ti
     bool evenBlockLight = true;    // sunset and night maps: platform floors whose light the game's lightmap holds twice (blocklight.cpp)
     bool waterFarReflections = true; // with CleanWater: the water's reflection is traced to the screen's edge (stands, masts and gates across a pool), not 40-120 m; off = as up to 1.4.0-preview
     bool gameGBuffer = false;      // the game's material shaders also write their normal (gbufpatch.cpp): AO, shadows, reflections and light on the real normal (needs GameHdr; patched from the start)
