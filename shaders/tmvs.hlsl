@@ -81,6 +81,7 @@ float4 u_FarV      : register(c55);
 float4 u_FarD      : register(c56);
 float4 u_Far       : register(c57);
 float4 u_SkyLook   : register(c61); // x: SkyColorElevation, sin of it + 2 (above 1.5: our clear sky's colours as for a sun that high; else the sun's own)
+float4 u_RealClouds : register(c62); // x: 1 = realistic clouds (fair weather); y: their wind's time (s); z: how much they thin out around the sun
 float4 u_ShadowFilter : register(c60); // x: ShadowFilter, 1 = New (stable long shadows, grass as ground, strength before the blur), 0 = Old (as 1.6)
 
 sampler2D s0 : register(s0);
@@ -2099,7 +2100,7 @@ float3 lightningBolt(float3 rd) {
 // ---------------------------------------------------------------------------------
 // Pass 3: average sky colour near the horizon (1x1), used as fog colour.
 //   s0 = scene colour, s1 = full normal/depth, s2 = custom sky (when enabled),
-//   s3 = last frame's average, u_Pass0.x = blend towards this frame, u_Pass0.y = 1: no history
+//   s3 = last frame's average, s6 = last frame's realistic clouds, u_Pass0.x = blend towards this frame, u_Pass0.y = 1: no history
 // ---------------------------------------------------------------------------------
 float4 PS_SkyAverage(float2 uv : TEXCOORD0) : COLOR0 {
     float3 sum = 0;
@@ -2116,6 +2117,10 @@ float4 PS_SkyAverage(float2 uv : TEXCOORD0) : COLOR0 {
                 [branch] if (u_Sky.x > 0.5 && u_Sky.x < 1.5 && skyColourShifted()) {
                     float3 sun = u_SunWorld.xyz;
                     skyCol = max(skyCol + (clearSkyBase(rd, sun, sun.y, false) - clearSkyBase(rd, sun, u_SkyLook.x - 2.0, true)) * u_Sky.w, 0.0);
+                }
+                if (u_RealClouds.x > 0.5) {
+                    float4 cloud = tex2Dlod(s6, float4(suv, 0, 0));
+                    skyCol = skyCol * lerp(1.0, cloud.a, u_Clouds.x) + cloud.rgb * lerp(1.0, 0.45, u_Sky.y) * u_Clouds.x;
                 }
                 sum += skyCol * w;
                 wsum += w;
@@ -2288,6 +2293,194 @@ float4 PS_Clouds(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
     if (prevZ <= 0.0 || any(prevUV < 0.0) || any(prevUV > 1.0)) return current;
     float4 history = tex2Dlod(s5, float4(prevUV, 0, 0));
     return lerp(history, current, u_Pass0.x);
+}
+
+// ---------------------------------------------------------------------------------
+// Realistic clouds (half res): what a look has in fair weather instead of PS_Clouds, in the
+// same light and with the same history. Clouds of different sizes and heights, their edges eaten
+// away in three finer steps, thin high streaks above them. The march goes in long steps through
+// clear air and in short ones through a cloud: with one length for both the slices showed as
+// terraces. The same march runs in OpenTMF (skyclouds.wgsl).
+//   PS_CloudsReal: s4, s5, s7 as in PS_Clouds; u_Pass0.xy as there, u_Pass0.zw = texel of the
+//   cloud image; u_Pass1.xy = which pixel of each u_Pass1.z x u_Pass1.z is marched, w = how far the
+//   wind's time went since the last frame
+//   out: COLOR0 as PS_Clouds, COLOR1.r = distance of the clouds / 16 m (FP16 ends at 65504)
+// ---------------------------------------------------------------------------------
+static const float CLOUD_SIGMA = 0.035; // extinction of the densest cloud (1/m)
+
+struct CloudsOut {
+    float4 color : COLOR0;
+    float4 hit : COLOR1;
+};
+
+float4 cloudNoise(float3 q) { return tex3Dlod(s7, float4(q, 0)); }
+
+// Weather over the whole sky: how much cloud there is around a place (x), how high it towers (y).
+float2 realWeather(float3 q, float t) {
+    float4 n = cloudNoise(float3(q.x + t * 12.8, 0.0, q.z + t * 4.8) / 19000.0 + float3(0.0, 0.37, 0.0));
+    float m = smoothstep(0.35, 0.75, n.g * 0.6 + n.r * 0.4);
+    return float2(u_Clouds.y * lerp(0.8, 1.22, m), lerp(0.35, 1.0, m));
+}
+
+float realShape(float3 q, float hf, float2 w, float t) {
+    float3 o = q + float3(t * 12.8, t * 1.6, t * 4.8);
+    float4 n = cloudNoise(o / 7200.0);
+    float4 m = cloudNoise(o / 2700.0 + float3(0.3, 0.1, 0.7));
+    float h = hf / w.y;
+    float shape = n.r * 0.55 + n.g * 0.15 + m.r * 0.2 + m.g * 0.1;
+    // A flat base, a rounded top.
+    float profile = smoothstep(0.0, 0.07, h) * (1.0 - 0.5 * smoothstep(0.2, 1.0, h));
+    return h > 0.0 && h < 1.0 ? saturate((shape * profile - (1.0 - w.x)) / 0.42) : 0.0;
+}
+
+float realDensity(float3 q, float hf, float d, float t) {
+    float3 drift = float3(t * 20.0, t * -3.6, t * 7.6);
+    float4 n = cloudNoise((q + drift) / 1100.0);
+    float4 f = cloudNoise((q + drift * 1.3) / 270.0 + n.gba * 0.08);
+    float billow = n.g * 0.55 + n.b * 0.3 + n.a * 0.15;
+    float fine = f.g * 0.5 + f.b * 0.3 + f.a * 0.2;
+    // Wisps at the base, billows above.
+    float detail = 1.0 - (billow * 0.55 + fine * 0.45);
+    float erode = lerp(1.0 - detail, detail, saturate(hf * 6.0)) * (1.0 - 0.35 * d);
+    return saturate((d - erode) / (1.0 - erode) * 2.2);
+}
+
+// Thin high streaks above the cumulus.
+float realCirrus(float3 rd, float3 cam, float t) {
+    float2 q = cam.xz + rd.xz / max(rd.y, 0.05) * 7500.0 + float2(t * 9.0, t * 3.0);
+    float2 v = float2(q.x * 0.85 + q.y * 0.53, q.y * 0.85 - q.x * 0.53);
+    float4 a = cloudNoise(float3(v.x / 47000.0, 0.21, v.y / 26000.0));
+    float4 b = cloudNoise(float3(v.x / 14000.0 + a.g * 0.35, 0.63, v.y / 6500.0 + a.r * 0.4));
+    float4 c = cloudNoise(float3(v.x / 5200.0 + b.g * 0.3, 0.87, v.y / 2100.0 + b.r * 0.3));
+    return smoothstep(0.48, 0.85, a.r * 0.45 + b.g * 0.35 + c.g * 0.2) * 0.55 * smoothstep(0.05, 0.3, rd.y);
+}
+
+// Last frame's clouds where the ray's cloud was then: seen from there, and u_Pass1.w of the wind's time
+// earlier. False: it was not on the screen.
+bool cloudHistory(float3 rd, float hit, out float4 kept) {
+    float prevZ;
+    float2 prevUV = reproject(cameraWorld() + rd * hit + float3(12.8, 1.6, 4.8) * u_Pass1.w, prevZ);
+    kept = tex2Dlod(s5, float4(prevUV, 0, 0));
+    return hit > 0.0 && prevZ > 0.0 && all(prevUV >= 0.0) && all(prevUV <= 1.0);
+}
+
+CloudsOut PS_CloudsReal(float2 vpos : VPOS) {
+    CloudsOut o;
+    float2 pixel = floor(vpos) * u_Pass1.z + u_Pass1.xy;
+    float3 rd = viewToWorldDir(normalize(viewPosition((pixel + 0.5) * u_Pass0.zw, 1.0)));
+    float base = u_Clouds.z, thickness = u_Clouds.w, wind = u_RealClouds.y;
+    float3 cam = cameraWorld();
+    o.color = float4(0, 0, 0, 1);
+    o.hit = 0;
+    if (rd.y < 0.012 || cam.y > base) return o;
+
+    // The light on them, as in PS_Clouds.
+    bool sunKnown = u_SunView.w > 0.5;
+    float3 sun = sunKnown ? u_SunWorld.xyz : float3(0, 1, 0);
+    float day = sunKnown ? u_SunWorld.w : 0.2;
+    float sunLuma = luma(u_SunColor.rgb);
+    float3 sunLight = u_SunColor.rgb / max(sunLuma, 0.1) * 2.2 * day;
+    if (u_Light2.y < -0.5) sunLight = lerp(sunLuma.xxx, u_SunColor.rgb, 0.35) / max(sunLuma, 0.1) * 0.8 * day;
+    float3 ambient = tex2Dlod(s4, float4(0.5, 0.5, 0, 0)).rgb * (u_Light2.y < -0.5 ? 0.55 : 0.8) + u_SkyColor.rgb * 0.25 * day * day;
+
+    float t0 = (base - cam.y) / rd.y;
+    float t1 = min((base + thickness - cam.y) / rd.y, t0 + thickness * 6.0);
+    float longStep = (t1 - t0) / u_Quality.z;
+    float shortStep = max(longStep * 0.2, 18.0);
+    float jitter = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))) + u_Pass0.y * 0.618034);
+    float mu = dot(rd, sun);
+    float gap = 1.0 - u_RealClouds.z * pow(saturate(mu), 40.0);
+    float fwd = henyeyGreenstein(mu, 0.65) * 4.0 * PI;
+    float back = henyeyGreenstein(mu, -0.15) * 4.0 * PI;
+
+    float transmittance = 1.0;
+    float3 scattered = 0;
+    float depthSum = 0.0, depthWeight = 0.0;
+    float t = t0 + longStep * jitter;
+    float inside = 0.0; // above 0: in a cloud or just behind one
+    [loop] for (int i = 0; i < 110; i++) {
+        if (t >= t1) break;
+        float3 pos = cam + rd * t;
+        float hf = (pos.y - base) / thickness;
+        float2 w = realWeather(pos, wind);
+        w.x *= gap;
+        float shape = realShape(pos, hf, w, wind);
+        [branch] if (shape <= 0.0) {
+            inside -= 1.0;
+            t += inside > 0.0 ? shortStep : longStep;
+        } else if (inside <= 0.0) {
+            // Back to where the cloud may have begun.
+            inside = 5.0;
+            t = max(t - longStep + shortStep * jitter, t0);
+        } else {
+            inside = 5.0;
+            // Longer steps the less one still sees of the cloud behind.
+            float dt = shortStep * (1.0 + 1.5 * (1.0 - transmittance));
+            float d = realDensity(pos, hf, shape, wind);
+            [branch] if (d > 0.002) {
+                float od = 0.0;
+                [unroll] for (int j = 1; j <= 4; j++) {
+                    float3 lp = pos + sun * (j * j * 32.0);
+                    float lh = (lp.y - base) / thickness;
+                    float ls = realShape(lp, lh, w, wind);
+                    od += (j < 2 ? realDensity(lp, lh, ls, wind) * step(1e-5, ls) : ls * 0.6) * (j * 2 - 1) * 32.0;
+                }
+                // The first term lights the edges towards the sun from behind; the others stand
+                // for light scattered often.
+                float direct = exp(-od * CLOUD_SIGMA) * (fwd * 0.7 + back * 0.3) +
+                               exp(-od * CLOUD_SIGMA * 0.25) * 0.45 * lerp(fwd, 1.0, 0.6) +
+                               exp(-od * CLOUD_SIGMA * 0.06) * 0.18;
+                float powder = lerp(1.0 - exp(-d * 12.0), 1.0, saturate(mu * 0.5 + 0.5));
+                float skyLit = lerp(0.35, 1.0, saturate(hf * 1.4)) * lerp(1.0, 0.7, saturate(d));
+                float3 light = sunLight * direct * powder + ambient * skyLit * 1.1;
+                float stepT = exp(-CLOUD_SIGMA * d * dt);
+                float absorbed = transmittance * (1.0 - stepT);
+                scattered += absorbed * light;
+                depthSum += absorbed * t;
+                depthWeight += absorbed;
+                transmittance *= stepT;
+            }
+            t += dt;
+        }
+        if (transmittance < 0.02) break;
+    }
+    if (transmittance < 0.02) transmittance = 0.0;
+    // Far clouds dissolve into the horizon haze.
+    float fade = exp(-t0 / 22000.0) * smoothstep(0.012, 0.07, rd.y);
+    scattered *= fade;
+    transmittance = lerp(1.0, transmittance, fade);
+    float cirrus = realCirrus(rd, cam, wind);
+    scattered += transmittance * cirrus * (sunLight * (0.35 + 0.25 * min(fwd, 3.0)) + ambient * 0.6);
+    transmittance *= 1.0 - cirrus;
+
+    float hit = depthWeight > 1e-3 ? depthSum / depthWeight : t0;
+    o.color = float4(scattered, transmittance);
+    o.hit = hit / 16.0;
+    float4 kept;
+    if (u_Pass0.x < 1.0 && cloudHistory(rd, hit, kept)) o.color = lerp(kept, o.color, u_Pass0.x);
+    return o;
+}
+
+// The cloud image from the marched quarter of its pixels (s0, their distance s1) and last frame's
+// image (s5): only the marched pixel of each 2 x 2 takes in something new, the others move along.
+//   u_Pass0.x = share of the new, 1 = no history; u_Pass0.zw = texel of the quarter image
+//   u_Pass1.xy = the marched pixel of each 2 x 2, w as above
+float4 PS_CloudsKeep(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
+    float2 pixel = floor(vpos);
+    float2 cell = floor(pixel * 0.5);
+    float4 marchedUV = float4((cell + 0.5) * u_Pass0.zw, 0, 0);
+    float3 rd = viewToWorldDir(normalize(viewPosition(uv, 1.0)));
+    float4 kept;
+    bool known = cloudHistory(rd, tex2Dlod(s1, marchedUV).r * 16.0, kept);
+    float4 smooth = tex2Dlod(s0, float4(((pixel - u_Pass1.xy) * 0.5 + 0.5) * u_Pass0.zw, 0, 0));
+    if (u_Pass0.x >= 1.0 || !known) return smooth;
+    float2 at = abs(pixel - cell * 2.0 - u_Pass1.xy);
+    return at.x + at.y > 0.5 ? kept : lerp(kept, tex2Dlod(s0, marchedUV), u_Pass0.x);
+}
+
+// The clouds over a colour of the game's sky (what the look hides of the game's own).
+float3 cloudsOver(float3 sky, float4 cloud) {
+    return sky * lerp(1.0, cloud.a, u_Clouds.x) + cloud.rgb * lerp(1.0, 0.45, u_Sky.y) * u_Clouds.x;
 }
 
 // ---------------------------------------------------------------------------------
@@ -3851,6 +4044,7 @@ float4 lighting(float2 uv, float2 vpos, uniform bool engine, uniform bool gameLi
             float edge = saturate(rv.z * 6.0) * saturate(min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)) * 16.0);
             edge *= tex2Dlod(s1, float4(suv, 0, 0)).w >= SKY_Z ? 1.0 : 0.0;
             float3 skyS = toLinear(tex2Dlod(s0, float4(suv, 0, 0)).rgb);
+            if (u_RealClouds.x > 0.5) skyS = cloudsOver(skyS, tex2Dlod(s6, float4(suv, 0, 0)));
             [branch] if (u_Wave.z > 1.5) {
                 // Reflective: past the screen's top (and where an object the trace missed stands) the
                 // sky is the one at the screen's top in that column (three taps, only the sky's), so

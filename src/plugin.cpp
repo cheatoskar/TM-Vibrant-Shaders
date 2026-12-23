@@ -1,5 +1,6 @@
 #include "plugin.h"
 #include "audio.h"
+#include "blocklight.h"
 #include "capture.h"
 #include "capwriter.h"
 #include "casters.h"
@@ -6176,6 +6177,7 @@ void processSceneOne(IDirect3DDevice9* device) {
     // The 2006 engine's ground materials also lose the wet sheen (u_Neon.y).
     inputs.legacyMaterials = inputs.materials && engine::legacy();
     inputs.legacy = engine::legacy();
+    inputs.paintedSky = !engine::stadium();
     g_casterSunSet = false;
     if (g_castersOn) inputs.casterMap = castersSideA;
     g_frameWidth = width;
@@ -7827,6 +7829,8 @@ void onPresent(IDirect3DDevice9* device) {
     }
     if (s_lost) TMVS_LOG("device: usable again");
     s_lost = false;
+    // Not tied to Settings::enabled, like the overlap fix: the bright floors are the game's own.
+    blocklight::frame(device, Config::get().settings.evenBlockLight);
     if (g_resetAt && g_shadedThisFrame) {
         // The game's own reload and ours (the passes, the render targets) until the effects run again.
         const DWORD after = GetTickCount() - g_resetAt;

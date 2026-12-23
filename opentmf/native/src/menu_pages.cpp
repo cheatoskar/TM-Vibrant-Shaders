@@ -764,7 +764,7 @@ const LockedField* lockedField(const FieldDef& f) {
 }
 // Bound in plugin.json to keys an OpenTMF without shader_host_key_known does not have. A newer one is asked instead.
 const char* const kWaiting[] = {"NeonTrail",       "TrailColor",    "TrailWidth", "TrailTyres",  "TrailDuration", "TrailKeepRuns",
-                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon",
+                                "CasterAlphaTest", "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale",   "FsrSharpness", "GameNight", "EngineMoon", "EvenBlockLight", "RealisticClouds",
                                 "VideoCodec",      "VideoQuality",  "Video10Bit", "VideoBitrate", "VideoEncoder", "VideoFfmpegPreset",
                                 "VideoOwnFrames",  "VideoShutter",  "VideoAspect",   "VideoExportBest"};
 bool g_keyMissing[kFieldCount] = {}; // the host key is not in this OpenTMF

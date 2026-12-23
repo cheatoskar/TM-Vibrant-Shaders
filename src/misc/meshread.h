@@ -206,6 +206,7 @@ struct Mesh {
     uint32_t minIndex = 0, vertices = 0, start = 0, count = 0;
     float world[4][3] = {};
     uintptr_t shader = 0;
+    int level = 0;        // of detail (0 the finest; others only with Reader::allLevels)
 };
 
 // What happened to the meshes of the blocks read (for the log).
@@ -298,6 +299,7 @@ struct Node {
     uintptr_t tree;
     Iso world;          // the parent's (the node's own place is applied when it is taken)
     bool mip = false;   // in a mip's level
+    int level = 0;      // which one
 };
 
 struct Reader {
@@ -306,6 +308,8 @@ struct Reader {
     Mesh* out = nullptr;
     int max = 0, n = 0;
     Node* stack = nullptr; // kMaxNodes
+    bool visuals = false;   // each visual shown as a Mesh with only its address (vb), shader, level and place (blocklight.cpp reads the model's own data)
+    bool allLevels = false; // every level of detail, not only the finest loaded (blocklight.cpp)
     int stage = kStageBlock;
     // The block's cell (its grid coordinates times the map's cell size, m; cellSize 0: not known), for placeByTree.
     float cellSize = 0.0f, cellHeight = 0.0f;
@@ -334,7 +338,7 @@ inline uintptr_t declarationOf(Reader& r, uint32_t format, uint32_t format1 = 0)
 
 // One tree node's visual as the game's renderer draws it (the static geometry loaders, the
 // indexation, RenderVisualGeometry's switch), at `world`.
-inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world, bool underMip = false) {
+inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t shader, const Iso& world, bool underMip = false, int level = 0) {
     const Layout& a = r.a;
     r.stage = kStageVisual;
     const uintptr_t keeper = rd(visual + a.visualKeeper);
@@ -499,6 +503,7 @@ inline void takeVisual(Reader& r, uintptr_t tree, uintptr_t visual, uintptr_t sh
     m.vertices = vertexCount;
     m.start = indexStart;
     m.shader = shader;
+    m.level = level;
     for (int k = 0; k < 3; k++) {
         for (int i = 0; i < 3; i++) m.world[i][k] = world.m[3 * k + i];
         m.world[3][k] = world.t[k];
@@ -540,7 +545,7 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
     const Layout& a = r.a;
     Node* stack = r.stack;
     int top = 0, visited = 0;
-    stack[top++] = {root, place, false};
+    stack[top++] = {root, place, false, 0};
     while (top > 0 && visited++ < kMaxNodes) {
         const Node node = stack[--top];
         const uintptr_t tree = node.tree;
@@ -554,8 +559,20 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
             world = compose(node.world, local);
         }
         const uintptr_t visual = rd(tree + a.treeVisual), shader = rd(tree + a.treeShader);
-        if (visual && shader) {
-            takeVisual(r, tree, visual, shader, world, node.mip);
+        if (visual && shader && r.visuals) {
+            if (r.n < r.max) {
+                Mesh m;
+                m.vb = visual;
+                m.shader = shader;
+                m.level = node.level;
+                for (int k = 0; k < 3; k++) {
+                    for (int i = 0; i < 3; i++) m.world[i][k] = world.m[3 * k + i];
+                    m.world[3][k] = world.t[k];
+                }
+                r.out[r.n++] = m;
+            }
+        } else if (visual && shader) {
+            takeVisual(r, tree, visual, shader, world, node.mip, node.level);
             r.stage = kStageTree;
         }
         const uintptr_t vtable = rd(tree);
@@ -570,10 +587,16 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
         if (count && data && count <= kMaxChildren) {
             for (uint32_t i = count; i-- > 0 && top < kMaxNodes;) {
                 const uintptr_t child = rd(data + 4 * i);
-                if (child) stack[top++] = {child, world, node.mip};
+                if (child) stack[top++] = {child, world, node.mip, node.level};
             }
         }
-        if (mip && top < kMaxNodes) {
+        if (mip && r.allLevels) {
+            const uint32_t levels = rd(tree + a.mipLevels), levelData = rd(tree + a.mipLevels + 4);
+            for (uint32_t i = 0; levelData && levels <= 16 && i < levels && top < kMaxNodes; i++) {
+                const uintptr_t level = rd(levelData + 4 * i);
+                if (level) stack[top++] = {level, world, true, static_cast<int>(i)};
+            }
+        } else if (mip && top < kMaxNodes) {
             const uint32_t levels = rd(tree + a.mipLevels), levelData = rd(tree + a.mipLevels + 4);
             uintptr_t level = levels && levelData ? rd(levelData) : 0;
             if (level && levels <= 16 && !treeLoaded(a, level)) {
@@ -586,7 +609,7 @@ inline void walkTree(Reader& r, uintptr_t root, const Iso& place) {
                     }
                 }
             }
-            if (level) stack[top++] = {level, world, true};
+            if (level) stack[top++] = {level, world, true, 0};
         }
     }
 }

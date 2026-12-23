@@ -152,6 +152,8 @@ Vibrant,raw,CleanWater,1
 Vibrant,raw,WaterFarReflections,1
 Vibrant,raw,SharpWaterMirror,1
 Vibrant,raw,OverlapFix,1
+Vibrant,raw,RealisticClouds,1
+Vibrant,raw,EvenBlockLight,1
 Vibrant,raw,GhostTint,0
 Vibrant,raw,GhostColor,1;0.25;0.200000003
 Vibrant,raw,GhostVisibility,0.5
@@ -215,7 +217,7 @@ Realistic,raw,PlanetSize,0
 Realistic,raw,PlanetView,1
 Realistic,raw,PlanetAzimuth,35
 Realistic,raw,PlanetElevation,14
-Realistic,raw,VolumetricClouds,0
+Realistic,raw,VolumetricClouds,0.5
 Realistic,raw,CloudCoverage,0.449999988
 Realistic,raw,CloudHeight,1600
 Realistic,raw,FogDensity,0.200000003
@@ -330,6 +332,8 @@ Realistic,raw,CleanWater,1
 Realistic,raw,WaterFarReflections,1
 Realistic,raw,SharpWaterMirror,1
 Realistic,raw,OverlapFix,1
+Realistic,raw,RealisticClouds,1
+Realistic,raw,EvenBlockLight,1
 Realistic,raw,GhostTint,0
 Realistic,raw,GhostColor,1;0.25;0.200000003
 Realistic,raw,GhostVisibility,0.5
@@ -508,6 +512,8 @@ Golden Hour,raw,CleanWater,1
 Golden Hour,raw,WaterFarReflections,1
 Golden Hour,raw,SharpWaterMirror,1
 Golden Hour,raw,OverlapFix,1
+Golden Hour,raw,RealisticClouds,1
+Golden Hour,raw,EvenBlockLight,1
 Golden Hour,raw,GhostTint,0
 Golden Hour,raw,GhostColor,1;0.25;0.200000003
 Golden Hour,raw,GhostVisibility,0.5
@@ -686,6 +692,8 @@ Dreamy,raw,CleanWater,1
 Dreamy,raw,WaterFarReflections,1
 Dreamy,raw,SharpWaterMirror,1
 Dreamy,raw,OverlapFix,1
+Dreamy,raw,RealisticClouds,1
+Dreamy,raw,EvenBlockLight,1
 Dreamy,raw,GhostTint,0
 Dreamy,raw,GhostColor,1;0.25;0.200000003
 Dreamy,raw,GhostVisibility,0.5
@@ -864,6 +872,8 @@ Neon,raw,CleanWater,1
 Neon,raw,WaterFarReflections,1
 Neon,raw,SharpWaterMirror,1
 Neon,raw,OverlapFix,1
+Neon,raw,RealisticClouds,1
+Neon,raw,EvenBlockLight,1
 Neon,raw,GhostTint,0
 Neon,raw,GhostColor,1;0.25;0.200000003
 Neon,raw,GhostVisibility,0.5
@@ -1042,6 +1052,8 @@ Horizon,raw,CleanWater,1
 Horizon,raw,WaterFarReflections,1
 Horizon,raw,SharpWaterMirror,1
 Horizon,raw,OverlapFix,1
+Horizon,raw,RealisticClouds,1
+Horizon,raw,EvenBlockLight,1
 Horizon,raw,GhostTint,0
 Horizon,raw,GhostColor,1;0.25;0.200000003
 Horizon,raw,GhostVisibility,0.5
@@ -1220,6 +1232,8 @@ Aurora,raw,CleanWater,1
 Aurora,raw,WaterFarReflections,1
 Aurora,raw,SharpWaterMirror,1
 Aurora,raw,OverlapFix,1
+Aurora,raw,RealisticClouds,1
+Aurora,raw,EvenBlockLight,1
 Aurora,raw,GhostTint,0
 Aurora,raw,GhostColor,1;0.25;0.200000003
 Aurora,raw,GhostVisibility,0.5
@@ -1398,6 +1412,8 @@ Competition,raw,CleanWater,1
 Competition,raw,WaterFarReflections,1
 Competition,raw,SharpWaterMirror,1
 Competition,raw,OverlapFix,1
+Competition,raw,RealisticClouds,1
+Competition,raw,EvenBlockLight,1
 Competition,raw,GhostTint,0
 Competition,raw,GhostColor,1;0.25;0.200000003
 Competition,raw,GhostVisibility,0.5
@@ -1576,6 +1592,8 @@ Performance,raw,CleanWater,1
 Performance,raw,WaterFarReflections,1
 Performance,raw,SharpWaterMirror,1
 Performance,raw,OverlapFix,1
+Performance,raw,RealisticClouds,1
+Performance,raw,EvenBlockLight,1
 Performance,raw,GhostTint,0
 Performance,raw,GhostColor,1;0.25;0.200000003
 Performance,raw,GhostVisibility,0.5
@@ -1754,6 +1772,8 @@ Rainy,raw,CleanWater,1
 Rainy,raw,WaterFarReflections,1
 Rainy,raw,SharpWaterMirror,1
 Rainy,raw,OverlapFix,1
+Rainy,raw,RealisticClouds,1
+Rainy,raw,EvenBlockLight,1
 Rainy,raw,GhostTint,0
 Rainy,raw,GhostColor,1;0.25;0.200000003
 Rainy,raw,GhostVisibility,0.5
@@ -1932,6 +1952,8 @@ Replay Cinema,raw,CleanWater,1
 Replay Cinema,raw,WaterFarReflections,1
 Replay Cinema,raw,SharpWaterMirror,1
 Replay Cinema,raw,OverlapFix,1
+Replay Cinema,raw,RealisticClouds,1
+Replay Cinema,raw,EvenBlockLight,1
 Replay Cinema,raw,GhostTint,0
 Replay Cinema,raw,GhostColor,1;0.25;0.200000003
 Replay Cinema,raw,GhostVisibility,0.5
@@ -2110,6 +2132,8 @@ Storm,raw,CleanWater,1
 Storm,raw,WaterFarReflections,1
 Storm,raw,SharpWaterMirror,1
 Storm,raw,OverlapFix,1
+Storm,raw,RealisticClouds,1
+Storm,raw,EvenBlockLight,1
 Storm,raw,GhostTint,0
 Storm,raw,GhostColor,1;0.25;0.200000003
 Storm,raw,GhostVisibility,0.5
@@ -2288,6 +2312,8 @@ Snowstorm,raw,CleanWater,1
 Snowstorm,raw,WaterFarReflections,1
 Snowstorm,raw,SharpWaterMirror,1
 Snowstorm,raw,OverlapFix,1
+Snowstorm,raw,RealisticClouds,1
+Snowstorm,raw,EvenBlockLight,1
 Snowstorm,raw,GhostTint,0
 Snowstorm,raw,GhostColor,1;0.25;0.200000003
 Snowstorm,raw,GhostVisibility,0.5
@@ -2466,6 +2492,8 @@ Horror,raw,CleanWater,1
 Horror,raw,WaterFarReflections,1
 Horror,raw,SharpWaterMirror,1
 Horror,raw,OverlapFix,1
+Horror,raw,RealisticClouds,1
+Horror,raw,EvenBlockLight,1
 Horror,raw,GhostTint,0
 Horror,raw,GhostColor,1;0.25;0.200000003
 Horror,raw,GhostVisibility,0.5
@@ -2644,6 +2672,8 @@ Night,raw,CleanWater,1
 Night,raw,WaterFarReflections,1
 Night,raw,SharpWaterMirror,1
 Night,raw,OverlapFix,1
+Night,raw,RealisticClouds,1
+Night,raw,EvenBlockLight,1
 Night,raw,GhostTint,0
 Night,raw,GhostColor,1;0.25;0.200000003
 Night,raw,GhostVisibility,0.5

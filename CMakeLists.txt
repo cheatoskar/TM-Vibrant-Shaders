@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tm_vibrant_shaders VERSION 2.3.0 LANGUAGES CXX RC)
+project(tm_vibrant_shaders VERSION 2.3.1 LANGUAGES CXX RC)
 
 # 2.3.0-dev until a release sets it (CI: -DTM_SHADERS_VERSION=<version>). maniaplanet/ and the OpenTMF plugin
 # (tools/opentmf/make_manifest.py) carry the same number: tools/check_versions.py.
@@ -9,7 +9,7 @@ if(NOT DEFINED TM_SHADERS_VERSION)
 endif()
 # The Horizon Host modules count on their own (2.0 = the first module release with 1.6, 2.1 with TMVS 2.0, which was 1.7 in development, 2.2 with TMVS 2.1, 2.3 with TMVS 2.2, 2.4 with TMVS 2.3); they carry the same
 # core as the standalone of TM_SHADERS_VERSION. A version's suffix (-rc.1, -dev) goes to both.
-set(TMVS_MODULES_BASE_VERSION "2.4.0")
+set(TMVS_MODULES_BASE_VERSION "2.4.1")
 if(NOT DEFINED TMVS_MODULES_VERSION)
   set(TMVS_MODULES_VERSION "${TMVS_MODULES_BASE_VERSION}")
   string(FIND "${TM_SHADERS_VERSION}" "-" TMVS_SUFFIX_AT)
@@ -140,7 +140,7 @@ set(TMVS_ENTRIES
   PS_Accumulate PS_AccumResolve PS_ExportLuma PS_ExportChroma
   PS_ClearWater PS_WaterSplash PS_Headlights PS_AOTemporal PS_ReflectFilter
   PS_LightSurface PS_LightSurfaceEngine PS_LightSurfaceGameLight
-  PS_Underwater)
+  PS_Underwater PS_CloudsReal PS_CloudsKeep)
 
 file(GLOB TMVS_SDK_BINS LIST_DIRECTORIES true "C:/Program Files (x86)/Windows Kits/10/bin/10.*")
 list(SORT TMVS_SDK_BINS ORDER DESCENDING)
@@ -195,6 +195,7 @@ add_library(tmvs_core STATIC
   src/perfcpu.cpp
   src/gfx.cpp
   src/noise.cpp
+  src/evenlight.cpp
   src/framecap.cpp
   src/capwriter.cpp
   src/config.cpp
@@ -238,6 +239,7 @@ add_library(tmvs_runtime OBJECT
   src/plugin.cpp
   src/casters.cpp
   src/blockorder.cpp
+  src/blocklight.cpp
   src/perflog.cpp
   src/engine.cpp
   src/legacymaterials.cpp
@@ -718,6 +720,11 @@ add_executable(tmvs_intensitytest tools/intensitytest.cpp)
 target_link_libraries(tmvs_intensitytest PRIVATE tmvs_core)
 target_compile_options(tmvs_intensitytest PRIVATE ${TMVS_OPTIONS})
 
+# Even block light: the rule on made-up lightmaps, and the realistic clouds' share of the sun (development tool).
+add_executable(tmvs_evenlighttest tools/evenlighttest.cpp)
+target_link_libraries(tmvs_evenlighttest PRIVATE tmvs_core)
+target_compile_options(tmvs_evenlighttest PRIVATE ${TMVS_OPTIONS})
+
 # Preset dump: every built-in preset at every Intensity level as CSV, for the OpenTMF shader pack's looks
 # (tools/opentmf/make_looks.py; development tool).
 add_executable(tmvs_presetdump tools/presetdump.cpp)
@@ -847,7 +854,7 @@ function(tmvs_add_test name)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
 endfunction()
-foreach(t selflittest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
+foreach(t selflittest evenlighttest mirrormstest maincameratest legacymaterialstest intensitytest photoautotest blockdetailtest grassreachtest clipendtest minimaptest sharetest moodpicktest splitstest initest keystest
           inlinehooktest devicechaintest aqtest modulelogictest perfcputest capwritertest castertest horizontest clipstest gbuftest smoothtest)
   tmvs_add_test(${t})
 endforeach()

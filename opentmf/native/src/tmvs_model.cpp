@@ -418,7 +418,7 @@ bool isSystemField(const FieldDef& f) {
            same(k, "RoadSheenFix") || same(k, "ViewDistance") || same(k, "BlockDetail") || same(k, "GrassReach") || (starts(k, "TAA") && !same(k, "TAA")) ||
            same(k, "GameNight") || same(k, "EngineMoon") || same(k, "GameSkyClouds") || same(k, "CleanHighlights") || same(k, "GameHdr") ||
            same(k, "EngineLights") || same(k, "CasterShadows") || same(k, "CasterAlphaTest") || same(k, "ShadowFilter") || same(k, "CleanWater") ||
-           same(k, "WaterFarReflections") || same(k, "SharpWaterMirror") || same(k, "OverlapFix") || same(k, "GameGBuffer") || same(k, "GameLight") ||
+           same(k, "WaterFarReflections") || same(k, "SharpWaterMirror") || same(k, "OverlapFix") || same(k, "EvenBlockLight") || same(k, "RealisticClouds") || same(k, "GameGBuffer") || same(k, "GameLight") ||
            same(k, "ShadeMenuBars") || same(k, "RenderScale") || same(k, "FsrSharpness") || starts(k, "Legacy") || starts(k, "Vr") || starts(k, "Ghost");
 }
 
@@ -429,7 +429,7 @@ bool isMachineSetting(const FieldDef& f) {
            starts(k, "Video") || same(k, "TAAJitter") || same(k, "AntiAliasing") || starts(k, "MSAA") || same(k, "ViewDistance") || same(k, "BlockDetail") ||
            same(k, "GrassReach") || (starts(k, "TAA") && !same(k, "TAA")) || same(k, "GameNight") || same(k, "EngineMoon") || same(k, "GameSkyClouds") ||
            same(k, "CleanHighlights") || same(k, "GameHdr") || same(k, "EngineLights") || same(k, "CasterShadows") || same(k, "CasterAlphaTest") ||
-           same(k, "CleanWater") || same(k, "WaterFarReflections") || same(k, "SharpWaterMirror") || same(k, "OverlapFix") || same(k, "GameGBuffer") ||
+           same(k, "CleanWater") || same(k, "WaterFarReflections") || same(k, "SharpWaterMirror") || same(k, "OverlapFix") || same(k, "EvenBlockLight") || same(k, "RealisticClouds") || same(k, "GameGBuffer") ||
            same(k, "GameLight") || same(k, "ShadeMenuBars") || same(k, "RenderScale") || same(k, "FsrSharpness") || starts(k, "Legacy") ||
            starts(k, "Vr") || starts(k, "Ghost");
 }

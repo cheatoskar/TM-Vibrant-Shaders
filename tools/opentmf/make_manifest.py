@@ -81,7 +81,7 @@ HOST_KEYS = [
     # kWaiting in opentmf/native/src/menu_pages.cpp.
     "GhostTint", "GhostColor", "GhostVisibility", "DofAutofocus", "FocusDistance", "CarHeadlights", "CarHeadlightRange", "CarHeadlightBeam",
     "NeonTrail", "TrailColor", "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest",
-    "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon",
+    "GameSkyClouds", "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon", "EvenBlockLight", "RealisticClouds",
 ]
 # The video export (config.cpp:136-151): OpenTMF starts its exporter with them. VideoExportBest: OpenTMF raises
 # Quality to 2 in the export's values only. Not bound: VideoSoundRender (always so in OpenTMF), and VideoLensDof, VideoHdr,
@@ -93,7 +93,7 @@ LABELS = {"VideoOwnFrames": "Blend samples"}  # TMVS: "Blend samples in HDR"; Op
 # Host keys that are installation settings in TMVS (config.cpp isSystemField): never part of a look.
 SYSTEM_HOST_KEYS = ["ViewDistance", "WaterFarReflections", "GhostTint", "GhostColor", "GhostVisibility", "NeonTrail", "TrailColor",
                     "TrailWidth", "TrailTyres", "TrailDuration", "TrailKeepRuns", "CasterAlphaTest", "GameSkyClouds",
-                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon"] + VIDEO_HOST_KEYS
+                    "OverlapFix", "MSAASamples", "RenderScale", "FsrSharpness", "GameNight", "EngineMoon", "EvenBlockLight", "RealisticClouds"] + VIDEO_HOST_KEYS
 # Host keys that are no TMVS setting: Effects on/off (F7, settings.enabled) and Studio's Debug view (settings.debugView).
 EXTRA_HOST_PARAMS = [
     {"name": "Enabled", "type": "bool", "default": True, "group": "Game integration", "label": "Effects",
@@ -246,7 +246,7 @@ def main():
                  "Host requirements beyond ABI v1 draft rev. 2: C:/Coding/_build/opentmf-handoff/tmvs-needs.md.",
         "id": "tmvs-look",
         "name": "TM Vibrant Shaders: Look",
-        "version": "2.3.0",
+        "version": "2.3.1",
         "kind": "shader",
         "abi": 1,
         "min_host": "0.4.0",

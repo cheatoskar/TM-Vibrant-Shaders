@@ -76,7 +76,7 @@ The [TM Horizon](https://github.com/cheatoskar/tm-horizon) launcher installs and
 
 ### As Horizon modules
 
-With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.4.0-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
+With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, download `TMVS-2.4.1-horizon.zip` from the [latest release](https://github.com/cheatoskar/TM-Vibrant-Shaders/releases/latest) and copy its four folders into Horizon's `plugins` folder ([docs/horizon-modules.md](docs/horizon-modules.md#install-horizon)). Use either the standalone mod or the modules in one game, not both.
 
 ---
 
@@ -104,7 +104,7 @@ With [Horizon Client](https://github.com/cheatoskar/horizon-client) installed, d
 | Preset | Look |
 |---|---|
 | **Vibrant** | The default. Warm sun, rich colours, glowing borders, light shafts. |
-| **Realistic** | TrackMania's own colours and sky. Only the light is new: shadows, ambient occlusion, bounce light, a little haze. |
+| **Realistic** | TrackMania's own colours and sky, with realistic clouds in Stadium. Only the light is new: shadows, ambient occlusion, bounce light, a little haze. |
 | **Golden Hour** | Clear sky, low warm sun, long light shafts. |
 | **Dreamy** | Soft pastel bloom, pink and teal. |
 | **Neon** | Starry night, bright neon that lights up the whole track. |
@@ -195,7 +195,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 
 ## Compatibility
 
-| Game | Standalone (2.3.0) | Horizon modules (2.4.0) |
+| Game | Standalone (2.3.1) | Horizon modules (2.4.1) |
 |---|---|---|
 | TrackMania Nations Forever | Yes, ModLoader product or `d3d9.dll` | Yes (Horizon Client through TMLoader) |
 | TrackMania United Forever | Yes (the mod detects the game build and the map's environment) | Yes (Horizon Client through TMLoader) |
@@ -204,7 +204,7 @@ The shaders cost real GPU time. Measured on a GTX 1080 Ti at 2560×1440: the gam
 | TrackMania Sunrise | Experimental, only the Windows 10 repack (`TmSunrise.exe`), as `d3d9.dll` with the repack's `d3d9.dll` chained as `d3d9.chain.dll` ([docs/install.md](docs/install.md#trackmania-sunrise-and-trackmania-original)) | Yes (Horizon's own loader), without TMVS Packs, not tested in the game yet |
 | TrackMania Original | Experimental, only the Online Patch v2 (`TMORIGINAL.EXE`), as `d3d9.dll` with dgVoodoo chained as `d3d9.chain.dll` | Yes (Horizon's own loader), without TMVS Packs, not tested in the game yet |
 | Trackmania (2020) | No | No |
-| [OpenTMF](https://github.com/cheatoskar/OpenTMF) | Needs OpenTMF 0.4.0 or newer. A plugin of its own, `tmvs-look-2.3.0-<platform>.zip` (Windows, Linux, Android), installed on the *Mods* page of OpenTMF's launcher ([opentmf/README.md](opentmf/README.md)) | No |
+| [OpenTMF](https://github.com/cheatoskar/OpenTMF) | Needs OpenTMF 0.4.0 or newer. A plugin of its own, `tmvs-look-2.3.1-<platform>.zip` (Windows, Linux, Android), installed on the *Mods* page of OpenTMF's launcher ([opentmf/README.md](opentmf/README.md)) | No |
 
 In ESWC, Sunrise and Original: the look, photos and F12 captures, clips, the MP4 video export with the game's sound, neon trail, headlights, spray, long mesh shadows, Hide car, split times. Since 1.7 the ground materials: no reflections on grass, dirt, sand and snow (*Ground materials*). Since 2.1 the video export's own frames (HDR10, shutter, lens depth of field, grain), *View distance*, *Block detail*, *Turn off game FX* (colour filter), auto photo mode, and water on Sunrise's and Original's sea. Since 2.1.1 the minimap (replays and the video export only, with *Real look* from the blocks' meshes). Not yet: the other game materials and light (lamps, real night), resource packs.
 

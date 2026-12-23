@@ -47,7 +47,7 @@ TMVS settings the pack does not have as a param (config.cpp line of the field in
 `VideoSoundRender`, `VideoLensDof`, `VideoHdr`, `VideoHdrPeak`, `VideoHdrWhite` (136-151, see "Video export and clips"); `MSAASamples`, `TAAOverlayFix`, `TAANoFXAA`,
 `RenderScale`, `FsrSharpness` (154-171, the host has its own settings), `AutoQuality`, `TargetFPS` (the native part does them, below); the game-integration switches up to `GameLight` (173-208, e.g.
 `EngineLights`, VR, Legacy*), which are about the game's own renderer (some of them are bound: `GameNight`, `EngineMoon`, `GameSkyClouds`,
-`CasterAlphaTest`, `OverlapFix`, `GameMaterials`). `GodRays`, `GodRayDecay` and
+`CasterAlphaTest`, `OverlapFix`, `EvenBlockLight`, `RealisticClouds`, `GameMaterials`). `GodRays`, `GodRayDecay` and
 `AOStrength` are bound to the host's `improved.*` instead (above), `Lut`/`LutAmount` are the pack's own.
 `RoadSheenFix` (default 1) and `TextureFiltering` (0-16, default 0) are params bound to the host's engine switches
 `tmvs.RoadSheenFix` and `tmvs.TextureFiltering` (OpenTMF 9debca8); like `AntiAliasing` they are installation settings
@@ -168,7 +168,7 @@ that is switched on again about the map it missed. CMake stops with an older exp
   revert to base, your presets (`<data>/plugins/data/tmvs-look/looks/<name>.ini`, the folder the host reads too),
   share codes `TMVS1`, the Author's Shader `[TMVS:…]` in map comments, saving 1.5 s after the first change.
 - `src/tmvs_tables.*`: written by `tools/opentmf/make_menu_tables.py` from `fields.csv`, `presets_raw.csv`,
-  `kept.csv` (`tmvs_presetdump --raw/--kept`) and plugin.json: 178 fields, 15 presets, 187 tooltips.
+  `kept.csv` (`tmvs_presetdump --raw/--kept`) and plugin.json: 180 fields, 15 presets, 189 tooltips.
 - `src/tmvs_ui.*`: TMVS' own widgets, taken from menu.cpp: the setting rows with the round reset arrow, `< value >`
   choices, sliders, switches, foldable panels in columns, the help panel, the page symbols and the round tabs. OpenTMF's
   theme (Stadium, Exchange, Classic) picks the look, as Horizon's does (src/modules/hostbridge.cpp `themeOf`). TMVS'
@@ -416,12 +416,12 @@ Not as in TMVS:
 A row OpenTMF has no function or host key for shows "Not in OpenTMF yet", is greyed out and takes no click. For the settings the pack
 binds to a host key (`tmvs.<Key>`), the menu asks OpenTMF once at the start with `shader_host_key_known`: a key it knows
 frees the row, without a new build; without it the row is locked. "Known" means that the value reaches OpenTMF, not that the effect is drawn yet.
-OpenTMF 0.4.0 lacks two of them: `OverlapFix` (it has no build order of the blocks, PLUGIN-API 8.6) and `TrailKeepRuns` (left out
-on purpose: earlier runs' trails are a driving line).
+OpenTMF 0.4.0 lacks four of them: `OverlapFix` (it has no build order of the blocks, PLUGIN-API 8.6), `TrailKeepRuns` (left out
+on purpose: earlier runs' trails are a driving line), and `EvenBlockLight` and `RealisticClouds` (new in TMVS 2.3.1).
 OpenTMF 0a79c9a does not know these; without the function they are the fixed list `kWaiting` in menu_pages.cpp:
 
 - NeonTrail, TrailColor, TrailWidth, TrailTyres, TrailDuration, TrailKeepRuns
-- CasterAlphaTest, GameSkyClouds, OverlapFix, GameNight, EngineMoon
+- CasterAlphaTest, GameSkyClouds, OverlapFix, GameNight, EngineMoon, EvenBlockLight, RealisticClouds
 - MSAASamples (0 while Anti-aliasing is off), RenderScale, FsrSharpness
 
 The list of what OpenTMF has to provide (host function or key per entry) went to OpenTMF on 21.12.2026. In short:

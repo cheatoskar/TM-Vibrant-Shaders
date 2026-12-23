@@ -773,7 +773,7 @@ static bool legacySupports(const Field& f) {
         // the map's light and weather (the time of day is the decoration's mood there, no load hook), the
         // game's material shaders (compiled by its own static D3DX, no import to patch), the block order
         // (TMUnlimiter is Forever's), the tone curve (TrackMania 2's)
-        "GameNight", "EngineMoon", "GameSkyClouds", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "ToneCurve",
+        "GameNight", "EngineMoon", "GameSkyClouds", "GameMaterials", "GameGBuffer", "GameLight", "OverlapFix", "EvenBlockLight", "ToneCurve",
         // Forever's clear water went with Water look Clear (2.0); TrackMania 2 only
         "WaterClarity",
         // the sea's mirror texture is found through Forever's texture keeper

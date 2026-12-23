@@ -182,6 +182,10 @@ const std::vector<Field>& fields() {
         TMVS_FIELD("WaterFarReflections", "Far water reflections", "Game integration", Bool, waterFarReflections, 0.0f, 1.0f),
         TMVS_FIELD("SharpWaterMirror", "Sharp mirror", "Game integration", Bool, sharpWaterMirror, 0.0f, 1.0f),
         TMVS_FIELD("OverlapFix", "Overlapping blocks: last placed on top", "Game integration", Bool, overlapFix, 0.0f, 1.0f),
+#ifndef TMVS_MANIAPLANET
+        TMVS_FIELD("RealisticClouds", "Realistic clouds", "Game integration", Bool, realisticClouds, 0.0f, 1.0f),
+        TMVS_FIELD("EvenBlockLight", "Even light on platforms", "Game integration", Bool, evenBlockLight, 0.0f, 1.0f),
+#endif
         TMVS_FIELD("GhostTint", "Ghost colour", "Game integration", Bool, ghostTint, 0.0f, 1.0f),
         TMVS_FIELD("GhostColor", "Colour", "Game integration", Color, ghostColor, 0.0f, 1.0f),
         TMVS_FIELD("GhostVisibility", "Ghost visibility", "Game integration", Float, ghostVisibility, 0.0f, 1.0f),
@@ -390,6 +394,9 @@ void applyIntensity(Settings& s, Preset preset, Intensity level) {
             at(s.shadowStrength, 0.8f, 0.9f, 0.97f);
             at(s.longShadows, 0.6f, 0.7f, 0.8f);
             at(s.volumetricLight, 0.0f, 0.15f, 0.28f);
+#ifndef TMVS_MANIAPLANET // no realistic clouds there
+            at(s.volumetricClouds, 0.0f, 0.2f, 0.35f);
+#endif
             at(s.fogDensity, 0.05f, 0.1f, 0.15f);
             at(s.godRays, 0.0f, 0.5f, 0.85f); // High was 1.0: a touch less (my test 2026-11-27)
             at(s.sunGlow, 0.2f, 0.3f, 0.35f);
@@ -638,7 +645,7 @@ bool isSystemField(const Field& f) {
            !strcmp(f.key, "DisableGameFX") || !strcmp(f.key, "GameMaterials") || !strcmp(f.key, "TargetFPS") || !strcmp(f.key, "WeatherSound") || !strcmp(f.key, "CinematicOnlyInReplays") ||
            !strncmp(f.key, "Video", 5) || !strcmp(f.key, "TAAJitter") || !strcmp(f.key, "AntiAliasing") || !strncmp(f.key, "MSAA", 4) || !strcmp(f.key, "TextureFiltering") || !strcmp(f.key, "RoadSheenFix") || !strcmp(f.key, "ViewDistance") || !strcmp(f.key, "BlockDetail") || !strcmp(f.key, "GrassReach") || (!strncmp(f.key, "TAA", 3) && strcmp(f.key, "TAA")) || !strcmp(f.key, "GameNight") || !strcmp(f.key, "EngineMoon") || !strcmp(f.key, "GameSkyClouds") ||
            !strcmp(f.key, "CleanHighlights") || !strcmp(f.key, "GameHdr") || !strcmp(f.key, "EngineLights") ||
-           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "GameGBuffer") ||
+           !strcmp(f.key, "CasterShadows") || !strcmp(f.key, "CasterAlphaTest") || !strcmp(f.key, "ShadowFilter") || !strcmp(f.key, "CleanWater") || !strcmp(f.key, "WaterFarReflections") || !strcmp(f.key, "SharpWaterMirror") || !strcmp(f.key, "OverlapFix") || !strcmp(f.key, "EvenBlockLight") || !strcmp(f.key, "RealisticClouds") || !strcmp(f.key, "GameGBuffer") ||
            !strcmp(f.key, "GameLight") || !strcmp(f.key, "ShadeMenuBars") || !strcmp(f.key, "RenderScale") ||
            !strcmp(f.key, "FsrSharpness") || !strncmp(f.key, "Legacy", 6) || !strncmp(f.key, "Vr", 2) || !strncmp(f.key, "Ghost", 5);
 }
@@ -1739,6 +1746,8 @@ void applyPreset(Settings& s, Preset preset) {
     const bool keepWaterFar = s.waterFarReflections;
     const bool keepSharpMirror = s.sharpWaterMirror;
     const bool keepOverlapFix = s.overlapFix;
+    const bool keepEvenBlockLight = s.evenBlockLight;
+    const bool keepRealisticClouds = s.realisticClouds;
     const bool keepGBuffer = s.gameGBuffer;
     const bool keepGameLight = s.gameLight;
     const bool keepMenuBars = s.shadeMenuBars;
@@ -1785,6 +1794,8 @@ void applyPreset(Settings& s, Preset preset) {
     s.waterFarReflections = keepWaterFar;
     s.sharpWaterMirror = keepSharpMirror;
     s.overlapFix = keepOverlapFix;
+    s.evenBlockLight = keepEvenBlockLight;
+    s.realisticClouds = keepRealisticClouds;
     s.gameGBuffer = keepGBuffer;
     s.gameLight = keepGameLight;
     s.shadeMenuBars = keepMenuBars;
@@ -1863,7 +1874,7 @@ void applyPreset(Settings& s, Preset preset) {
             s.reflections = 0.65f;
             break;
         case Preset::Realistic:
-            // TrackMania's own colours and sky, only the light is new: shadows, contact
+            // TrackMania's own colours, only the light and the clouds are new: shadows, contact
             // shadows, bounce light and a little haze, in the colour of the game's sun.
             s.saturation = 0.93f;
             s.vibrance = 0.0f;
@@ -1881,6 +1892,9 @@ void applyPreset(Settings& s, Preset preset) {
             s.shadowStrength = 1.0f;
             s.globalIllumination = 0.7f;
             s.volumetricLight = 0.4f;
+#ifndef TMVS_MANIAPLANET
+            s.volumetricClouds = 0.5f; // the realistic ones (realclouds.h)
+#endif
             s.skyEnhance = 0.0f;
             s.sunGlow = 0.4f;
             s.fogDensity = 0.2f;
@@ -2443,6 +2457,8 @@ void Config::load() {
     settings.waterFarReflections = GetPrivateProfileIntW(L"Settings", L"WaterFarReflections", 1, ini) != 0;
     settings.sharpWaterMirror = GetPrivateProfileIntW(L"Settings", L"SharpWaterMirror", 1, ini) != 0;
     settings.overlapFix = GetPrivateProfileIntW(L"Settings", L"OverlapFix", 1, ini) != 0;
+    settings.realisticClouds = GetPrivateProfileIntW(L"Settings", L"RealisticClouds", 1, ini) != 0;
+    settings.evenBlockLight = GetPrivateProfileIntW(L"Settings", L"EvenBlockLight", 1, ini) != 0;
     settings.gameGBuffer = GetPrivateProfileIntW(L"Settings", L"GameGBuffer", 0, ini) != 0;
     settings.gameLight = GetPrivateProfileIntW(L"Settings", L"GameLight", 0, ini) != 0;
     settings.shadeMenuBars = GetPrivateProfileIntW(L"Settings", L"ShadeMenuBars", 1, ini) != 0;

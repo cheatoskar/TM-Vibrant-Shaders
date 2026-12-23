@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "blocklight.h"
 #include "blockorder.h"
 #include "gbx.h"
 #include "hook.h"
@@ -2809,6 +2810,7 @@ void* __fastcall moonColorDetour(void* light, void* edx, const float* rgb) {
 }
 
 int __fastcall cacheUpToDateDetour(void* self, void* edx) {
+    blocklight::setLightMap(self);
     if (g_moonMode == 0) {
         // Up to date: the game takes the cached bake (its own day bake, see cacheSaveDetour) instead
         // of baking with the light of this load.
