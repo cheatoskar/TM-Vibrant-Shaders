@@ -1886,7 +1886,9 @@ VSOutW waterBillboard(float3 p, float2 corner, float size, float age, float kind
     return o;
 }
 
-// A quad lying on the water around `centre`, `size` m from its middle to its edge, turned by `turn`.
+)"
+// (Split again: the same limit.)
+R"(// A quad lying on the water around `centre`, `size` m from its middle to its edge, turned by `turn`.
 VSOutW waterFlat(float3 centre, float2 corner, float size, float turn, float age, float kind, float opacity, float2 rnd) {
     VSOutW o = waterHidden();
     if (opacity <= 0.0) return o;
@@ -2095,7 +2097,9 @@ float3 trailTangent(float j, float4 pj, float3 sj) {
     return n - m;
 }
 
-VSOut trailVS(float4 seed : TEXCOORD0, float2 corner : TEXCOORD1) {
+)"
+// (Split again: the same limit.)
+R"(VSOut trailVS(float4 seed : TEXCOORD0, float2 corner : TEXCOORD1) {
     VSOut o;
     o.pos = float4(0, 0, -2, 1);
     o.data = 0;
