@@ -127,6 +127,15 @@ int main() {
     // Brighter than one neighbour and darker than the other: its light is not doubled. Between two darker ones it is.
     CHECK(evened(scene({{0, 1}, {32, 2}, {64, 1}}), atlasOf({140, 220, 250})).mips == atlasOf({140, 220, 250}).mips);
     CHECK(evened(scene({{0, 1}, {32, 2}, {64, 1}}), atlasOf({140, 220, 140})).mips != atlasOf({140, 220, 140}).mips);
+    // Light has blue in it, the day's shading (red and green) has none.
+    {
+        Atlas day = atlasOf({140, 220});
+        CHECK(!isOcclusion(day));
+        for (auto& mip : day.mips) {
+            for (size_t i = 0; i < mip.size(); i += 8) mip[i] &= 0xe0, mip[i + 2] &= 0xe0;
+        }
+        CHECK(isOcclusion(day));
+    }
     // Only platforms; and an atlas that is cut short stays as it is.
     CHECK(evened(scene({{0, 1}, {32, 2}}), atlasOf({140, 220}), nullptr, false).mips == atlasOf({140, 220}).mips);
     CHECK(isPlatform(L"Stadium\\Media\\Material\\StadiumPlatform.Material.Gbx") && isPlatform(L"stadiumplatformborder.Material.Gbx"));

@@ -5,6 +5,9 @@
 **Changed (TMNF, TMUF)**
 - **Realistic clouds** in Vibrant and Realistic (from Medium on): cumulus clouds of different sizes and heights with frayed edges and thin high streaks above them, instead of Vibrant's plain cloud layer. Realistic had no clouds of its own before. Rain, storm, snow and the mod's own skies keep their cloud layer; in United Forever's other environments the clouds painted on the sky stay alone. *Volumetric clouds* at 0 turns them off.
 
+**Fixed (TMNF, TMUF)**
+- **Even light on platforms**: on sunset and night maps some platform floors were about twice as bright as the next block, with a hard edge (A01, for example). That is in the game's own lightmap. The mod now takes the extra light out while the map loads, with the shaders off too, and leaves the game's files alone. *Even light on platforms* (`EvenBlockLight`) turns it off.
+
 ## 2.3.0 and modules 2.4.0 (2026-12-22)
 
 **Changed (all games)**

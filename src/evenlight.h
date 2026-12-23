@@ -43,6 +43,9 @@ bool isPlatform(const wchar_t* path);
 // the level 0 platform triangles of the others.
 Result evenOut(const std::vector<Tri>& tris, const std::vector<bool>& platform, Atlas& atlas);
 
+// Whether the atlas holds the sky's and the sun's shading as red and green (day, sunrise) instead of light: no blue.
+bool isOcclusion(const Atlas& atlas);
+
 // For the test: one block of 16 colours (0..255, row by row), and back.
 void encodeBc1(const Vec3 px[16], uint8_t out[8]);
 void decodeBc1(const uint8_t in[8], Vec3 px[16]);

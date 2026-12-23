@@ -239,6 +239,7 @@ add_library(tmvs_runtime OBJECT
   src/plugin.cpp
   src/casters.cpp
   src/blockorder.cpp
+  src/blocklight.cpp
   src/perflog.cpp
   src/engine.cpp
   src/legacymaterials.cpp

@@ -201,6 +201,15 @@ bool isPlatform(const wchar_t* path) {
     return !_wcsnicmp(file, L"StadiumPlatform", 15);
 }
 
+bool isOcclusion(const Atlas& atlas) {
+    if (atlas.mips.empty()) return false;
+    const std::vector<uint8_t>& d = atlas.mips[0];
+    for (size_t i = 0; i + 8 <= d.size(); i += 8) {
+        if ((d[i] & 31) > 1 || (d[i + 2] & 31) > 1) return false; // either colour's blue, of 31
+    }
+    return true;
+}
+
 void decodeBc1(const uint8_t in[8], Vec3 px[16]) {
     const uint16_t c0 = static_cast<uint16_t>(in[0] | in[1] << 8), c1 = static_cast<uint16_t>(in[2] | in[3] << 8);
     const uint32_t bits = in[4] | in[5] << 8 | in[6] << 16 | static_cast<uint32_t>(in[7]) << 24;
