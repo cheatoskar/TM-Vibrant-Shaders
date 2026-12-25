@@ -282,4 +282,4 @@ This mod was developed with the help of [Claude Code](https://claude.com/claude-
 
 ## License
 
-© 2026 Oskar (cheatoskar). [MIT License](LICENSE). Third-party parts keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+© 2026 cheatoskar. [MIT License](LICENSE). Third-party parts keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
